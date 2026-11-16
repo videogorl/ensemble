@@ -229,10 +229,13 @@ Results, 2026-11-16, tvOS 27.2.1 on the Living Room TV [device]:
 | Profile separation | **Not separated.** In a second profile, the app saw the first profile's UserDefaults, both keychain items, its Caches files and the same CloudKit user. The signed app and its provisioning profile both carry `runs-as-current-user-with-user-independent-keychain`. Cause not yet known; see below |
 
 The profile result contradicts Apple's documentation, and the per-profile
-design (sections 1, 3 and 5) depends on it. Leading hypothesis: the second
-profile has no Apple Account of its own, so tvOS runs the app with the
-default profile's data. Retest with a profile signed in to a different Apple
-Account before relying on per-profile data.
+design (sections 1, 3 and 5) depends on it. Both profiles are signed in to
+their own Apple Accounts. A retest with a clean reinstall, launched only from
+the TV's Home Screen (never from the Mac), gave the same result: one data
+container, one keychain, and the default profile's CloudKit user in both. No
+documentation or forum report explains it. Remaining hypotheses: per-user
+mode does not apply to development-signed installs, or tvOS 27 regressed it.
+Next test: the same build through TestFlight.
 
 The tap's larger buffers mean about 100 ms between sample deliveries.
 `LiveAudioFeed` schedules by host time, so the bars should stay smooth;
