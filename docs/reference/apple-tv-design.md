@@ -56,7 +56,7 @@ setup flow.
 | iCloud Keychain does not sync to tvOS [doc] | `bootstrapSources` would wait about 110 s for credentials that never arrive (`CloudSyncCoordinator.swift:727-775`) [code]. tvOS needs a "no keychain sync" capability that skips straight to sign-in |
 | Only Caches and tmp are writable on a real Apple TV. Documents refuses writes (error 513), and Application Support cannot be created, so Core Data and SQLite both fail to open there. A Core Data store at an explicit Caches URL works and persists across launches. UserDefaults crashes the app (signal 6) somewhere between 600 KB and 1.1 MB. The simulator allows all of these [device] | The Core Data store opens at the default Application Support location and calls `fatalError` on failure (`CoreDataStack.swift:36`) [code]. On tvOS it moves to an explicit Caches URL and rebuilds when purged. The simulator cannot prove storage behavior |
 | DeviceDiscoveryUI (iPhone-to-TV over the local network) lists only devices on the TV's **default** profile's iCloud account, and needs physical devices [doc] | Cannot be the setup flow for other profiles; see section 5 |
-| MusicKit on tvOS: `ApplicationMusicPlayer` (tvOS 15) and `MusicLibraryRequest` (tvOS 16, confirmed in the tvOS 27 SDK interface) exist [doc] | Apple Music can come to tvOS. tvOS 27.0 has an Apple-reproduced library playback bug (FB25227879) |
+| MusicKit on tvOS: `ApplicationMusicPlayer` (tvOS 15) and `MusicLibraryRequest` (tvOS 16, confirmed in the tvOS 27 SDK interface) exist [doc] | Apple Music can come to tvOS. The spike authorized, listed the library, searched the catalog and played a library song on tvOS 27.2.1 [device]. tvOS 27.0 had a library playback bug (FB25227879) that did not reproduce there |
 | MusicKit plays out of process with no audio samples [doc] | Apple Music has no visualizer on any platform, today included (`supportsWaveform` is false) [code]. Apple Music tracks show the artwork backdrop |
 | tvOS 27 requires the scene-based app lifecycle [doc] | The tvOS app target starts scene-based |
 | `swipeActions`, drag and drop, pull-to-refresh and popovers don't apply on tvOS; `contextMenu` (long press), `Menu`, `.searchable` and `TabView` do [doc] | Swipe actions become context-menu items; refresh becomes a button |
@@ -225,7 +225,7 @@ Results, 2026-11-16, tvOS 27.2.1 on the Living Room TV [device]:
 | CloudKit | Account available; user record ID fetch works |
 | Audio tap | Runs at 10 callbacks a second with 4,800-frame buffers, not the 1,024 requested; non-silent signal |
 | Metal | 59.94 fps, no dropped frames. Simple test bars cost 10.0 ms of GPU time per frame at native 4K and 2.8 ms at half scale; keep the half-scale rendering |
-| MusicKit | Pending: needs Felicity to authorize on the TV |
+| MusicKit | Authorized. A library request returned 25 songs, catalog search found 5 songs and 4 artists, and `ApplicationMusicPlayer` played a library song (4.6 s in when sampled). FB25227879 did not reproduce on 27.2.1 |
 | Profile separation | Pending: needs a second Apple TV profile |
 
 The tap's larger buffers mean about 100 ms between sample deliveries.
