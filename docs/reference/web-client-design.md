@@ -190,6 +190,8 @@ the only server piece in the design; it is needed only for Apple Music.
 
 ### 3.6 Apple TV and its profiles
 
+The rest of the Apple TV design is in [apple-tv-design.md](apple-tv-design.md).
+
 Felicity asked on 2026-11-16 how a future Apple TV app would fit. It reuses
 this design with no new sync machinery.
 
