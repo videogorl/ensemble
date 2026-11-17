@@ -252,10 +252,16 @@ one CloudKit user throughout. So the spike is not the cause; something about
 this TV, its profiles or tvOS 27.2.1 is. The sample also crashes at launch on
 tvOS 27 until it adopts the scene lifecycle.
 
-Next: check how the second profile is set up (its iCloud sign-in, as opposed
-to its App Store or Apple Music account), confirm a shipping third-party app
-that claims per-profile support really separates on this TV, and report
-Apple's failing sample through Feedback Assistant.
+The second profile is set up correctly: on 2026-11-17 Felicity confirmed it
+has its own Apple Account for iCloud, Store and Game Center, and tvOS
+describes that account as the one "used to save app data to iCloud". So this
+looks like a tvOS 27.2.1 bug, and it applies to Apple's sample too.
+
+Next: report it through Feedback Assistant with Apple's sample as the
+reproduction. Keep the per-profile design, since it is what the platform
+promises, but don't build anything that depends on it until a test on this
+TV passes. An in-app profile picker remains the fallback if Apple doesn't
+fix it.
 
 The tap's larger buffers mean about 100 ms between sample deliveries.
 `LiveAudioFeed` schedules by host time, so the bars should stay smooth;
