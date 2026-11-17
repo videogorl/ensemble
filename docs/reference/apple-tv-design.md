@@ -24,6 +24,18 @@ Decided the same day: per-profile Plex sign-in (web-client-design 3.6), and
 app bundle, so downloads would vanish unpredictably. Playback streams, using
 the existing stream cache in Caches.
 
+Decided 2026-11-17:
+
+- **Requires tvOS 26.** It has the Liquid Glass design, needs few
+  availability branches, and runs on every Apple TV 4K. The tvOS app's
+  packages declare `.tvOS(.v26)`; the iOS and macOS floors are unchanged.
+- **First release:** browse (Home, Library, Search, Settings), Now Playing
+  with the visualizers, plus ambient Now Playing, Apple Music and Top Shelf.
+  Full-screen lyrics come later.
+- **UI plan format:** a written screen-by-screen spec plus a clickable
+  SwiftUI prototype on the tvOS simulator with sample data, reviewed through
+  recordings.
+
 ## 2. Summary
 
 Most of the hard parts already exist and carry over:
