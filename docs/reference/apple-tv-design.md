@@ -235,7 +235,27 @@ the TV's Home Screen (never from the Mac), gave the same result: one data
 container, one keychain, and the default profile's CloudKit user in both. No
 documentation or forum report explains it. Remaining hypotheses: per-user
 mode does not apply to development-signed installs, or tvOS 27 regressed it.
-Next test: the same build through TestFlight.
+The same build through TestFlight (tvOS 1.0 build 1, internal group
+Nightly, 2026-11-16) did not separate either. The launch counter kept rising
+across profiles: Felicity's runs reached 2, a run on Moriah's profile showed
+4, and Felicity's next run showed 6. CloudKit returned Felicity's user record
+in both profiles. So the development install was not the cause.
+
+Apple Music, Infuse and other shipping apps keep data separate per profile,
+so a platform limit seemed unlikely. A control on 2026-11-17 used Apple's own
+sample, "Mapping Apple TV users to app profiles" (bundle
+`com.videogorl.profilesample`, same entitlement). Each launch was preceded by
+an on-screen check of the current profile and a forced stop of the app. Apple's
+sample shared its UserDefaults counter across profiles exactly like the spike
+(Felicity 1, Moriah 2, Felicity 3), and the spike kept one data container and
+one CloudKit user throughout. So the spike is not the cause; something about
+this TV, its profiles or tvOS 27.2.1 is. The sample also crashes at launch on
+tvOS 27 until it adopts the scene lifecycle.
+
+Next: check how the second profile is set up (its iCloud sign-in, as opposed
+to its App Store or Apple Music account), confirm a shipping third-party app
+that claims per-profile support really separates on this TV, and report
+Apple's failing sample through Feedback Assistant.
 
 The tap's larger buffers mean about 100 ms between sample deliveries.
 `LiveAudioFeed` schedules by host time, so the bars should stay smooth;
