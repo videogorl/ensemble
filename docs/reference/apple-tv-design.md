@@ -257,11 +257,14 @@ has its own Apple Account for iCloud, Store and Game Center, and tvOS
 describes that account as the one "used to save app data to iCloud". So this
 looks like a tvOS 27.2.1 bug, and it applies to Apple's sample too.
 
-Next: report it through Feedback Assistant with Apple's sample as the
-reproduction. Keep the per-profile design, since it is what the platform
-promises, but don't build anything that depends on it until a test on this
-TV passes. An in-app profile picker remains the fallback if Apple doesn't
-fix it.
+Decision (Felicity, 2026-11-17): build per-profile support as designed,
+on the platform's profiles with no in-app picker, and treat it as untested
+until a check on the Living Room TV passes. The `EnsembleTV` target ships with
+the User Management entitlement, and everything per person (settings zone,
+keychain, library cache) relies on tvOS to separate it. The owed check is in
+[physical-device-backlog.md](physical-device-backlog.md). A report to Apple
+through Feedback Assistant, with Apple's sample as the reproduction, is
+Felicity's to file.
 
 The tap's larger buffers mean about 100 ms between sample deliveries.
 `LiveAudioFeed` schedules by host time, so the bars should stay smooth;

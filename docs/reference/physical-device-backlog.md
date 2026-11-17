@@ -1074,3 +1074,18 @@ check ran before the drop-target change was added. A pin dropped on the search f
 Owed: with Settings → Playback → "Now Playing on Mirrored Display" off, AirPlay screen mirroring shows the app itself on
 the iPhone 16 Pro (iOS 27 scene accessory removed) and toggling it live swaps the view. On iOS 17–26 the legacy scene
 delegate skips creating a window when off; confirm the display keeps mirroring rather than going black.
+
+## Apple TV profiles: per-profile data (design, 2026-11-17)
+
+Living Room TV, Apple TV 4K (2nd gen), tvOS 27.2.1. Two profiles, each with
+its own Apple Account. Applies to the future `EnsembleTV` target; see
+[`apple-tv-design.md`](apple-tv-design.md) section 10.
+
+| Check | Result |
+|---|---|
+| A second profile sees fresh UserDefaults, keychain, data container and its own CloudKit user | Failed for the spike and for Apple's "Mapping Apple TV users to app profiles" sample, on a development install and on TestFlight. Suspected tvOS bug |
+
+Owed: rerun with the first `EnsembleTV` build and after each tvOS update.
+Separation passes when the second profile's first launch starts empty and
+CloudKit returns that profile's user.
+
