@@ -1,6 +1,6 @@
 import Foundation
 
-#if os(iOS)
+#if canImport(UIKit)
 import UIKit
 #endif
 
@@ -14,19 +14,25 @@ enum PlexClientDeviceInfo {
         return "macOS"
         #elseif os(watchOS)
         return "watchOS"
+        #elseif os(tvOS)
+        return "tvOS"
         #else
         return "Unknown"
         #endif
     }
 
     static func defaultDeviceName() -> String {
-        #if os(iOS)
+        #if canImport(UIKit)
         if Thread.isMainThread {
             return MainActor.assumeIsolated {
                 UIDevice.current.name
             }
         }
+        #if os(tvOS)
+        return "Apple TV"
+        #else
         return "iOS Device"
+        #endif
         #elseif os(macOS)
         return Host.current().localizedName ?? "Mac"
         #elseif os(watchOS)
