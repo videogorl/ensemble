@@ -1,6 +1,6 @@
 import Foundation
 
-#if canImport(UIKit)
+#if os(iOS) || os(tvOS)
 import UIKit
 #endif
 
@@ -22,7 +22,7 @@ enum PlexClientDeviceInfo {
     }
 
     static func defaultDeviceName() -> String {
-        #if canImport(UIKit)
+        #if os(iOS) || os(tvOS)
         if Thread.isMainThread {
             return MainActor.assumeIsolated {
                 UIDevice.current.name
