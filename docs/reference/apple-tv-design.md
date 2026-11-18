@@ -116,6 +116,14 @@ that works for every profile, unlike DeviceDiscoveryUI.
 
 No token passes through iCloud. This reuses web-client-design 3.5 option 2,
 so one prototype of the Plex link call serves both the web and the TV.
+
+**Risk found 2026-11-18 [code]:** in the step 4 simulator test,
+`PUT /api/v2/pins/link` returned 401 or 403 (error 1068) for every token and
+client identifier Ensemble issues. It returned 204 only with Plex Web's own
+client identifier and product name, which Ensemble must not impersonate.
+Unless Plex accepts a third-party approver, step 8 falls back to the code and
+QR on the TV, with the iPhone only opening plex.tv/link prefilled. Check this
+before building step 8 or web-client-design 3.5 option 2.
 Apple Music needs no transfer.
 
 ### General form for future sources
