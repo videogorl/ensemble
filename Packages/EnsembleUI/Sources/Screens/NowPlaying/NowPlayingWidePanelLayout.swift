@@ -97,7 +97,9 @@ struct NowPlayingWidePanelLayout: View {
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 }
                 .buttonStyle(.plain)
+                #if !os(tvOS)
                 .keyboardShortcut(.cancelAction)
+                #endif
             }
         }
         .frame(maxWidth: maxContentWidth)

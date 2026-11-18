@@ -89,7 +89,7 @@ public struct TrackListHost: View {
             .ignoresSafeArea(.container, edges: .top)
             .libraryScrollIndexOverlay(.centered) { sectionIndex }
         #else
-        EmptyView()
+        EmptyView() // tvOS: the SwiftUI list arrives with the TV browse steps
         #endif
     }
 

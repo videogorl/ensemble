@@ -24,7 +24,7 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
     @Binding var showToolbarTitle: Bool
 
     private var shouldEnableCollapsingToolbarTitle: Bool {
-        #if os(macOS)
+        #if os(macOS) || os(tvOS)
         return false
         #elseif os(iOS)
         return UIDevice.current.userInterfaceIdiom == .phone

@@ -393,7 +393,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
     }
 
     private var stagePanelBackground: Color {
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !os(tvOS)
         return Color(UIColor.secondarySystemBackground)
         #elseif canImport(AppKit)
         return Color(nsColor: .windowBackgroundColor)

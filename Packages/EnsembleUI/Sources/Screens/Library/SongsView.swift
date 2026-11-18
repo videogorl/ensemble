@@ -174,7 +174,7 @@ public struct SongsView: View {
 
     private var trackListView: some View {
         GeometryReader { geometry in
-            #if os(macOS)
+            #if os(macOS) || os(tvOS)
             largeScreenSongBrowserView(width: geometry.size.width)
             #else
             if usesLargeScreenSongBrowser(for: geometry.size) {

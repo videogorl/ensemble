@@ -335,7 +335,9 @@ public struct AddPlexAccountView: View {
     }
 
     private func copyToClipboard(_ value: String) {
-        #if canImport(UIKit)
+        #if os(tvOS)
+        // tvOS has no pasteboard; the TV sign-in screen replaces the copy button.
+        #elseif canImport(UIKit)
         UIPasteboard.general.string = value
         #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()

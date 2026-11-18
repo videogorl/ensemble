@@ -55,6 +55,8 @@ public struct LibraryItemInfoView: View {
 
     @ViewBuilder
     private var lyricsSection: some View {
+        // tvOS has no DisclosureGroup or text selection; Get Info omits lyrics there.
+        #if !os(tvOS)
         if case .track(let track) = viewModel.request {
             DisclosureGroup("Lyrics", isExpanded: $isLyricsExpanded) {
                 if isLyricsExpanded {
@@ -81,6 +83,7 @@ public struct LibraryItemInfoView: View {
             }
             .accessibilityIdentifier("info.lyrics")
         }
+        #endif
     }
 
     private var header: some View {

@@ -195,7 +195,7 @@ public struct QueueCard: View {
                 let hiddenQueueItemCount = max(0, upcomingQueue.count - queueItemsToShow.count)
                 let capturedCurrentIndex = queueProjection.currentQueueIndex
 
-                #if canImport(UIKit)
+                #if canImport(UIKit) && !os(tvOS)
                     QueueTableView(
                         queueItems: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
@@ -238,7 +238,7 @@ public struct QueueCard: View {
                         }
                     }
                 #else
-                    // macOS: SwiftUI-based queue list
+                    // macOS and tvOS: SwiftUI-based queue list
                     macOSQueueListView(
                         queueItemsToShow: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
@@ -262,9 +262,9 @@ public struct QueueCard: View {
         }
     }
 
-    // MARK: - macOS Queue List (SwiftUI-native, no UIKit dependency)
+    // MARK: - macOS and tvOS Queue List (SwiftUI-native, no UIKit dependency)
 
-    #if os(macOS)
+    #if os(macOS) || os(tvOS)
         @ViewBuilder
         private func macOSQueueListView(
             queueItemsToShow: [QueueItem],
@@ -297,6 +297,7 @@ public struct QueueCard: View {
                             .contentShape(Rectangle())
                             .onTapGesture { viewModel.playFromQueue(at: capturedCurrentIndex + 1 + index) }
                             .contextMenu { queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index) }
+                            #if os(macOS)
                             .onDrag {
                                 macOSDraggingQueueItemID = item.id
                                 return NSItemProvider(object: item.id as NSString)
@@ -318,6 +319,7 @@ public struct QueueCard: View {
                                     }
                                 )
                             )
+                            #endif
                     }
                     if hiddenQueueItemCount > 0 {
                         Text("\(hiddenQueueItemCount) more songs")
@@ -372,9 +374,11 @@ public struct QueueCard: View {
 
                 Spacer()
 
+                #if os(macOS) // tvOS: reordering moves to menu actions in step 6
                 Image(systemName: EnsembleDesign.Icon.dragReorder)
                     .font(EnsembleDesign.Typography.overflowIcon)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
+                #endif
 
                 if let contextMenu {
                     Menu {
@@ -391,6 +395,7 @@ public struct QueueCard: View {
             .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
         }
 
+        #if os(macOS)
         private func triggerQueueReorderFeedback() {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
@@ -430,6 +435,7 @@ public struct QueueCard: View {
                 return true
             }
         }
+        #endif
 
         /// Context menu for queue items
         private func queueContextMenu(for item: QueueItem, at absoluteIndex: Int) -> some View {

@@ -199,7 +199,9 @@ struct NowPlayingViewportRoot: View {
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
             .buttonStyle(.plain)
+            #if !os(tvOS)
             .keyboardShortcut(.cancelAction)
+            #endif
         }
         .frame(maxWidth: EnsembleScaffold.NowPlaying.viewportHeaderMaxWidth)
         .padding(.trailing, EnsembleScaffold.NowPlaying.viewportNarrowTrailingPadding)

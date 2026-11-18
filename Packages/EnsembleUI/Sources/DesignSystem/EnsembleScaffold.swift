@@ -234,6 +234,8 @@ public enum EnsembleScaffold {
         public static var insetIconBackground: Color {
             #if os(iOS)
             return Color(UIColor.tertiarySystemGroupedBackground)
+            #elseif os(tvOS)
+            return Color.white.opacity(0.1)
             #else
             return Color(NSColor.controlBackgroundColor)
             #endif

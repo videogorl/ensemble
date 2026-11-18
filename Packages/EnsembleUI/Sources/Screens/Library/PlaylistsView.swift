@@ -461,8 +461,8 @@ public struct PlaylistsView: View {
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
 
-        #if os(macOS)
-        footer.listRowSeparator(.hidden)
+        #if os(tvOS)
+        footer
         #else
         footer.listRowSeparator(.hidden)
         #endif
