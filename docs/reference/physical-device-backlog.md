@@ -1090,12 +1090,15 @@ CloudKit returns that profile's user.
 
 ## EnsembleTV first launch (step 3, 2026-11-18)
 
-Build `202611181223.7066` (Debug, development signing) is installed on the
-Living Room TV. Launch was blocked: the TV was asleep, and Device Hub could
-not wake it while the Mac was locked.
+Build `202611181223.7066` (Debug, development signing) on the Living Room TV,
+Felicity's profile:
 
-Owed: launch it on Felicity's profile, then check that the status screen shows
-a data directory under `Library/Caches`, "Not signed in" and zero counts, with
-no crash. On the simulator, the store opened under Caches and was recreated
-empty after deletion. Then run the profile-separation check above with this
-build.
+| Check | Result |
+|---|---|
+| Launches without a crash | Passed; no crash logs |
+| Store and app files under `Library/Caches` | Passed: `Ensemble.sqlite`, `Ensemble/Profile`, `Ensemble/Logs`, `ArtworkCache` all in Caches |
+| Status screen | "Not signed in", 0 tracks/albums/artists, "Per-profile data is on" |
+| CloudKit profile | Felicity's profile and avatar downloaded into Caches |
+
+Owed: the profile-separation check above with this build (Felicity deferred
+it on 2026-11-18), and a relaunch after tvOS purges Caches.
