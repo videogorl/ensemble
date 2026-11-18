@@ -13,6 +13,7 @@ public enum VisualizationConsumer: String, CaseIterable, Sendable {
     case stageFlow
     case externalDisplay
     case rootBackdrop
+    case tvNowPlaying
 }
 
 // MARK: - Audio Analyzer Protocol

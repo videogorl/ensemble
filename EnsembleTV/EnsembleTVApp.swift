@@ -16,6 +16,8 @@ final class TVAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         application.registerForRemoteNotifications()
+        // Playback and sync treat an unmonitored network as offline.
+        TVRoot.container.networkMonitor.startMonitoring()
         return true
     }
 

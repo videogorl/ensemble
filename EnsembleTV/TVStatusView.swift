@@ -9,27 +9,74 @@ struct TVStatusView: View {
 
     @State private var status = TVStatus()
     @State private var isSigningIn = false
+    @State private var sync: SyncCoordinator.Snapshot
+
+    init(container: DependencyContainer) {
+        self.container = container
+        _sync = State(initialValue: container.syncCoordinator.snapshot)
+    }
+    @State private var playback = PlaybackSnapshot()
+    @State private var elapsed: TimeInterval = 0
+    @State private var isStarting = false
+    @State private var counts = LibraryCounts()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            Text("Ensemble")
-                .font(.largeTitle.bold())
-            row("Version", status.version)
-            row("Data directory", status.dataDirectory)
-            row("Plex account", status.plexSignedIn ? "Signed in" : "Not signed in")
-            row("Library", status.libraryCounts)
-            row("Profile storage", status.profileHint)
-            if status.plexSignedIn {
-                Button("Sign Out of Plex") { signOut() }
-                    .accessibilityIdentifier("tv.status.signOut")
-            } else {
-                Button("Sign In to Plex") { isSigningIn = true }
-                    .accessibilityIdentifier("tv.status.signIn")
+        HStack(alignment: .top, spacing: 80) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Ensemble")
+                    .font(.largeTitle.bold())
+                row("Version", status.version)
+                row("Data directory", status.dataDirectory)
+                row("Plex account", status.plexSignedIn ? "Signed in" : "Not signed in")
+                row("Sync", syncSummary)
+                row("Library", counts.summary)
+                row("Profile storage", status.profileHint)
+                if status.plexSignedIn {
+                    Button("Sync Library") { Task { await container.syncCoordinator.syncAll() } }
+                        .disabled(sync.isSyncing)
+                        .accessibilityIdentifier("tv.status.sync")
+                    Button("Sign Out of Plex") { signOut() }
+                        .accessibilityIdentifier("tv.status.signOut")
+                } else {
+                    Button("Sign In to Plex") { isSigningIn = true }
+                        .accessibilityIdentifier("tv.status.signIn")
+                }
+            }
+            .focusSection()
+            if counts.tracks > 0 {
+                // Full height so the focus engine can move across from the left column.
+                playbackControls
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .focusSection()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(80)
+        .padding(60)
+        .background(alignment: .bottom) {
+            AuroraVisualizationView(
+                playbackService: container.playbackService,
+                consumer: .tvNowPlaying,
+                accentColor: container.settingsManager.accentColor.color
+            )
+            .accessibilityHidden(true)
+        }
         .task { status = await TVStatus.load(from: container) }
+        // Counts follow sync progress and catalog changes; no timer.
+        .task {
+            for await snapshot in container.syncCoordinator.snapshots() {
+                sync = snapshot
+                counts = await LibraryCounts.load(from: container)
+            }
+        }
+        .task {
+            for await _ in container.libraryChanges.events([.catalogChanged]) {
+                counts = await LibraryCounts.load(from: container)
+            }
+        }
+        .task {
+            for await snapshot in container.playbackService.snapshots() { playback = snapshot }
+        }
+        .onReceive(container.playbackService.currentTimePublisher) { elapsed = $0 }
         .fullScreenCover(isPresented: $isSigningIn) {
             AddPlexAccountView(embedded: true, dependencies: container) {
                 isSigningIn = false
@@ -37,6 +84,74 @@ struct TVStatusView: View {
             }
             .environment(container)
             .background(Color.black.ignoresSafeArea())
+        }
+    }
+
+    private var syncSummary: String {
+        if let progress = sync.sourceStatuses.values.compactMap({ status -> Double? in
+            if case let .syncing(progress) = status.syncStatus { return progress }
+            return nil
+        }).first {
+            return "Syncing \(Int(progress * 100))%"
+        }
+        return sync.isSyncing ? "Syncing" : "Idle"
+    }
+
+    @ViewBuilder
+    private var playbackControls: some View {
+        let service = container.playbackService
+        let isPlaying = playback.playbackState == .playing
+        VStack(alignment: .leading, spacing: 12) {
+            if let track = playback.currentTrack {
+                Text(track.title).font(.title2.bold())
+                    .accessibilityIdentifier("tv.player.title")
+                Text(track.artistName ?? "").font(.title3).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("tv.player.artist")
+                Text("\(playbackStateName) \(Self.clock(elapsed)) / \(Self.clock(service.duration))")
+                    .font(.callout.monospacedDigit())
+                    .accessibilityIdentifier("tv.player.time")
+                Button(isPlaying ? "Pause" : "Play") {
+                    if isPlaying { service.pause() } else { service.resume() }
+                }
+                .accessibilityIdentifier("tv.player.playPause")
+            }
+            Button("Play Something") { playSomething() }
+                .disabled(isStarting)
+                .accessibilityIdentifier("tv.player.playSomething")
+        }
+    }
+
+    private var playbackStateName: String {
+        switch playback.playbackState {
+        case .playing: "Playing"
+        case .paused: "Paused"
+        case .loading, .buffering: "Loading"
+        case .stopped: "Stopped"
+        case .failed: "Failed"
+        }
+    }
+
+    private static func clock(_ seconds: TimeInterval) -> String {
+        let total = Int(max(0, seconds))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// Starts a random album through the same queue API the iOS app uses.
+    private func playSomething() {
+        isStarting = true
+        Task {
+            defer { isStarting = false }
+            let repository = container.libraryRepository
+            guard let album = try? await repository.fetchAlbums().randomElement(),
+                  let sourceKey = album.sourceCompositeKey,
+                  let cdTracks = try? await repository.fetchTracks(forAlbum: album.ratingKey, sourceCompositeKey: sourceKey),
+                  !cdTracks.isEmpty else {
+                TVRoot.logger.error("Play Something found no playable album")
+                return
+            }
+            let tracks = cdTracks.map { Track(from: $0) }
+            TVRoot.logger.info("Play Something: \(tracks.count) tracks from a random album")
+            await container.playbackService.play(tracks: tracks, startingAt: 0)
         }
     }
 
@@ -61,7 +176,6 @@ struct TVStatus {
     var version = "–"
     var dataDirectory = "–"
     var plexSignedIn = false
-    var libraryCounts = "–"
     var profileHint = "–"
 
     @MainActor
@@ -71,21 +185,33 @@ struct TVStatus {
         let build = info?["CFBundleVersion"] as? String ?? "?"
 
         await container.accountManager.loadAccountsAsync()
-        let repository = container.libraryRepository
-        let tracks = (try? await repository.countTracks(sourceCompositeKeys: nil)) ?? 0
-        let albums = (try? await repository.countAlbums(sourceCompositeKeys: nil)) ?? 0
-        let artists = (try? await repository.countArtists(sourceCompositeKeys: nil)) ?? 0
 
         let storeURL = CoreDataStack.shared.persistentContainer.persistentStoreDescriptions.first?.url
-        let status = TVStatus(
+        let initial = TVStatus(
             version: "\(short) (\(build))",
             dataDirectory: storeURL?.deletingLastPathComponent().path ?? "Unavailable",
             plexSignedIn: !container.accountManager.plexAccounts.isEmpty,
-            libraryCounts: "\(tracks) tracks, \(albums) albums, \(artists) artists",
             profileHint: TVUserManager().shouldStorePreferencesForCurrentUser
                 ? "Per-profile data is on" : "Per-profile data is off"
         )
-        TVRoot.logger.info("Status screen: store directory \(status.dataDirectory, privacy: .public), plex signed in \(status.plexSignedIn), \(status.libraryCounts, privacy: .public)")
-        return status
+        TVRoot.logger.info("Status screen: store directory \(initial.dataDirectory, privacy: .public), plex signed in \(initial.plexSignedIn)")
+        return initial
+    }
+}
+
+struct LibraryCounts {
+    var tracks = 0
+    var albums = 0
+    var artists = 0
+
+    var summary: String { "\(tracks) tracks, \(albums) albums, \(artists) artists" }
+
+    static func load(from container: DependencyContainer) async -> LibraryCounts {
+        let repository = container.libraryRepository
+        return LibraryCounts(
+            tracks: (try? await repository.countTracks(sourceCompositeKeys: nil)) ?? 0,
+            albums: (try? await repository.countAlbums(sourceCompositeKeys: nil)) ?? 0,
+            artists: (try? await repository.countArtists(sourceCompositeKeys: nil)) ?? 0
+        )
     }
 }
