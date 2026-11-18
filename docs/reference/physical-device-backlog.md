@@ -1068,7 +1068,6 @@ Owed: the dragged card dims only while moving (not observed mid-drag); a reorder
 check ran before the drop-target change was added. A pin dropped on the search field types its id there. Evidence:
 `$TMPDIR/tmp.ZgjtsHljFx` (screenshots), `$TMPDIR/tmp.6CWfxnhYZR` (logs).
 
-
 ## Now Playing on Mirrored Display toggle
 
 Owed: with Settings → Playback → "Now Playing on Mirrored Display" off, AirPlay screen mirroring shows the app itself on
@@ -1089,3 +1088,14 @@ Owed: rerun with the first `EnsembleTV` build and after each tvOS update.
 Separation passes when the second profile's first launch starts empty and
 CloudKit returns that profile's user.
 
+## EnsembleTV first launch (step 3, 2026-11-18)
+
+Build `202611181223.7066` (Debug, development signing) is installed on the
+Living Room TV. Launch was blocked: the TV was asleep, and Device Hub could
+not wake it while the Mac was locked.
+
+Owed: launch it on Felicity's profile, then check that the status screen shows
+a data directory under `Library/Caches`, "Not signed in" and zero counts, with
+no crash. On the simulator, the store opened under Caches and was recreated
+empty after deletion. Then run the profile-separation check above with this
+build.
