@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsemblePersistence
@@ -205,3 +206,4 @@ struct LibraryDownloadDetailView: View {
     }
 
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import SwiftUI
 #if canImport(UIKit)
@@ -252,4 +253,5 @@ private struct NowPlayingPresentationSizing: PresentationSizing {
         ProposedViewSize(width: .infinity, height: .infinity)
     }
 }
+#endif
 #endif

@@ -3,7 +3,7 @@ import EnsembleCore
 import EnsembleSupport
 import SwiftUI
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(tvOS)
 import UIKit
 
 // MARK: - Queue Item Cell

@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
@@ -296,3 +297,4 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
         )
     }
 }
+#endif

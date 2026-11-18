@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsemblePersistence
@@ -442,3 +443,4 @@ extension CDOfflineDownloadTarget.Status {
         }
     }
 }
+#endif

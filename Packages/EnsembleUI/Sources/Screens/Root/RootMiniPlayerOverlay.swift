@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import SwiftUI
 
@@ -56,3 +57,4 @@ struct RootMiniPlayerOverlay: View {
         }
     }
 }
+#endif

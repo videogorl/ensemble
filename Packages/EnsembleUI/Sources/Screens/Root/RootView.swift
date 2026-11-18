@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import Combine
 import EnsembleCore
@@ -931,4 +932,5 @@ private struct AutomationPlaybackProbe: View {
         ].joined(separator: "|")
     }
 }
+#endif
 #endif

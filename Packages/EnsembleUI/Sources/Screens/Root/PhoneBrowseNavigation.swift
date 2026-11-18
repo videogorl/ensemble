@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import Foundation
 
@@ -59,3 +60,4 @@ struct PhoneBrowseNavigation {
         return (selection, clearedRoots)
     }
 }
+#endif

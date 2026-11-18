@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -711,3 +712,4 @@ private struct RemovalProgressRow: View {
         .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
     }
 }
+#endif
