@@ -62,6 +62,7 @@
 		E0F200000000000000000011 /* TVStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000003 /* TVStatusView.swift */; };
 		E0F200000000000000000012 /* EnsembleCore in Frameworks */ = {isa = PBXBuildFile; productRef = E0F200000000000000000028 /* EnsembleCore */; };
 		E0F200000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000007 /* Assets.xcassets */; };
+		E0F200000000000000000014 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000008 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -174,6 +175,7 @@
 		E0F200000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E0F200000000000000000005 /* EnsembleTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EnsembleTV.entitlements; sourceTree = "<group>"; };
 		E0F200000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
+		E0F200000000000000000008 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = Resources/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -400,6 +402,7 @@
 				E0F200000000000000000001 /* EnsembleTVApp.swift */,
 				E0F200000000000000000003 /* TVStatusView.swift */,
 				E0F200000000000000000007 /* Assets.xcassets */,
+				E0F200000000000000000008 /* PrivacyInfo.xcprivacy */,
 				E0F200000000000000000004 /* Info.plist */,
 				E0F200000000000000000005 /* EnsembleTV.entitlements */,
 			);
@@ -614,6 +617,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E0F200000000000000000013 /* Assets.xcassets in Resources */,
+				E0F200000000000000000014 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
