@@ -1012,3 +1012,23 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   in isolation straight afterwards.
 - Impact: a flaky failure in the full EnsembleCore run.
 - Next step: rerun the full suite; if it recurs, check the test's timing assumptions.
+
+## Confirmed: the sync started after adding a Plex account can be cancelled and is never retried (2026-11-18)
+
+- Evidence: tvOS simulator, step 5 runs. After sign-in, `Full library fetch starting ...` was followed within seconds
+  by `SyncCoordinator: Cancelled sync ... without surfacing an error` while the account-inventory health refresh
+  finished; counts stayed 0 and the sync row showed Idle for 90 s. About half the runs hit it. Pressing the status
+  screen's Sync Library button (`syncAll`) then synced 3,756 tracks in 30 s. `AddPlexAccountViewModel.confirmLibraries`
+  starts the sync in an unstructured `Task` right after `refreshProviders()`.
+- Impact: iOS and macOS likely share it (the Task and `refreshProviders` are shared); the user sees an empty library
+  until the next foreground or manual sync. On the TV there is no pull to refresh, so the status screen carries a
+  Sync Library button for now.
+- Next step: find what cancels the per-source task during `refreshProviders()` (look at `cancelSourceSync` callers)
+  and have the add-account sync start after providers settle, or retry once on cancellation. Suspected cause, not yet traced.
+
+## Suspected: Aurora is a thin band on a 10-foot screen (2026-11-18)
+
+- Evidence: tvOS simulator, `AuroraVisualizationView` is 900 x 247 pt with `maxHeight` 102 (the iPad value) and band
+  levels of 0.06 to 0.1 on a quiet intro track; the screenshot shows a faint glow at the bottom edge.
+- Impact: step 6 needs TV-sized Aurora geometry and gain; the consumer and half-scale rendering are already right.
+- Next step: add a tvOS branch for `maxHeight`, surface width and opacity when building the Now Playing layout.
