@@ -237,7 +237,7 @@ public final class SyncCoordinator {
     }
 
     private var backgroundRefreshHandoffURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        EnsembleDirectories.applicationSupport
             .appendingPathComponent("Ensemble/background-refresh-pending.json")
     }
 

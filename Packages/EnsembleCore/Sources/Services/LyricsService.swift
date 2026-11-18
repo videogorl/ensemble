@@ -516,8 +516,7 @@ public final class LyricsService {
 
     // Persistent lyrics cache directory
     private nonisolated static let lyricsCacheDir: URL = {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
+        return EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/LyricsCache", isDirectory: true)
     }()
 
     public init(syncCoordinator: SyncCoordinator) {

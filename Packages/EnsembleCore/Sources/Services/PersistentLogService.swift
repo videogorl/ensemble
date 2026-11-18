@@ -1,5 +1,6 @@
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 import Observation
 import OSLog
@@ -101,10 +102,7 @@ public final class PersistentLogService {
 
     /// Directory where session log files are stored.
     private static let logsDirectory: URL = {
-        let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory, in: .userDomainMask
-        )[0]
-        let logsDir = appSupport
+        let logsDir = EnsembleDirectories.applicationSupport
             .appendingPathComponent("Ensemble", isDirectory: true)
             .appendingPathComponent("Logs", isDirectory: true)
         try? FileManager.default.createDirectory(

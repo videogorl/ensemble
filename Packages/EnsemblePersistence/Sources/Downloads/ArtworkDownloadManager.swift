@@ -1,4 +1,5 @@
 import CryptoKit
+import EnsembleSupport
 import Foundation
 import ImageIO
 
@@ -314,7 +315,7 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
     
     /// Directory for storing cached artwork
     public static var artworkDirectory: URL {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documentsURL = EnsembleDirectories.documents
         let artworkURL = documentsURL.appendingPathComponent("ArtworkCache", isDirectory: true)
         
         if !FileManager.default.fileExists(atPath: artworkURL.path) {

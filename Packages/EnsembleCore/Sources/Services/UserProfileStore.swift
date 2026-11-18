@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 import Observation
 import Combine
@@ -156,8 +157,7 @@ public final class UserProfileStore {
     }
 
     private static func defaultProfileDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("Ensemble/Profile")
+        return EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/Profile")
     }
 
     private func loadProfile() {
