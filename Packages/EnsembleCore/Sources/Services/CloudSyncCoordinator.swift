@@ -730,6 +730,13 @@ final class CloudSyncCoordinator {
             return true
         }
 
+        // No keychain sync reaches this platform, so there is nothing to wait for.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else {
+            accountManager.setAwaitingCloudSources(false)
+            syncSettingsManager.setFeatureState(.idle, for: .sources)
+            return true
+        }
+
         syncSettingsManager.setFeatureState(.bootstrapping, for: .sources)
 
         if accountManager.hasSyncedCloudCredentials() {

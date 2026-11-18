@@ -483,6 +483,8 @@ public final class OfflineDownloadService {
             }
         }
 
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+
         observeNetworkState()
         if let powerStateMonitor {
             subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
