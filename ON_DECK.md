@@ -1005,3 +1005,19 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exports its id as plain text, so any text drop target accepts it. Impact: cosmetic, a stray id string in the field.
   Next step: export a private content type instead of a string from `PinnedReorderTransfer`.
 
+
+## Suspected: tvOS Plex credentials need the user-independent keychain (2026-11-18)
+
+- Evidence: the TV target ships `runs-as-current-user-with-user-independent-keychain`; Apple's header for
+  `TVUserManager` says each profile must otherwise sign in again, and to use `kSecUseUserIndependentKeychain` for
+  items shared across users. `KeychainService` (KeychainAccess) does not set it.
+- Impact: with per-profile data separation, keychain items written without that flag are per profile, which is what
+  the design wants (per-profile Plex sign-in); the flag would only matter for items shared across profiles.
+- Next step: decide in step 4 (Plex sign-in on the TV) whether any item should be shared across profiles.
+
+## Suspected: StreamingAudioPipelineTests.testPathChangeRestartsOnlyAStalledDownload is load-sensitive (2026-11-18)
+
+- Evidence: failed once in a full `swift test` of EnsembleCore on macOS (stalled count 88200 vs 85994), passed twice
+  in isolation straight afterwards.
+- Impact: a flaky failure in the full EnsembleCore run.
+- Next step: rerun the full suite; if it recurs, check the test's timing assumptions.
