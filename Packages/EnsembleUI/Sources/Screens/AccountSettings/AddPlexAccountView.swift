@@ -1,6 +1,9 @@
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
+#if os(tvOS)
+import CoreImage.CIFilterBuiltins
+#endif
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -28,6 +31,9 @@ public struct AddPlexAccountView: View {
         ))
         self.isEmbedded = embedded
         self.onCompletion = onCompletion
+        #if os(tvOS)
+        viewModel.renewsExpiredPIN = true
+        #endif
     }
 
     public var body: some View {
@@ -148,7 +154,13 @@ public struct AddPlexAccountView: View {
     private var authContent: some View {
         switch viewModel.state {
         case .ready:
+            #if os(tvOS)
+            // The TV status screen already asked to sign in; show a code straight away.
+            ProgressView()
+                .task { await viewModel.startAuth() }
+            #else
             signInButton
+            #endif
 
         case .authenticating(let code, let linkURL):
             pinView(code: code, linkURL: linkURL)
@@ -213,14 +225,55 @@ public struct AddPlexAccountView: View {
         .frame(maxWidth: EnsembleScaffold.AccountSetup.pinCodeMaxWidth)
     }
 
+    #if os(tvOS)
+    private func pinView(code: String, linkURL: URL) -> some View {
+        HStack(alignment: .center, spacing: 120) {
+            VStack(alignment: .leading, spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
+                Text("Scan the code or visit")
+                    .font(EnsembleDesign.Typography.actionLabel)
+                Text("plex.tv/link")
+                    .font(EnsembleDesign.Typography.actionLabel.bold())
+                Text("and enter the code shown. This screen continues by itself.")
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                ProgressView()
+                Button("Cancel") {
+                    viewModel.cancelAuth()
+                    dismiss()
+                }
+                .accessibilityIdentifier("tv.signin.cancel")
+            }
+            VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
+                if let qr = Self.qrImage(for: linkURL) {
+                    qr.interpolation(.none)
+                        .resizable()
+                        .frame(width: 320, height: 320)
+                        .padding(16)
+                        .background(Color.white)
+                        .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
+                        .accessibilityIdentifier("tv.signin.qr")
+                }
+                pinCodeCard(code: code)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(code)
+                    .accessibilityIdentifier("tv.signin.code")
+            }
+        }
+    }
+
+    private static func qrImage(for url: URL) -> Image? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return Image(cgImage, scale: 1, label: Text("QR code for plex.tv/link"))
+    }
+    #else
     private func pinView(code: String, linkURL: URL) -> some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
             Text("Enter this code at plex.tv/link")
                 .font(EnsembleDesign.Typography.actionLabel)
 
-            #if os(tvOS)
-            pinCodeCard(code: code) // tvOS has no pasteboard to copy to.
-            #else
             Button {
                 copyToClipboard(code)
                 deps.toastCenter.show(
@@ -236,7 +289,6 @@ public struct AddPlexAccountView: View {
                 pinCodeCard(code: code)
             }
             .buttonStyle(.plain)
-            #endif
 
             // Use Button + openURL instead of Link to prevent the sheet
             // from dismissing on iOS 15/16 (known SwiftUI Link-in-sheet bug)
@@ -264,6 +316,7 @@ public struct AddPlexAccountView: View {
             .foregroundColor(EnsembleDesign.Color.secondaryText)
         }
     }
+    #endif
 
     private var serverLibrarySelectionView: some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {

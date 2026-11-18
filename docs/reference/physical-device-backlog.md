@@ -1102,3 +1102,9 @@ Felicity's profile:
 
 Owed: the profile-separation check above with this build (Felicity deferred
 it on 2026-11-18), and a relaunch after tvOS purges Caches.
+
+## EnsembleTV Plex sign-in (step 4, 2026-11-18)
+
+Owed on the Living Room TV: sign in with a real PIN (approve at plex.tv/link from a phone), pick a library, confirm
+the keychain item persists across a relaunch and is separate per tvOS profile, sign out, and let an unapproved code
+expire to see the replacement code appear.

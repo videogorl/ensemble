@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleUI
 import SwiftUI
 import TVServices
 
@@ -7,6 +8,7 @@ struct TVStatusView: View {
     let container: DependencyContainer
 
     @State private var status = TVStatus()
+    @State private var isSigningIn = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
@@ -17,10 +19,32 @@ struct TVStatusView: View {
             row("Plex account", status.plexSignedIn ? "Signed in" : "Not signed in")
             row("Library", status.libraryCounts)
             row("Profile storage", status.profileHint)
+            if status.plexSignedIn {
+                Button("Sign Out of Plex") { signOut() }
+                    .accessibilityIdentifier("tv.status.signOut")
+            } else {
+                Button("Sign In to Plex") { isSigningIn = true }
+                    .accessibilityIdentifier("tv.status.signIn")
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(80)
         .task { status = await TVStatus.load(from: container) }
+        .fullScreenCover(isPresented: $isSigningIn) {
+            AddPlexAccountView(embedded: true, dependencies: container) {
+                isSigningIn = false
+                Task { status = await TVStatus.load(from: container) }
+            }
+            .environment(container)
+            .background(Color.black.ignoresSafeArea())
+        }
+    }
+
+    private func signOut() {
+        for account in container.accountManager.plexAccounts {
+            container.accountManager.removePlexAccount(id: account.id)
+        }
+        Task { status = await TVStatus.load(from: container) }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

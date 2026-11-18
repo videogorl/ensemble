@@ -23,6 +23,8 @@ public final class AddPlexAccountViewModel {
     public var selectedLibraryCompositeKeys: Set<String> = []
     public private(set) var error: String?
     public private(set) var isLoading = false
+    /// The TV has no way to retry by hand, so an expired code is replaced with a fresh one.
+    public var renewsExpiredPIN = false
 
     private let authService: PlexAuthService
     private let accountDiscoveryService: any PlexAccountDiscoveryServiceProtocol
@@ -82,6 +84,10 @@ public final class AddPlexAccountViewModel {
             await loadServers()
         } catch {
             if !Task.isCancelled {
+                if renewsExpiredPIN, case PlexAuthError.pinExpired = error {
+                    await startAuth()
+                    return
+                }
                 self.error = error.localizedDescription
                 state = .ready
             }
