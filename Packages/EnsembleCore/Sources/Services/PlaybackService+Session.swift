@@ -508,7 +508,7 @@ extension PlaybackService {
     /// An item finished with nothing scheduled after it.
     @MainActor
     func handleEngineEnded(session: PlaybackSessionID) {
-        #if canImport(UIKit)
+        #if os(iOS)
             endTransitionLeaseGeneration = nil
         #endif
         failureSkipItemID = nil
@@ -719,7 +719,7 @@ extension PlaybackService {
     /// Without this, iOS may suspend the app between tracks (when no audio is
     /// actively playing), preventing the next track from loading and starting.
     func beginTrackTransitionBackgroundTask(for generation: UInt64) {
-        #if canImport(UIKit)
+        #if os(iOS)
             if endTransitionLeaseGeneration != generation {
                 endTransitionLeaseGeneration = nil
             }
@@ -746,7 +746,7 @@ extension PlaybackService {
     /// Holds a finite task only while playback is close enough to an
     /// unscheduled provider boundary to need one.
     func updateEndTransitionLease(shouldHold: Bool) {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard shouldHold else {
                 releaseEndTransitionLease()
                 return
@@ -764,7 +764,7 @@ extension PlaybackService {
     }
 
     func releaseEndTransitionLease() {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard let generation = endTransitionLeaseGeneration else { return }
             endTransitionLeaseGeneration = nil
             endTrackTransitionBackgroundTask(for: generation)
@@ -773,7 +773,7 @@ extension PlaybackService {
 
     /// Ends the background task only for the request that currently owns it.
     func endTrackTransitionBackgroundTask(for generation: UInt64) {
-        #if canImport(UIKit)
+        #if os(iOS)
             if endTransitionLeaseGeneration == generation {
                 endTransitionLeaseGeneration = nil
             }
@@ -784,7 +784,7 @@ extension PlaybackService {
 
     /// Ends whichever transition owns the task during stop, pause, or expiration.
     func endTrackTransitionBackgroundTask() {
-        #if canImport(UIKit)
+        #if os(iOS)
             endTransitionLeaseGeneration = nil
             guard trackTransitionBackgroundTaskOwnership.forceEnd() else { return }
             endTrackTransitionBackgroundTaskToken()
@@ -794,7 +794,7 @@ extension PlaybackService {
     /// Prevents an expired near-end lease from immediately chaining another
     /// UIKit task for the same playback generation.
     func expireTrackTransitionBackgroundTask() {
-        #if canImport(UIKit)
+        #if os(iOS)
             let endGeneration = endTransitionLeaseGeneration
             endTrackTransitionBackgroundTask()
             endTransitionLeaseGeneration = endGeneration
@@ -802,7 +802,7 @@ extension PlaybackService {
     }
 
     func endTrackTransitionBackgroundTaskToken() {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard trackTransitionBackgroundTask != .invalid else { return }
             EnsembleLogger.debug("🔓 Background task ended for track transition")
             UIApplication.shared.endBackgroundTask(trackTransitionBackgroundTask)

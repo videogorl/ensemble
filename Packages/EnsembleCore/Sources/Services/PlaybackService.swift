@@ -494,7 +494,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var handoffSettleTask: Task<Void, Never>?
     // Background task identifier used to keep the app alive during track transitions.
     // Without this, iOS may suspend the app between tracks when no audio is playing.
-    #if canImport(UIKit)
+    #if os(iOS)
         var trackTransitionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
         var trackTransitionBackgroundTaskOwnership = PlaybackBackgroundTaskOwnership()
         var endTransitionLeaseGeneration: UInt64?

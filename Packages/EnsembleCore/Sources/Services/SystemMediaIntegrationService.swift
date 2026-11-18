@@ -1,4 +1,6 @@
+#if !os(tvOS)
 import CoreSpotlight
+#endif
 import EnsemblePersistence
 import EnsembleSiriShared
 import EnsembleSupport
@@ -103,6 +105,7 @@ public struct PlaybackStartContext: Sendable, Equatable {
     }
 }
 
+#if !os(tvOS)
 protocol SystemSpotlightIndexing: AnyObject {
     var isIndexingAvailable: Bool { get }
     func indexSearchableItems(_ items: [CSSearchableItem]) async throws
@@ -1227,6 +1230,32 @@ public final class SystemMediaIntegrationService {
         .joined(separator: " ")
     }
 }
+
+#else
+
+/// Core Spotlight and Siri donation are unavailable on tvOS, so every operation is a no-op.
+@MainActor
+public final class SystemMediaIntegrationService {
+    var playlistPresentationPublisher: SiriPlaylistPresentationPublisher?
+
+    public init(
+        siriMediaIndexStore: SiriMediaIndexStore,
+        mediaUserContextManager: SiriMediaUserContextManager,
+        artworkLoader: ArtworkLoaderProtocol? = nil,
+        libraryChanges: LibraryChanges? = nil,
+        foregroundWorkScheduler: ForegroundWorkScheduling? = nil
+    ) {}
+
+    public func donatePlaybackStart(reference: SystemMediaReference, shuffle: Bool, origin: PlaybackStartOrigin) async {}
+    public func refreshSpotlightIndex() async {}
+    public func deferSpotlightRefresh() {}
+    public func resumeDeferredSpotlightRefresh() async {}
+    public func updateMediaUserContext() async {}
+
+    @discardableResult
+    public func refreshSiriCatalog() async -> Bool { true }
+}
+#endif
 
 private extension Array {
     func chunked(into size: Int) -> [[Element]] {
