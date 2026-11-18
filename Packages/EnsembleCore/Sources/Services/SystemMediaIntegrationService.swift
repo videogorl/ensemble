@@ -1253,7 +1253,7 @@ public final class SystemMediaIntegrationService {
     public func updateMediaUserContext() async {}
 
     @discardableResult
-    public func refreshSiriCatalog() async -> Bool { true }
+    public func refreshSiriCatalog() async -> Bool { false }
 }
 #endif
 

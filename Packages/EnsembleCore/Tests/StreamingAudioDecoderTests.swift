@@ -168,6 +168,9 @@ final class StreamingAudioDecoderTests: XCTestCase {
     }
 
     private func makeMP3Fixture(duration: TimeInterval) throws -> URL {
+        #if os(tvOS)
+        throw XCTSkip("ffmpeg cannot run on tvOS")
+        #else
         guard let ffmpegURL = findExecutable(named: "ffmpeg") else {
             throw XCTSkip("ffmpeg is unavailable for generated MP3 fixture")
         }
@@ -193,5 +196,6 @@ final class StreamingAudioDecoderTests: XCTestCase {
             throw XCTSkip("ffmpeg could not generate MP3 fixture")
         }
         return fixtureURL
+        #endif
     }
 }

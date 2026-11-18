@@ -186,11 +186,41 @@ public struct AddPlexAccountView: View {
         .padding(.horizontal, EnsembleScaffold.AccountSetup.prominentHorizontalPadding)
     }
 
+    private func pinCodeCard(code: String) -> some View {
+        VStack(spacing: EnsembleScaffold.AccountSetup.cardSpacing) {
+            Text(code)
+                .font(.system(
+                    size: EnsembleScaffold.AccountSetup.pinCodeFontSize,
+                    weight: .bold,
+                    design: .monospaced
+                ))
+                .tracking(EnsembleScaffold.AccountSetup.pinCodeTracking)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            #if !os(tvOS)
+            HStack(spacing: EnsembleScaffold.AccountSetup.inlineIconSpacing) {
+                Image(systemName: EnsembleDesign.Icon.copy)
+                Text("Tap to copy")
+            }
+            .font(EnsembleDesign.Typography.rowSecondary)
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
+            #endif
+        }
+        .padding(EnsembleScaffold.AccountSetup.cardPadding)
+        .background(EnsembleScaffold.AccountSetup.cardBackground)
+        .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
+        .frame(maxWidth: EnsembleScaffold.AccountSetup.pinCodeMaxWidth)
+    }
+
     private func pinView(code: String, linkURL: URL) -> some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
             Text("Enter this code at plex.tv/link")
                 .font(EnsembleDesign.Typography.actionLabel)
 
+            #if os(tvOS)
+            pinCodeCard(code: code) // tvOS has no pasteboard to copy to.
+            #else
             Button {
                 copyToClipboard(code)
                 deps.toastCenter.show(
@@ -203,30 +233,10 @@ public struct AddPlexAccountView: View {
                     )
                 )
             } label: {
-                VStack(spacing: EnsembleScaffold.AccountSetup.cardSpacing) {
-                    Text(code)
-                        .font(.system(
-                            size: EnsembleScaffold.AccountSetup.pinCodeFontSize,
-                            weight: .bold,
-                            design: .monospaced
-                        ))
-                        .tracking(EnsembleScaffold.AccountSetup.pinCodeTracking)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    HStack(spacing: EnsembleScaffold.AccountSetup.inlineIconSpacing) {
-                        Image(systemName: EnsembleDesign.Icon.copy)
-                        Text("Tap to copy")
-                    }
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                .padding(EnsembleScaffold.AccountSetup.cardPadding)
-                .background(EnsembleScaffold.AccountSetup.cardBackground)
-                .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
-                .frame(maxWidth: EnsembleScaffold.AccountSetup.pinCodeMaxWidth)
+                pinCodeCard(code: code)
             }
             .buttonStyle(.plain)
+            #endif
 
             // Use Button + openURL instead of Link to prevent the sheet
             // from dismissing on iOS 15/16 (known SwiftUI Link-in-sheet bug)
@@ -334,16 +344,16 @@ public struct AddPlexAccountView: View {
         }
     }
 
+    #if !os(tvOS)
     private func copyToClipboard(_ value: String) {
-        #if os(tvOS)
-        // tvOS has no pasteboard; the TV sign-in screen replaces the copy button.
-        #elseif canImport(UIKit)
+        #if canImport(UIKit)
         UIPasteboard.general.string = value
         #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
         #endif
     }
+    #endif
 
     private func displayServerName(_ serverName: String) -> String {
         DemoModeRedaction.serverName(serverName, isEnabled: settingsManager.demoModeEnabled)

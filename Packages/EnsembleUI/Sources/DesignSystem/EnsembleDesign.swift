@@ -203,7 +203,7 @@ public extension EnsembleDesign.Color {
         #if os(tvOS)
         // tvOS has no system background colors and is dark only.
         SwiftUI.Color(white: 0.11)
-        #elseif canImport(UIKit)
+        #elseif os(iOS)
         SwiftUI.Color(UIColor.secondarySystemGroupedBackground)
         #else
         SwiftUI.Color(NSColor.controlBackgroundColor)
@@ -213,7 +213,7 @@ public extension EnsembleDesign.Color {
     static var windowSurface: SwiftUI.Color {
         #if os(tvOS)
         SwiftUI.Color.black
-        #elseif canImport(UIKit)
+        #elseif os(iOS)
         SwiftUI.Color(uiColor: .systemBackground)
         #else
         SwiftUI.Color(nsColor: .windowBackgroundColor)

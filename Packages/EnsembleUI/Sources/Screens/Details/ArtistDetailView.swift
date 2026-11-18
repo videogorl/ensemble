@@ -308,6 +308,7 @@ public struct ArtistDetailView: View {
                 MediaActionLabel(kind: .pin(isPinned: isPinned))
             }
 
+            #if !os(tvOS) // The TV app has no downloads.
             if displayArtist.isMerged, !downloadableMergedArtists.isEmpty {
                 Button {
                     Task {
@@ -330,6 +331,7 @@ public struct ArtistDetailView: View {
                     MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
                 }
             }
+            #endif
 
             HiddenMediaDetailMenuButton(
                 candidates: displayArtist.artists.compactMap { $0.hiddenCandidate(deps: dependencies) },
