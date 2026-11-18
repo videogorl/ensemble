@@ -390,7 +390,11 @@ public struct AddPlexAccountView: View {
                 } label: {
                     Text("Add Account")
                 }
+                #if os(tvOS)
+                .buttonStyle(.borderedProminent) // the custom style's label vanishes under the focus platter
+                #else
                 .buttonStyle(EnsemblePrimaryActionButtonStyle())
+                #endif
                 .padding(.horizontal, EnsembleScaffold.AccountSetup.prominentHorizontalPadding)
                 .disabled(viewModel.selectedLibraryCompositeKeys.isEmpty)
             }
