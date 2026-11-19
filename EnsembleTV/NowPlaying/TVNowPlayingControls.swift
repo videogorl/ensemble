@@ -52,11 +52,16 @@ struct TVNowPlayingControls: View {
                     viewModel.toggleRating()
                 }
                 .disabled(!isFavorite && !track.actionAvailability(for: .favorite, isFavorited: false).isAvailable)
-                secondary(visualizerMode == .off ? "music.note.tv" : "music.note.tv.fill", .visualizer, label: "Visualizer", active: visualizerMode != .off) {
-                    cycleVisualizer()
-                }
-                .disabled(track.sourceCapabilities.supportsWaveform == false)
                 Menu {
+                    Picker(selection: visualizerMode) {
+                        Text("Aurora").tag(VisualizerMode.aurora)
+                        Text("Spectrum").tag(VisualizerMode.spectrum)
+                        Text("Off").tag(VisualizerMode.off)
+                    } label: {
+                        Label("Visualizer", systemImage: "music.note.tv")
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(track.sourceCapabilities.supportsWaveform == false)
                     Button("Start Ambient Mode", systemImage: "sparkles.tv", action: startAmbient)
                 } label: {
                     Image(systemName: "ellipsis").font(.title3).frame(width: 64, height: 64)
@@ -126,20 +131,15 @@ struct TVNowPlayingControls: View {
 
     // MARK: Visualizer
 
-    private enum VisualizerMode { case aurora, off, spectrum }
+    private enum VisualizerMode { case aurora, spectrum, off }
 
-    private var visualizerMode: VisualizerMode {
-        settings.visualizerEnabled ? .spectrum : (settings.auroraVisualizationEnabled ? .aurora : .off)
-    }
-
-    /// Aurora, Off, Spectrum: the two existing settings behind one control.
-    private func cycleVisualizer() {
-        switch visualizerMode {
-        case .aurora: settings.auroraVisualizationEnabled = false
-        case .off: settings.visualizerEnabled = true
-        case .spectrum:
-            settings.visualizerEnabled = false
-            settings.auroraVisualizationEnabled = true
+    /// The two existing settings behind one choice: Spectrum is the classic visualizer, Aurora the backdrop one.
+    private var visualizerMode: Binding<VisualizerMode> {
+        Binding {
+            settings.visualizerEnabled ? .spectrum : (settings.auroraVisualizationEnabled ? .aurora : .off)
+        } set: { mode in
+            settings.visualizerEnabled = mode == .spectrum
+            settings.auroraVisualizationEnabled = mode == .aurora
         }
     }
 }

@@ -6,7 +6,7 @@ import UIKit
 
 enum TVNowPlayingFocus: Hashable {
     case scrubber, shuffle, previous, playPause, next, repeatMode
-    case favorite, visualizer, more
+    case favorite, more
     case panel(NowPlayingPanelPage)
     case browse
     case wake
@@ -33,11 +33,15 @@ struct TVNowPlayingView: View {
     @State private var isAmbient = false
     @State private var lastInteraction = Date()
     @State private var idleTimerDisabled = false
+    /// Focus on a queue row, which the shared card does not bind, still counts as inside the screen.
+    @FocusState private var isPanelFocused: Bool
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(TVAmbientDelay.key) private var ambientSeconds = TVAmbientDelay.defaultSeconds
 
     private var playback: NowPlayingPlaybackProjection { viewModel.playbackProjection }
-    private var isEngaged: Bool { focus != nil }
-    private var holdsScreen: Bool { isAmbient && playback.isPlaying }
+    private var isEngaged: Bool { focus != nil || isPanelFocused }
+    /// Released when the scene leaves the foreground (Home), re-taken on return.
+    private var holdsScreen: Bool { isAmbient && playback.isPlaying && scenePhase == .active }
     private var canStartAmbient: Bool {
         if case .failed = playback.playbackState { return false }
         return playback.hasCurrentTrack
@@ -61,6 +65,7 @@ struct TVNowPlayingView: View {
                         TVNowPlayingPanels(viewModel: viewModel, page: $page, focus: $focus)
                             // While scrubbing, left and right must seek rather than move focus into the panel.
                             .disabled(focus == .scrubber)
+                            .focused($isPanelFocused)
                             .focusSection()
                     }
                     .padding(.horizontal, 80)

@@ -17,6 +17,7 @@ struct TVScrubber: View {
     /// Position under the finger while swiping; the seek is committed when the finger lifts.
     @State private var swipeProgress: Double?
     @State private var touch = TouchSurface()
+    @State private var nudgeTask: Task<Void, Never>?
 
     private var progress: Double { swipeProgress ?? (duration > 0 ? min(1, time / duration) : 0) }
     private var shownTime: TimeInterval { swipeProgress.map { $0 * duration } ?? time }
@@ -65,7 +66,10 @@ struct TVScrubber: View {
                 swipeProgress = nil
             }
         }
-        .onDisappear { touch.stop() }
+        .onDisappear {
+            touch.stop()
+            nudgeTask?.cancel()
+        }
         .onReceive(viewModel.playbackProjection.currentTimePublisher) { time = $0 }
         .onReceive(viewModel.playbackProjection.durationPublisher) { duration = $0 }
         .accessibilityElement()
@@ -87,8 +91,10 @@ struct TVScrubber: View {
         viewModel.seek(to: target)
         onInteraction()
         withAnimation { nudge = seconds > 0 ? "+10 s" : "−10 s" }
-        Task {
+        nudgeTask?.cancel()
+        nudgeTask = Task {
             try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             withAnimation { nudge = nil }
         }
     }
@@ -145,15 +151,16 @@ private final class TouchSurface {
     private func attach(_ controller: GCController) {
         guard let pad = controller.microGamepad else { return }
         pad.reportsAbsoluteDpadValues = false
-        pad.dpad.valueChangedHandler = { [weak self] _, x, _ in
-            MainActor.assumeIsolated { self?.handle(x: x) }
+        pad.dpad.valueChangedHandler = { [weak self] _, x, y in
+            MainActor.assumeIsolated { self?.handle(x: x, y: y) }
         }
     }
 
-    private func handle(x: Float) {
+    private func handle(x: Float, y: Float) {
         let now = Date()
         defer { lastX = x; lastEvent = now }
-        guard x != 0 else {
+        // Both axes at exactly 0 is the finger lifting; x alone is also 0 when it crosses its start point.
+        guard x != 0 || y != 0 else {
             onSwipe?(0, nil)
             return
         }

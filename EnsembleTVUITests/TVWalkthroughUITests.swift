@@ -91,13 +91,6 @@ final class TVWalkthroughUITests: XCTestCase {
 
         focus(playPause, pressing: .down)
         press(.down)                 // secondary row
-        let visualizer = app.buttons["nowPlaying.Visualizer"]
-        focus(visualizer, pressing: .right)
-        XCTAssertTrue(visualizer.hasFocus)
-        press(.select, gap: 3)       // Aurora to Off
-        press(.select, gap: 3)       // Off to Spectrum
-        press(.select, gap: 2)       // Spectrum to Aurora
-
         let queueTab = app.buttons["nowPlaying.panel.Queue"]
         press(.right, times: 4)      // out of the controls: lands in the panel's bottom row
         focus(queueTab, pressing: .up, limit: 10)
@@ -159,7 +152,8 @@ final class TVWalkthroughUITests: XCTestCase {
         let more = app.buttons["nowPlaying.more"]
         for _ in 0..<6 where !hasFocusWithin(more) { press(.right, gap: 0.7) }
         XCTAssertTrue(hasFocusWithin(more))
-        press(.select, gap: 1.5)     // open the menu
+        press(.select, gap: 1.5)     // open the menu: Visualizer, then Start Ambient Mode
+        press(.down, gap: 1)
         press(.select, gap: 1.5)     // Start Ambient Mode
         XCTAssertTrue(app.buttons["nowPlaying.wake"].waitForExistence(timeout: 5))
         pause(3)
@@ -204,5 +198,53 @@ final class TVWalkthroughUITests: XCTestCase {
         focus(five, pressing: .right)
         press(.select, gap: 2)       // restore the default
         XCTAssertTrue(five.isSelected)
+    }
+
+    /// ⋯ > Visualizer offers Aurora, Spectrum and Off; each choice is made from the remote.
+    func testVisualizerMenu() {
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "600"])
+        let playPause = app.buttons["nowPlaying.playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForFocus(playPause))
+        XCTAssertFalse(app.buttons["nowPlaying.Visualizer"].exists, "the visualizer button moved into the menu")
+        pause(3)
+        press(.down)                 // secondary row
+        let more = app.buttons["nowPlaying.more"]
+        for _ in 0..<6 where !hasFocusWithin(more) { press(.right, gap: 0.7) }
+        XCTAssertTrue(hasFocusWithin(more))
+        let menuCells = app.collectionViews.cells
+        func openVisualizerMenu() {
+            press(.select, gap: 1.5)  // open the ⋯ menu
+            press(.select, gap: 1.5)  // its Visualizer item
+            XCTAssertEqual(menuCells.count, 3, "Aurora, Spectrum and Off")
+        }
+        func checkedIndex() -> Int? {
+            (0..<menuCells.count).first { menuCells.element(boundBy: $0).images["checkmark"].exists }
+        }
+        func closeMenu() {
+            for _ in 0..<3 where app.collectionViews.count > 0 { press(.menu, gap: 1.2) }
+        }
+        for index in [1, 2, 0] {      // Spectrum, Off, Aurora
+            openVisualizerMenu()
+            press(.down, times: index, gap: 0.8)  // focus starts on the first item
+            press(.select, gap: 3)
+            openVisualizerMenu()
+            XCTAssertEqual(checkedIndex(), index, "the choice is checked")
+            closeMenu()
+        }
+    }
+
+    /// Focus on a queue row (which the shared card does not bind) still counts as engaged: ambient mode starts.
+    func testAmbientStartsWithQueueRowFocused() {
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "8"])
+        let playPause = app.buttons["nowPlaying.playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForFocus(playPause))
+        let focusedRow = app.cells.matching(NSPredicate(format: "hasFocus == true"))
+        press(.down)
+        press(.right, times: 4)
+        for _ in 0..<3 where focusedRow.count == 0 { press(.up, gap: 0.7) }
+        XCTAssertEqual(focusedRow.count, 1, "a queue row has focus")
+        XCTAssertTrue(app.buttons["nowPlaying.wake"].waitForExistence(timeout: 20), "the idle countdown ran while a row had focus")
     }
 }
