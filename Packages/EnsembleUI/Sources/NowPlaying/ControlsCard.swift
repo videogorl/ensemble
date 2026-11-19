@@ -659,7 +659,7 @@ private struct PlaybackScrubber: View {
                 }
                 .frame(height: EnsembleScaffold.NowPlaying.scrubberHeight)
                 .clipped()
-                #if !os(tvOS) // tvOS: replaced by focus control in step 6
+                #if !os(tvOS) // tvOS: TVScrubber in EnsembleTV replaces the gesture
                 .gesture(scrubberGesture(width: geometry.size.width))
                 #endif
                 .accessibilityElement(children: .ignore)

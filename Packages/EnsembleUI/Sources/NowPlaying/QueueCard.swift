@@ -275,10 +275,8 @@ public struct QueueCard: View {
                 // History list
                 List {
                     ForEach(Array(queueProjection.playbackHistory.enumerated()), id: \.element.id) { index, item in
-                        macOSQueueRow(item: item, isAutoplay: false)
+                        tappableRow(macOSQueueRow(item: item, isAutoplay: false)) { viewModel.playFromHistory(at: index) }
                             .listRowBackground(Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture { viewModel.playFromHistory(at: index) }
                             .contextMenu { historyContextMenu(for: item) }
                     }
                 }
@@ -288,14 +286,14 @@ public struct QueueCard: View {
                 // Queue list with drag-to-reorder
                 List {
                     ForEach(Array(queueItemsToShow.enumerated()), id: \.element.id) { index, item in
-                        macOSQueueRow(
-                            item: item,
-                            isAutoplay: item.source == .autoplay,
-                            contextMenu: AnyView(queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index))
-                        )
+                        tappableRow(
+                            macOSQueueRow(
+                                item: item,
+                                isAutoplay: item.source == .autoplay,
+                                contextMenu: AnyView(queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index))
+                            )
+                        ) { viewModel.playFromQueue(at: capturedCurrentIndex + 1 + index) }
                             .listRowBackground(Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture { viewModel.playFromQueue(at: capturedCurrentIndex + 1 + index) }
                             .contextMenu { queueContextMenu(for: item, at: capturedCurrentIndex + 1 + index) }
                             #if os(macOS)
                             .onDrag {
@@ -345,6 +343,16 @@ public struct QueueCard: View {
             }
         }
 
+        /// macOS rows take a click; on tvOS the row is a button, so the remote can focus and click it.
+        @ViewBuilder
+        private func tappableRow(_ row: some View, action: @escaping () -> Void) -> some View {
+            #if os(tvOS)
+            Button(action: action) { row }
+            #else
+            row.contentShape(Rectangle()).onTapGesture(perform: action)
+            #endif
+        }
+
         /// Single row for the macOS queue/history list
         private func macOSQueueRow(item: QueueItem, isAutoplay: Bool, contextMenu: AnyView? = nil) -> some View {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
@@ -374,12 +382,13 @@ public struct QueueCard: View {
 
                 Spacer()
 
-                #if os(macOS) // tvOS: reordering moves to menu actions in step 6
+                #if os(macOS) // tvOS: reordering is in the long-press menu
                 Image(systemName: EnsembleDesign.Icon.dragReorder)
                     .font(EnsembleDesign.Typography.overflowIcon)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
                 #endif
 
+                #if !os(tvOS) // tvOS: the long-press menu replaces the overflow button
                 if let contextMenu {
                     Menu {
                         contextMenu
@@ -391,6 +400,7 @@ public struct QueueCard: View {
                     .menuStyle(.borderlessButton)
                     .fixedSize()
                 }
+                #endif
             }
             .padding(.vertical, EnsembleScaffold.UtilityRow.halfRowVerticalPadding)
         }
@@ -438,7 +448,27 @@ public struct QueueCard: View {
         #endif
 
         /// Context menu for queue items
+        @ViewBuilder
         private func queueContextMenu(for item: QueueItem, at absoluteIndex: Int) -> some View {
+            #if os(tvOS)
+            // tvOS has no drag reordering: the long-press menu moves the row instead.
+            let firstUpcoming = queueProjection.currentQueueIndex + 1
+            Group {
+                if absoluteIndex > firstUpcoming {
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: firstUpcoming) } label: {
+                        Label("Play Next", systemImage: "text.insert")
+                    }
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: absoluteIndex - 1) } label: {
+                        Label("Move Up", systemImage: "arrow.up")
+                    }
+                }
+                if absoluteIndex < queueProjection.queue.count - 1 {
+                    Button { viewModel.moveQueueItem(byId: item.id, from: absoluteIndex, to: absoluteIndex + 2) } label: {
+                        Label("Move Down", systemImage: "arrow.down")
+                    }
+                }
+            }
+            #endif
             sharedQueueContextMenuItems(
                 for: item,
                 context: .queue(canRemove: true),
@@ -492,6 +522,7 @@ public struct QueueCard: View {
 
     private var secondaryControlsView: some View {
         HStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsSpacing) {
+            #if !os(tvOS) // tvOS: shuffle and repeat are in the transport row
             // Shuffle
             Button(action: viewModel.toggleShuffle) {
                 Image(systemName: EnsembleDesign.Icon.shuffle)
@@ -509,6 +540,7 @@ public struct QueueCard: View {
             }
             .accessibilityLabel("Repeat")
             .accessibilityValue(repeatAccessibilityValue)
+            #endif
 
             // SmartMix
             Button(action: viewModel.toggleSmartMix) {

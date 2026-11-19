@@ -508,46 +508,6 @@ public struct RootView: View {
     }
 }
 
-private struct MediaSourceActionPicker: View {
-    let request: MediaSourceActionRequest
-    let presenter: MediaSourceActionPresenter
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List(request.choices) { choice in
-                Button {
-                    presenter.choose(choice)
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(choice.title)
-                            .foregroundColor(EnsembleDesign.Color.primaryText)
-                        Text(choice.source)
-                            .font(.caption)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        if let reason = choice.availability.reason, !choice.availability.isAvailable {
-                            Text(reason)
-                                .font(.caption)
-                                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        }
-                    }
-                }
-                .disabled(!choice.availability.isAvailable)
-                .accessibilityHint(choice.availability.reason ?? "")
-            }
-            .navigationTitle(request.title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        presenter.cancel()
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
-}
-
 private extension View {
     @ViewBuilder
     func macRootWindowMinimumFrame(usesNativeBrowse: Bool) -> some View {

@@ -3,7 +3,7 @@ import EnsembleCore
 import SwiftUI
 
 /// Shared artwork/aurora backdrop for large Now Playing surfaces.
-struct NowPlayingBackdrop: View {
+public struct NowPlayingBackdrop: View {
     @Environment(DependencyContainer.self) private var dependencies
     let viewModel: NowPlayingViewModel
     private let artworkProjection: NowPlayingArtworkProjection
@@ -11,16 +11,22 @@ struct NowPlayingBackdrop: View {
     let consumer: VisualizationConsumer
     let activeContentMaxWidth: CGFloat?
     let forceDarkPresentation: Bool
+    /// False renders only the artwork: no Metal view, no audio capture. For a surface that is shown but not engaged.
+    let isLive: Bool
+    /// Lifts the readability dim so the visualizer or artwork shows at nearly full brightness.
+    let isAmbient: Bool
 
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
     @Environment(\.colorScheme) private var colorScheme
 
-    init(
+    public init(
         viewModel: NowPlayingViewModel,
         consumer: VisualizationConsumer,
         activeContentMaxWidth: CGFloat?,
-        forceDarkPresentation: Bool
+        forceDarkPresentation: Bool,
+        isLive: Bool = true,
+        isAmbient: Bool = false
     ) {
         self.viewModel = viewModel
         self.artworkProjection = viewModel.artworkProjection
@@ -28,9 +34,11 @@ struct NowPlayingBackdrop: View {
         self.consumer = consumer
         self.activeContentMaxWidth = activeContentMaxWidth
         self.forceDarkPresentation = forceDarkPresentation
+        self.isLive = isLive
+        self.isAmbient = isAmbient
     }
 
-    var body: some View {
+    public var body: some View {
         ZStack {
             if showsVisualizer {
                 Color.black
@@ -43,7 +51,7 @@ struct NowPlayingBackdrop: View {
                     accentColor: settingsManager.accentColor.color
                 )
 
-                Color.black.opacity(EnsembleScaffold.NowPlaying.visualizerDimOpacity)
+                Color.black.opacity(isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity)
                     .allowsHitTesting(false)
             } else {
                 artworkBackdrop
@@ -53,8 +61,10 @@ struct NowPlayingBackdrop: View {
     }
 
     private var showsVisualizer: Bool {
-        NowPlayingVisualizer.isShowing(settings: settingsManager, track: playbackProjection.currentTrack)
+        isLive && NowPlayingVisualizer.isShowing(settings: settingsManager, track: playbackProjection.currentTrack)
     }
+
+    private static let ambientDimOpacity = 0.05
 
     @ViewBuilder
     private var artworkBackdrop: some View {
@@ -70,7 +80,7 @@ struct NowPlayingBackdrop: View {
         readabilityOverlay
             .allowsHitTesting(false)
 
-        if settingsManager.auroraVisualizationEnabled && playbackProjection.currentTrack?.sourceCapabilities.supportsWaveform != false {
+        if isLive && settingsManager.auroraVisualizationEnabled && playbackProjection.currentTrack?.sourceCapabilities.supportsWaveform != false {
             AuroraVisualizationView(
                 playbackService: dependencies.playbackService,
                 consumer: consumer,
@@ -97,7 +107,7 @@ struct NowPlayingBackdrop: View {
     @ViewBuilder
     private var readabilityOverlay: some View {
         if usesDarkPresentation {
-            Color.black.opacity(EnsembleScaffold.NowPlaying.backgroundDarkOverlayOpacity)
+            Color.black.opacity(isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.backgroundDarkOverlayOpacity)
         } else {
             platformBackgroundColor.opacity(EnsembleScaffold.NowPlaying.backgroundLightOverlayOpacity)
         }

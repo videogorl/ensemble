@@ -186,7 +186,7 @@ struct NowPlayingPanelSelector: View {
 }
 
 extension NowPlayingPanelPage {
-    func title(showsHistory: Bool = false) -> String {
+    public func title(showsHistory: Bool = false) -> String {
         switch self {
         case .queue:
             return showsHistory ? "History" : "Queue"

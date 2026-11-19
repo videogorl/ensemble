@@ -1,7 +1,7 @@
 import EnsembleCore
 import SwiftUI
 
-enum NowPlayingPanelPage: Int, CaseIterable {
+public enum NowPlayingPanelPage: Int, CaseIterable {
     case queue = 0
     case controls = 1
     case lyrics = 2
