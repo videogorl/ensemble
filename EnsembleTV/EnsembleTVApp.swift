@@ -7,6 +7,22 @@ import UIKit
 enum TVRoot {
     static let container = DependencyContainer()
     static let logger = Logger(subsystem: "com.videogorl.ensemble", category: "tv")
+
+    /// The launch sequence the macOS app runs: monitor the network (playback and sync treat an
+    /// unmonitored one as offline), load the saved account, register its sync providers, then
+    /// health-check and run the startup sync.
+    @MainActor
+    static func startUp() async {
+        container.networkMonitor.startMonitoring()
+        await container.accountManager.loadAccountsAsync()
+        container.serverHealthChecker.prepopulateUnknownStates()
+        container.syncCoordinator.refreshProviders()
+        for _ in 0..<10 where container.networkMonitor.networkState == .unknown {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        await container.syncCoordinator.performStartupHealthChecks()
+        await container.syncCoordinator.performStartupSync()
+    }
 }
 
 /// CloudKit pushes need APNs registration and a forward to the shared Core handler.
@@ -16,8 +32,7 @@ final class TVAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         application.registerForRemoteNotifications()
-        // Playback and sync treat an unmonitored network as offline.
-        TVRoot.container.networkMonitor.startMonitoring()
+        Task { await TVRoot.startUp() }
         return true
     }
 

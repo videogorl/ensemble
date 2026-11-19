@@ -118,6 +118,10 @@ public struct AddPlexAccountView: View {
                 onCompletion()
             }
         }
+        #if os(tvOS)
+        // Dismissing with Menu skips Cancel; stop polling and PIN renewal with the cover.
+        .onDisappear { viewModel.cancelAuth() }
+        #endif
     }
 
     private var contentStack: some View {
@@ -156,8 +160,15 @@ public struct AddPlexAccountView: View {
         case .ready:
             #if os(tvOS)
             // The TV status screen already asked to sign in; show a code straight away.
-            ProgressView()
-                .task { await viewModel.startAuth() }
+            VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
+                if viewModel.error != nil {
+                    Button("Try Again") { Task { await viewModel.startAuth() } }
+                        .accessibilityIdentifier("tv.signin.retry")
+                } else {
+                    ProgressView()
+                }
+            }
+            .task { await viewModel.startAuth() }
             #else
             signInButton
             #endif

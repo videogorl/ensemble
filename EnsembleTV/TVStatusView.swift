@@ -43,7 +43,7 @@ struct TVStatusView: View {
                 }
             }
             .focusSection()
-            if counts.tracks > 0 {
+            if status.plexSignedIn && counts.tracks > 0 {
                 // Full height so the focus engine can move across from the left column.
                 playbackControls
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -155,11 +155,31 @@ struct TVStatusView: View {
         }
     }
 
+    /// Same sequence as removing an account on iOS: remove it, then clean up each source, which
+    /// cancels its in-flight sync and fences out later batches.
     private func signOut() {
-        for account in container.accountManager.plexAccounts {
-            container.accountManager.removePlexAccount(id: account.id)
+        Task {
+            container.playbackService.stop()
+            var failed = false
+            for account in container.accountManager.plexAccounts {
+                let sources = account.servers.flatMap { server in
+                    server.libraries.map {
+                        MusicSourceIdentifier(type: .plex, accountId: account.id, serverId: server.id, libraryId: $0.key)
+                    }
+                }
+                container.accountManager.removePlexAccount(id: account.id)
+                container.syncCoordinator.refreshProviders()
+                for source in sources where await !container.syncCoordinator.cleanupRemovedSource(source) {
+                    failed = true
+                }
+                for server in account.servers {
+                    await container.syncCoordinator.cleanupServerPlaylists(accountId: account.id, serverId: server.id)
+                }
+            }
+            if failed { TVRoot.logger.error("Sign out: some local data could not be cleared") }
+            status = await TVStatus.load(from: container)
+            counts = await LibraryCounts.load(from: container)
         }
-        Task { status = await TVStatus.load(from: container) }
     }
 
     private func row(_ title: String, _ value: String) -> some View {

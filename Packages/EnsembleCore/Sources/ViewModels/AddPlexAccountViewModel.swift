@@ -261,6 +261,7 @@ public final class AddPlexAccountViewModel {
     // MARK: - Cancel
 
     public func cancelAuth() {
+        if pollTask != nil { EnsembleLogger.debug("AddPlexAccount: PIN polling cancelled") }
         pollTask?.cancel()
         pollTask = nil
         state = .ready

@@ -1032,3 +1032,21 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   levels of 0.06 to 0.1 on a quiet intro track; the screenshot shows a faint glow at the bottom edge.
 - Impact: step 6 needs TV-sized Aurora geometry and gain; the consumer and half-scale rendering are already right.
 - Next step: add a tvOS branch for `maxHeight`, surface width and opacity when building the Now Playing layout.
+
+## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
+
+- Evidence: `AccountManager.saveAccounts` and `saveAccountsFromSync` use `try? keychain.save(...)` and report nothing.
+  `removePlexAccount` already dropped the account from memory, so a failed write restores it on the next launch.
+- Impact: sign-out (TV and iOS) can appear to work and the account returns after a relaunch. The TV cannot detect it
+  because the API returns no result.
+- Next step: have `saveAccounts` return or throw the keychain error and surface it from account removal.
+
+## Suspected: removing an account while its sync runs may still commit a batch (2026-11-19)
+
+- Evidence: `AccountManager.removePlexAccount` only edits the list; cancellation happens in the caller's later
+  `SyncCoordinator.cleanupRemovedSource`, so a batch can commit between the two. iOS callers
+  (`MusicSourceAccountDetailViewModel`, `ProfileView`) use the same order. The TV now follows it and calls
+  `cleanupRemovedSource` for every source.
+- Impact: unconfirmed; `cleanupRemovedSource` fences persistence and deletes the source's data, which should clear
+  any late batch.
+- Next step: confirm with a sign-out during a long sync, then decide whether removal should cancel first.
