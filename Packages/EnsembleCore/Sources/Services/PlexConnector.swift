@@ -15,6 +15,7 @@ public final class PlexConnector:
     MusicSourceFileInfoProviding,
     MusicSourceLyricsProviding,
     MusicSourceRadioProviding,
+    MusicSourceSimilarityProviding,
     @unchecked Sendable
 {
     public let sourceIdentifier: MusicSourceIdentifier
@@ -267,6 +268,11 @@ public final class PlexConnector:
             apiClient: apiClient,
             sectionKey: sectionKey
         ).getRecommendedTracks(basedOn: track, limit: limit)
+    }
+
+    public func nearestTracks(to track: Track, limit: Int) async throws -> [String: Double] {
+        let nearest = try await apiClient.getNearestTracks(ratingKey: track.id, limit: limit)
+        return Dictionary(nearest.compactMap { item in item.distance.map { (item.ratingKey, $0) } }) { first, _ in first }
     }
 
     public func getHomeHubs(limit: Int) async throws -> [Hub] {

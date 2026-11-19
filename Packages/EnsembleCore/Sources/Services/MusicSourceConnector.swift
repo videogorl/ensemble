@@ -267,6 +267,13 @@ public protocol MusicSourceRadioProviding: Sendable {
     func getRecommendedTracks(basedOn track: Track, limit: Int) async -> [Track]?
 }
 
+/// Supplies the source's own measure of which tracks sound alike, for Smart Shuffle.
+public protocol MusicSourceSimilarityProviding: Sendable {
+    /// The tracks of the same library nearest to `track`, by `Track.id`, with the source's distance to each
+    /// (0 is identical). Distances compare only within one source.
+    func nearestTracks(to track: Track, limit: Int) async throws -> [String: Double]
+}
+
 /// The converged result of adding a catalog item to its source library.
 public enum MusicSourceLibraryAddOutcome: Sendable, Equatable {
     case added

@@ -343,6 +343,11 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         get { snapshot.isSmartShuffleEnabled }
         set { snapshot.isSmartShuffleEnabled = newValue }
     }
+    /// A Smart Shuffle is still fetching similar songs and may reorder the unplayed queue again.
+    public internal(set) var isSmartShuffleRefining: Bool {
+        get { snapshot.isSmartShuffleRefining }
+        set { snapshot.isSmartShuffleRefining = newValue }
+    }
     public internal(set) var isSmartMixTransitionActive: Bool {
         get { snapshot.isSmartMixTransitionActive }
         set { snapshot.isSmartMixTransitionActive = newValue }
@@ -582,6 +587,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var pausedStreamNeedsRefresh = false
     /// A shuffle toggle waiting for the current Apple Music item or SmartMix overlap to finish.
     var hasPendingShuffleReorder = false
+    /// Fetches the sources' similar songs for a Smart Shuffle and re-chains the unplayed queue with them.
+    var smartShuffleRefinement: Task<Void, Never>?
+    var isApplyingSmartShuffleRefinement = false
+    let smartShuffleNeighbourStore = SmartShuffleNeighbourStore()
     /// A seek made while an item was loading, applied when that item starts.
     var pendingSeek: (itemID: String, time: TimeInterval)?
     /// The current session. See `beginSession()`.

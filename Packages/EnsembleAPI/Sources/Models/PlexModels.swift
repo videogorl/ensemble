@@ -336,6 +336,12 @@ public struct PlexAlbumDetail: Codable, Sendable {
 
 // MARK: - Track
 
+/// One of the tracks Plex's sonic analysis places nearest to another, with its distance (0 is identical).
+public struct PlexNearestTrack: Codable, Sendable {
+    public let ratingKey: String
+    public let distance: Double?
+}
+
 public struct PlexTrack: Codable, Sendable, Identifiable {
     public let ratingKey: String
     public let key: String

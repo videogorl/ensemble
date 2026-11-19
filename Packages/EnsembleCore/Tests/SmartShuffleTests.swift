@@ -80,4 +80,19 @@ final class SmartShuffleTests: XCTestCase {
         SmartShuffleProfileStore(fileURL: file).record(rough, for: "track")
         XCTAssertEqual(SmartShuffleProfileStore(fileURL: file).all(), ["track": rough])
     }
+
+    func testNeighboursSurviveRelaunchPerSource() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("SmartShuffleTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SmartShuffleNeighbourStore(directory: directory)
+        await store.record(["2": 0.25], for: "1", sourceKey: "plex:a:b:1")
+        await store.record([:], for: "3", sourceKey: "plex:a:b:1")
+        await store.save()
+
+        let reopened = SmartShuffleNeighbourStore(directory: directory)
+        let saved = await reopened.neighbours(of: ["1", "3", "4"], sourceKey: "plex:a:b:1")
+        XCTAssertEqual(saved, ["1": ["2": 0.25], "3": [:]], "a track with no neighbours is not asked about again")
+        let other = await reopened.neighbours(of: ["1"], sourceKey: "plex:a:b:2")
+        XCTAssertTrue(other.isEmpty)
+    }
 }
