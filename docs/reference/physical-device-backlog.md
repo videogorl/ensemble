@@ -1228,3 +1228,5 @@ Unit-tested and simulated on library data only. Owed on the iPhone:
 - Toggling shuffle during an Apple Music item or a SmartMix overlap defers as before, and the refinement waits.
 - Shuffle off restores the original order after a refinement has run.
 - Mac: the same row under the queue list.
+- With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
+  with N above 0 once the Plex copy has been analysed.

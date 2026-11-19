@@ -71,10 +71,18 @@ Twenty songs, 27 transcodes (320 and 128 kbps, forced re-encode), analysed both 
   adds sonic similarity with distances, tempo and key.
 - OpenSubsonic: `bpm` on songs; similar songs come from the server's agent (Last.fm and others), no distances.
 
+## Borrowing from a copy on another source
+
+With Songs merging on, a queued song with no tempo, key or similarity provider of its own takes them from its copy
+on another source, the preferred source first (`MergingProjection.trackTwins`, the same identity and order merging
+uses). A source's neighbour ids are mapped back to the queued songs and their copies, so two Apple Music songs whose
+Plex copies are neighbours become neighbours. Borrowing happens in the refinement, not in the first order, because
+finding copies reads every enabled library's track rows. The merge identity needs album, disc and track numbers and
+the duration to the whole second; how many real copies that misses was not measured.
+
 ## Scoped, not built
 
 - Sharing analyses between a user's devices: CloudKit private database in the container the app already uses, one
   record per Plex part revision and variant (original or MP3 bitrate), a small tempo and key record synced in bulk
   and the full analysis fetched on demand. `SmartMixAnalysisService.cacheKey` is built from the local file's date and
   size and would have to become a portable key first.
-- Borrowing signals from a merged twin (an Apple Music song using its Plex copy's tempo, key and neighbours).

@@ -270,8 +270,8 @@ public final class PlexConnector:
         ).getRecommendedTracks(basedOn: track, limit: limit)
     }
 
-    public func nearestTracks(to track: Track, limit: Int) async throws -> [String: Double] {
-        let nearest = try await apiClient.getNearestTracks(ratingKey: track.id, limit: limit)
+    public func nearestTracks(toTrackId trackId: String, limit: Int) async throws -> [String: Double] {
+        let nearest = try await apiClient.getNearestTracks(ratingKey: trackId, limit: limit)
         return Dictionary(nearest.compactMap { item in item.distance.map { (item.ratingKey, $0) } }) { first, _ in first }
     }
 

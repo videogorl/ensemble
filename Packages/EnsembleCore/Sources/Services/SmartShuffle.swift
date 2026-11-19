@@ -34,8 +34,8 @@ enum SmartShuffle {
         var artist: String?
         var genres: Set<String> = []
         var profile = SmartShuffleProfile()
-        /// Songs the source calls similar to this one, by `id`, with its distance to each (0 is identical).
-        /// Only songs of the same source appear, and distances of different sources never meet.
+        /// Songs a source calls similar to this one, by `id`, with its distance to each (0 is identical).
+        /// One source's list per song: its own, or the one a copy of it on another source lends.
         var neighbours: [String: Double] = [:]
     }
 

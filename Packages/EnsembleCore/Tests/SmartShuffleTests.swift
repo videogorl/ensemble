@@ -1,4 +1,5 @@
 @testable import EnsembleCore
+import EnsembleDomain
 import XCTest
 
 final class SmartShuffleTests: XCTestCase {
@@ -79,6 +80,29 @@ final class SmartShuffleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         SmartShuffleProfileStore(fileURL: file).record(rough, for: "track")
         XCTAssertEqual(SmartShuffleProfileStore(fileURL: file).all(), ["track": rough])
+    }
+
+    func testASongsCopiesComeFromSongsMergingInPreferredOrder() {
+        func track(_ id: String, source: String, title: String = "Help I'm Alive", number: Int = 1) -> Track {
+            Track(id: id, key: "/\(id)", title: title, artistName: "Metric", albumName: "Fantasies",
+                  trackNumber: number, duration: 286, sourceCompositeKey: source)
+        }
+        func copy(_ track: Track) -> MergingProjection.TrackCopy? {
+            MergingProjection.trackIdentity(track).map { .init(sourceKey: track.sourceCompositeKey ?? "", trackId: track.id, identity: $0) }
+        }
+        let queued = track("apple", source: "appleMusic:a:b:1")
+        let unnumbered = track("apple-2", source: "appleMusic:a:b:1", number: 0)
+        let library = [queued, track("far", source: "plex:a:far:1"), track("near", source: "plex:a:near:1"),
+                       track("other", source: "plex:a:near:1", title: "Gimme Sympathy"), unnumbered,
+                       track("near-2", source: "plex:a:near:1", number: 0)].compactMap(copy)
+        var preferences = EnsembleMergingPreferences(isEnabled: true, mergeTracks: true, preferredSourceKeys: ["plex:a:near:1", "plex:a:far:1"])
+
+        let twins = MergingProjection.trackTwins(of: [queued, unnumbered], among: library, preferences: preferences)
+        XCTAssertEqual(twins[queued.playbackIdentity]?.map(\.trackId), ["near", "far"], "its own source is left out")
+        XCTAssertNil(twins[unnumbered.playbackIdentity], "a song merging cannot identify has no copies")
+
+        preferences.mergeTracks = false
+        XCTAssertTrue(MergingProjection.trackTwins(of: [queued], among: library, preferences: preferences).isEmpty)
     }
 
     func testNeighboursSurviveRelaunchPerSource() async {

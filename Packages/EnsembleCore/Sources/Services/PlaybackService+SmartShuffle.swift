@@ -18,11 +18,8 @@ extension PlaybackService {
     }
 
     /// Shuffles `items`: with Smart Shuffle on, into a chain of songs that go together, starting from `lead`.
-    func shuffle(
-        _ items: inout [QueueItem],
-        after lead: QueueItem? = nil,
-        neighbours: [String: [String: Double]] = [:]
-    ) {
+    /// `learned` is what a refinement has found for these songs, by `playbackIdentity`.
+    func shuffle(_ items: inout [QueueItem], after lead: QueueItem? = nil, learned: SmartShuffleLearned = .init()) {
         guard isSmartShuffleEnabled else {
             items.shuffle()
             return
@@ -36,8 +33,8 @@ extension PlaybackService {
                 album: track.albumName.map { "\(track.albumArtistName ?? "")|\($0)".lowercased() },
                 artist: (track.artistName ?? track.albumArtistName)?.lowercased(),
                 genres: Set(track.genres),
-                profile: profiles[identity] ?? SmartShuffleProfile(),
-                neighbours: neighbours[identity] ?? [:]
+                profile: profiles[identity] ?? learned.profiles[identity] ?? SmartShuffleProfile(),
+                neighbours: learned.neighbours[identity] ?? [:]
             )
         }
         var generator = SystemRandomNumberGenerator()
@@ -76,55 +73,88 @@ extension PlaybackService {
     @MainActor
     private func runSmartShuffleRefinement() async {
         guard let range = smartShuffleRefinableRange else { return }
-        // Songs by source, with the song the chain starts from, which may have neighbours among them.
+        // With the song the chain starts from, which may have neighbours among them.
         let tracks = queue[(range.lowerBound - 1) ..< range.upperBound].map(\.track)
-        var sources: [String: [Track]] = [:]
-        for track in tracks {
-            guard let sourceKey = track.sourceCompositeKey else { continue }
-            sources[sourceKey, default: []].append(track)
+        let twins = await smartShuffleTwins?(tracks) ?? [:]
+        guard !Task.isCancelled else { return }
+
+        // A song with no tempo or key of its own takes its best copy's.
+        var learned = SmartShuffleLearned()
+        let profiles = smartMixAnalysisService.profiles.all()
+        for (identity, copies) in twins where profiles[identity] == nil {
+            learned.profiles[identity] = copies.lazy
+                .compactMap { profiles[sourceScopedIdentity(ratingKey: $0.trackId, sourceCompositeKey: $0.sourceKey)] }
+                .first
         }
 
-        var neighbours: [String: [String: Double]] = [:]
-        for (sourceKey, tracks) in sources {
-            guard let provider = syncCoordinator.makeSimilarityProvider(for: sourceKey) else { continue }
-            isSmartShuffleRefining = true
-            // A source names its neighbours by its own track id; only those in this queue matter.
-            let identities = Dictionary(tracks.map { ($0.id, $0.playbackIdentity) }) { first, _ in first }
-            func keep(_ nearest: [String: Double], for track: Track) {
-                let queued = nearest.reduce(into: [String: Double]()) { result, entry in
-                    if let identity = identities[entry.key] { result[identity] = entry.value }
+        // Each song is looked up on its own source, or on its best copy's when its own offers nothing. A source
+        // names neighbours by its own track ids, which are mapped back to the queued songs and their copies.
+        var providers: [String: MusicSourceSimilarityProviding?] = [:]
+        func provider(_ sourceKey: String) -> MusicSourceSimilarityProviding? {
+            if let known = providers[sourceKey] { return known }
+            let provider = syncCoordinator.makeSimilarityProvider(for: sourceKey)
+            providers[sourceKey] = .some(provider)
+            return provider
+        }
+        var lookups: [String: [(trackId: String, song: String)]] = [:]
+        var queued: [String: [String: [String]]] = [:]
+        for track in tracks {
+            let identity = track.playbackIdentity
+            var copies = twins[identity] ?? []
+            if let sourceKey = track.sourceCompositeKey {
+                copies.insert(.init(sourceKey: sourceKey, trackId: track.id, identity: ""), at: 0)
+            }
+            for copy in copies { queued[copy.sourceKey, default: [:]][copy.trackId, default: []].append(identity) }
+            if let copy = copies.first(where: { provider($0.sourceKey) != nil }) {
+                lookups[copy.sourceKey, default: []].append((copy.trackId, identity))
+            }
+        }
+
+        if !lookups.isEmpty { isSmartShuffleRefining = true }
+        if !learned.profiles.isEmpty, await !applySmartShuffleRefinement(learned) { return }
+
+        for (sourceKey, lookups) in lookups {
+            guard let provider = provider(sourceKey), let queued = queued[sourceKey] else { continue }
+            func keep(_ nearest: [String: Double], for song: String) {
+                var found: [String: Double] = [:]
+                for (trackId, distance) in nearest {
+                    for other in queued[trackId] ?? [] where other != song { found[other] = distance }
                 }
-                if !queued.isEmpty { neighbours[track.playbackIdentity] = queued }
+                if !found.isEmpty { learned.neighbours[song] = found }
             }
 
-            let saved = await smartShuffleNeighbourStore.neighbours(of: Array(identities.keys), sourceKey: sourceKey)
-            var missing: [Track] = []
-            for track in tracks {
-                if let nearest = saved[track.id] { keep(nearest, for: track) } else { missing.append(track) }
+            let saved = await smartShuffleNeighbourStore.neighbours(of: lookups.map(\.trackId), sourceKey: sourceKey)
+            var missing: [(trackId: String, song: String)] = []
+            for lookup in lookups {
+                if let nearest = saved[lookup.trackId] { keep(nearest, for: lookup.song) } else { missing.append(lookup) }
             }
-            if !saved.isEmpty, await !applySmartShuffleRefinement(neighbours) { return }
+            if !saved.isEmpty, await !applySmartShuffleRefinement(learned) { return }
 
             let isOffline = !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
             guard !missing.isEmpty, !isOffline, isPlexStreamingAllowedOnCurrentNetwork() else { continue }
             var fetched = 0
             var failed = 0
-            await withTaskGroup(of: (Track, [String: Double]?).self) { group in
+            await withTaskGroup(of: (trackId: String, song: String, nearest: [String: Double]?).self) { group in
                 var pending = missing.makeIterator()
                 func addNext() {
-                    guard let track = pending.next() else { return }
+                    guard let lookup = pending.next() else { return }
                     group.addTask {
-                        (track, try? await provider.nearestTracks(to: track, limit: Self.smartShuffleNeighbourLimit))
+                        let nearest = try? await provider.nearestTracks(
+                            toTrackId: lookup.trackId,
+                            limit: Self.smartShuffleNeighbourLimit
+                        )
+                        return (lookup.trackId, lookup.song, nearest)
                     }
                 }
                 for _ in 0 ..< 4 { addNext() }
-                for await (track, nearest) in group {
+                for await result in group {
                     guard !Task.isCancelled else { break }
-                    if let nearest {
-                        await smartShuffleNeighbourStore.record(nearest, for: track.id, sourceKey: sourceKey)
-                        keep(nearest, for: track)
+                    if let nearest = result.nearest {
+                        await smartShuffleNeighbourStore.record(nearest, for: result.trackId, sourceKey: sourceKey)
+                        keep(nearest, for: result.song)
                         fetched += 1
                         if fetched.isMultiple(of: Self.smartShuffleRefinementBatch) {
-                            guard await applySmartShuffleRefinement(neighbours) else { break }
+                            guard await applySmartShuffleRefinement(learned) else { break }
                         }
                     } else {
                         failed += 1
@@ -134,15 +164,17 @@ extension PlaybackService {
                 group.cancelAll()
             }
             await smartShuffleNeighbourStore.save()
-            EnsembleLogger.playback("SMART_SHUFFLE: neighbours fetched=\(fetched) failed=\(failed) saved=\(saved.count)")
+            EnsembleLogger.playback(
+                "SMART_SHUFFLE: neighbours fetched=\(fetched) failed=\(failed) saved=\(saved.count) borrowed=\(learned.profiles.count)"
+            )
             guard !Task.isCancelled else { return }
-            if fetched > 0, await !applySmartShuffleRefinement(neighbours) { return }
+            if fetched > 0, await !applySmartShuffleRefinement(learned) { return }
         }
     }
 
     /// Re-chains the unplayed queue with what is known now. False when the refinement should stop.
     @MainActor
-    private func applySmartShuffleRefinement(_ neighbours: [String: [String: Double]]) async -> Bool {
+    private func applySmartShuffleRefinement(_ learned: SmartShuffleLearned) async -> Bool {
         // Reordering now would restart an Apple Music item or cut a SmartMix overlap; wait it out.
         while isQueueReorderDeferred {
             do { try await Task.sleep(for: .seconds(2)) } catch { return false }
@@ -150,15 +182,23 @@ extension PlaybackService {
         guard !Task.isCancelled, isSmartShuffleEnabled, isShuffleEnabled,
               let range = smartShuffleRefinableRange else { return false }
         // Nothing learned about these songs yet: the order stands.
-        guard !neighbours.isEmpty else { return true }
+        guard !learned.neighbours.isEmpty || !learned.profiles.isEmpty else { return true }
         var items = Array(queue[range])
-        shuffle(&items, after: queue[range.lowerBound - 1], neighbours: neighbours)
+        shuffle(&items, after: queue[range.lowerBound - 1], learned: learned)
         queue.replaceSubrange(range, with: items)
         isApplyingSmartShuffleRefinement = true
         commitQueueMutation(refreshAutoplay: false)
         isApplyingSmartShuffleRefinement = false
         return true
     }
+}
+
+/// What a refinement has found for the queued songs, by `playbackIdentity`.
+struct SmartShuffleLearned {
+    /// The queued songs a source calls similar to each song, with its distance to each.
+    var neighbours: [String: [String: Double]] = [:]
+    /// Tempo and key borrowed from a copy on another source, for songs with none of their own.
+    var profiles: [String: SmartShuffleProfile] = [:]
 }
 
 /// The similar songs each source has reported, by source and track, in one file per source in Caches.

@@ -965,6 +965,28 @@ public final class DependencyContainer: @unchecked Sendable {
             syncCoordinator?.isPlaybackBufferLow = low
             Task { @MainActor in await offlineDownloadService?.setPlaybackBufferLow(low) }
         }
+        playbackService.smartShuffleTwins = { [accountManager, libraryRepository, settingsManager] tracks in
+            let (preferences, sourceKeys) = await MainActor.run {
+                (settingsManager.mergingPreferences, accountManager.enabledSources().map(\.compositeKey))
+            }
+            guard preferences.isEnabled, preferences.mergeTracks else { return [:] }
+            var copies: [MergingProjection.TrackCopy] = []
+            for sourceKey in sourceKeys {
+                let metadata = (try? await libraryRepository.fetchTrackSyncMetadata(forSource: sourceKey)) ?? [:]
+                for (trackId, track) in metadata {
+                    guard let identity = EnsembleMergeIdentity.track(
+                        title: track.title,
+                        artist: track.artistName,
+                        album: track.albumName,
+                        trackNumber: track.trackNumber,
+                        discNumber: track.discNumber,
+                        duration: TimeInterval(track.duration) / 1000
+                    ) else { continue }
+                    copies.append(.init(sourceKey: sourceKey, trackId: trackId, identity: identity))
+                }
+            }
+            return MergingProjection.trackTwins(of: tracks, among: copies, preferences: preferences)
+        }
         if let audioAnalyzer = audioAnalyzer as? FrequencyAnalysisService {
             audioAnalyzer.visualizationEnabled = PlaybackSettingsObserver.visualizerEnabled(in: .standard)
             audioAnalyzer.isTrackRelevant = { [weak playbackService] in

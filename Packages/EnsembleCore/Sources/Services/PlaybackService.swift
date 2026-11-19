@@ -221,6 +221,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     /// the UI uses to grey tracks out, so the two cannot disagree (G17).
     var trackPlayability: ((Track) -> Bool)?
 
+    /// For Smart Shuffle: each of these tracks' copies on other sources, preferred source first, by the track's
+    /// `playbackIdentity`, so a song can borrow what a copy knows. The container sets it.
+    var smartShuffleTwins: (@Sendable ([Track]) async -> [String: [MergingProjection.TrackCopy]])?
+
     enum PlaybackPreferenceKey {
         static let shuffleEnabled = "isShuffleEnabled"
         static let repeatMode = "repeatMode"
