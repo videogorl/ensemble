@@ -14,8 +14,8 @@ import QuartzCore
 ///
 /// Audio graph (isolation disabled):
 /// ```
-/// primary deck: file/stream -> primarySourceMixer -> primaryTimePitch -> outgoingHighPassEQ -> deckMixer -> mainMixer -> output
-/// SmartMix deck: smartMixPlayerNode -> incomingTimePitch -> smartMixHighPassEQ -> deckMixer -> mainMixer -> output
+/// primary deck: file/stream -> primarySourceMixer -> primaryTimePitch -> primaryDeckEQ -> primaryDeckDelay -> primaryDeckReverb -> deckMixer -> mainMixer -> output
+/// SmartMix deck: smartMixPlayerNode -> incomingTimePitch -> smartMixDeckEQ -> smartMixDeckDelay -> smartMixDeckReverb -> deckMixer -> mainMixer -> output
 /// ```
 ///
 /// Audio graph (isolation enabled):
@@ -41,8 +41,20 @@ public final class AudioPlaybackEngine {
     private var reportedStreamingStall = false
     private var lastStreamingDiagnosticAt: TimeInterval = 0
     private var lastReportedMissingFrames: Int64 = 0
-    private let outgoingHighPassEQ = AVAudioUnitEQ(numberOfBands: 1)
-    private let smartMixHighPassEQ = AVAudioUnitEQ(numberOfBands: 1)
+    /// Band 0 is a high-pass and band 1 a low-pass; both stay bypassed outside a filtered SmartMix blend.
+    private let primaryDeckEQ = AVAudioUnitEQ(numberOfBands: 2)
+    private let smartMixDeckEQ = AVAudioUnitEQ(numberOfBands: 2)
+    /// Bypassed except while a SmartMix Pop blend leaves the outgoing song's last beat repeating.
+    private let primaryDeckDelay = AVAudioUnitDelay()
+    private let smartMixDeckDelay = AVAudioUnitDelay()
+    /// Apple's echo (style 16): each repeat 60% of the last, through a 3.5 kHz low-pass.
+    private static let echoFeedback: Float = 60
+    private static let echoLowPassCutoff: Float = 3_500
+    /// Bypassed except while a SmartMix overlap lets a short ending ring out through it.
+    private let primaryDeckReverb = AVAudioUnitReverb()
+    private let smartMixDeckReverb = AVAudioUnitReverb()
+    /// How long a reverb is left running after its song has ended.
+    private static let reverbTailDuration: TimeInterval = 8
     private let primaryTimePitch = AVAudioUnitTimePitch()
     private let incomingTimePitch = AVAudioUnitTimePitch()
     private let deckMixer = AVAudioMixerNode()
@@ -152,19 +164,10 @@ public final class AudioPlaybackEngine {
         let contentFrameCount: AVAudioFrameCount
         let sampleRate: Double
         let duration: TimeInterval
-        let incomingStartTime: TimeInterval
-        let transitionDuration: TimeInterval
-        let skipThreshold: TimeInterval
-        let incomingPlaybackRate: Double
-        let outgoingPlaybackRate: Double
-        let highPassSweep: SmartMixHighPassSweep?
+        let plan: SmartMixPlan
         let generation: UInt64
         let startedAtWallTime: TimeInterval
         var promoted = false
-
-        var midpoint: TimeInterval {
-            transitionDuration / 2
-        }
     }
 
     private var smartMixTransition: SmartMixEngineTransition?
@@ -263,8 +266,12 @@ public final class AudioPlaybackEngine {
         engine.attach(playerNode)
         engine.attach(smartMixPlayerNode)
         engine.attach(primarySourceMixer)
-        engine.attach(outgoingHighPassEQ)
-        engine.attach(smartMixHighPassEQ)
+        engine.attach(primaryDeckEQ)
+        engine.attach(smartMixDeckEQ)
+        engine.attach(primaryDeckDelay)
+        engine.attach(smartMixDeckDelay)
+        engine.attach(primaryDeckReverb)
+        engine.attach(smartMixDeckReverb)
         engine.attach(primaryTimePitch)
         engine.attach(incomingTimePitch)
         engine.attach(deckMixer)
@@ -285,11 +292,15 @@ public final class AudioPlaybackEngine {
         graphProcessingFormat = processingFormat
         engine.connect(playerNode, to: primarySourceMixer, format: processingFormat)
         engine.connect(primarySourceMixer, to: primaryTimePitch, format: processingFormat)
-        engine.connect(primaryTimePitch, to: outgoingHighPassEQ, format: processingFormat)
-        engine.connect(outgoingHighPassEQ, to: deckMixer, format: processingFormat)
+        engine.connect(primaryTimePitch, to: primaryDeckEQ, format: processingFormat)
+        engine.connect(primaryDeckEQ, to: primaryDeckDelay, format: processingFormat)
+        engine.connect(primaryDeckDelay, to: primaryDeckReverb, format: processingFormat)
+        engine.connect(primaryDeckReverb, to: deckMixer, format: processingFormat)
         engine.connect(smartMixPlayerNode, to: incomingTimePitch, format: processingFormat)
-        engine.connect(incomingTimePitch, to: smartMixHighPassEQ, format: processingFormat)
-        engine.connect(smartMixHighPassEQ, to: deckMixer, format: processingFormat)
+        engine.connect(incomingTimePitch, to: smartMixDeckEQ, format: processingFormat)
+        engine.connect(smartMixDeckEQ, to: smartMixDeckDelay, format: processingFormat)
+        engine.connect(smartMixDeckDelay, to: smartMixDeckReverb, format: processingFormat)
+        engine.connect(smartMixDeckReverb, to: deckMixer, format: processingFormat)
         engine.connect(deckMixer, to: mainMixer, format: processingFormat)
         recordDownstreamGraphMutation(reason: "initialSetup")
 
@@ -322,18 +333,54 @@ public final class AudioPlaybackEngine {
     }
 
     private func configureSmartMixEffectDefaults() {
-        resetHighPass(for: .primary)
-        resetHighPass(for: .smartMix)
-        resetTimePitch(for: .primary)
-        resetTimePitch(for: .smartMix)
+        primaryDeckReverb.loadFactoryPreset(.cathedral)
+        smartMixDeckReverb.loadFactoryPreset(.cathedral)
+        for delay in [primaryDeckDelay, smartMixDeckDelay] {
+            delay.lowPassCutoff = Self.echoLowPassCutoff
+        }
+        resetSmartMixEffects()
     }
 
-    private func resetHighPass(for deck: PlaybackDeck) {
-        if let band = highPassEQ(for: deck).bands.first {
-            band.filterType = .highPass
-            band.frequency = SmartMixHighPassSweep.subtle.startFrequency
+    private func resetFilters(for deck: PlaybackDeck) {
+        for (band, type) in zip(deckEQ(for: deck).bands, [AVAudioUnitEQFilterType.highPass, .lowPass]) {
+            band.filterType = type
             band.bypass = true
         }
+    }
+
+    private func resetReverb(for deck: PlaybackDeck) {
+        let reverb = deckReverb(for: deck)
+        reverb.wetDryMix = 0
+        reverb.bypass = true
+    }
+
+    private func resetDelay(for deck: PlaybackDeck) {
+        let delay = deckDelay(for: deck)
+        delay.wetDryMix = 0
+        delay.bypass = true
+    }
+
+    /// Applies one deck's share of a SmartMix overlap: level, speed, filter cutoffs, echo and reverb.
+    private func apply(_ state: SmartMixDeckState, to deck: PlaybackDeck) {
+        setVolume(state.gain, for: deck)
+        timePitchNode(for: deck).rate = state.rate
+        let highestCutoff = Float(max(20, sampleRate / 2 - 1))
+        for (band, cutoff) in zip(deckEQ(for: deck).bands, [state.highPass, state.lowPass]) {
+            band.bypass = cutoff == nil
+            if let cutoff { band.frequency = min(max(20, cutoff), highestCutoff) }
+        }
+        // The echo and reverb sit in the song's path, so a send level becomes a wet share of the mix. Nothing
+        // follows them but the shared mixer, so where Apple fades the deck after its effects, their wet share
+        // (and the echo's feedback) fades instead; the dry song is faded by `gain`, before them.
+        let delay = deckDelay(for: deck)
+        delay.bypass = state.echo <= 0
+        delay.wetDryMix = 100 * state.echo / (1 + state.echo) * state.effectLevel
+        delay.feedback = Self.echoFeedback * state.effectLevel
+        let delayTime = min(max(0, state.echoDelay), 2)
+        if state.echo > 0, delay.delayTime != delayTime { delay.delayTime = delayTime }
+        let reverb = deckReverb(for: deck)
+        reverb.bypass = state.reverb <= 0
+        reverb.wetDryMix = 100 * state.reverb / (1 + state.reverb) * state.effectLevel
     }
 
     private func resetTimePitch(for deck: PlaybackDeck) {
@@ -342,8 +389,19 @@ public final class AudioPlaybackEngine {
         timePitch.rate = 1
     }
 
-    private func resetSmartMixEffects() {
-        configureSmartMixEffectDefaults()
+    /// Clears both decks' SmartMix effects. `tailDeck`'s reverb is left to ring out over the song that follows.
+    private func resetSmartMixEffects(keepingReverbTailOn tailDeck: PlaybackDeck? = nil) {
+        for deck in [PlaybackDeck.primary, .smartMix] {
+            resetFilters(for: deck)
+            resetTimePitch(for: deck)
+            resetDelay(for: deck)
+            if deck != tailDeck { resetReverb(for: deck) }
+        }
+        if let tailDeck {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.reverbTailDuration) { [weak self] in
+                self?.resetReverb(for: tailDeck)
+            }
+        }
     }
 
     private func playerNode(for deck: PlaybackDeck) -> AVAudioPlayerNode {
@@ -390,12 +448,30 @@ public final class AudioPlaybackEngine {
         }
     }
 
-    private func highPassEQ(for deck: PlaybackDeck) -> AVAudioUnitEQ {
+    private func deckEQ(for deck: PlaybackDeck) -> AVAudioUnitEQ {
         switch deck {
         case .primary:
-            return outgoingHighPassEQ
+            return primaryDeckEQ
         case .smartMix:
-            return smartMixHighPassEQ
+            return smartMixDeckEQ
+        }
+    }
+
+    private func deckDelay(for deck: PlaybackDeck) -> AVAudioUnitDelay {
+        switch deck {
+        case .primary:
+            return primaryDeckDelay
+        case .smartMix:
+            return smartMixDeckDelay
+        }
+    }
+
+    private func deckReverb(for deck: PlaybackDeck) -> AVAudioUnitReverb {
+        switch deck {
+        case .primary:
+            return primaryDeckReverb
+        case .smartMix:
+            return smartMixDeckReverb
         }
     }
 
@@ -408,7 +484,9 @@ public final class AudioPlaybackEngine {
         playerNode(for: inactiveDeck).stop()
         setVolume(0, for: inactiveDeck)
         resetTimePitch(for: inactiveDeck)
-        resetHighPass(for: inactiveDeck)
+        resetFilters(for: inactiveDeck)
+        resetDelay(for: inactiveDeck)
+        resetReverb(for: inactiveDeck)
     }
 
     static func smartMixFormatsMatch(_ lhs: AVAudioFormat?, _ rhs: AVAudioFormat) -> Bool {
@@ -416,51 +494,6 @@ public final class AudioPlaybackEngine {
         return lhs.channelCount == rhs.channelCount
             && lhs.commonFormat == rhs.commonFormat
             && lhs.isInterleaved == rhs.isInterleaved
-    }
-
-    static func smartMixIncomingPosition(
-        incomingStartTime: TimeInterval,
-        elapsed: TimeInterval,
-        incomingPlaybackRate: Double,
-        duration: TimeInterval
-    ) -> TimeInterval {
-        let scaledElapsed = max(0, elapsed) * max(0, incomingPlaybackRate)
-        return min(incomingStartTime + scaledElapsed, duration)
-    }
-
-    static func smartMixHighPassFrequency(
-        progress: Double,
-        sweep: SmartMixHighPassSweep,
-        sampleRate: Double
-    ) -> Float {
-        let safeSampleRate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 44100
-        let nyquistLimit = max(Float(20), Float(safeSampleRate / 2) - 1)
-        let start = min(max(20, sweep.startFrequency), nyquistLimit)
-        let end = min(max(start, sweep.endFrequency), nyquistLimit)
-        guard progress > sweep.startProgress else { return start }
-
-        let rampProgress = min(max((progress - sweep.startProgress) / max(0.001, 1 - sweep.startProgress), 0), 1)
-        let easedProgress = smoothStep(rampProgress)
-        return start + Float(easedProgress) * (end - start)
-    }
-
-    static func smartMixTempoRate(
-        progress: Double,
-        targetRate: Double,
-        startProgress: Double = 0.15
-    ) -> Float {
-        guard targetRate.isFinite, targetRate > 0 else { return 1 }
-        let clampedStart = min(max(startProgress, 0), 1)
-        guard progress > clampedStart else { return 1 }
-
-        let rampProgress = min(max((progress - clampedStart) / max(0.001, 1 - clampedStart), 0), 1)
-        let easedProgress = smoothStep(rampProgress)
-        return Float(1 + (targetRate - 1) * easedProgress)
-    }
-
-    private static func smoothStep(_ value: Double) -> Double {
-        let clamped = min(max(value, 0), 1)
-        return clamped * clamped * (3 - 2 * clamped)
     }
 
     // MARK: - Route Change Recovery
@@ -1402,7 +1435,7 @@ public final class AudioPlaybackEngine {
     }
 
     var smartMixSkipThreshold: TimeInterval {
-        smartMixTransition?.skipThreshold ?? 0
+        smartMixTransition?.plan.skipToIncomingThreshold ?? 0
     }
 
     var hasPromotedSmartMixTransition: Bool {
@@ -1468,7 +1501,13 @@ public final class AudioPlaybackEngine {
 
         let incomingRate = file.processingFormat.sampleRate
         let (contentStart, contentFrames) = Self.readContentBounds(for: fileURL, fileLength: file.length)
-        let incomingStartFrame = contentStart + AVAudioFramePosition(plan.incomingStartTime * incomingRate)
+        // The caller starts the overlap a little early or late. Early, the incoming song waits for the
+        // planned moment. Late, a beat-matched blend joins as far in as the outgoing song already is, so
+        // the beats still meet; other styles simply start now, from the incoming song's planned start.
+        let lead = plan.outgoingStartTime - currentTime()
+        let startDelay = min(max(0, lead), 1)
+        let elapsedAtStart = plan.style.isBeatMatched ? min(max(0, -lead), 2) : 0
+        let incomingStartFrame = contentStart + AVAudioFramePosition(plan.incomingPosition(elapsed: elapsedAtStart) * incomingRate)
         let contentEnd = contentStart + AVAudioFramePosition(contentFrames)
         guard incomingStartFrame < contentEnd else {
             try scheduleNext(fileURL: fileURL, trackId: trackId)
@@ -1486,11 +1525,10 @@ public final class AudioPlaybackEngine {
         let incomingPlayer = playerNode(for: incomingDeck)
 
         resetSmartMixEffects()
-        timePitchNode(for: incomingDeck).rate = Float(plan.incomingPlaybackRate)
-        timePitchNode(for: outgoingDeck).rate = 1
         incomingPlayer.stop()
-        setVolume(0, for: incomingDeck)
-        setVolume(1, for: outgoingDeck)
+        let opening = plan.deckStates(elapsed: elapsedAtStart)
+        apply(opening.outgoing, to: outgoingDeck)
+        apply(opening.incoming, to: incomingDeck)
 
         incomingPlayer.scheduleSegment(
             file,
@@ -1508,7 +1546,8 @@ public final class AudioPlaybackEngine {
             applyIsolationParameters()
         }
 
-        incomingPlayer.play()
+        let startsAt = CACurrentMediaTime() + startDelay
+        incomingPlayer.play(at: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: startsAt)))
         smartMixTransition = SmartMixEngineTransition(
             file: file,
             trackId: trackId,
@@ -1518,25 +1557,20 @@ public final class AudioPlaybackEngine {
             contentFrameCount: contentFrames,
             sampleRate: incomingRate,
             duration: Double(contentFrames) / incomingRate,
-            incomingStartTime: plan.incomingStartTime,
-            transitionDuration: plan.transitionDuration,
-            skipThreshold: plan.skipToIncomingThreshold,
-            incomingPlaybackRate: plan.incomingPlaybackRate,
-            outgoingPlaybackRate: plan.outgoingPlaybackRate,
-            highPassSweep: plan.outgoingHighPassSweep,
+            plan: plan,
             generation: myGeneration,
-            startedAtWallTime: CACurrentMediaTime()
+            startedAtWallTime: startsAt - elapsedAtStart
         )
         onSmartMixTransitionActiveChanged?(true, playbackRequestGeneration)
         startSmartMixFadeTimer()
 
         EnsembleLogger.debug(
             "[AudioEngine] SmartMix started trackId=\(trackId)"
+            + " style=\(plan.style.rawValue)"
             + " transition=\(String(format: "%.1f", plan.transitionDuration))s"
             + " incomingStart=\(String(format: "%.1f", plan.incomingStartTime))s"
-            + " rate=\(String(format: "%.3f", plan.incomingPlaybackRate))"
-            + " outgoingRate=\(String(format: "%.3f", plan.outgoingPlaybackRate))"
-            + " tempoMatched=\(plan.tempoMatched)"
+            + " outgoingEndRate=\(String(format: "%.3f", plan.outgoingEndRate))"
+            + " lead=\(String(format: "%.3f", lead))s"
             + " outgoingDeck=\(outgoingDeck.rawValue)"
             + " incomingDeck=\(incomingDeck.rawValue)"
         )
@@ -1586,7 +1620,7 @@ public final class AudioPlaybackEngine {
     private func startSmartMixFadeTimer() {
         smartMixFadeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: timeUpdateQueue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(50))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(20))
         timer.setEventHandler { [weak self] in
             DispatchQueue.main.async {
                 self?.updateSmartMixFade()
@@ -1599,42 +1633,17 @@ public final class AudioPlaybackEngine {
     private func updateSmartMixFade() {
         guard let transition = smartMixTransition else { return }
         let elapsed = smartMixTransitionElapsed
-        let progress = min(max(elapsed / max(transition.transitionDuration, 0.001), 0), 1)
-        setVolume(Float(cos(progress * .pi / 2)), for: transition.outgoingDeck)
-        setVolume(Float(sin(progress * .pi / 2)), for: transition.incomingDeck)
-        applySmartMixHighPass(progress: progress, transition: transition)
-        applySmartMixTempoRamp(progress: progress, transition: transition)
+        let states = transition.plan.deckStates(elapsed: elapsed)
+        apply(states.outgoing, to: transition.outgoingDeck)
+        apply(states.incoming, to: transition.incomingDeck)
 
-        if elapsed >= transition.midpoint {
+        if elapsed >= transition.plan.metadataPromotionTime {
             promoteSmartMixIfNeeded()
         }
 
-        if elapsed >= transition.transitionDuration {
+        if elapsed >= transition.plan.transitionDuration {
             finishSmartMixTransition(continueAt: currentSmartMixIncomingTime())
         }
-    }
-
-    private func applySmartMixHighPass(progress: Double, transition: SmartMixEngineTransition) {
-        guard let sweep = transition.highPassSweep,
-              let band = highPassEQ(for: transition.outgoingDeck).bands.first
-        else {
-            resetHighPass(for: transition.outgoingDeck)
-            return
-        }
-
-        band.bypass = false
-        band.frequency = Self.smartMixHighPassFrequency(
-            progress: progress,
-            sweep: sweep,
-            sampleRate: sampleRate
-        )
-    }
-
-    private func applySmartMixTempoRamp(progress: Double, transition: SmartMixEngineTransition) {
-        timePitchNode(for: transition.outgoingDeck).rate = Self.smartMixTempoRate(
-            progress: progress,
-            targetRate: transition.outgoingPlaybackRate
-        )
     }
 
     private func promoteSmartMixIfNeeded() {
@@ -1679,9 +1688,7 @@ public final class AudioPlaybackEngine {
         setVolume(0, for: transition.outgoingDeck)
         setVolume(1, for: transition.incomingDeck)
         playerNode(for: transition.outgoingDeck).stop()
-        resetHighPass(for: transition.outgoingDeck)
-        resetTimePitch(for: transition.outgoingDeck)
-        resetTimePitch(for: transition.incomingDeck)
+        resetSmartMixEffects(keepingReverbTailOn: transition.plan.outgoingReverb ? transition.outgoingDeck : nil)
         smartMixTransition = nil
         onSmartMixTransitionActiveChanged?(false, playbackRequestGeneration)
 
@@ -1699,13 +1706,7 @@ public final class AudioPlaybackEngine {
 
     private func currentSmartMixIncomingTime() -> TimeInterval {
         guard let transition = smartMixTransition else { return currentTimeSubject.value.time }
-        let elapsed = max(0, CACurrentMediaTime() - transition.startedAtWallTime)
-        return Self.smartMixIncomingPosition(
-            incomingStartTime: transition.incomingStartTime,
-            elapsed: elapsed,
-            incomingPlaybackRate: transition.incomingPlaybackRate,
-            duration: transition.duration
-        )
+        return min(transition.plan.incomingPosition(elapsed: smartMixTransitionElapsed), transition.duration)
     }
 
     private func handleSmartMixIncomingComplete(generation: UInt64) {

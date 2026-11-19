@@ -1068,6 +1068,147 @@ Owed: the dragged card dims only while moving (not observed mid-drag); a reorder
 check ran before the drop-target change was added. A pin dropped on the search field types its id there. Evidence:
 `$TMPDIR/tmp.ZgjtsHljFx` (screenshots), `$TMPDIR/tmp.6CWfxnhYZR` (logs).
 
+## SmartMix styles (2026-11-17)
+
+Run on the iPhone 16 Pro (iOS 27, Debug build from `docs/plan-automix-reverse-engineering`, debug links over
+`devicectl`, judged from the session log, not by ear). Each pair planned the same style and timings as the
+offline harness, started on the planned moment of the outgoing song, advanced the queue at the midpoint and
+carried on in the next song at the expected position:
+
+| Style | Queue (rating keys) | Seek to | Logged |
+|---|---|---|---|
+| gapless | 7278, 7631 | 335 | 2.0 s overlap, next song from 0.1 s |
+| ease-in | 15271, 10126 | 200 | 9.5 s overlap, next song from 4.4 s |
+| overlap | 13445, 6163 | 168 | 9.0 s overlap, next song from 0 s |
+| filter blend | 8987, 8966 | 255 | 15.4 s, outgoing speed to 1.076, next song at 14.9 s when it ends |
+
+Logs: `$TMPDIR/smartmix-16pro/phone-*.log` and `phone2-*.log`. macOS was not run.
+
+Listening checks still owed on the iPhone and the Mac (SmartMix on, songs from different albums):
+
+- Cold ending into any song: the next song starts at full level from its first sound, about 1 s before the end.
+- A song that dies away into a song with no intro: the next song starts once the tail is quiet; no silence, no
+  dip in the new song's level.
+- A fade-out into a song with a soft intro of a few seconds: the intro plays under the fade; if the next song
+  enters partway through its intro it eases in over 2 s rather than cutting in.
+- Two electronic, dance, pop or hip-hop songs at nearly the same tempo: an eight-bar blend where the old song
+  loses its highs first and the new one arrives highs first, beats aligned, no audible speed jump at the end.
+- Skip, seek, pause and reorder during each overlap behave as before.
+- The time shown after a beat-matched blend matches the audio.
+
+Run on the iPhone 16 Pro on 2026-11-18 (commit 3e4658fd, log `$TMPDIR/smartmix-16pro/phone3-launch-reverb.log`,
+judged from the log, not by ear):
+
+- Analysis no longer waits for startup sync: after a cold launch the plan for 13445 then 6163 was logged at
+  06:12:54, six seconds before "Startup sync complete".
+- That pair planned `style=overlap reverb=true`, started 0.4 s ahead as scheduled, advanced the queue at the
+  midpoint and carried on in the next song at 9.0 s. 7278 then 7631 planned `reverb=false`.
+
+Still owed:
+
+- Lock the phone before a song change whose songs were not analysed yet: the change should still be planned
+  (before, it fell back to the 2 s cross-fade). Not run: the phone cannot be locked over `devicectl`.
+- By ear: with 13445 then 6163 (seek 168) and 8786 then 12206 (seek 140) the old song's ending should ring on
+  for a few seconds under the new song, with no reverb on the new song and none left over at the following
+  song change. Ordinary and gapless album playback should sound as before (each deck now has a bypassed reverb
+  after its filters).
+
+## SmartMix analysis from the beat grid, Pop styles (2026-11-18)
+
+Uncommitted on `docs/plan-automix-reverse-engineering` when written: the analysis now keeps a whole-song beat grid,
+keys and opening vocals, saved per file under Caches `SmartMixAnalysis/`; beat-matched blends use the grids; two
+Pop styles (echo, reverb) with a new echo unit on each deck. Checked only by unit tests and the offline harness
+(no build of the app, no device, nothing heard). Owed on the iPhone and the Mac:
+
+- Every song change still plans and plays as before for gapless, overlap and ease-in, with the echo unit
+  bypassed in each deck's path: no change in level or tone in ordinary playback.
+- The second play of a song plans from the saved analysis (no new analysis in the log); a re-downloaded file is
+  analysed again.
+- A Pop-into-Pop pair that logs `style=popEcho`: the old song stops on a beat and its last beat repeats a few
+  times, fading out within about two beats as the new song rises, with no click at the cut and no echo left at
+  the next song change. Same for `style=popReverb`: the old song is filtered away into reverb with no tail left
+  over. The offline harness found no such pair in the 534 it plans (see the change's report), so a pair may have
+  to be built from songs whose grids, keys and openings pass.
+
+Added 2026-11-18 (commit after f18da4ac; the build is installed on the iPhone 16 Pro but the phone was locked):
+
+- Blend from the saved analysis: 8996 then 8966 (seek 170) should log `style=filterBlend`, a 14.9 s overlap
+  with the outgoing song leaving at 195.0 s, and carry on in the next song. Play it a second time after
+  relaunching: the plan should appear at once (analysis read from the saved file).
+- Time from `[prefetch] Upcoming` to `[SmartMix] Planned` for a song not analysed before: this is the
+  analysis cost on the phone (0.56 s per song on the Mac).
+- 13445 then 6163 still plans `style=overlap reverb=true`; 7278 then 7631 still plans gapless.
+- By ear: the blend's beats stay together through the overlap. The Pop styles (echo, reverb) and the
+  harmonic blend need a Pop-to-Pop pair and a pair in matching keys that pass the gates; none is known yet,
+  watch the log for `style=popEcho`, `popReverb` or `filterExpansion` in normal listening.
+
+Run on the iPhone SE (2nd generation, "Guest's iPhone", no passcode) on 2026-11-18, build of 2f180e4b, logs
+`$TMPDIR/smartmix-16pro/se-first-run.log` and `se-run.log`. Log evidence only; nothing was heard.
+
+| Check | Result |
+|---|---|
+| 8996 then 8966, seek 170 | Planned and played, but as `style=popEcho` with a 3.7 s overlap from 206.26 s, not the `filterBlend` at 14.9 s the offline harness planned. Started, promoted and handed off (position 3.8 s). The library's genres for both songs must contain "pop"; the harness used other genre text. Open: decide whether "contains pop" is too loose (Apple used its plain filter blend here) |
+| Same pair after relaunch | Plan logged 7 ms after `[prefetch] Upcoming` (saved analysis read); 64 ms for the reversed pair later |
+| Analysis time, two songs not analysed before | 24.4 s during launch (8996+8966); 15.4 s (13445+6163) and 21.1 s (7278+7631, one song six minutes) after startup settled. About 8 to 12 s per song on this phone against 0.56 s on the Mac. Not yet split between decode, grid, key and vocals |
+| 13445 then 6163 | `style=overlap reverb=true overlap=9.0s`, as on the 16 Pro |
+| 7278 then 7631 | `style=gapless` |
+
+Still owed: the same timing on the iPhone 16 Pro, the locked-phone check, and every by-ear check above.
+
+Second iPhone SE run on 2026-11-18 with the Pop rule tightened to plain Pop or K-Pop and the first genres added
+to the plan log (log `$TMPDIR/smartmix-16pro/se-pop-run.log`). Plans only; no transition was played.
+
+- 8996 then 8966 now plans `style=filterBlend overlap=14.9s outgoingStart=195.01s`, as the offline harness did.
+- The library's first genre is `Pop/Rock` on 12 of the 18 songs seen, `Electronic` on 2 and missing on 4 (Valice); Magdalena Bay,
+  The Postal Service, Chappell Roan and Olivia Rodrigo all carry `Pop/Rock`. With the tightened rule no pair in
+  this library can take a Pop style; with the old rule every `Pop/Rock` pair did. Open decision: what stands in
+  for Apple's genre in a Plex library.
+- Eight pairs Apple mixed as Beat-Matched Pop (14517>14427, 8728>14434, 14427>8730, 6989>8731, 11743>14515,
+  11743>8919, 14511>8736, 14512>13290) and one it mixed with its harmonic style (11762>7827) all planned
+  gapless or overlap. Apart from genre: of the eight Pop pairs, seven have a beat grid under 0.6 on one side
+  and the eighth has tempos more than 8% apart; the harmonic pair passes on beats and tempo but the new song
+  sings from 0.2 s. All nine have singing within 16 s of the new song's start (Apple enters the new song
+  later, SmartMix from the top).
+
+Third iPhone SE run on 2026-11-18 with the genre gate removed (genre now only picks the Pop styles; log
+`$TMPDIR/smartmix-16pro/se-anygenre-run.log`). Log evidence only; nothing was heard.
+
+- 10034 then 11762 (half·alive "I'll Stop" into Magdalena Bay "You Lose!", genres none and Electronic), seek 160:
+  `style=filterBlend overlap=16.4s outgoingStart=175.31s outgoingEndRate=1.041`; started, promoted and handed
+  off at position 16.2 s. Apple plays this pair as a 2.1 s gapless join.
+- 14516 then 11713 (Chappell Roan into Paramore, both `Pop/Rock`): plans `filterBlend`, 15.4 s. Apple uses a
+  2.7 s cross-fade with reverb.
+- 7827 then 8977 (Owl City into The Postal Service): plans `filterBlend`, 14.7 s, as Apple does.
+- Owed by ear: whether the first two, which Apple chooses not to beat-match, sound right blended.
+
+Build 202611181356.5439 (limits lifted, long silent tails, saved-analysis clean-up) was installed on the iPhone
+16 Pro and the iPhone SE on 2026-11-18 and not run by the agent. Owed, by ear:
+
+- A blend with a large speed change, for example "Tell Me How" into "Crave" (Paramore, 111 into 131 BPM) or
+  "Come Here Boy" into "Satellite Mind": does a 18% stretch sound acceptable, and do the beats stay together?
+- A song with a long silent ending: the next song starts as the last sound dies, with no cut-off of anything audible.
+- Ordinary playback after the reverb and echo units went in: Felicity reported the effects "sounding GREAT" on
+  the 16 Pro on 2026-11-18.
+
+iPhone SE run on 2026-11-18 of the build where the song's opening picks the style (log
+`$TMPDIR/smartmix-16pro/se-stages-run.log`). Log evidence only.
+
+- 6989 then 8731 (Gorillaz "Empire Ants" into Valice "Julie, Pt. II"), seek 258: `style=popEcho overlap=5.1s
+  outgoingStart=272.70s outgoingEndRate=0.889`; started, promoted, handed off at 5.6 s. First run of the echo
+  unit on a device. Apple plays this pair as its Pop reverb style.
+- 14516 then 8914 plans `popReverb`, 8.2 s (Apple: Pop reverb, 8.3 s). 8996 then 8966 still plans `filterBlend`.
+- Owed by ear: the echo and the Pop reverb transitions; a release-build timing of the analysis on a phone.
+
+- **SmartMix neural beat tracker experiment:** closed 2026-11-19. Run on the iPhone SE, then dropped; the
+  release-build analysis times from the iPhone 16 Pro were read the same day (both in
+  `docs/investigations/2026-11-17-automix-findings.md`).
+
+- **Siri phrase "Turn on SmartMix in Ensemble" (2026-11-19, release build 202611190813):** on the iPhone SE, typing
+  the phrase in Spotlight offered Ensemble's "SmartMix On" and "SmartMix Off" tiles, and "SmartMix On" answered
+  "SmartMix is on." Owed: saying it aloud to Siri (on 2026-11-18 a spoken request was heard as "smart nixon" and
+  treated as a song to play), and "Turn off SmartMix in Ensemble".
+
+
 ## Now Playing on Mirrored Display toggle
 
 Owed: with Settings → Playback → "Now Playing on Mirrored Display" off, AirPlay screen mirroring shows the app itself on

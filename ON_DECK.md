@@ -374,6 +374,41 @@ identical probes, the health cache lifetimes, and the five-minute sync fallback.
 - Next step: if one appears, fetch only positions with more than one row (grouped fetch with
   a count filter) so memory follows the suspicious rows instead of the playlist.
 
+## Open: SmartMix's AutoMix-style transitions are not yet judged by ear (2026-11-17)
+
+- Evidence: `SmartMixPlanner` now picks one of five styles per pair (see "What SmartMix does with this" in
+  `docs/investigations/2026-11-17-automix-findings.md`). Planner tests pass; on 497 real pairs its common-case
+  overlap is within 1 s of Apple's on 93%. Runtime evidence is listed in
+  `docs/reference/physical-device-backlog.md` under "SmartMix styles".
+- Impact: unknown until heard. Likely trouble spots: a 1 s overlap started late by the prefetch check; the next
+  song entering at full level over a tail that is quiet but not silent; the beat-matched blend drifting off the
+  beat (tempo comes from a 30 s estimate, not a beat grid) or starting on the wrong beat of the bar.
+- Next step: listen to each style, then record them from the Mac build with `scripts/automix-lab` and compare
+  with Apple's recordings of the same pairs.
+- Known gaps against Apple: blends are rare (2 of 534 lab pairs; Apple 43 of 497) because the beat grid is
+  trusted on about 4 songs in 10 and SmartMix always enters the next song at its start; no melodicness
+  waiver; no style 12; the Pop styles and style 9 have never run on real songs; saved analysis files of
+  replaced downloads and old format versions are only removed when the system purges Caches.
+
+## Suspected: AVAudioFile stops early on one FLAC, and 13 files report more frames than they decode (2026-11-18)
+
+- Evidence (offline, on the Mac, while scoring SmartMix vocal detection over about 320 library files):
+  `AVAudioFile` returns an end-of-file error at 158.5 s of 216 s for alt-J "Every Other Freckle" (FLAC);
+  ffmpeg decodes the whole file. Thirteen other files report slightly more frames in `length` than can be
+  read, so the final read fails.
+- Impact: unknown in the app. If the engine reads that FLAC the same way the song could end a minute early;
+  for the thirteen, any code that trusts `file.length` for the last read may see an error at the end.
+- Next step: play "Every Other Freckle" to its end in the app from a downloaded file and read the log; if it
+  cuts off, check how the engine handles a short read.
+
+## Suspected: XCUITest cannot start on the iPhone 16 Pro (2026-11-17)
+
+- Evidence: `PhonePlaybackAcceptanceUITests/testG3i_SmartMixCarriesIntoNextTrack` failed twice before running
+  with "Timed out while enabling automation mode" (`$TMPDIR/smartmix-16pro/run1.log`, `run2.log`); the phone
+  was unlocked. The failed run also did not install the app under test. The method itself has not run.
+- Impact: scripted phone tests cannot run on this phone; checks fall back to debug links and the session log.
+- Next step: check Settings > Developer > Enable UI Automation on the phone, then rerun the method.
+
 ## Pre-existing, weigh later: streaming tracks have no sample-gapless or file-backed SmartMix handoff (2026-11-10)
 
 - Evidence (reviewer's boundary notes, from reading the code): an uncached streaming track ends through a cached-file reload rather than a sample-gapless handoff (`AudioPlaybackEngine.swift:2392`), and a streaming outgoing track has no file-backed SmartMix crossfade path (`AudioPlaybackEngine.swift:1426`). Serializing direct downloads (one per server) can delay the successor's download further on a short track or a slow link, so more boundaries take this path.
@@ -1062,3 +1097,10 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: unconfirmed; `cleanupRemovedSource` fences persistence and deletes the source's data, which should clear
   any late batch.
 - Next step: confirm with a sign-out during a long sync, then decide whether removal should cancel first.
+- **Ensemble uses about three quarters of a processor core while playing in the foreground on the iPhone SE
+  (suspected, debug build 202611181730, 2026-11-19).** Evidence: two 240 s Time Profiler traces show Ensemble at
+  about 3.8 s of CPU per 5 s whenever the screen was on and nothing was being analysed, falling to about 0.8 s
+  per 5 s in the stretches where it was not drawing; `backboardd` added 60 to 80 s per trace and
+  `AuroraMetalRenderer.draw(in:)` is in the samples. On the 16 Pro with the screen off the app used under 2% of
+  a core. Impact: likely the larger share of the warmth during playback with Now Playing open. Next step:
+  profile a release build on Now Playing with the visualizer on and off.
