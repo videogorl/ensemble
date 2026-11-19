@@ -38,6 +38,25 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.audioEngine?.stop()
     }
 
+    /// A source prune that empties the queue while a start is waiting on the engine abandons the start;
+    /// it used to subscript the queue at index -1 and trap.
+    func testPruneDuringStartAbandonsTheStart() async throws {
+        let service = await makeService()
+        let track = try makeTrack("pruned")
+        service.queue = [QueueItem(track: track)]
+        service.currentQueueIndex = 0
+
+        let start = Task { @MainActor in await service.playCurrentQueueItem(caller: "test") }
+        await Task.yield()  // the start is now suspended on the engine hop
+        service.clearPlaybackAfterSourcePrune()
+        await start.value
+
+        XCTAssertTrue(service.queue.isEmpty)
+        XCTAssertEqual(service.currentQueueIndex, -1)
+        XCTAssertNil(service.currentTrack)
+        XCTAssertEqual(service.playbackState, .stopped)
+    }
+
     /// An intent cancelled while waiting for the launch restore stops waiting with an error, but the restore it
     /// started still finishes for the next caller.
     func testCancelledStartupRestorationWaitThrowsAndRestorationStillFinishes() async throws {

@@ -239,6 +239,11 @@ extension PlaybackService {
             return
         }
 
+        // The engine hop above can let a source prune empty the queue and reset the index.
+        guard requestGeneration == sessionGeneration, queue.indices.contains(currentQueueIndex) else {
+            endTrackTransitionBackgroundTask(for: requestGeneration)
+            return
+        }
         let queuedTrack = queue[currentQueueIndex].track
         let track = await resolveTrackForPlaybackIfNeeded(queuedTrack)
         guard Self.shouldContinuePlaybackRequest(

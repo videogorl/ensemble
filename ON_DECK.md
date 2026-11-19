@@ -5,18 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: `PlaybackService.play(tracks:)` can trap when the startup sync prunes the queue mid-start (2026-11-19)
-
-- Evidence: tvOS simulator, EnsembleTV launched with a seeded local queue and `play(tracks:)` called straight away:
-  `EXC_BREAKPOINT` in `Array._checkSubscript` at `PlaybackService+Loading.swift:288`
-  (`queue[currentQueueIndex].track` in `playCurrentQueueItem`). The queued tracks had a source key the startup sync did
-  not know; `clearPlaybackAfterSourcePrune` empties `queue` and sets `currentQueueIndex = -1`, which would fit. The crash
-  stopped once the seed waited for `TVRoot.startUp()`. The pruning link is inferred, not traced.
-- Impact: a user starting playback in the first second after launch, while a sync prunes a removed source, could crash
-  the app. Not seen on a real device.
-- Next step: guard `queue.indices.contains(currentQueueIndex)` after each `await` in `playCurrentQueueItem`, or trace
-  whether the prune can run concurrently with a start.
-
 ## Open: Siri AI does not route voice add or create station to the app (2026-11-12)
 
 - Evidence: six phone builds on an iPhone 16 Pro (iOS 27.3, typed Siri); table in the investigation note, "Withdrawn
