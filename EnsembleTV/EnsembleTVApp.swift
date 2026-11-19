@@ -7,6 +7,17 @@ import UIKit
 enum TVRoot {
     static let container = DependencyContainer()
     static let logger = Logger(subsystem: "com.videogorl.ensemble", category: "tv")
+    /// The launch sequence in flight; scripted runs wait for it before starting playback, because the
+    /// startup sync prunes queued tracks whose source it does not know.
+    @MainActor static var startUpTask: Task<Void, Never>?
+    @MainActor static let navigationCoordinator = NavigationCoordinator(foregroundWorkScheduler: container.foregroundWorkScheduler)
+    /// The one Now Playing model, built when the screen is first needed.
+    @MainActor static let nowPlaying: NowPlayingViewModel = {
+        let viewModel = NowPlayingViewModel(dependencies: container, navigationCoordinator: navigationCoordinator)
+        viewModel.start()
+        container.activeNowPlayingViewModel = viewModel
+        return viewModel
+    }()
 
     /// The launch sequence the macOS app runs: monitor the network (playback and sync treat an
     /// unmonitored one as offline), load the saved account, register its sync providers, then
@@ -32,7 +43,7 @@ final class TVAppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         application.registerForRemoteNotifications()
-        Task { await TVRoot.startUp() }
+        TVRoot.startUpTask = Task { await TVRoot.startUp() }
         return true
     }
 
@@ -63,6 +74,10 @@ struct EnsembleTVApp: App {
     var body: some Scene {
         WindowGroup {
             TVStatusView(container: TVRoot.container)
+            .environment(TVRoot.container)
+            .environment(TVRoot.navigationCoordinator)
+            .mediaSourceActionHost()
+            .preferredColorScheme(.dark)
         }
     }
 }

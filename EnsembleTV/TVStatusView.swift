@@ -19,8 +19,16 @@ struct TVStatusView: View {
     @State private var elapsed: TimeInterval = 0
     @State private var isStarting = false
     @State private var counts = LibraryCounts()
+    @State private var path: [TVRoute] = []
+    private var isShowingNowPlaying: Bool { !path.isEmpty }
+    private enum TVRoute: Hashable { case nowPlaying }
+    @AppStorage(TVAmbientDelay.key) private var ambientSeconds = TVAmbientDelay.defaultSeconds
 
     var body: some View {
+        NavigationStack(path: $path) { content }
+    }
+
+    private var content: some View {
         HStack(alignment: .top, spacing: 80) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Ensemble")
@@ -31,6 +39,12 @@ struct TVStatusView: View {
                 row("Sync", syncSummary)
                 row("Library", counts.summary)
                 row("Profile storage", status.profileHint)
+                Button("Open Now Playing") { path = [.nowPlaying] }
+                    .accessibilityIdentifier("tv.status.nowPlaying")
+                Picker("Ambient Mode After", selection: $ambientSeconds) {
+                    ForEach(TVAmbientDelay.options, id: \.seconds) { Text($0.title).tag($0.seconds) }
+                }
+                .accessibilityIdentifier("tv.status.ambientDelay")
                 if status.plexSignedIn {
                     Button("Sync Library") { Task { await container.syncCoordinator.syncAll() } }
                         .disabled(sync.isSyncing)
@@ -53,14 +67,30 @@ struct TVStatusView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(60)
         .background(alignment: .bottom) {
-            AuroraVisualizationView(
-                playbackService: container.playbackService,
-                consumer: .tvNowPlaying,
-                accentColor: container.settingsManager.accentColor.color
-            )
-            .accessibilityHidden(true)
+            // Now Playing draws its own backdrop; two Metal surfaces at once would double the GPU cost.
+            if !isShowingNowPlaying {
+                AuroraVisualizationView(
+                    playbackService: container.playbackService,
+                    consumer: .tvNowPlaying,
+                    accentColor: container.settingsManager.accentColor.color
+                )
+                .accessibilityHidden(true)
+            }
+        }
+                .navigationDestination(for: TVRoute.self) { _ in
+            TVNowPlayingView(viewModel: TVRoot.nowPlaying) { path = [] }
         }
         .task { status = await TVStatus.load(from: container) }
+        #if DEBUG
+        .task {
+            // The status screen reappears after a pop, which restarts this task; run the options once.
+            guard !TVAutomation.didRun else { return }
+            TVAutomation.didRun = true
+            await TVRoot.startUpTask?.value
+            if TVAutomation.seedsQueue { await container.playbackService.play(tracks: TVAutomation.seededTracks(), startingAt: 0) }
+            if TVAutomation.opensNowPlaying { path = [.nowPlaying] }
+        }
+        #endif
         // Counts follow sync progress and catalog changes; no timer.
         .task {
             for await snapshot in container.syncCoordinator.snapshots() {
@@ -152,6 +182,7 @@ struct TVStatusView: View {
             let tracks = cdTracks.map { Track(from: $0) }
             TVRoot.logger.info("Play Something: \(tracks.count) tracks from a random album")
             await container.playbackService.play(tracks: tracks, startingAt: 0)
+            path = [.nowPlaying]
         }
     }
 
