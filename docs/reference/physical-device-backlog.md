@@ -1108,3 +1108,18 @@ it on 2026-11-18), and a relaunch after tvOS purges Caches.
 Owed on the Living Room TV: sign in with a real PIN (approve at plex.tv/link from a phone), pick a library, confirm
 the keychain item persists across a relaunch and is separate per tvOS profile, sign out, and let an unapproved code
 expire to see the replacement code appear.
+
+## EnsembleTV Now Playing (step 6, 2026-11-19)
+
+Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed on the Living Room TV:
+
+- Aurora, the classic spectrum and ambient mode running for several minutes at 4K: frame time, GPU load and thermals on
+  the A12 (the spike measured 2.8 ms of GPU time per frame at half scale for simple bars, not the real shaders).
+- Touch-surface scrubbing on the Siri Remote: the GameController path with `reportsAbsoluteDpadValues` off, the
+  speed-based rates, and whether a swipe also moves focus off the scrubber. The simulator has no touch surface.
+- The second-generation remote's jog ring: does it only act as a clickpad here?
+- The screen-saver hold: `isIdleTimerDisabled` while ambient mode plays, and the system screen saver after a pause.
+- Focus feel: default focus on play/pause, the glass transport buttons, queue rows (click jumps, long press opens
+  Play Next, Move Up, Move Down), and Back from ambient mode waking the controls first.
+- Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
+

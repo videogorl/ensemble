@@ -160,6 +160,21 @@ toasts, action/tap feedback, and a sheet. Run
 swipe dismissal, action taps, and outside touch pass-through without a timeout
 or provider mutation.
 
+## Apple TV (EnsembleTV)
+
+`EnsembleTV` has its own DEBUG launch options and UI test target, so a tvOS simulator run needs no Plex sign-in:
+
+- `-EnsembleTVSeedQueue YES` waits for the launch sequence and plays three generated 3-minute tone files as a local
+  queue (Plex source key, so they carry Plex capabilities). A later account reload prunes them, because the source is
+  not real, so do not return to the status screen while they play.
+- `-EnsembleTVOpenNowPlaying YES` opens Now Playing at launch, whatever is playing (the empty state when nothing is).
+- `-ambientDelay <seconds>` overrides Ambient Mode After for that launch (it is the `@AppStorage` key).
+
+`EnsembleTVUITests` drives the Siri Remote with `XCUIRemote`: build with `build-for-testing` on the `EnsembleTV`
+scheme and a tvOS simulator UUID, then `test-without-building -only-testing:EnsembleTVUITests/TVWalkthroughUITests/<method>`.
+Build and run with code signing on: the CloudKit container crashes the app without its entitlements. Record a clip
+with `xcrun simctl io <udid> recordVideo` around one method. XCUITest cannot send touch-surface swipes.
+
 ## Extend The Debug Framework
 
 When repeated testing requires the same fragile setup, improve Ensemble instead
