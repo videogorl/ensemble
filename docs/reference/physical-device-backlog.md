@@ -1214,3 +1214,17 @@ iPhone SE run on 2026-11-18 of the build where the song's opening picks the styl
 Owed: with Settings → Playback → "Now Playing on Mirrored Display" off, AirPlay screen mirroring shows the app itself on
 the iPhone 16 Pro (iOS 27 scene accessory removed) and toggling it live swaps the view. On iOS 17–26 the legacy scene
 delegate skips creating a window when off; confirm the display keeps mirroring rather than going black.
+
+## Smart Shuffle (2026-11-19, `feat/smart-shuffle-mix`)
+
+Unit-tested and simulated on library data only. Owed on the iPhone:
+
+- Settings > SmartMix shows the Smart Shuffle toggle, and it survives a relaunch.
+- With it on, Shuffle on a long playlist starts at once; the queue shows "Generating mix…" and then settles, the
+  current and next song do not change, and the session log has `SMART_SHUFFLE: neighbours fetched=…`.
+- By ear over about 20 songs: neighbours sound related, no album or artist back to back.
+- A second shuffle of the same list is quick (`saved=` equals the queue size, `fetched=0`) and a different order.
+- On cellular with cellular streaming off, nothing is fetched and the shuffle still plays.
+- Toggling shuffle during an Apple Music item or a SmartMix overlap defers as before, and the refinement waits.
+- Shuffle off restores the original order after a refinement has run.
+- Mac: the same row under the queue list.

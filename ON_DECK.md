@@ -5,6 +5,23 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the EnsembleCore tests do not build in release (2026-11-19)
+
+- Evidence: `swift build -c release --build-tests -Xswiftc -enable-testing` in `Packages/EnsembleCore` fails at
+  `Tests/SyncCoordinatorPlaylistMutationTests.swift:318`: "value of type 'NetworkMonitor' has no member
+  'simulateOffline'".
+- Impact: tests cannot be run against optimised code, which matters for timing work such as SmartMix analysis.
+- Next step: see whether `simulateOffline` is compiled only for debug and either make the test use
+  `injectNetworkStateForTesting` alone or widen the helper's condition.
+
+## Open: SmartMix analysis is made once per device, not once per song (2026-11-19)
+
+- Evidence: `SmartMixAnalysisService.cacheKey` (`SmartMixPlanner.swift`) is the track id with the local file's
+  modification date and size, so no other device can use it; Smart Shuffle's tempo and key cover only songs this
+  device has prefetched. Scope and measurements: `docs/investigations/2026-11-19-smart-shuffle.md`.
+- Impact: Smart Shuffle's tempo and key signals start empty on every device and grow with listening.
+- Next step: Felicity chose to build sharing through CloudKit after Smart Shuffle; start from the scope in the note.
+
 ## Open: Siri AI does not route voice add or create station to the app (2026-11-12)
 
 - Evidence: six phone builds on an iPhone 16 Pro (iOS 27.3, typed Siri); table in the investigation note, "Withdrawn
