@@ -1217,7 +1217,13 @@ delegate skips creating a window when off; confirm the display keeps mirroring r
 
 ## Smart Shuffle (2026-11-19, `feat/smart-shuffle-mix`)
 
-Unit-tested and simulated on library data only. Owed on the iPhone:
+Run on the iPhone SE on 2026-11-19 (Debug build 202611191303.2048, `testG3j_SmartShuffleRefinesWithoutInterruptingPlayback`,
+an 8-song queue): playback started normally; the log showed `SMART_SHUFFLE: neighbours fetched=9 failed=0 saved=0`
+and, on a later run, `fetched=2 failed=0 saved=5`; across the refinement the current and next song, the queue
+count and the set of queued songs did not change; with Smart Shuffle off no lookup ran; no crash or error toast.
+The "Generating mix…" row was not seen (the pass is over in a moment on a short queue).
+
+Still owed on the iPhone:
 
 - Settings > SmartMix shows the Smart Shuffle toggle, and it survives a relaunch.
 - With it on, Shuffle on a long playlist starts at once; the queue shows "Generating mix…" and then settles, the

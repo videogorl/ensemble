@@ -755,6 +755,75 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// Smart Shuffle refines a shuffled queue in the background without touching playback. Three launches in one
+    /// method: Smart Shuffle off first (no pass; the queue holds songs whose neighbours are not saved yet, so a
+    /// pass would show), then on (the pass fetches them), then on again with the same queue (the saved
+    /// neighbours answer). The queue is read from the Now Playing queue table (8 songs, so every upcoming row is listed);
+    /// the journey checks are on the session log's `SMART_SHUFFLE:` lines, read by the runner afterwards.
+    /// `ENSEMBLE_SMART_SHUFFLE_TRACKS` (comma-separated rating keys, 8 to 9) replaces the default queue.
+    func testG3j_SmartShuffleRefinesWithoutInterruptingPlayback() throws {
+        let keys = ProcessInfo.processInfo.environment["ENSEMBLE_SMART_SHUFFLE_TRACKS"]?.split(separator: ",").map(String.init)
+            ?? [Key.mp3, Key.aac, Key.flac, Key.wav, Key.twentyOnePilots[0], Key.twentyOnePilots[1], Key.local[0], Key.local[1]]
+        XCTAssertGreaterThanOrEqual(keys.count, 8)
+        let mixIndicator = app.descendants(matching: .any).matching(identifier: "queue.generatingMix").firstMatch
+
+        /// The queue table's rows, top to bottom (title and artist), from one snapshot so a row that is
+        /// recycled mid-read cannot fail the query. The current song is not a row; row 0 is the next song.
+        func queueRows() -> [String] {
+            func texts(_ node: XCUIElementSnapshot) -> [String] {
+                (node.elementType == .staticText ? [node.label] : []) + node.children.flatMap(texts)
+            }
+            guard let table = try? app.tables["nowPlaying.queue.table"].snapshot() else { return [] }
+            return table.children.filter { $0.elementType == .cell }
+                .sorted { $0.frame.minY < $1.frame.minY }
+                .map { texts($0).filter { !$0.isEmpty }.joined(separator: " - ") }
+        }
+        for (run, smart) in [("off", false), ("on-1", true), ("on-2", true)] {
+            log("=== run \(run) ===")
+            launch(shuffle: false, settle: 8, extra: ["-isSmartShuffleEnabled", smart ? "YES" : "NO"])
+            play(keys)
+            let start = try XCTUnwrap(wait(90, "playing") { $0.state == "playing" && $0.pos >= 2 && $0.count == keys.count },
+                                      "[\(run)] queue did not start playing with \(keys.count) items")
+            openLink("now-playing?page=queue&shuffle=on")
+            XCTAssertTrue(app.buttons["Close Now Playing"].firstMatch.waitForExistence(timeout: 15), "[\(run)] queue page did not open")
+            let shuffled = try XCTUnwrap(wait(20, "shuffled queue") { $0.count == keys.count && $0.state == "playing" })
+            let currentId = shuffled.id, currentIdx = shuffled.idx
+            let before = Set(queueRows())
+            XCTAssertEqual(before.count, keys.count - 1, "[\(run)] the queue table does not list every upcoming song")
+            let head = Array(queueRows().prefix(1))
+            attachText("queue-head-\(run)", head.joined(separator: "\n"))
+            log("[\(run)] shuffled current id=\(currentId) idx=\(currentIdx) count=\(shuffled.count) head=\(head)")
+
+            // Watch the pass: probe and the top of the queue (current and next) every second for up to 30 s.
+            var sawMix = false, samples = 0, lastPos = shuffled.pos
+            let end = Date().addingTimeInterval(smart ? 30 : 15)
+            while Date() < end {
+                if mixIndicator.exists { sawMix = true }
+                if let p = read() {
+                    samples += 1
+                    XCTAssertEqual(p.id, currentId, "[\(run)] current item changed")
+                    XCTAssertEqual(p.idx, currentIdx, "[\(run)] current index changed")
+                    XCTAssertEqual(p.count, keys.count, "[\(run)] queue count changed")
+                    XCTAssertEqual(p.state, "playing", "[\(run)] playback not playing: \(p.text)")
+                    XCTAssertTrue(p.err.isEmpty && p.toast.isEmpty, "[\(run)] error or toast: \(p.text)")
+                    lastPos = p.pos
+                }
+                let now = Array(queueRows().prefix(1))
+                if now != head { log("[\(run)] HEAD CHANGED \(now)"); XCTAssertEqual(now, head, "[\(run)] next rows changed") }
+                if mixIndicator.exists { sawMix = true }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            log("[\(run)] samples=\(samples) sawGeneratingMix=\(sawMix) lastPos=\(lastPos) (start pos \(start.pos))")
+            XCTAssertGreaterThan(lastPos, shuffled.pos, "[\(run)] playback position did not advance")
+            XCTAssertEqual(Set(queueRows()), before, "[\(run)] the set of queued items changed")
+            if !smart { XCTAssertFalse(sawMix, "Generating mix shown with Smart Shuffle off") }
+            attachText("generating-mix-\(run)", sawMix ? "observed" : "not observed")
+            XCTAssertEqual(app.state, .runningForeground, "[\(run)] app left the foreground (crash?)")
+            transport("pause")
+            app.terminate()
+        }
+    }
+
     /// Step 2c/2d: the Autoplay and SmartMix toggles on the queue page flip and restore.
     func testG5f_AutoplayAndSmartMixTogglesFlipAndRestore() throws {
         launch(forceModes: false)

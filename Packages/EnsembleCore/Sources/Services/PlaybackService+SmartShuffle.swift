@@ -131,7 +131,10 @@ extension PlaybackService {
             if !saved.isEmpty, await !applySmartShuffleRefinement(learned) { return }
 
             let isOffline = !networkMonitor.networkState.isConnected || syncCoordinator.isOffline
-            guard !missing.isEmpty, !isOffline, isPlexStreamingAllowedOnCurrentNetwork() else { continue }
+            guard !missing.isEmpty, !isOffline, isPlexStreamingAllowedOnCurrentNetwork() else {
+                EnsembleLogger.playback("SMART_SHUFFLE: neighbours fetched=0 saved=\(saved.count) waiting=\(missing.count)")
+                continue
+            }
             var fetched = 0
             var failed = 0
             await withTaskGroup(of: (trackId: String, song: String, nearest: [String: Double]?).self) { group in
