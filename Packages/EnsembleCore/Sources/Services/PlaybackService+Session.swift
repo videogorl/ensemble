@@ -1060,7 +1060,7 @@ extension PlaybackService {
         hasPendingShuffleReorder = false
 
         var shuffled = items
-        shuffled.shuffle()
+        shuffle(&shuffled)
 
         queue = shuffled
         currentQueueIndex = 0

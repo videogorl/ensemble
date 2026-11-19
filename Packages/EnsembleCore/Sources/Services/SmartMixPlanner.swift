@@ -705,6 +705,8 @@ public final class SmartMixAnalysisService {
     static let openingVocalsDuration: TimeInterval = 45
 
     private let store: SmartMixAnalysisStore
+    /// Tempo and key of every song analysed here, by track, for Smart Shuffle.
+    let profiles: SmartShuffleProfileStore
     private let lock = NSLock()
     private var cachedAnalyses: [String: SmartMixAnalysis] = [:]
     private var analysisTasks: [String: Task<SmartMixAnalysis, Never>] = [:]
@@ -713,8 +715,9 @@ public final class SmartMixAnalysisService {
         self.init(store: SmartMixAnalysisStore())
     }
 
-    init(store: SmartMixAnalysisStore) {
+    init(store: SmartMixAnalysisStore, profiles: SmartShuffleProfileStore = SmartShuffleProfileStore()) {
         self.store = store
+        self.profiles = profiles
         Task.detached(priority: .background) { store.removeUnused() }
     }
 
@@ -741,6 +744,7 @@ public final class SmartMixAnalysisService {
         withLock { analysisTasks[cacheKey] = task }
 
         let analysis = await task.value
+        if analysis.analyzedDuration > 0 { profiles.record(SmartShuffleProfile(analysis), for: trackId) }
         withLock {
             if cachedAnalyses.count >= Self.maximumCachedAnalyses { cachedAnalyses.removeAll(keepingCapacity: true) }
             cachedAnalyses[cacheKey] = analysis

@@ -955,11 +955,13 @@ extension PlaybackService {
 
     func applyShuffleReorder(synchronizeAppleMusicQueue: Bool) {
         if isShuffleEnabled {
+            let lead = queue.indices.contains(currentQueueIndex) ? queue[currentQueueIndex] : nil
             queueController.enableShuffle(
                 queue: &queue,
                 originalQueue: &originalQueue,
                 currentQueueIndex: &currentQueueIndex,
-                playbackHistory: playbackHistory
+                playbackHistory: playbackHistory,
+                shuffleCandidates: { self.shuffle(&$0, after: lead) }
             )
         } else {
             queueController.disableShuffle(
@@ -1051,6 +1053,36 @@ extension PlaybackService {
         }
 
         EnsembleLogger.playback("SMARTMIX: \(enabled ? "enabled" : "disabled")")
+    }
+
+    /// Applies from the next shuffle; the queue as it stands keeps its order.
+    public func setSmartShuffleEnabled(_ enabled: Bool) {
+        guard isSmartShuffleEnabled != enabled else { return }
+        isSmartShuffleEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: PlaybackPreferenceKey.smartShuffleEnabled)
+        EnsembleLogger.playback("SMART_SHUFFLE: \(enabled ? "enabled" : "disabled")")
+    }
+
+    /// Shuffles `items`: with Smart Shuffle on, into a chain of songs that go together, starting from `lead`.
+    func shuffle(_ items: inout [QueueItem], after lead: QueueItem? = nil) {
+        guard isSmartShuffleEnabled else {
+            items.shuffle()
+            return
+        }
+        let profiles = smartMixAnalysisService.profiles.all()
+        func song(_ item: QueueItem) -> SmartShuffle.Song {
+            let track = item.track
+            let artist = (track.artistName ?? track.albumArtistName)?.lowercased()
+            return SmartShuffle.Song(
+                id: track.playbackIdentity,
+                album: track.albumName.map { "\(track.albumArtistName ?? "")|\($0)".lowercased() },
+                artist: artist,
+                genres: Set(track.genres),
+                profile: profiles[track.playbackIdentity] ?? SmartShuffleProfile()
+            )
+        }
+        var generator = SystemRandomNumberGenerator()
+        items = SmartShuffle.order(items, after: lead.map(song), song: song, using: &generator)
     }
 
     public func setSmartMixDisabledForAlbums(_ disabled: Bool) {
@@ -1220,7 +1252,7 @@ extension PlaybackService {
         // Create queue items as continuePlaying and shuffle
         EnsembleLogger.debug("🔄 Creating and shuffling queue...")
         var items = tracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
-        items.shuffle()
+        shuffle(&items)
         EnsembleLogger.debug("✅ Queue shuffled")
 
         // Set queue and start from beginning

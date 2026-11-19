@@ -227,6 +227,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         static let autoplayEnabled = "isAutoplayEnabled"
         static let smartMixEnabled = "isSmartMixEnabled"
         static let smartMixDisabledForAlbums = "isSmartMixDisabledForAlbums"
+        static let smartShuffleEnabled = "isSmartShuffleEnabled"
     }
 
     // MARK: - Publishers
@@ -239,7 +240,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         isSmartMixEnabled: UserDefaults.standard.bool(forKey: PlaybackPreferenceKey.smartMixEnabled),
         isSmartMixDisabledForAlbums: UserDefaults.standard.object(
             forKey: PlaybackPreferenceKey.smartMixDisabledForAlbums
-        ) as? Bool ?? true
+        ) as? Bool ?? true,
+        isSmartShuffleEnabled: UserDefaults.standard.bool(forKey: PlaybackPreferenceKey.smartShuffleEnabled)
     ) {
         didSet {
             if snapshot != oldValue { snapshotBroadcast.send(snapshot) }
@@ -336,6 +338,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     public internal(set) var isSmartMixDisabledForAlbums: Bool {
         get { snapshot.isSmartMixDisabledForAlbums }
         set { snapshot.isSmartMixDisabledForAlbums = newValue }
+    }
+    public internal(set) var isSmartShuffleEnabled: Bool {
+        get { snapshot.isSmartShuffleEnabled }
+        set { snapshot.isSmartShuffleEnabled = newValue }
     }
     public internal(set) var isSmartMixTransitionActive: Bool {
         get { snapshot.isSmartMixTransitionActive }
