@@ -154,6 +154,7 @@ struct TVSettingsView: View {
         LabeledContent(title) {
             Text(value).lineLimit(1).truncationMode(.middle)
         }
+        .focusable()   // The remote can only scroll to a row that can take focus.
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("tv.status.\(title)")
     }

@@ -170,6 +170,20 @@ final class TVBrowseUITests: TVUITestCase {
         pause(1)
     }
 
+    /// Every Status row takes focus, so the remote scrolls to the last one, and Back returns to the tab bar.
+    func testSettingsStatusRowsFocusable() {
+        let app = launch(Self.seed + ["-EnsembleTVOpenTab", "settings"])
+        let last = app.descendants(matching: .any)["tv.status.Profile storage"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 20))
+        press(.down, gap: 1.5)
+        for _ in 0..<30 where !last.hasFocus { press(.down, gap: 0.6) }
+        XCTAssertTrue(last.hasFocus, "Down reaches the last Status row")
+        pause(1.5)
+        back { tab(app, "Settings").hasFocus }
+        XCTAssertTrue(tab(app, "Settings").hasFocus, "Back from the bottom returns to the tab bar")
+        pause(1)
+    }
+
     /// Back from Now Playing goes to the tab bar; the tab keeps playing, and Right moves along the bar.
     func testBackFromNowPlayingReachesTabBar() {
         let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "600"])
