@@ -76,6 +76,11 @@ struct TVLibraryView: View {
         .onChange(of: shell.libraryPath.isEmpty) { _, isEmpty in
             if isEmpty { isReturningFromDetail = true }
         }
+        // The catalog loads when this tab opens.
+        .task {
+            models.library.start()
+            await models.library.loadLibraryIfNeeded()
+        }
     }
 
     @ViewBuilder
@@ -109,7 +114,7 @@ struct TVAlbumCard: View {
             )
         }
         .buttonStyle(TVPosterButtonStyle())
-        .contextMenu { TVCollectionActions { await shell.tracks(of: album) } }
+        .contextMenu { TVCollectionActions(pin: TVPinTarget(album: album)) { await shell.tracks(of: album) } }
         .accessibilityIdentifier("tv.album.\(album.title)")
     }
 }
@@ -119,7 +124,7 @@ struct TVArtistCard: View {
     var width = TVMetrics.gridCard
 
     var body: some View {
-        NavigationLink(value: TVDestination.displayArtist(id: artist.id)) {
+        NavigationLink(value: artist.isMerged ? TVDestination.displayArtist(id: artist.id) : .artistDetail(artist.artists[0])) {
             TVPosterLabel(
                 artwork: ArtworkView(
                     artist: artist.artworkArtist, size: .medium,
@@ -129,6 +134,7 @@ struct TVArtistCard: View {
             )
         }
         .buttonStyle(TVPosterButtonStyle())
+        .contextMenu { TVPinButton(target: TVPinTarget(artist: artist)) }
         .accessibilityIdentifier("tv.artist.\(artist.name)")
     }
 }
@@ -158,7 +164,7 @@ struct TVPlaylistCard: View {
             }
         }
         .buttonStyle(TVPosterButtonStyle())
-        .contextMenu { TVCollectionActions { await shell.tracks(of: playlist) } }
+        .contextMenu { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } }
         .accessibilityIdentifier("tv.playlist.\(playlist.title)")
     }
 }
@@ -187,8 +193,8 @@ private struct TVGenreCard: View {
     /// A stable colour per genre name, like the iPhone's genre card.
     private var color: Color {
         let palette: [Color] = [.blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo]
-        let hash = genre.title.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }
-        return palette[abs(hash) % palette.count]
+        let hash = genre.title.utf8.reduce(0) { ($0 &* 31) &+ Int($1) }   // not hashValue: that changes per launch
+        return palette[Int(hash.magnitude % UInt(palette.count))]
     }
 }
 
@@ -278,8 +284,8 @@ struct TVSongList: View {
                 }
                 .padding(.vertical, 16)
                 .focusSection()
-                ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                    TVTrackRow(track: track) { shell.play(tracks, startingAt: index) }
+                ForEach(tracks) { track in
+                    TVTrackRow(track: track) { shell.play(tracks, startingAt: tracks.firstIndex(of: track) ?? 0) }
                 }
             }
         }

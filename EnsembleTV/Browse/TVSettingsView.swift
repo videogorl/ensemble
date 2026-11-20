@@ -46,6 +46,15 @@ struct TVSettingsView: View {
                             .accessibilityIdentifier("tv.status.signIn")
                     }
                 }
+                ForEach(container.accountManager.plexAccounts, id: \.id) { account in
+                    TVAccountSources(accountId: account.id, container: container)
+                }
+                Section("Appearance") {
+                    Picker("Accent Color", selection: Binding(get: { settings.accentColor }, set: { settings.setAccentColor($0) })) {
+                        ForEach(AppAccentColor.allCases) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    .accessibilityIdentifier("tv.status.accentColor")
+                }
                 Section("Now Playing") {
                     Picker("Visualizer", selection: Binding(get: { settings.tvVisualizerMode }, set: { settings.tvVisualizerMode = $0 })) {
                         ForEach(TVVisualizerMode.allCases) { Text($0.title).tag($0) }
@@ -115,7 +124,12 @@ struct TVSettingsView: View {
         Task {
             container.playbackService.stop()
             var failed = false
-            for account in container.accountManager.plexAccounts {
+            var accounts = container.accountManager.plexAccounts
+            #if DEBUG
+            // A scripted run only ever signs out the account it seeded.
+            if TVAutomation.isActive { accounts = accounts.filter { $0.id == TVAutomation.seedAccountId } }
+            #endif
+            for account in accounts {
                 let sources = account.servers.flatMap { server in
                     server.libraries.map {
                         MusicSourceIdentifier(type: .plex, accountId: account.id, serverId: server.id, libraryId: $0.key)
@@ -184,5 +198,39 @@ struct LibraryCounts {
             albums: (try? await repository.countAlbums(sourceCompositeKeys: nil)) ?? 0,
             artists: (try? await repository.countArtists(sourceCompositeKeys: nil)) ?? 0
         )
+    }
+}
+
+/// One account's servers and libraries, with the same selection toggles as the iPhone's account screen.
+private struct TVAccountSources: View {
+    let container: DependencyContainer
+    @State private var model: MusicSourceAccountDetailViewModel
+
+    init(accountId: String, container: DependencyContainer) {
+        self.container = container
+        _model = State(initialValue: MusicSourceAccountDetailViewModel(
+            accountId: accountId,
+            accountManager: container.accountManager,
+            accountDiscoveryService: container.accountDiscoveryService,
+            syncCoordinator: container.syncCoordinator,
+            mutationCoordinator: container.mutationCoordinator,
+            webSocketCoordinator: container.webSocketCoordinator,
+            libraryRepository: container.libraryRepository
+        ))
+    }
+
+    var body: some View {
+        ForEach(model.sections) { section in
+            Section("Sources · \(section.serverName)") {
+                ForEach(section.libraries) { row in
+                    Toggle(row.title, isOn: Binding(get: { row.isEnabled }, set: { _ in Task { await model.toggleLibrary(row) } }))
+                        .accessibilityIdentifier("tv.source.\(row.title)")
+                }
+            }
+        }
+        .task {
+            model.start()
+            await model.performInitialRefreshIfNeeded()
+        }
     }
 }

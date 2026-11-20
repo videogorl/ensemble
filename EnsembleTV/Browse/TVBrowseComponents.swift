@@ -213,8 +213,52 @@ struct TVTrackActions: View {
     }
 }
 
+/// What Pin to Home pins: every source copy of a merged item, under one title, as the iPhone's menus do.
+struct TVPinTarget {
+    let type: PinnedItemType
+    let title: String
+    let items: [(id: String, sourceKey: String)]
+
+    init(album: DisplayAlbum) {
+        self.init(type: .album, title: album.title, items: album.albums.map { ($0.id, $0.sourceCompositeKey ?? "") })
+    }
+
+    init(artist: DisplayArtist) {
+        self.init(type: .artist, title: artist.name, items: artist.artists.map { ($0.id, $0.sourceCompositeKey ?? "") })
+    }
+
+    init(playlist: DisplayPlaylist) {
+        self.init(type: .playlist, title: playlist.title, items: playlist.playlists.map { ($0.id, $0.sourceCompositeKey ?? "") })
+    }
+
+    private init(type: PinnedItemType, title: String, items: [(id: String, sourceKey: String)]) {
+        self.type = type
+        self.title = title
+        self.items = items
+    }
+}
+
+/// Pin to Home or Unpin, on the shared pin store the iPhone uses.
+struct TVPinButton: View {
+    let target: TVPinTarget
+    @Environment(TVShell.self) private var shell
+
+    var body: some View {
+        let manager = shell.dependencies.pinManager
+        let isPinned = target.items.allSatisfy { manager.isPinned(id: $0.id, sourceKey: $0.sourceKey) }
+        Button(isPinned ? "Unpin from Home" : "Pin to Home", systemImage: isPinned ? "pin.slash" : "pin") {
+            if isPinned {
+                manager.unpinAll(identities: Set(target.items.map { PinnedItem.sourceScopedID(id: $0.id, sourceKey: $0.sourceKey) }))
+            } else {
+                manager.pinAll(items: target.items.map { (id: $0.id, sourceKey: $0.sourceKey, type: target.type, title: target.title) })
+            }
+        }
+    }
+}
+
 /// The long-press actions for an album, playlist or artist.
 struct TVCollectionActions: View {
+    var pin: TVPinTarget?
     let tracks: () async -> [Track]
     @Environment(TVShell.self) private var shell
 
@@ -224,5 +268,6 @@ struct TVCollectionActions: View {
         Button("Play Next", systemImage: "text.insert") { Task { shell.nowPlaying.playNext(await tracks()) } }
         Button("Play Last", systemImage: "text.append") { Task { shell.nowPlaying.playLast(await tracks()) } }
         Button("Add to Playlist…", systemImage: "text.badge.plus") { Task { shell.addToPlaylist(await tracks()) } }
+        if let pin { TVPinButton(target: pin) }
     }
 }

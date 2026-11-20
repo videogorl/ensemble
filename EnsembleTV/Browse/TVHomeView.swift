@@ -5,14 +5,18 @@ import SwiftUI
 /// Home: shelves only, one per hub, in the order `HomeViewModel` settles on.
 struct TVHomeView: View {
     @Bindable var viewModel: HomeViewModel
+    let pinned: PinnedViewModel
     @Environment(DependencyContainer.self) private var container
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
-            if !viewModel.hubs.isEmpty {
+            if !viewModel.hubs.isEmpty || !pinned.resolvedPins.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
+                        if !pinned.resolvedPins.isEmpty {
+                            TVShelf(title: "Pinned", items: pinned.resolvedPins) { TVPinnedCard(pin: $0) }
+                        }
                         ForEach(viewModel.hubs) { hub in
                             TVShelf(title: hub.title, items: hub.items) { TVHubCard(item: $0) }
                         }
@@ -33,6 +37,10 @@ struct TVHomeView: View {
                     iconSystemName: "music.note.house"
                 )
             }
+        }
+        .task {
+            pinned.start()
+            await pinned.loadPinnedItemsIfNeeded()
         }
         .task(id: viewModel.hasEnabledLibraries) { await viewModel.loadHubsIfNeeded() }
         .onAppear { viewModel.handleViewVisibilityChange(isVisible: scenePhase == .active) }
@@ -105,14 +113,32 @@ struct TVHubCard: View {
             TVTrackActions(track: track)
         case "album":
             if let album = item.album {
-                TVCollectionActions { await shell.tracks(of: .single(album)) }
+                TVCollectionActions(pin: TVPinTarget(album: .single(album))) { await shell.tracks(of: .single(album)) }
             }
         case "playlist":
             if let playlist = item.playlist {
-                TVCollectionActions { await shell.tracks(of: .single(playlist)) }
+                TVCollectionActions(pin: TVPinTarget(playlist: .single(playlist))) { await shell.tracks(of: .single(playlist)) }
             }
+        case "artist":
+            if let artist = item.artist { TVPinButton(target: TVPinTarget(artist: .single(artist))) }
         default:
             EmptyView()
+        }
+    }
+}
+
+/// A pinned album, artist or playlist as a poster; each opens like its card in Library.
+struct TVPinnedCard: View {
+    let pin: ResolvedPin
+
+    var body: some View {
+        switch pin {
+        case .album(let album, _): TVAlbumCard(album: .single(album), width: TVMetrics.shelfCard)
+        case .mergedAlbum(let album, _): TVAlbumCard(album: album, width: TVMetrics.shelfCard)
+        case .artist(let artist, _): TVArtistCard(artist: .single(artist), width: TVMetrics.artistShelfCard)
+        case .mergedArtist(let artist, _): TVArtistCard(artist: artist, width: TVMetrics.artistShelfCard)
+        case .playlist(let playlist, _): TVPlaylistCard(playlist: .single(playlist), width: TVMetrics.shelfCard)
+        case .mergedPlaylist(let playlist, _): TVPlaylistCard(playlist: playlist, width: TVMetrics.shelfCard)
         }
     }
 }

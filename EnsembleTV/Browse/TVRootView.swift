@@ -31,18 +31,26 @@ final class TVShell {
         self.dependencies = dependencies
     }
 
-    /// The songs behind an album card, resolved when playback is asked for.
+    /// The songs behind an album card, resolved when playback is asked for, without the ones the user hid.
     func tracks(of album: DisplayAlbum) async -> [Track] {
         let tracks = try? await album.resolvedTracks(
             using: dependencies.libraryRepository,
             preferences: dependencies.settingsManager.mergingPreferences,
             syncCoordinator: dependencies.syncCoordinator
         )
-        return tracks ?? []
+        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks ?? [])
     }
 
     func tracks(of playlist: DisplayPlaylist) async -> [Track] {
-        (try? await playlist.resolvedTracks(using: dependencies.playlistRepository)) ?? []
+        let tracks = (try? await playlist.resolvedTracks(using: dependencies.playlistRepository)) ?? []
+        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
+    }
+
+    /// Drops every pushed screen, so none outlives the account whose library it shows.
+    func resetNavigation() {
+        homePath = []
+        libraryPath = []
+        searchPath = []
     }
 
     /// Play, Shuffle and a track row switch to Now Playing. Play Next and Play Last do not.
@@ -82,6 +90,7 @@ final class TVScreenModels {
     let search: SearchViewModel
     let playlists: PlaylistViewModel
     let favorites: FavoritesViewModel
+    let pinned: PinnedViewModel
 
     init(dependencies: DependencyContainer) {
         library = LibraryViewModel(
@@ -117,6 +126,15 @@ final class TVScreenModels {
             settingsManager: dependencies.settingsManager,
             libraryChanges: dependencies.libraryChanges
         )
+        pinned = PinnedViewModel(
+            pinManager: dependencies.pinManager,
+            libraryRepository: dependencies.libraryRepository,
+            playlistRepository: dependencies.playlistRepository,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            settingsManager: dependencies.settingsManager
+        )
     }
 }
 
@@ -137,7 +155,7 @@ struct TVRootView: View {
         TabView(selection: $shell.selectedTab) {
             Tab("Home", systemImage: "house", value: TVShell.Tab.home) {
                 NavigationStack(path: $shell.homePath) {
-                    TVHomeView(viewModel: models.home).tvDestinations(models: models)
+                    TVHomeView(viewModel: models.home, pinned: models.pinned).tvDestinations(models: models)
                 }
             }
             Tab("Library", systemImage: "music.note.house", value: TVShell.Tab.library) {
@@ -159,6 +177,7 @@ struct TVRootView: View {
                 }
             }
         }
+        .tint(container.settingsManager.accentColor.color)
         .environment(shell)
         .playlistActionPresentation(request: $shell.playlistRequest, nowPlayingVM: shell.nowPlaying)
         // "Go to Album" and "Go to Artist" in the Now Playing menu ask the coordinator to navigate.
@@ -167,11 +186,20 @@ struct TVRootView: View {
             coordinator.pendingNavigation = nil
             shell.open(destination)
         }
-        .task {
-            models.library.start()
-            models.home.start()
-            await models.library.loadLibraryIfNeeded()
+        // Replacing a queue the user built asks first, as on iOS.
+        .alert("Replace Queue?", isPresented: Binding(
+            get: { shell.nowPlaying.isQueueReplacementConfirmationPresented },
+            set: { if !$0 { shell.nowPlaying.cancelQueueReplacement() } }
+        )) {
+            Button("Cancel", role: .cancel) { shell.nowPlaying.cancelQueueReplacement() }
+            Button("Clear Queue and Play", role: .destructive) { shell.nowPlaying.confirmQueueReplacement() }
+                .accessibilityIdentifier("tv.queue.replace")
+        } message: {
+            Text("This will replace the songs you added to the current queue.")
         }
+        // The library loads when the Library tab opens, not at launch.
+        .onChange(of: container.accountManager.plexAccounts.map(\.id)) { shell.resetNavigation() }
+        .task { models.home.start() }
         #if DEBUG
         .task {
             await TVRoot.startUpTask?.value
