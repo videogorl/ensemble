@@ -28,7 +28,9 @@ private struct TVDestinationView: View {
             TVPlaylistDetail(playlist: .single(playlist))
         case .mergedPlaylist(let title, let isSmart):
             TVLoaded(title: "playlist") {
-                models.playlists.displayPlaylists.first {
+                // The list model may not have loaded yet when a pin or search result opens this route.
+                await models.playlists.loadPlaylistsIfNeeded()
+                return models.playlists.displayPlaylists.first {
                     DisplayPlaylist.normalizedTitle($0.title) == DisplayPlaylist.normalizedTitle(title) && $0.isSmart == isSmart
                 }
             } content: { TVPlaylistDetail(playlist: $0) }
@@ -41,7 +43,8 @@ private struct TVDestinationView: View {
             TVArtistDetail(artist: .single(artist))
         case .displayArtist(let id):
             TVLoaded(title: "artist") {
-                models.library.artistBrowse.snapshot.displayArtists.first { $0.id == id }
+                await models.library.loadLibraryIfNeeded()
+                return models.library.artistBrowse.snapshot.displayArtists.first { $0.id == id }
             } content: { TVArtistDetail(artist: $0) }
         case .artist(let id, let sourceKey):
             TVLoaded(title: "artist") {
@@ -50,7 +53,8 @@ private struct TVDestinationView: View {
             } content: { TVArtistDetail(artist: $0) }
         case .displayGenre(let id):
             TVLoaded(title: "genre") {
-                models.library.genreBrowse.snapshot.displayGenres.first { $0.id == id }
+                await models.library.loadLibraryIfNeeded()
+                return models.library.genreBrowse.snapshot.displayGenres.first { $0.id == id }
             } content: { TVGenreDetail(genre: $0, library: models.library) }
         case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view:
             EnsembleStateScaffold(kind: .empty, title: "Not Available", message: "This screen isn't part of the TV app.")
@@ -135,9 +139,9 @@ private struct TVMediaDetail<Header: View>: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 4) {
-                            ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+                            ForEach(tracks) { track in
                                 TVTrackRow(track: track, showsArtwork: showsTrackArtwork, number: track.trackNumber) {
-                                    shell.play(tracks, startingAt: index)
+                                    shell.play(tracks, startingAt: tracks.firstIndex(of: track) ?? 0)
                                 }
                             }
                         }
@@ -249,7 +253,7 @@ struct TVArtistDetail: View {
                 if !tracks.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Songs").font(.title3.weight(.bold))
-                        ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { _, track in
+                        ForEach(tracks.prefix(10)) { track in
                             TVTrackRow(track: track) { shell.play(tracks, startingAt: tracks.firstIndex(of: track) ?? 0) }
                         }
                     }
@@ -271,8 +275,12 @@ struct TVArtistDetail: View {
             loadedTracks += ((try? await repository.fetchTracks(forArtist: source.id, sourceCompositeKey: sourceKey)) ?? [])
                 .map { Track(from: $0) }
         }
-        albums = DisplayAlbum.group(loadedAlbums, preferences: shell.dependencies.settingsManager.mergingPreferences)
-        tracks = loadedTracks
+        let hidden = shell.dependencies.hiddenMediaStore.snapshot
+        albums = DisplayAlbum.group(
+            loadedAlbums.filter { !hidden.isHidden($0) },
+            preferences: shell.dependencies.settingsManager.mergingPreferences
+        )
+        tracks = hidden.visibleTracks(loadedTracks)
     }
 }
 

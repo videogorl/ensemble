@@ -71,6 +71,8 @@ struct TVNowPlayingView: View {
                     }
                     .padding(.horizontal, 80)
                     .padding(.vertical, 48)
+                    // Moving between queue rows changes no focus state, so every move counts as interaction.
+                    .onMoveCommand { _ in noteInteraction() }
                     .transition(.opacity)
                 } else {
                     TVAmbientOverlay(viewModel: viewModel, track: track)

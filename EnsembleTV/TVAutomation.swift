@@ -17,12 +17,19 @@ enum TVAutomation {
         UserDefaults.standard.string(forKey: "EnsembleTVOpenTab")
     }
 
-    private static let seedAccountId = "seed"
+    /// True when a scripted run launched the app, so destructive actions can be confined to seeded data.
+    static var isActive: Bool { seedsQueue || seedsLibrary || seedsAccount || openTab != nil }
+    static let seedAccountId = "seed"
     private static let seedSource = MusicSourceIdentifier(type: .plex, accountId: "seed", serverId: "seed", libraryId: "1")
 
     /// Applies the seeding options once the launch sequence has loaded the accounts.
     @MainActor
     static func run(container: DependencyContainer) async {
+        // Never seed over, or sign out of, a TV that holds a real account.
+        guard !container.accountManager.plexAccounts.contains(where: { $0.id != seedAccountId }) else {
+            TVRoot.logger.error("Automation skipped: a real Plex account is signed in")
+            return
+        }
         if seedsLibrary || seedsQueue { await seedSourceRecord(container) }
         if seedsLibrary { await seedLibrary(container) }
         await syncSeedAccount(container)
