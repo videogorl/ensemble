@@ -1106,3 +1106,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Evidence: `TVHomeView` shows hub shelves only, and the album and playlist detail menus have no Pin item.
 - Impact: pinned items from iOS do not show on the TV; the plan places pinning after the browse shell.
 - Next step: a later step; reuse the existing pin store.
+- **`NowPlayingViewModelFavoriteTests` fails under load (suspected flaky, 2026-11-20).** Evidence: during the
+  EnsembleTV step 7 runs, one to three of its tests failed in three of four full EnsembleCore runs while a tvOS
+  simulator ran UI tests on the same Mac; the suite passed 30 of 30 three times alone on both this branch and
+  develop. Impact: noise in full-suite runs. Next step: find the timing assumption (a fixed sleep or an unawaited
+  task) and wait on the condition instead.
