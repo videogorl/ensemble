@@ -11,6 +11,7 @@
 		E0F200000000000000000201 /* TVBrowseComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000101 /* TVBrowseComponents.swift */; };
 		E0F200000000000000000202 /* TVHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000102 /* TVHomeView.swift */; };
 		E0F200000000000000000203 /* TVLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000103 /* TVLibraryView.swift */; };
+		E0F200000000000000000204 /* TVDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000104 /* TVDetailViews.swift */; };
 		9926CB082F43A106004A19A3 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9926CB072F43A106004A19A3 /* AppIcon.icon */; };
 		E0001001 /* EnsembleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001000 /* EnsembleApp.swift */; };
 		E0001003 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001002 /* AppDelegate.swift */; };
@@ -130,6 +131,7 @@
 		E0F200000000000000000101 /* TVBrowseComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVBrowseComponents.swift; sourceTree = "<group>"; };
 		E0F200000000000000000102 /* TVHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVHomeView.swift; sourceTree = "<group>"; };
 		E0F200000000000000000103 /* TVLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLibraryView.swift; sourceTree = "<group>"; };
+		E0F200000000000000000104 /* TVDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDetailViews.swift; sourceTree = "<group>"; };
 		9926CB072F43A106004A19A3 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		992E2BC62F32A1FC00491C42 /* CLAUDE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CLAUDE.md; sourceTree = "<group>"; };
 		992E2BC72F32A1FC00491C42 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -267,6 +269,7 @@
 				E0F200000000000000000101 /* TVBrowseComponents.swift */,
 				E0F200000000000000000102 /* TVHomeView.swift */,
 				E0F200000000000000000103 /* TVLibraryView.swift */,
+				E0F200000000000000000104 /* TVDetailViews.swift */,
 			);
 			path = Browse;
 			sourceTree = "<group>";
@@ -866,6 +869,7 @@
 				E0F200000000000000000201 /* TVBrowseComponents.swift in Sources */,
 				E0F200000000000000000202 /* TVHomeView.swift in Sources */,
 				E0F200000000000000000203 /* TVLibraryView.swift in Sources */,
+				E0F200000000000000000204 /* TVDetailViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
