@@ -1092,3 +1092,17 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `AuroraMetalRenderer.draw(in:)` is in the samples. On the 16 Pro with the screen off the app used under 2% of
   a core. Impact: likely the larger share of the warmth during playback with Now Playing open. Next step:
   profile a release build on Now Playing with the visualizer on and off.
+
+## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
+
+- Evidence: step 7 UI tests. The other four tabs select from the launch option; Search, the one declared with
+  `role: .search`, stays on Home. The tests reach Search with three Right presses instead.
+- Impact: none in the app; scripted runs cannot open Search at launch.
+- Next step: check whether a `TabView` selection of a `.search`-role tab at first render is ignored on tvOS 27 and
+  whether a real TV does the same.
+
+## Confirmed: Pin to Home is not on the tvOS shell (2026-11-19)
+
+- Evidence: `TVHomeView` shows hub shelves only, and the album and playlist detail menus have no Pin item.
+- Impact: pinned items from iOS do not show on the TV; the plan places pinning after the browse shell.
+- Next step: a later step; reuse the existing pin store.

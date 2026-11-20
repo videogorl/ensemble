@@ -1264,3 +1264,20 @@ Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed
   Play Next, Move Up, Move Down), and Back from ambient mode waking the controls first.
 - Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
 
+
+## EnsembleTV browse shell (step 7, 2026-11-19)
+
+Verified in the tvOS simulator with scripted Siri Remote walkthroughs on seeded data (generated artwork, no server).
+Owed on the Living Room TV:
+
+- Poster focus lift with real artwork: the shell uses its own scale and shadow style rather than the system lockup,
+  because `.borderless` showed no lift on generated artwork. Compare the two with real covers and decide.
+- Focus feel across the five tabs: Down from the tab bar lands on the selected Library category and on Now Playing's
+  play/pause; Back from Now Playing, a detail screen and a Library grid reaches the previous screen, then the tab bar.
+- Search: the system keyboard, dictation on the remote, and recent searches. The simulator keyboard is not the TV's.
+- Add to Playlist from a long-pressed track, album or playlist: the picker sheet on the TV, and the new playlist flow.
+- Settings sign-in with a real Plex PIN at plex.tv/link, and Sign Out with a real account: the library and downloads
+  are removed and Home returns to its welcome state.
+- Home shelves, the Library grids and Songs list with a real library: scroll cost, artwork loading, and the focus
+  section behaviour between shelves.
+- Long press on a poster or row on the Siri Remote's clickpad opens the context menu.

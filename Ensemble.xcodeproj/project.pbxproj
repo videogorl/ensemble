@@ -13,6 +13,8 @@
 		E0F200000000000000000203 /* TVLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000103 /* TVLibraryView.swift */; };
 		E0F200000000000000000204 /* TVDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000104 /* TVDetailViews.swift */; };
 		E0F200000000000000000205 /* TVSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000105 /* TVSearchView.swift */; };
+		E0F200000000000000000206 /* TVSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000106 /* TVSettingsView.swift */; };
+		E0F200000000000000000264 /* TVBrowseUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000164 /* TVBrowseUITests.swift */; };
 		9926CB082F43A106004A19A3 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9926CB072F43A106004A19A3 /* AppIcon.icon */; };
 		E0001001 /* EnsembleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001000 /* EnsembleApp.swift */; };
 		E0001003 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001002 /* AppDelegate.swift */; };
@@ -65,7 +67,6 @@
 		E01A0100 /* BackgroundPlaybackReadiness.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01B0100 /* BackgroundPlaybackReadiness.swift */; };
 		E01A0101 /* ShortcutIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01B0101 /* ShortcutIntents.swift */; };
 		E0F200000000000000000010 /* EnsembleTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000001 /* EnsembleTVApp.swift */; };
-		E0F200000000000000000011 /* TVStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000003 /* TVStatusView.swift */; };
 		E0F200000000000000000012 /* EnsembleCore in Frameworks */ = {isa = PBXBuildFile; productRef = E0F200000000000000000028 /* EnsembleCore */; };
 		E0F200000000000000000015 /* EnsembleUI in Frameworks */ = {isa = PBXBuildFile; productRef = E0F200000000000000000029 /* EnsembleUI */; };
 		E0F200000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000007 /* Assets.xcassets */; };
@@ -134,6 +135,8 @@
 		E0F200000000000000000103 /* TVLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLibraryView.swift; sourceTree = "<group>"; };
 		E0F200000000000000000104 /* TVDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDetailViews.swift; sourceTree = "<group>"; };
 		E0F200000000000000000105 /* TVSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSearchView.swift; sourceTree = "<group>"; };
+		E0F200000000000000000106 /* TVSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVSettingsView.swift; sourceTree = "<group>"; };
+		E0F200000000000000000164 /* TVBrowseUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVBrowseUITests.swift; sourceTree = "<group>"; };
 		9926CB072F43A106004A19A3 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		992E2BC62F32A1FC00491C42 /* CLAUDE.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CLAUDE.md; sourceTree = "<group>"; };
 		992E2BC72F32A1FC00491C42 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -197,7 +200,6 @@
 		E01B0101 /* ShortcutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutIntents.swift; sourceTree = "<group>"; };
 		E0F200000000000000000030 /* EnsembleTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EnsembleTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0F200000000000000000001 /* EnsembleTVApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnsembleTVApp.swift; sourceTree = "<group>"; };
-		E0F200000000000000000003 /* TVStatusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVStatusView.swift; sourceTree = "<group>"; };
 		E0F200000000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E0F200000000000000000005 /* EnsembleTV.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EnsembleTV.entitlements; sourceTree = "<group>"; };
 		E0F200000000000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
@@ -273,6 +275,7 @@
 				E0F200000000000000000103 /* TVLibraryView.swift */,
 				E0F200000000000000000104 /* TVDetailViews.swift */,
 				E0F200000000000000000105 /* TVSearchView.swift */,
+				E0F200000000000000000106 /* TVSettingsView.swift */,
 			);
 			path = Browse;
 			sourceTree = "<group>";
@@ -456,7 +459,6 @@
 			isa = PBXGroup;
 			children = (
 				E0F200000000000000000001 /* EnsembleTVApp.swift */,
-				E0F200000000000000000003 /* TVStatusView.swift */,
 				E0F200000000000000000041 /* TVAutomation.swift */,
 				E0F200000000000000000046 /* NowPlaying */,
 				E0F200000000000000000199 /* Browse */,
@@ -483,6 +485,7 @@
 			isa = PBXGroup;
 			children = (
 				E0F200000000000000000060 /* TVWalkthroughUITests.swift */,
+				E0F200000000000000000164 /* TVBrowseUITests.swift */,
 			);
 			path = EnsembleTVUITests;
 			sourceTree = "<group>";
@@ -862,7 +865,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				E0F200000000000000000010 /* EnsembleTVApp.swift in Sources */,
-				E0F200000000000000000011 /* TVStatusView.swift in Sources */,
 				E0F200000000000000000051 /* TVAutomation.swift in Sources */,
 				E0F200000000000000000052 /* TVNowPlayingView.swift in Sources */,
 				E0F200000000000000000053 /* TVNowPlayingControls.swift in Sources */,
@@ -874,6 +876,7 @@
 				E0F200000000000000000203 /* TVLibraryView.swift in Sources */,
 				E0F200000000000000000204 /* TVDetailViews.swift in Sources */,
 				E0F200000000000000000205 /* TVSearchView.swift in Sources */,
+				E0F200000000000000000206 /* TVSettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -882,6 +885,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E0F200000000000000000061 /* TVWalkthroughUITests.swift in Sources */,
+				E0F200000000000000000264 /* TVBrowseUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
