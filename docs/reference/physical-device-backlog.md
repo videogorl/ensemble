@@ -1250,6 +1250,28 @@ Owed on the Living Room TV: sign in with a real PIN (approve at plex.tv/link fro
 the keychain item persists across a relaunch and is separate per tvOS profile, sign out, and let an unapproved code
 expire to see the replacement code appear.
 
+## EnsembleTV on the Living Room TV, Device Hub run (steps 4-6, 2026-11-19)
+
+Build `202611191347.5139` (before step 7), Felicity's profile, driven through Device Hub's remote.
+
+| Check | Result |
+|---|---|
+| Sign in with a real PIN approved at plex.tv/link | Passed |
+| Sync one library ("Christian Music") | Passed: 439 tracks, 69 albums, 56 artists, then Idle |
+| Play Something | Passed, but about 10-15 s on "Loading" before Now Playing opened |
+| Default focus on play/pause; Select pauses and resumes | Passed |
+| Queue, Lyrics and Info panels; queue rows take focus | Passed |
+| Visualizer submenu switches Aurora, Spectrum, Off | Passed (Aurora not seen drawing; playback was paused) |
+| Start Ambient Mode from the menu | Passed |
+| Left and right on the scrubber seek 10 s | Failed: time never moved |
+| Back wakes the controls from ambient mode | Failed on the first presses; came back after Select then Back |
+| Back out of Now Playing | Failed (replaced in step 7) |
+| Crash logs | None |
+
+The three failures may be Device Hub's remote rather than the app: recheck seek and ambient Back with the
+physical Siri Remote before changing code. Still owed: the per-profile keychain check and an expired PIN
+renewing on the TV.
+
 ## EnsembleTV Now Playing (step 6, 2026-11-19)
 
 Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed on the Living Room TV:
