@@ -174,12 +174,14 @@ struct TVTrackRow: View {
             .frame(minHeight: TVMetrics.rowHeight)
         }
         .buttonStyle(TVRowButtonStyle())
-        .contextMenu { TVTrackActions(track: track) }
+        .contextMenu { if track.isLibraryAvailable { TVTrackActions(track: track) } }
+        .disabled(!track.isLibraryAvailable)
         .accessibilityIdentifier("tv.track.\(track.title)")
     }
 
     private var subtitle: String {
-        [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ")
+        let detail = [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ")
+        return [detail, track.unavailableReason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private static func clock(_ seconds: TimeInterval) -> String {

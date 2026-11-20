@@ -179,6 +179,12 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracks(for: playlists, using: playlistRepository)
     }
 
+    /// Resolves every cached membership, including tracks whose library is not synced
+    /// (as unavailable placeholders), so a playlist shows all of its songs.
+    public func resolvedItems(using playlistRepository: PlaylistRepositoryProtocol) async throws -> [PlaylistItem] {
+        try await Self.resolvedItems(for: playlists, using: playlistRepository)
+    }
+
     /// Resolves cached tracks for playlists with proven source ownership, batching
     /// source-scoped lookups before interleaving. Legacy unscoped entries are skipped
     /// because a provider-local playlist ID is not globally unique.
@@ -186,6 +192,16 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> [Track] {
+        try await resolvedItems(for: playlists, using: playlistRepository)
+            .map(\.track)
+            .filter(\.isLibraryAvailable)
+    }
+
+    /// Like `resolvedTracks`, but keeps memberships whose track is outside the synced libraries.
+    public static func resolvedItems(
+        for playlists: [Playlist],
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> [PlaylistItem] {
         guard !playlists.isEmpty else { return [] }
 
         let references = playlists.compactMap { playlist -> SourceScopedArtworkReference? in
@@ -199,8 +215,8 @@ public struct DisplayPlaylist: Identifiable, Equatable {
             ? [:]
             : try await playlistRepository.fetchPlaylistBodies(forReferences: references)
 
-        var trackSets: [[Track]] = []
-        trackSets.reserveCapacity(playlists.count)
+        var itemSets: [[PlaylistItem]] = []
+        itemSets.reserveCapacity(playlists.count)
         for playlist in playlists {
             guard let sourceCompositeKey = playlist.sourceCompositeKey else { continue }
             let reference = SourceScopedArtworkReference(
@@ -210,9 +226,9 @@ public struct DisplayPlaylist: Identifiable, Equatable {
             let cachedPlaylist = playlistsByReference[reference.lookupKey]
 
             if let cachedPlaylist {
-                trackSets.append(cachedPlaylist.tracksArray.map { Track(from: $0) })
+                itemSets.append(cachedPlaylist.playlistItemsArray.map(PlaylistItem.init(from:)))
             }
         }
-        return interleave(trackSets)
+        return PlexPlaylistMergeRules.interleaved(itemSets)
     }
 }

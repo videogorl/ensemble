@@ -41,8 +41,9 @@ final class TVShell {
         return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks ?? [])
     }
 
+    /// Every song in a playlist, including those from libraries that are not synced, which are unavailable.
     func tracks(of playlist: DisplayPlaylist) async -> [Track] {
-        let tracks = (try? await playlist.resolvedTracks(using: dependencies.playlistRepository)) ?? []
+        let tracks = ((try? await playlist.resolvedItems(using: dependencies.playlistRepository)) ?? []).map(\.track)
         return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
     }
 

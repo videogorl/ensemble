@@ -100,6 +100,9 @@ private struct TVMediaDetail<Header: View>: View {
     @Environment(TVShell.self) private var shell
     @FocusState private var isPlayFocused: Bool
 
+    /// Songs from libraries that are not synced are listed but cannot be played.
+    private var playable: [Track] { tracks.filter(\.isLibraryAvailable) }
+
     var body: some View {
         HStack(alignment: .top, spacing: TVMetrics.gutter) {
             VStack(alignment: .leading, spacing: 24) {
@@ -107,22 +110,22 @@ private struct TVMediaDetail<Header: View>: View {
                     .frame(width: TVMetrics.detailArtwork, height: TVMetrics.detailArtwork)
                 header
                 HStack(spacing: 24) {
-                    Button { shell.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
+                    Button { shell.play(playable) } label: { Label("Play", systemImage: "play.fill") }
                         .focused($isPlayFocused)
                         .accessibilityIdentifier("detail.play")
-                    Button { shell.shuffle(tracks) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button { shell.shuffle(playable) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .accessibilityIdentifier("detail.shuffle")
                     Menu {
-                        Button("Play Next", systemImage: "text.insert") { shell.nowPlaying.playNext(tracks) }
-                        Button("Play Last", systemImage: "text.append") { shell.nowPlaying.playLast(tracks) }
-                        Button("Add to Playlist…", systemImage: "text.badge.plus") { shell.addToPlaylist(tracks) }
+                        Button("Play Next", systemImage: "text.insert") { shell.nowPlaying.playNext(playable) }
+                        Button("Play Last", systemImage: "text.append") { shell.nowPlaying.playLast(playable) }
+                        Button("Add to Playlist…", systemImage: "text.badge.plus") { shell.addToPlaylist(playable) }
                     } label: {
                         Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("More")
                     .accessibilityIdentifier("detail.more")
                 }
-                .disabled(tracks.isEmpty)
+                .disabled(playable.isEmpty)
                 .lineLimit(1)
                 .fixedSize()
             }
@@ -141,7 +144,7 @@ private struct TVMediaDetail<Header: View>: View {
                         LazyVStack(spacing: 4) {
                             ForEach(tracks) { track in
                                 TVTrackRow(track: track, showsArtwork: showsTrackArtwork, number: track.trackNumber) {
-                                    shell.play(tracks, startingAt: tracks.firstIndex(of: track) ?? 0)
+                                    shell.play(playable, startingAt: playable.firstIndex(of: track) ?? 0)
                                 }
                             }
                         }
