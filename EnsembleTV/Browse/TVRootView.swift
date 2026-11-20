@@ -1,0 +1,183 @@
+import EnsembleCore
+import EnsembleUI
+import SwiftUI
+
+typealias TVDestination = NavigationCoordinator.Destination
+
+/// The shell's navigation state: the selected tab, one navigation path per browsing tab, and the one
+/// route into playback, so starting playback selects Now Playing in a single place.
+@MainActor
+@Observable
+final class TVShell {
+    enum Tab: String, Hashable {
+        case home, library, nowPlaying, search, settings
+    }
+
+    let nowPlaying: NowPlayingViewModel
+    let dependencies: DependencyContainer
+    #if DEBUG
+    var selectedTab = TVAutomation.openTab.flatMap(Tab.init(rawValue:)) ?? .home
+    #else
+    var selectedTab = Tab.home
+    #endif
+    var homePath: [TVDestination] = []
+    var libraryPath: [TVDestination] = []
+    var searchPath: [TVDestination] = []
+    /// The Add to Playlist picker, presented over whatever screen asked for it.
+    var playlistRequest: PlaylistActionPresentationRequest?
+
+    init(nowPlaying: NowPlayingViewModel, dependencies: DependencyContainer) {
+        self.nowPlaying = nowPlaying
+        self.dependencies = dependencies
+    }
+
+    /// The songs behind an album card, resolved when playback is asked for.
+    func tracks(of album: DisplayAlbum) async -> [Track] {
+        let tracks = try? await album.resolvedTracks(
+            using: dependencies.libraryRepository,
+            preferences: dependencies.settingsManager.mergingPreferences,
+            syncCoordinator: dependencies.syncCoordinator
+        )
+        return tracks ?? []
+    }
+
+    func tracks(of playlist: DisplayPlaylist) async -> [Track] {
+        (try? await playlist.resolvedTracks(using: dependencies.playlistRepository)) ?? []
+    }
+
+    /// Play, Shuffle and a track row switch to Now Playing. Play Next and Play Last do not.
+    func play(_ tracks: [Track], startingAt index: Int = 0) {
+        guard !tracks.isEmpty else { return }
+        nowPlaying.play(tracks: tracks, startingAt: index)
+        selectedTab = .nowPlaying
+    }
+
+    func shuffle(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        nowPlaying.shufflePlay(tracks: tracks)
+        selectedTab = .nowPlaying
+    }
+
+    func addToPlaylist(_ tracks: [Track]) {
+        playlistRequest = PlaylistActionPresentationHost.request(for: tracks)
+    }
+
+    /// Pushes onto the current browsing tab; from Now Playing or Settings it opens in Library.
+    func open(_ destination: TVDestination) {
+        switch selectedTab {
+        case .home: homePath.append(destination)
+        case .search: searchPath.append(destination)
+        case .library, .nowPlaying, .settings:
+            libraryPath.append(destination)
+            selectedTab = .library
+        }
+    }
+}
+
+/// The view models the browse screens share, built once for the scene.
+@MainActor
+final class TVScreenModels {
+    let library: LibraryViewModel
+    let home: HomeViewModel
+    let search: SearchViewModel
+    let playlists: PlaylistViewModel
+    let favorites: FavoritesViewModel
+
+    init(dependencies: DependencyContainer) {
+        library = LibraryViewModel(
+            libraryRepository: dependencies.libraryRepository,
+            syncCoordinator: dependencies.syncCoordinator,
+            accountManager: dependencies.accountManager,
+            settingsManager: dependencies.settingsManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            toastCenter: dependencies.toastCenter,
+            appReadinessCoordinator: dependencies.appReadinessCoordinator,
+            libraryChanges: dependencies.libraryChanges
+        )
+        home = HomeViewModel(
+            accountManager: dependencies.accountManager,
+            syncCoordinator: dependencies.syncCoordinator,
+            hubLoader: dependencies.homeHubLoader,
+            libraryRepository: dependencies.libraryRepository,
+            playlistRepository: dependencies.playlistRepository,
+            hubOrderManager: dependencies.hubOrderManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            appReadinessCoordinator: dependencies.appReadinessCoordinator,
+            libraryChanges: dependencies.libraryChanges
+        )
+        search = SearchViewModel(dependencies: dependencies)
+        playlists = PlaylistViewModel(dependencies: dependencies)
+        favorites = FavoritesViewModel(
+            libraryRepository: dependencies.libraryRepository,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            settingsManager: dependencies.settingsManager,
+            libraryChanges: dependencies.libraryChanges
+        )
+    }
+}
+
+/// The tvOS root: a top tab bar with a navigation stack per browsing tab. Now Playing is a plain tab.
+struct TVRootView: View {
+    let container: DependencyContainer
+    let models: TVScreenModels
+    @State private var shell: TVShell
+    @Environment(NavigationCoordinator.self) private var coordinator
+
+    init(container: DependencyContainer, models: TVScreenModels, nowPlaying: NowPlayingViewModel) {
+        self.container = container
+        self.models = models
+        _shell = State(initialValue: TVShell(nowPlaying: nowPlaying, dependencies: container))
+    }
+
+    var body: some View {
+        TabView(selection: $shell.selectedTab) {
+            Tab("Home", systemImage: "house", value: TVShell.Tab.home) {
+                NavigationStack(path: $shell.homePath) {
+                    TVHomeView(viewModel: models.home).tvDestinations(models: models)
+                }
+            }
+            Tab("Library", systemImage: "music.note.house", value: TVShell.Tab.library) {
+                NavigationStack(path: $shell.libraryPath) {
+                    TVLibraryView(models: models).tvDestinations(models: models)
+                }
+            }
+            Tab("Now Playing", systemImage: "waveform", value: TVShell.Tab.nowPlaying) {
+                TVNowPlayingView(viewModel: shell.nowPlaying) { shell.selectedTab = .library }
+            }
+            Tab("Search", systemImage: "magnifyingglass", value: TVShell.Tab.search, role: .search) {
+                NavigationStack(path: $shell.searchPath) {
+                    TVSearchView(viewModel: models.search).tvDestinations(models: models)
+                }
+            }
+            Tab("Settings", systemImage: "gear", value: TVShell.Tab.settings) {
+                NavigationStack {
+                    TVSettingsView(container: container)
+                }
+            }
+        }
+        .environment(shell)
+        .playlistActionPresentation(request: $shell.playlistRequest, nowPlayingVM: shell.nowPlaying)
+        // "Go to Album" and "Go to Artist" in the Now Playing menu ask the coordinator to navigate.
+        .onChange(of: coordinator.pendingNavigation?.destination) { _, destination in
+            guard let destination else { return }
+            coordinator.pendingNavigation = nil
+            shell.open(destination)
+        }
+        .task {
+            models.library.start()
+            models.home.start()
+            await models.library.loadLibraryIfNeeded()
+        }
+        #if DEBUG
+        .task {
+            await TVRoot.startUpTask?.value
+            await TVAutomation.run(container: container)
+            if TVAutomation.seedsLibrary { await models.library.refresh() }   // the first load may predate the seeded rows
+        }
+        #endif
+    }
+}

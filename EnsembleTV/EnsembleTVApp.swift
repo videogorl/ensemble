@@ -11,6 +11,8 @@ enum TVRoot {
     /// startup sync prunes queued tracks whose source it does not know.
     @MainActor static var startUpTask: Task<Void, Never>?
     @MainActor static let navigationCoordinator = NavigationCoordinator(foregroundWorkScheduler: container.foregroundWorkScheduler)
+    /// The browse screens' view models, built when the first screen needs them.
+    @MainActor static let screens = TVScreenModels(dependencies: container)
     /// The one Now Playing model, built when the screen is first needed.
     @MainActor static let nowPlaying: NowPlayingViewModel = {
         let viewModel = NowPlayingViewModel(dependencies: container, navigationCoordinator: navigationCoordinator)
@@ -73,7 +75,7 @@ struct EnsembleTVApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TVStatusView(container: TVRoot.container)
+            TVRootView(container: TVRoot.container, models: TVRoot.screens, nowPlaying: TVRoot.nowPlaying)
             .environment(TVRoot.container)
             .environment(TVRoot.navigationCoordinator)
             .mediaSourceActionHost()

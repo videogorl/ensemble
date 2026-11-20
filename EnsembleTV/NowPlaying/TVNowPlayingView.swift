@@ -29,6 +29,7 @@ struct TVNowPlayingView: View {
     let onBrowse: () -> Void
 
     @FocusState private var focus: TVNowPlayingFocus?
+    @State private var lastFocus: TVNowPlayingFocus?
     @State private var page = NowPlayingPanelPage.queue
     @State private var isAmbient = false
     @State private var lastInteraction = Date()
@@ -80,7 +81,7 @@ struct TVNowPlayingView: View {
                         .focused($focus, equals: .wake)
                         .onMoveCommand { _ in wake() }
                         // On the wake target only: an onExitCommand anywhere else, even with a nil action,
-                        // would swallow Back and stop it popping the screen.
+                        // would swallow Back, which must reach the tab bar.
                         .onExitCommand(perform: wake)
                         .accessibilityIdentifier("nowPlaying.wake")
                         // The UI tests read the screen-saver hold from here.
@@ -116,8 +117,13 @@ struct TVNowPlayingView: View {
             viewModel.togglePlayPause()
             if !isAmbient { noteInteraction() }
         }
-        .onChange(of: focus) { _, newValue in
+        .onChange(of: focus) { oldValue, newValue in
             if newValue != .wake { noteInteraction() }
+            // Down from the tab bar enters on the default control, not on whichever one is nearest. A menu
+            // closing hands focus back to the control that opened it, which stays where it was.
+            let target: TVNowPlayingFocus = playback.hasCurrentTrack ? .playPause : .browse
+            if oldValue == nil, let newValue, newValue != lastFocus, newValue != target, newValue != .wake { focus = target }
+            if let newValue { lastFocus = newValue }
         }
         // Ambient mode with music playing replaces the screen saver; paused, the system may take over.
         .onChange(of: holdsScreen, initial: true) { _, holdsScreen in setIdleTimerDisabled(holdsScreen) }

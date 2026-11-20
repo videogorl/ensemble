@@ -37,7 +37,7 @@ extension DownloadsViewModel {
     }
 }
 
-extension PlaylistViewModel {
+public extension PlaylistViewModel {
     convenience init(dependencies: DependencyContainer, observesExternalChanges: Bool = true) {
         self.init(
             playlistRepository: dependencies.playlistRepository,
@@ -98,7 +98,7 @@ extension PlaylistDetailViewModel {
     }
 }
 
-extension SearchViewModel {
+public extension SearchViewModel {
     convenience init(dependencies: DependencyContainer) {
         self.init(
             libraryRepository: dependencies.libraryRepository,

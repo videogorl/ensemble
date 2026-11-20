@@ -1,18 +1,15 @@
 import XCTest
 
-/// Scripted Siri Remote walkthroughs of the tvOS Now Playing screen. Each method is one review recording;
-/// the pauses let a viewer follow the focus. Playback comes from the DEBUG launch option
-/// `-EnsembleTVSeedQueue YES` (three generated tone files), so no Plex sign-in is needed. `-EnsembleTVOpenNowPlaying YES`
-/// opens the screen at launch.
+/// Shared Siri Remote helpers for the tvOS walkthroughs.
 @MainActor
-final class TVWalkthroughUITests: XCTestCase {
-    private let remote = XCUIRemote.shared
+class TVUITestCase: XCTestCase {
+    let remote = XCUIRemote.shared
 
     override func setUp() {
         continueAfterFailure = false
     }
 
-    private func launch(_ arguments: [String]) -> XCUIApplication {
+    func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = arguments
         app.launch()
@@ -20,7 +17,7 @@ final class TVWalkthroughUITests: XCTestCase {
         return app
     }
 
-    private func press(_ button: XCUIRemote.Button, times: Int = 1, gap: TimeInterval = 0.9) {
+    func press(_ button: XCUIRemote.Button, times: Int = 1, gap: TimeInterval = 0.9) {
         for _ in 0..<times {
             remote.press(button)
             pause(gap)
@@ -29,27 +26,27 @@ final class TVWalkthroughUITests: XCTestCase {
 
     /// Presses Back until `done` holds, at most twice. In the simulator the first Menu press after a launch or
     /// after ambient mode starts is swallowed (a second one acts); whether a real remote does this is owed on the TV.
-    private func back(until done: () -> Bool) {
+    func back(until done: () -> Bool) {
         for _ in 0..<2 where !done() {
             press(.menu, gap: 2)
         }
     }
 
-    private func pause(_ seconds: TimeInterval) {
+    func pause(_ seconds: TimeInterval) {
         Thread.sleep(forTimeInterval: seconds)
     }
 
     /// Presses `direction` until `element` has focus, up to `limit` times.
-    private func focus(_ element: XCUIElement, pressing direction: XCUIRemote.Button, limit: Int = 6) {
+    func focus(_ element: XCUIElement, pressing direction: XCUIRemote.Button, limit: Int = 6) {
         for _ in 0..<limit where !element.hasFocus { press(direction, gap: 0.7) }
     }
 
     /// A menu button reports focus on a child, not on itself.
-    private func hasFocusWithin(_ element: XCUIElement) -> Bool {
+    func hasFocusWithin(_ element: XCUIElement) -> Bool {
         element.hasFocus || element.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).count > 0
     }
 
-    private func waitForFocus(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+    func waitForFocus(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if element.hasFocus { return true }
@@ -58,16 +55,32 @@ final class TVWalkthroughUITests: XCTestCase {
         return element.hasFocus
     }
 
+    /// Down from the tab bar enters the Now Playing tab on its default control.
+    func enterControls(_ element: XCUIElement) {
+        press(.down, gap: 1.5)
+        XCTAssertTrue(waitForFocus(element), "Down from the tab bar lands on the default control")
+    }
+
+    /// The tab bar button for `title`, which reports focus while the bar has it.
+    func tab(_ app: XCUIApplication, _ title: String) -> XCUIElement { app.tabBars.buttons[title] }
+}
+
+/// Scripted Siri Remote walkthroughs of the tvOS Now Playing screen. Each method is one review recording;
+/// the pauses let a viewer follow the focus. Playback comes from the DEBUG launch option
+/// `-EnsembleTVSeedQueue YES` (three generated tone files), so no Plex sign-in is needed. `-EnsembleTVOpenTab nowPlaying`
+/// selects the tab at launch, with focus on the tab bar.
+@MainActor
+final class TVWalkthroughUITests: TVUITestCase {
     private func scrubberValue(_ app: XCUIApplication) -> String {
         (app.descendants(matching: .any)["nowPlaying.scrubber"].value as? String) ?? ""
     }
 
     /// Seeded playback opens Now Playing with focus on play/pause; transport, scrubbing, visualizer, panels, Back.
     func testNowPlayingFocusAndScrub() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "600"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "600"])
         let playPause = app.buttons["nowPlaying.playPause"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 20), "playback opens Now Playing")
-        XCTAssertTrue(waitForFocus(playPause), "default focus is play/pause")
+        enterControls(playPause)
         XCTAssertTrue(app.staticTexts["Sample Track One"].exists)
         pause(2)
 
@@ -106,16 +119,17 @@ final class TVWalkthroughUITests: XCTestCase {
         // The tvOS menu shows each item's icon; Move Down is the arrow.
         XCTAssertTrue(app.images["arrow.down"].exists, "long press opens the queue row menu")
         press(.menu, gap: 1.5)       // close the menu
-        press(.menu, gap: 2)         // Back pops to the status screen
-        XCTAssertTrue(app.buttons["tv.status.nowPlaying"].waitForExistence(timeout: 5))
+        back { self.tab(app, "Now Playing").hasFocus }  // Back goes to the tab bar
+        XCTAssertTrue(tab(app, "Now Playing").hasFocus, "Back from Now Playing reaches the tab bar")
     }
 
     /// Idle, ambient mode, a click wakes the controls, Play/Pause does not wake, Back wakes first.
     func testAmbientModeAndBackWake() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "5"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "5"])
         let playPause = app.buttons["nowPlaying.playPause"]
         let wake = app.buttons["nowPlaying.wake"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 20))
+        enterControls(playPause)     // ambient mode counts idle time only while focus is inside the tab
         XCTAssertTrue(wake.waitForExistence(timeout: 20), "ambient mode starts after the delay")
         XCTAssertFalse(playPause.exists, "controls are removed, not hidden")
         XCTAssertEqual(wake.value as? String, "idle timer off", "music plays in ambient mode")
@@ -137,17 +151,17 @@ final class TVWalkthroughUITests: XCTestCase {
         XCTAssertTrue(wake.waitForExistence(timeout: 20), "idle again")
         back { playPause.exists }    // Back wakes first
         XCTAssertTrue(playPause.waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["tv.status.nowPlaying"].exists, "the first Back only wakes")
-        back { app.buttons["tv.status.nowPlaying"].exists }  // the next one pops
-        XCTAssertTrue(app.buttons["tv.status.nowPlaying"].waitForExistence(timeout: 5))
+        XCTAssertFalse(tab(app, "Now Playing").hasFocus, "the first Back only wakes")
+        back { self.tab(app, "Now Playing").hasFocus }  // the next one reaches the tab bar
+        XCTAssertTrue(tab(app, "Now Playing").hasFocus)
     }
 
     /// The ⋯ menu starts ambient mode at once.
     func testStartAmbientFromMenu() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "600"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "600"])
         let playPause = app.buttons["nowPlaying.playPause"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForFocus(playPause))
+        enterControls(playPause)
         press(.down)
         let more = app.buttons["nowPlaying.more"]
         for _ in 0..<6 where !hasFocusWithin(more) { press(.right, gap: 0.7) }
@@ -161,23 +175,23 @@ final class TVWalkthroughUITests: XCTestCase {
 
     /// Nothing playing: the empty state and its way out.
     func testEmptyState() {
-        let app = launch(["-EnsembleTVOpenNowPlaying", "YES"])
+        let app = launch(["-EnsembleTVOpenTab", "nowPlaying"])
         XCTAssertTrue(app.staticTexts["Nothing Playing"].waitForExistence(timeout: 10))
         let browse = app.buttons["nowPlaying.browse"]
-        XCTAssertTrue(waitForFocus(browse), "default focus is Browse Library")
+        enterControls(browse)
         pause(1)
-        press(.select, gap: 2)       // no browse shell yet: goes back to the status screen
-        XCTAssertTrue(app.buttons["tv.status.nowPlaying"].waitForExistence(timeout: 5))
+        press(.select, gap: 2)       // Browse Library selects the Library tab
+        XCTAssertTrue(app.buttons["library.section.Albums"].waitForExistence(timeout: 5))
     }
 
-    /// The status screen's Ambient Mode After control offers 30 seconds, 1 minute and 5 minutes and drives the real idle delay.
+    /// Settings > Ambient Mode After offers 30 seconds, 1 minute and 5 minutes and drives the real idle delay.
     func testAmbientDelaySetting() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "settings"])
         let thirty = app.buttons["30 Seconds"], minute = app.buttons["1 Minute"], five = app.buttons["5 Minutes"]
-        XCTAssertTrue(thirty.waitForExistence(timeout: 5))
+        XCTAssertTrue(thirty.waitForExistence(timeout: 20))
         XCTAssertTrue(minute.exists && five.exists)
         XCTAssertFalse(app.buttons["Never"].exists)
-        press(.down)                 // lands on the selected segment
+        for _ in 0..<6 where ![thirty, minute, five].contains(where: \.hasFocus) { press(.down, gap: 0.8) }
         if !five.isSelected {        // left over from an interrupted run: the default is 5 minutes
             focus(five, pressing: .right)
             press(.select, gap: 1.5)
@@ -186,15 +200,22 @@ final class TVWalkthroughUITests: XCTestCase {
         focus(thirty, pressing: .left)
         press(.select, gap: 1.5)
         XCTAssertTrue(thirty.isSelected)
-        focus(app.buttons["tv.status.nowPlaying"], pressing: .up)
-        press(.select, gap: 2)       // Open Now Playing
+        func gotoTab(_ title: String, from current: String, pressing direction: XCUIRemote.Button, times: Int) {
+            for _ in 0..<6 where !tab(app, current).hasFocus { press(.up, gap: 0.8) }
+            press(direction, times: times, gap: 1.2)
+            XCTAssertTrue(tab(app, title).hasFocus)
+        }
+        gotoTab("Now Playing", from: "Settings", pressing: .left, times: 2)
+        press(.down, gap: 1.5)       // into the controls: the tab is engaged
         XCTAssertTrue(app.buttons["nowPlaying.playPause"].waitForExistence(timeout: 5))
         let started = Date()
         XCTAssertTrue(app.buttons["nowPlaying.wake"].waitForExistence(timeout: 45), "ambient after the chosen 30 seconds")
         XCTAssertGreaterThan(Date().timeIntervalSince(started), 20, "not before the delay")
         press(.select, gap: 1)       // wake
-        back { app.buttons["tv.status.nowPlaying"].exists }  // Back to the status screen
-        press(.down)
+        back { self.tab(app, "Now Playing").hasFocus }
+        press(.right, times: 2, gap: 1.2)   // Search, Settings
+        press(.down, gap: 1.5)
+        for _ in 0..<6 where ![thirty, minute, five].contains(where: \.hasFocus) { press(.down, gap: 0.8) }
         focus(five, pressing: .right)
         press(.select, gap: 2)       // restore the default
         XCTAssertTrue(five.isSelected)
@@ -202,10 +223,10 @@ final class TVWalkthroughUITests: XCTestCase {
 
     /// ⋯ > Visualizer offers Aurora, Spectrum and Off; each choice is made from the remote.
     func testVisualizerMenu() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "600"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "600"])
         let playPause = app.buttons["nowPlaying.playPause"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForFocus(playPause))
+        enterControls(playPause)
         XCTAssertFalse(app.buttons["nowPlaying.Visualizer"].exists, "the visualizer button moved into the menu")
         pause(3)
         press(.down)                 // secondary row
@@ -236,10 +257,10 @@ final class TVWalkthroughUITests: XCTestCase {
 
     /// Focus on a queue row (which the shared card does not bind) still counts as engaged: ambient mode starts.
     func testAmbientStartsWithQueueRowFocused() {
-        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenNowPlaying", "YES", "-ambientDelay", "8"])
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "8"])
         let playPause = app.buttons["nowPlaying.playPause"]
         XCTAssertTrue(playPause.waitForExistence(timeout: 20))
-        XCTAssertTrue(waitForFocus(playPause))
+        enterControls(playPause)
         let focusedRow = app.cells.matching(NSPredicate(format: "hasFocus == true"))
         press(.down)
         press(.right, times: 4)

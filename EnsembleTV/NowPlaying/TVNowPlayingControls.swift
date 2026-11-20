@@ -53,10 +53,10 @@ struct TVNowPlayingControls: View {
                 }
                 .disabled(!isFavorite && !track.actionAvailability(for: .favorite, isFavorited: false).isAvailable)
                 Menu {
-                    Picker(selection: visualizerMode) {
-                        Text("Aurora").tag(VisualizerMode.aurora)
-                        Text("Spectrum").tag(VisualizerMode.spectrum)
-                        Text("Off").tag(VisualizerMode.off)
+                    Picker(selection: Binding(get: { settings.tvVisualizerMode }, set: { settings.tvVisualizerMode = $0 })) {
+                        Text("Aurora").tag(TVVisualizerMode.aurora)
+                        Text("Spectrum").tag(TVVisualizerMode.spectrum)
+                        Text("Off").tag(TVVisualizerMode.off)
                     } label: {
                         Label("Visualizer", systemImage: "music.note.tv")
                     }
@@ -128,18 +128,28 @@ struct TVNowPlayingControls: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier("nowPlaying.\(label)")
     }
+}
 
-    // MARK: Visualizer
+/// The two existing settings behind one choice: Spectrum is the classic visualizer, Aurora the backdrop one.
+enum TVVisualizerMode: CaseIterable, Identifiable {
+    case aurora, spectrum, off
 
-    private enum VisualizerMode { case aurora, spectrum, off }
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .aurora: "Aurora"
+        case .spectrum: "Spectrum"
+        case .off: "Off"
+        }
+    }
+}
 
-    /// The two existing settings behind one choice: Spectrum is the classic visualizer, Aurora the backdrop one.
-    private var visualizerMode: Binding<VisualizerMode> {
-        Binding {
-            settings.visualizerEnabled ? .spectrum : (settings.auroraVisualizationEnabled ? .aurora : .off)
-        } set: { mode in
-            settings.visualizerEnabled = mode == .spectrum
-            settings.auroraVisualizationEnabled = mode == .aurora
+extension SettingsManager {
+    var tvVisualizerMode: TVVisualizerMode {
+        get { visualizerEnabled ? .spectrum : (auroraVisualizationEnabled ? .aurora : .off) }
+        set {
+            visualizerEnabled = newValue == .spectrum
+            auroraVisualizationEnabled = newValue == .aurora
         }
     }
 }
