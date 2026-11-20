@@ -197,4 +197,146 @@ final class TVBrowseUITests: TVUITestCase {
         XCTAssertFalse(app.buttons["nowPlaying.wake"].exists)
         XCTAssertTrue(app.buttons["library.section.Albums"].exists, "idle on Library stays on Library")
     }
+
+    // MARK: - Round 2
+
+    /// Presses Down until the context-menu item has focus, then clicks it. Menu items are cells whose label sits on a child.
+    private func chooseMenuItem(_ app: XCUIApplication, _ title: String) {
+        let cell = app.cells.containing(NSPredicate(format: "label == %@", title)).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "the menu offers \(title)")
+        for _ in 0..<8 where !cell.hasFocus { press(.down, gap: 0.8) }
+        XCTAssertTrue(cell.hasFocus, "\(title) has focus")
+        press(.select, gap: 1.5)
+    }
+
+    private func gotoTab(_ app: XCUIApplication, _ title: String, from current: String, pressing direction: XCUIRemote.Button, times: Int) {
+        for _ in 0..<8 where !tab(app, current).hasFocus { press(.up, gap: 0.8) }
+        XCTAssertTrue(tab(app, current).hasFocus, "focus reaches the tab bar")
+        press(direction, times: times, gap: 1.2)
+        XCTAssertTrue(tab(app, title).hasFocus)
+    }
+
+    /// Long press an album, Pin to Home; Home shows a Pinned shelf; long press it there, Unpin from Home.
+    func testPinAndUnpin() {
+        let app = launch(Self.seed + ["-EnsembleTVOpenTab", "library"])
+        enterLibrary(app)
+        press(.right, gap: 1.5)
+        let album = app.buttons["tv.album.Field Notes"]
+        XCTAssertTrue(album.hasFocus)
+        remote.press(.select, forDuration: 1.2)
+        pause(1.5)
+        chooseMenuItem(app, "Pin to Home")
+        pause(1)
+        gotoTab(app, "Home", from: "Library", pressing: .left, times: 1)
+        XCTAssertTrue(app.staticTexts["Pinned"].waitForExistence(timeout: 10), "Home shows a Pinned shelf")
+        press(.down, gap: 1.5)
+        let pinned = app.buttons["tv.album.Field Notes"]
+        XCTAssertTrue(pinned.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinned.hasFocus, "the Pinned shelf comes first")
+        remote.press(.select, forDuration: 1.2)
+        pause(1.5)
+        chooseMenuItem(app, "Unpin from Home")
+        pause(1.5)
+        XCTAssertFalse(app.staticTexts["Pinned"].exists, "the shelf goes with its last pin")
+    }
+
+    /// Settings > Accent Color applies at once and is remembered across launches.
+    func testAccentColor() {
+        let seed = Self.seed + ["-EnsembleTVOpenTab", "settings"]
+        let app = launch(seed)
+        let green = app.buttons["Green"], blue = app.buttons["Blue"]
+        XCTAssertTrue(green.waitForExistence(timeout: 20))
+        press(.down, gap: 1.5)
+        for _ in 0..<12 where ![green, blue].contains(where: \.hasFocus) && !app.buttons["Red"].hasFocus { press(.down, gap: 0.8) }
+        focus(green, pressing: .right, limit: 8)
+        press(.select, gap: 1.5)
+        XCTAssertTrue(green.isSelected, "Green is chosen")
+        app.terminate()
+        let again = launch(seed)
+        XCTAssertTrue(again.buttons["Green"].waitForExistence(timeout: 20))
+        XCTAssertTrue(again.buttons["Green"].isSelected, "the choice is remembered")
+        press(.down, gap: 1.5)
+        for _ in 0..<12 where !again.buttons["Green"].hasFocus && !again.buttons["Blue"].hasFocus { press(.down, gap: 0.8) }
+        focus(again.buttons["Blue"], pressing: .left, limit: 8)   // restore the default
+        press(.select, gap: 1.5)
+        XCTAssertTrue(again.buttons["Blue"].isSelected)
+    }
+
+    /// Settings > Sources lists the signed-in account's server and library with a selection toggle.
+    func testSourcesList() {
+        let app = launch(Self.seed + ["-EnsembleTVSeedAccount", "YES", "-EnsembleTVOpenTab", "settings"])
+        let toggle = app.descendants(matching: .any)["tv.source.Music"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 30), "the seeded library is listed")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Seed Server'")).firstMatch.exists, "under its server")
+        pause(1)
+    }
+
+    /// Play Next, then Play on another album: the queue is replaced, after asking when the queue was edited.
+    func testPlayNextThenPlayAlbumReplacesQueue() {
+        let app = launch(Self.seed + ["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "library"])
+        enterLibrary(app)
+        press(.right, gap: 1.5)
+        press(.select, gap: 2)                          // the first album
+        let more = app.buttons["detail.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !hasFocusWithin(more) { press(.right, gap: 0.8) }   // Shuffle, then ⋯
+        XCTAssertTrue(hasFocusWithin(more))
+        press(.select, gap: 1.5)
+        chooseMenuItem(app, "Play Next")
+        press(.menu, gap: 2)                            // back to the grid
+        press(.right, gap: 1.5)                         // the next album
+        press(.select, gap: 2)
+        let play = app.buttons["detail.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForFocus(play))
+        press(.select, gap: 2)
+        let replace = app.buttons["Clear Queue and Play"].firstMatch
+        if replace.waitForExistence(timeout: 4) {       // the queue held an edit: confirm
+            XCTAssertTrue(app.buttons["Cancel"].firstMatch.hasFocus, "the dialog starts on Cancel")
+            focus(replace, pressing: .up, limit: 2)       // the buttons are stacked
+            press(.select, gap: 2)
+        }
+        XCTAssertTrue(app.buttons["nowPlaying.playPause"].waitForExistence(timeout: 15), "playback moves to Now Playing")
+        XCTAssertTrue(app.staticTexts["Glass Hours 1"].waitForExistence(timeout: 10), "the second album's first song replaced the old one")
+        pause(2)
+    }
+
+    /// Signing out drops every pushed screen: Library is back on its categories, not on the old album.
+    func testSignOutResetsNavigation() {
+        let app = launch(Self.seed + ["-EnsembleTVSeedAccount", "YES", "-EnsembleTVOpenTab", "library"])
+        enterLibrary(app)
+        press(.right, gap: 1.5)
+        press(.select, gap: 2)
+        XCTAssertTrue(app.buttons["tv.track.Field Notes 1"].waitForExistence(timeout: 10), "an album is open")
+        gotoTab(app, "Settings", from: "Library", pressing: .right, times: 3)
+        press(.down, gap: 1.5)
+        focusRow(app, "tv.status.signOut")
+        press(.select, gap: 2)
+        let confirm = app.buttons["Sign Out"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        press(.right, gap: 1)
+        press(.select, gap: 3)
+        XCTAssertTrue(app.buttons["tv.status.signIn"].firstMatch.waitForExistence(timeout: 15), "signed out")
+        gotoTab(app, "Library", from: "Settings", pressing: .left, times: 3)
+        XCTAssertTrue(app.buttons["library.section.Albums"].waitForExistence(timeout: 10), "Library shows its categories")
+        XCTAssertFalse(app.buttons["tv.track.Field Notes 1"].exists, "the old album is gone")
+    }
+
+    /// Moving between queue rows counts as interaction: ambient mode waits until the browsing stops.
+    func testAmbientWaitsWhileBrowsingQueue() {
+        let app = launch(["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "nowPlaying", "-ambientDelay", "8"])
+        let playPause = app.buttons["nowPlaying.playPause"]
+        XCTAssertTrue(playPause.waitForExistence(timeout: 20))
+        enterControls(playPause)
+        let focusedRow = app.cells.matching(NSPredicate(format: "hasFocus == true"))
+        press(.down)
+        press(.right, times: 4)
+        for _ in 0..<3 where focusedRow.count == 0 { press(.up, gap: 0.7) }
+        XCTAssertEqual(focusedRow.count, 1, "a queue row has focus")
+        for index in 0..<6 {                       // 18 seconds of row moves, more than twice the delay
+            press(index.isMultiple(of: 2) ? .down : .up, gap: 3)
+            XCTAssertFalse(app.buttons["nowPlaying.wake"].exists, "browsing the queue is not idle")
+        }
+        XCTAssertTrue(app.buttons["nowPlaying.wake"].waitForExistence(timeout: 20), "idle again: ambient mode starts")
+    }
 }
