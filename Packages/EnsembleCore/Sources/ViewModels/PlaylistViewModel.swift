@@ -1038,7 +1038,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
             } else {
                 guard isCurrentSnapshot() else { return }
                 hasUnavailableTracks = false
-                #if os(iOS)
+                #if os(iOS) || os(tvOS)
                 if playlistSnapshot.sourceType == .appleMusic, #available(iOS 18, *) {
                     let catalogTracks = try await syncCoordinator.getAppleMusicCatalogPlaylistTracks(
                         playlistID: playlistSnapshot.id

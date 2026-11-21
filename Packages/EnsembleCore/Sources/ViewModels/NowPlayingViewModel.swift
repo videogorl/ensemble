@@ -1187,7 +1187,7 @@ public final class NowPlayingViewModel {
         }
 
         let includesAppleMusic: Bool
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if #available(iOS 18, *) {
             includesAppleMusic = syncCoordinator.accountManager.isAppleMusicEnabled
         } else {

@@ -393,7 +393,7 @@ extension PlaybackService {
             guard let audioEngine else { return false }
             return !audioEngine.scheduledTrackIdsInOrder.isEmpty || audioEngine.isSmartMixTransitionActive
         case .appleMusic:
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *) {
                     return appleMusicEngineAdapter?.hasContinuousSuccessor == true
                 }
@@ -1332,7 +1332,7 @@ extension PlaybackService {
     func resumeCore() {
         guard playbackState == .paused || playbackState == .buffering else { return }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
                 let shouldRebuildQueue = isPreBufferPending
                     || appleMusicPlaybackController?.activeQueueGeneration == nil
@@ -1493,7 +1493,7 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 appleMusicPlaybackController?.stop()
             }
@@ -1554,7 +1554,7 @@ extension PlaybackService {
         audioEngine?.cancelSmartMixTransition(continueIncoming: audioEngine?.hasPromotedSmartMixTransition == true)
         let effectiveDur = duration
         let clampedTime = effectiveDur > 0 ? max(0, min(time, effectiveDur)) : max(0, time)
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
                 appleMusicEngineAdapter?.noteSeek(to: clampedTime)
                 appleMusicPlaybackController?.seek(to: clampedTime)

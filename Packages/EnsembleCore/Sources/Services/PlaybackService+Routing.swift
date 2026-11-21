@@ -336,7 +336,7 @@ extension PlaybackService {
         skipTransitionTask?.cancel()
         skipTransitionTask = nil
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
                 // MusicKit keeps its queue, so its events must carry the new session.
                 // The native engine adopts it on resume instead.
@@ -404,7 +404,7 @@ extension PlaybackService {
                 return
             }
 
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *) {
                     appleMusicPlaybackController?.setInterruptionActive(type == .began)
                     if currentTrack?.isAppleMusic == true {
@@ -450,7 +450,7 @@ extension PlaybackService {
                 return
             }
 
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *),
                    currentTrack?.isAppleMusic == true,
                    appleMusicPlaybackController?.activeQueueGeneration != nil

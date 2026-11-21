@@ -424,7 +424,7 @@ extension PlaybackService {
             return
         }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *),
                currentTrack?.isAppleMusic == true,
                appleMusicPlaybackController?.isStationActive == true {
@@ -706,7 +706,7 @@ extension PlaybackService {
         beginSession()
         skipTransitionTask?.cancel()
         skipTransitionTask = nil
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 appleMusicPlaybackController?.stop()
             }
@@ -791,7 +791,7 @@ extension PlaybackService {
     @MainActor
     public func removeFromQueue(at index: Int) {
         var didUpdateAppleMusicStationQueue = false
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *),
                queue.indices.contains(index),
                queue[index].source == .autoplay,
@@ -993,7 +993,7 @@ extension PlaybackService {
     public func setRepeatMode(_ mode: RepeatMode) {
         repeatMode = mode
         UserDefaults.standard.set(repeatMode.rawValue, forKey: PlaybackPreferenceKey.repeatMode)
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 Task { @MainActor [weak self] in
                     guard let self,
@@ -1373,7 +1373,7 @@ extension PlaybackService {
     func clearPlaybackAfterSourcePrune() {
         beginSession()
         endTrackTransitionBackgroundTask()
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 appleMusicPlaybackController?.stop()
             }

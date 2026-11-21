@@ -554,7 +554,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     /// Queue limiting: keep small lookahead of auto-generated next suggestions (5 tracks)
     let maxQueueLookahead = 5 // Max number of future tracks to keep queued
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
         var appleMusicPlaybackController: AppleMusicPlaybackControlling?
         var appleMusicEngineAdapter: AppleMusicEngineEventAdapter?
     #endif

@@ -294,7 +294,7 @@ final class AppleMusicPlaybackOperationCoordinator: @unchecked Sendable {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import Combine
 import MusicKit
 import UIKit
@@ -523,7 +523,9 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         enrichedArtwork = nil
         lastPublishedEntryID = nil
         activeQueueGeneration = generation
+        #if !os(tvOS)   // `transition` (crossfade) is unavailable in tvOS MusicKit.
         player.transition = .none
+        #endif
         isRepeatOneEnabled = repeatOneEnabled
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         player.state.shuffleMode = .off
@@ -732,7 +734,9 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         artworkRequestMusicID = nil
         enrichedArtwork = nil
         lastPublishedEntryID = nil
+        #if !os(tvOS)
         player.transition = smartMixEnabled ? .crossfade : .none
+        #endif
         isRepeatOneEnabled = repeatOneEnabled
         player.state.repeatMode = repeatOneEnabled ? .one : MusicPlayer.RepeatMode.none
         activeQueueGeneration = generation
