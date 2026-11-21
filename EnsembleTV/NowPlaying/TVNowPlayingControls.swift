@@ -58,7 +58,9 @@ struct TVNowPlayingControls: View {
                         Text("Spectrum").tag(TVVisualizerMode.spectrum)
                         Text("Off").tag(TVVisualizerMode.off)
                     } label: {
-                        Label("Visualizer", systemImage: "music.note.tv")
+                        // Apple Music plays through MusicKit, which gives no samples to draw.
+                        Label(track.sourceCapabilities.supportsWaveform == false ? "Visualizer Unavailable" : "Visualizer",
+                              systemImage: "music.note.tv")
                     }
                     .pickerStyle(.menu)
                     .disabled(track.sourceCapabilities.supportsWaveform == false)

@@ -24,6 +24,8 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Ensemble uses Apple Music to browse and play music from your Apple Music library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ensemble needs access to your local network to connect to Plex servers.</string>
 	<key>UIBackgroundModes</key>

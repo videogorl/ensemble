@@ -285,6 +285,19 @@ final class TVBrowseUITests: TVUITestCase {
         pause(1)
     }
 
+    /// Settings lists Apple Music with Connect; pressing it asks MusicKit for access and the app survives the answer.
+    func testAppleMusicSourceEntry() {
+        let app = launch(Self.seed + ["-EnsembleTVOpenTab", "settings"])
+        let connect = app.buttons["tv.appleMusic.connect"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 20), "Settings offers Connect Apple Music")
+        press(.down, gap: 1.5)
+        focusRow(app, "tv.appleMusic.connect")
+        pause(1)
+        press(.select, gap: 4)
+        XCTAssertEqual(app.state, .runningForeground, "requesting authorization does not crash")
+        pause(1)
+    }
+
     /// Play Next, then Play on another album: the queue is replaced, after asking when the queue was edited.
     func testPlayNextThenPlayAlbumReplacesQueue() {
         let app = launch(Self.seed + ["-EnsembleTVSeedQueue", "YES", "-EnsembleTVOpenTab", "library"])

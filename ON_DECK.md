@@ -1111,3 +1111,10 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   simulator ran UI tests on the same Mac; the suite passed 30 of 30 three times alone on both this branch and
   develop. Impact: noise in full-suite runs. Next step: find the timing assumption (a fixed sleep or an unawaited
   task) and wait on the condition instead.
+- **`StreamingAudioPipelineTests.testDroppedDownloadResumesOrFailsAfterTheReserve` fails under load (suspected flaky,
+  2026-11-21).** Evidence: failed in a full EnsembleCore run (73706 not greater than 80000, then a waveform
+  comparison); passes alone, three of three. Impact: noise in full-suite runs. Next step: replace the byte-count
+  timing assumption with a wait on the pipeline state.
+- **Apple Music on tvOS has no slow artwork pan on Now Playing (confirmed, 2026-11-21).** Evidence: the UI spec asks
+  for a slow pan over the artwork for Apple Music tracks; the shared backdrop shows still artwork. Impact: cosmetic.
+  Next step: add the pan to the TV Now Playing backdrop when the track's `supportsWaveform` is false.

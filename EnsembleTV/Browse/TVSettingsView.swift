@@ -13,6 +13,9 @@ struct TVSettingsView: View {
     @State private var counts = LibraryCounts()
     @State private var isSigningIn = false
     @State private var isConfirmingSignOut = false
+    @State private var isConnectingAppleMusic = false
+    @State private var isConfirmingAppleMusicRemoval = false
+    @State private var appleMusicError: String?
     @AppStorage(TVAmbientDelay.key) private var ambientSeconds = TVAmbientDelay.defaultSeconds
 
     init(container: DependencyContainer) {
@@ -49,6 +52,7 @@ struct TVSettingsView: View {
                 ForEach(container.accountManager.plexAccounts, id: \.id) { account in
                     TVAccountSources(accountId: account.id, container: container)
                 }
+                appleMusicSection
                 Section("Appearance") {
                     Picker("Accent Color", selection: Binding(get: { settings.accentColor }, set: { settings.setAccentColor($0) })) {
                         ForEach(AppAccentColor.allCases) { Text($0.rawValue.capitalized).tag($0) }
@@ -103,6 +107,62 @@ struct TVSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your library is removed from this TV. Your music stays on your server.")
+        }
+        .confirmationDialog("Disconnect Apple Music?", isPresented: $isConfirmingAppleMusicRemoval, titleVisibility: .visible) {
+            Button("Disconnect", role: .destructive) { disconnectAppleMusic() }
+                .accessibilityIdentifier("tv.appleMusic.confirmDisconnect")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Apple Music is removed from Ensemble and its synced library data is cleared from this TV.")
+        }
+    }
+
+    @ViewBuilder
+    private var appleMusicSection: some View {
+        Section("Apple Music") {
+            if container.accountManager.isAppleMusicEnabled {
+                LabeledContent("Account", value: "Connected")
+                    .accessibilityIdentifier("tv.appleMusic.status")
+                Button("Disconnect Apple Music", role: .destructive) { isConfirmingAppleMusicRemoval = true }
+                    .accessibilityIdentifier("tv.appleMusic.disconnect")
+            } else {
+                Button("Connect Apple Music") { connectAppleMusic() }
+                    .disabled(isConnectingAppleMusic)
+                    .accessibilityIdentifier("tv.appleMusic.connect")
+                if let appleMusicError {
+                    Text(appleMusicError).font(.callout).foregroundStyle(.red)
+                        .accessibilityIdentifier("tv.appleMusic.error")
+                }
+            }
+        }
+    }
+
+    /// The system asks for access under the current profile's Apple Account; the shared flow does the rest.
+    private func connectAppleMusic() {
+        isConnectingAppleMusic = true
+        appleMusicError = nil
+        Task {
+            defer { isConnectingAppleMusic = false }
+            do {
+                try await container.syncCoordinator.connectAppleMusic()
+            } catch is CancellationError {
+            } catch {
+                appleMusicError = error.localizedDescription
+                TVRoot.logger.error("Apple Music connect failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Same sequence as removing Apple Music on iOS.
+    private func disconnectAppleMusic() {
+        Task {
+            container.playbackService.stop()
+            container.accountManager.setAppleMusicEnabled(false)
+            container.syncCoordinator.refreshProviders()
+            if await !container.syncCoordinator.cleanupRemovedSource(.appleMusic) {
+                TVRoot.logger.error("Apple Music removal: some local data could not be cleared")
+            }
+            counts = await LibraryCounts.load(from: container)
         }
     }
 
