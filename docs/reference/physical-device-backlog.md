@@ -1287,6 +1287,27 @@ Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed
 - Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
 
 
+## EnsembleTV browse shell on the Living Room TV, Device Hub run (2026-11-20)
+
+Build `202611201327.2674`, Felicity's profile, signed in with only Minibar's "Christian Music" enabled.
+
+| Check | Result |
+|---|---|
+| Five tabs; Down into Library lands on the category list | Passed |
+| Albums with real artwork, poster lift, Play switches to Now Playing and plays | Passed |
+| Accent Color changes the tint (set back to Blue) | Passed |
+| Sources lists Hiigel-Server, MattPlex and Minibar | Passed |
+| Playlists show their songs | Failed: "No Songs" when songs sit in a disabled library. Fixed in `ab5d263d`; recheck |
+| Diagnostics counts reachable | Failed: rows not focusable. Fixed in `7213b642`; recheck |
+| Replace Queue dialog after Play Next | Not reached (playlists were empty) |
+| Pin to Home | Not run: Device Hub has no long-press |
+| Search typing | Not run: Device Hub keyboard input never reached the field |
+| Scrubber seek, Back from Now Playing, Back from ambient | Unclear through Device Hub's 2-4 s lag; one Back may have left the app |
+| Crash logs | None |
+
+Owed by hand with the Siri Remote (Felicity, later): seek on the scrubber, Back on Now Playing, Back from
+ambient mode, long-press Pin to Home, and Search by typing or dictation.
+
 ## EnsembleTV browse shell (step 7, 2026-11-19)
 
 Verified in the tvOS simulator with scripted Siri Remote walkthroughs on seeded data (generated artwork, no server).
