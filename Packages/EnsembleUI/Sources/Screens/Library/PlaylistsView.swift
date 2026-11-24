@@ -105,25 +105,13 @@ public struct PlaylistsView: View {
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @Environment(\.isStageFlowActive) private var rootStageFlowActive
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    private var isMacBrowsePicker: Bool {
-        #if os(macOS)
-        presentationMode == .selectionColumn
-        #else
-        false
-        #endif
-    }
 
     private var isStageFlowActive: Bool {
         presentationMode == .compactRoot && rootStageFlowActive
     }
 
     private var shouldShowPlaylistSearch: Bool {
-        guard !isStageFlowActive else { return false }
-        #if os(macOS)
-        return selectedPlaylist == nil
-        #else
-        return true
-        #endif
+        !isStageFlowActive
     }
 
     private func filteredDisplayedPlaylists(_ displayPlaylists: [DisplayPlaylist]) -> [DisplayPlaylist] {
@@ -221,10 +209,10 @@ public struct PlaylistsView: View {
             search: LibraryBrowseSearch(
                 text: $viewModel.filterOptions.searchText,
                 prompt: "Filter playlists",
-                isVisible: shouldShowPlaylistSearch && !isMacBrowsePicker
+                isVisible: shouldShowPlaylistSearch
             ),
             hidesChrome: isStageFlowActive,
-            controlsVisible: !isStageFlowActive && !isMacBrowsePicker,
+            controlsVisible: !isStageFlowActive,
             refresh: { await viewModel.refreshFromServer() },
             loading: { loadingView },
             controls: { PlaylistBrowseControls(viewModel: viewModel, nowPlayingVM: nowPlayingVM) },

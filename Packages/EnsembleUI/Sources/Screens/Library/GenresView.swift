@@ -14,13 +14,6 @@ public struct GenresView: View {
     private let externalSelectedGenre: Binding<DisplayGenre?>?
     private let genreSnapshotCache: BrowseSnapshotCache<GenreBrowseSnapshot>
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    private var isMacBrowsePicker: Bool {
-        #if os(macOS)
-        presentationMode == .selectionColumn
-        #else
-        false
-        #endif
-    }
 
     public init(
         libraryVM: LibraryViewModel,
@@ -62,7 +55,7 @@ public struct GenresView: View {
             search: LibraryBrowseSearch(
                 text: genreFilterOptions.searchText,
                 prompt: "Filter genres",
-                isVisible: isGenreBrowseSearchVisible && !isMacBrowsePicker,
+                isVisible: isGenreBrowseSearchVisible,
                 usesNavigationBarDrawer: true
             ),
             refresh: { await libraryVM.refreshFromServer() },
@@ -75,10 +68,8 @@ public struct GenresView: View {
     }
 
     private var isGenreBrowseSearchVisible: Bool {
-        #if os(iOS)
+        // The list column keeps its own search; a genre beside it filters inline.
         if presentationMode == .selectionColumn { return true }
-        #endif
-        // macOS has one toolbar search item, shared with genre album search.
         return selectedGenre == nil &&
         navigationCoordinator.pathSnapshot(for: .genres).isEmpty &&
         !navigationCoordinator.isRouteTransitionActive(for: .genres)
@@ -452,7 +443,7 @@ private struct GenreAlbumSearchModifier: ViewModifier {
             prompt: "Filter albums"
         )
         #else
-        content.searchable(text: $text, prompt: "Filter albums")
+        content.detailSearchable(text: $text, prompt: "Filter albums")
         #endif
     }
 }

@@ -368,7 +368,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     @ViewBuilder
     private var searchableContent: some View {
         if showFilter {
-            baseContent.searchable(
+            baseContent.detailSearchable(
                 text: $viewModel.filterOptions.searchText,
                 prompt: "Search tracks"
             )

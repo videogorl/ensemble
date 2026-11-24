@@ -82,11 +82,10 @@ public struct ArtistsView: View {
             ),
             search: LibraryBrowseSearch(
                 text: artistFilterOptions.searchText,
-                prompt: "Filter artists",
-                isVisible: !isMacBrowsePicker
+                prompt: "Filter artists"
             ),
             usesToolbarMaterial: selectedArtist == nil,
-            controlsVisible: isBrowseToolbarVisible && !isMacBrowsePicker,
+            controlsVisible: isBrowseToolbarVisible,
             refresh: { await libraryVM.refreshFromServer() },
             controls: { ArtistBrowseControls(libraryVM: libraryVM) },
             content: { rootContent }
@@ -112,8 +111,10 @@ public struct ArtistsView: View {
     }
 
     private var isBrowseToolbarVisible: Bool {
-        hasLibraryContent &&
-        navigationCoordinator.pathSnapshot(for: .artists).isEmpty &&
+        guard hasLibraryContent else { return false }
+        // The Mac list column keeps its controls while its detail pushes pages.
+        if isMacBrowsePicker { return true }
+        return navigationCoordinator.pathSnapshot(for: .artists).isEmpty &&
         !navigationCoordinator.isRouteTransitionActive(for: .artists)
     }
 
