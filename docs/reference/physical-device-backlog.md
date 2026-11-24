@@ -1287,6 +1287,25 @@ Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed
 - Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
 
 
+## EnsembleTV Top Shelf, Pin to Home and remote checks, Device Hub keyboard run (2026-11-24)
+
+Build `202611241125.4051`, Felicity's profile, Ensemble in the Home Screen top row. Device Hub keyboard navigation,
+holding Enter for long-press.
+
+| Check | Result |
+|---|---|
+| Top Shelf shows Recently Played and Pinned with real artwork | Passed |
+| Selecting a Top Shelf item opens Ensemble to it | Passed (the Play/Pause action on an item not tried) |
+| Long-press Pin to Home; Home's Pinned shelf; Top Shelf's Pinned row | Passed; unpinned afterwards |
+| Back from ambient mode wakes the controls at once | Passed |
+| Search typing | Passed ("bra" listed albums and songs) |
+| Scrubber left/right seek 10 s | Unclear: time moved, but not attributable to presses; seeks aren't logged |
+| Back on Now Playing goes to the tab bar | Unclear: stayed in the app; tab bar focus not captured |
+| Crash logs | None |
+
+Owed by hand: seek on the scrubber and Back on Now Playing with the Siri Remote, and the Play/Pause action on a
+Top Shelf item.
+
 ## EnsembleTV Apple Music and Top Shelf on the Living Room TV, Device Hub run (2026-11-24)
 
 Build `202611240910.5427`, Felicity's profile, approved for this run: Allow on the MusicKit prompt, connect then
