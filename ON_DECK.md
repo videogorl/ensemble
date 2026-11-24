@@ -1128,12 +1128,13 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exist; nothing checks `accountManager.isAppleMusicEnabled`. On iOS, `ProfileView` disconnect leaves any retained
   detail screen able to play. The TV got a guard in `TVShell.play` and `shuffle` only. Impact: a screen opened
   before a disconnect can restart Apple Music. Next step: decide whether the guard belongs in `PlaybackService`.
-- **Apple Music playback on the Apple TV may take up to 30 s to start (suspected, Living Room TV, 2026-11-24).**
-  Evidence: an Apple Music album took up to about 30 s, seen through Device Hub (which lags 2-4 s). Plex no longer
-  reproduces: on build `202611241104.3841` (2026-11-24) a cold launch played in 1.4 s from queue to first render,
-  a warm switch in 0.5 s, and a resume after 3 min in the background in 0.9 s; PMS answers on the LAN in about 20 ms.
-  Audio then reaches the HomePods over AirPlay with a reported 2.0 s presentation latency. The 10-15 s Plex wait on
-  2026-11-19 was the removed status-screen "Play Something" on an older build. Impact: the TV feels unresponsive on
-  Play. Next step: the Apple Music path (`AppleMusicPlaybackController.performPlay`: catalog lookup,
-  `prepareToPlay`, `play`) has no `PlaybackJourneyLogger` marks; add them, reconnect Apple Music on the TV (needs
-  Felicity), and read the session log, which the TV now writes.
+- **Apple Music songs without a catalog ID fail at once on the Apple TV (confirmed, Living Room TV, 2026-11-24).**
+  Evidence: playing "Metamorphosis" (tracks keyed `apple-library:`, 249 of 4,182 synced songs) found each song in the
+  library, then `prepareToPlay` threw `MPMusicPlayerControllerErrorDomain error 1` within 0.25 s; two items failed and
+  the queue halted (session log 2026-11-24 11:35:39). Catalog-backed songs played. Impact: library-only (uploaded or
+  unmatched) songs cannot play on the TV. Next step: check whether iOS plays the same songs, then decide between
+  filtering them on tvOS or another MusicKit route.
+- **Slow playback start on the Apple TV did not reproduce (resolved for now, 2026-11-24).** Plex: 0.5-1.4 s from
+  queue to first render. Apple Music (new journey marks): 1.8 s cold and 1.8 s warm to MusicKit's playing state, the
+  playback clock running about 0.4 s later; `prepareToPlay` is about 1.1 s of that. The earlier 10-30 s readings came
+  through Device Hub on older builds; a play right after connecting, during the first Apple Music sync, was not timed.
