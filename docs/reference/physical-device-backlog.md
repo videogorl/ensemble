@@ -1287,6 +1287,24 @@ Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed
 - Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
 
 
+## EnsembleTV Apple Music and Top Shelf on the Living Room TV, Device Hub run (2026-11-24)
+
+Build `202611240910.5427`, Felicity's profile, approved for this run: Allow on the MusicKit prompt, connect then
+disconnect Apple Music.
+
+| Check | Result |
+|---|---|
+| Connect Apple Music (system prompt, sync) | Passed: 4,621 tracks, 1,522 albums, 1,009 artists with Apple Music |
+| Apple Music albums in Library, with artwork and tracks | Passed |
+| Play an Apple Music song; artwork backdrop, "Visualizer Unavailable" | Passed, but up to about 30 s before playback started |
+| Search with the Apple Music scope | Scope shown; not run, as Device Hub can't type |
+| Disconnect | Passed: Connect shows again, counts back to the Plex library |
+| Top Shelf | Not run: Ensemble isn't on the Home Screen top level (likely in a folder) and Device Hub can't long-press to move it |
+| Crash logs | None |
+
+Owed by hand: Top Shelf (put Ensemble in the top row; check Recently Played, Pinned, artwork, opening an item),
+Search on Apple Music, and the 10-30 s wait before playback starts (also seen with Plex on 2026-11-19).
+
 ## EnsembleTV browse shell on the Living Room TV, Device Hub run (2026-11-20)
 
 Build `202611201327.2674`, Felicity's profile, signed in with only Minibar's "Christian Music" enabled.
