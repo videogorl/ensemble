@@ -243,6 +243,7 @@ booted simulator and is not safe for concurrent runners.
 |---|---|---|
 | UUID-pinned simulator tool | Device coordinates or current element references | Preferred for concurrent lanes; verify every action on that UUID. |
 | Device Hub canvas | Mac pointer and trackpad events translated into remote device touch | Reacquire the canvas after any resize, zoom, rotation, sidebar, or window change. The device UI isn't exposed as Mac accessibility elements. |
+| Device Hub, Apple TV | Keyboard navigation with Capture Keyboard on: arrow keys, Enter for Select, Escape for Back | Hold Enter to long-press (context menus, Home Screen edit). The on-screen remote buttons have no long-press. The view lags 2-4 s, so confirm each press with a screenshot. |
 | Simulator.app through Computer Use | Mac window interaction | Treat focus as shared global state and reacquire the window before every action. |
 | iPhone Mirroring | Regular Mac pointer and trackpad interaction, including scrolling | Use its current window geometry and Mac interaction semantics, not coordinates copied from Device Hub. It remains useful while the physical phone is locked or Device Hub's input channel is stale. |
 
