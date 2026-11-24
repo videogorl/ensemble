@@ -1123,3 +1123,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   only a remote Select dismisses; the seeded library has no `thumbPath`, so the shelf showed placeholder tiles.
   Impact: link routing and the JPEG copy into the group Caches are checked by hand only. Next step: verify
   with a real Plex library on the TV; see whether tvOS shows a title-only tile when an item has no image.
+- **Shared playback entry does not check that a track's source is still enabled (suspected, 2026-11-24).** Evidence:
+  `PlaybackService+Loading.swift` plays an Apple Music track whenever `isAppleMusic` and the MusicKit controller
+  exist; nothing checks `accountManager.isAppleMusicEnabled`. On iOS, `ProfileView` disconnect leaves any retained
+  detail screen able to play. The TV got a guard in `TVShell.play` and `shuffle` only. Impact: a screen opened
+  before a disconnect can restart Apple Music. Next step: decide whether the guard belongs in `PlaybackService`.

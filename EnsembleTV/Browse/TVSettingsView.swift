@@ -16,6 +16,7 @@ struct TVSettingsView: View {
     @State private var isConnectingAppleMusic = false
     @State private var isConfirmingAppleMusicRemoval = false
     @State private var appleMusicError: String?
+    @State private var appleMusicCleanupFailed = false
     @AppStorage(TVAmbientDelay.key) private var ambientSeconds = TVAmbientDelay.defaultSeconds
 
     init(container: DependencyContainer) {
@@ -121,10 +122,22 @@ struct TVSettingsView: View {
     private var appleMusicSection: some View {
         Section("Apple Music") {
             if container.accountManager.isAppleMusicEnabled {
-                LabeledContent("Account", value: "Connected")
+                LabeledContent("Account", value: appleMusicStatus)
                     .accessibilityIdentifier("tv.appleMusic.status")
+                if let message = appleMusicSyncError {
+                    Text(message).font(.callout).foregroundStyle(.red)
+                        .accessibilityIdentifier("tv.appleMusic.syncError")
+                    Button("Try Again") { Task { await container.syncCoordinator.sync(source: .appleMusic) } }
+                        .accessibilityIdentifier("tv.appleMusic.retrySync")
+                }
                 Button("Disconnect Apple Music", role: .destructive) { isConfirmingAppleMusicRemoval = true }
                     .accessibilityIdentifier("tv.appleMusic.disconnect")
+            } else if appleMusicCleanupFailed {
+                Text("Apple Music was disconnected, but its synced data could not be fully cleared.")
+                    .font(.callout).foregroundStyle(.red)
+                    .accessibilityIdentifier("tv.appleMusic.cleanupError")
+                Button("Try Again") { clearAppleMusicData() }
+                    .accessibilityIdentifier("tv.appleMusic.retryCleanup")
             } else {
                 Button("Connect Apple Music") { connectAppleMusic() }
                     .disabled(isConnectingAppleMusic)
@@ -135,6 +148,17 @@ struct TVSettingsView: View {
                 }
             }
         }
+    }
+
+    private var appleMusicSyncError: String? {
+        guard case let .error(message) = sync.sourceStatuses[.appleMusic]?.syncStatus else { return nil }
+        return message
+    }
+
+    private var appleMusicStatus: String {
+        if appleMusicSyncError != nil { return "Sync Failed" }
+        if case .syncing = sync.sourceStatuses[.appleMusic]?.syncStatus { return "Syncing" }
+        return container.accountManager.isAppleMusicInitialSyncPending ? "Waiting to Sync" : "Connected"
     }
 
     /// The system asks for access under the current profile's Apple Account; the shared flow does the rest.
@@ -155,13 +179,17 @@ struct TVSettingsView: View {
 
     /// Same sequence as removing Apple Music on iOS.
     private func disconnectAppleMusic() {
+        container.playbackService.stop()
+        container.accountManager.setAppleMusicEnabled(false)
+        container.syncCoordinator.refreshProviders()
+        clearAppleMusicData()
+    }
+
+    /// Runs again from Try Again until the cleanup succeeds, so a failure never leaves stale data behind.
+    private func clearAppleMusicData() {
         Task {
-            container.playbackService.stop()
-            container.accountManager.setAppleMusicEnabled(false)
-            container.syncCoordinator.refreshProviders()
-            if await !container.syncCoordinator.cleanupRemovedSource(.appleMusic) {
-                TVRoot.logger.error("Apple Music removal: some local data could not be cleared")
-            }
+            appleMusicCleanupFailed = await !container.syncCoordinator.cleanupRemovedSource(.appleMusic)
+            if appleMusicCleanupFailed { TVRoot.logger.error("Apple Music removal: some local data could not be cleared") }
             counts = await LibraryCounts.load(from: container)
         }
     }

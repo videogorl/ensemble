@@ -267,23 +267,19 @@ struct TVArtistDetail: View {
         .task { await load() }
     }
 
+    /// The same loader as the iPhone's artist screen: the cache first, the catalog for an artist that is not synced.
     private func load() async {
-        let repository = shell.dependencies.libraryRepository
-        var loadedAlbums: [Album] = []
-        var loadedTracks: [Track] = []
-        for source in artist.artists {
-            guard let sourceKey = source.sourceCompositeKey else { continue }
-            loadedAlbums += ((try? await repository.fetchAlbums(forArtist: source.id, sourceCompositeKey: sourceKey)) ?? [])
-                .map { Album(from: $0) }
-            loadedTracks += ((try? await repository.fetchTracks(forArtist: source.id, sourceCompositeKey: sourceKey)) ?? [])
-                .map { Track(from: $0) }
-        }
-        let hidden = shell.dependencies.hiddenMediaStore.snapshot
-        albums = DisplayAlbum.group(
-            loadedAlbums.filter { !hidden.isHidden($0) },
-            preferences: shell.dependencies.settingsManager.mergingPreferences
+        let dependencies = shell.dependencies
+        let model = MergedArtistDetailViewModel(
+            displayArtist: artist,
+            libraryRepository: dependencies.libraryRepository,
+            syncCoordinator: dependencies.syncCoordinator,
+            accountManager: dependencies.accountManager,
+            hiddenMediaStore: dependencies.hiddenMediaStore
         )
-        tracks = hidden.visibleTracks(loadedTracks)
+        await model.load()
+        albums = DisplayAlbum.group(model.filteredAlbums, preferences: dependencies.settingsManager.mergingPreferences)
+        tracks = model.filteredTracks
     }
 }
 

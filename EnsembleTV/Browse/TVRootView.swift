@@ -43,11 +43,26 @@ final class TVShell {
 
     /// Every song in a playlist, including those from libraries that are not synced, which are unavailable.
     func tracks(of playlist: DisplayPlaylist) async -> [Track] {
-        let tracks = ((try? await playlist.resolvedItems(using: dependencies.playlistRepository)) ?? []).map(\.track)
+        var tracks = ((try? await playlist.resolvedItems(using: dependencies.playlistRepository)) ?? []).map(\.track)
+        // An Apple Music playlist that is only in the catalog has no cached body; load it as the iPhone does.
+        for member in playlist.playlists where member.sourceType == .appleMusic {
+            let cached = (try? await dependencies.playlistRepository.fetchPlaylist(
+                ratingKey: member.id, sourceCompositeKey: member.sourceCompositeKey
+            )) ?? nil
+            if cached == nil,
+               let catalog = try? await dependencies.syncCoordinator.getAppleMusicCatalogPlaylistTracks(playlistID: member.id) {
+                tracks += catalog
+            }
+        }
         return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
     }
 
-    /// Drops every pushed screen, so none outlives the account whose library it shows.
+    /// Songs from a source that has been disconnected: a screen loaded before the disconnect can still offer them.
+    private func playable(_ tracks: [Track]) -> [Track] {
+        dependencies.accountManager.isAppleMusicEnabled ? tracks : tracks.filter { !$0.isAppleMusic }
+    }
+
+    /// Drops every pushed screen, so none outlives the source whose library it shows.
     func resetNavigation() {
         homePath = []
         libraryPath = []
@@ -56,14 +71,17 @@ final class TVShell {
 
     /// Play, Shuffle and a track row switch to Now Playing. Play Next and Play Last do not.
     func play(_ tracks: [Track], startingAt index: Int = 0) {
-        guard !tracks.isEmpty else { return }
-        nowPlaying.play(tracks: tracks, startingAt: index)
+        let playable = playable(tracks)
+        guard !playable.isEmpty else { return }
+        let start = tracks.indices.contains(index) ? (playable.firstIndex(of: tracks[index]) ?? 0) : 0
+        nowPlaying.play(tracks: playable, startingAt: start)
         selectedTab = .nowPlaying
     }
 
     func shuffle(_ tracks: [Track]) {
-        guard !tracks.isEmpty else { return }
-        nowPlaying.shufflePlay(tracks: tracks)
+        let playable = playable(tracks)
+        guard !playable.isEmpty else { return }
+        nowPlaying.shufflePlay(tracks: playable)
         selectedTab = .nowPlaying
     }
 
@@ -201,7 +219,7 @@ struct TVRootView: View {
             Text("This will replace the songs you added to the current queue.")
         }
         // The library loads when the Library tab opens, not at launch.
-        .onChange(of: container.accountManager.plexAccounts.map(\.id)) { shell.resetNavigation() }
+        .onChange(of: container.accountManager.enabledSources().map(\.compositeKey)) { shell.resetNavigation() }
         .task { models.home.start() }
         .task { topShelf.start() }
         .onOpenURL { url in Task { await shell.handle(url) } }
