@@ -1138,3 +1138,10 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   queue to first render. Apple Music (new journey marks): 1.8 s cold and 1.8 s warm to MusicKit's playing state, the
   playback clock running about 0.4 s later; `prepareToPlay` is about 1.1 s of that. The earlier 10-30 s readings came
   through Device Hub on older builds; a play right after connecting, during the first Apple Music sync, was not timed.
+- **Library-only Apple Music songs can't be found in Library search on the iPhone (suspected, iPhone 16 Pro,
+  2026-11-24).** Evidence: Ensemble's database on Felicity's 16 Pro holds about 57 `apple-library:i.…` tracks with no
+  Plex duplicate (for example "Volcano", "Christmas Party 2013"); Library search for them returned No Results.
+  Where a Plex duplicate exists ("Metamorphosis" by Kardia), the Plex copy is preferred and plays. Not checked by
+  album or artist browsing. Impact: library-only songs may be unreachable on iOS. Next step: browse to one by album,
+  then check the search index for `apple-library` rows. Evidence:
+  `$TMPDIR/../claude-501/.../scratchpad/evidence/` (16 Pro and SE session logs).
