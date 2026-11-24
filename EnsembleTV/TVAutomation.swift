@@ -8,17 +8,19 @@ import Foundation
 /// - `-EnsembleTVSeedLibrary YES`: stores a small library (artists, albums, songs, playlists) whose songs play the same tones.
 /// - `-EnsembleTVSeedAccount YES`: signs in a fake Plex account that owns the seeded library, to exercise sign-out.
 ///   A launch without it removes that account again, so runs do not leave it behind.
+/// - `-EnsembleTVSeedPin YES`: with the seeded library, pins the album "Slow Tide" and the playlist "Evening Mix" to Home.
 /// - `-EnsembleTVOpenTab home|library|nowPlaying|search|settings`: selects that tab at launch.
 enum TVAutomation {
     static var seedsQueue: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedQueue") }
     static var seedsLibrary: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedLibrary") }
+    static var seedsPins: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedPin") }
     static var seedsAccount: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedAccount") }
     static var openTab: String? {
         UserDefaults.standard.string(forKey: "EnsembleTVOpenTab")
     }
 
     /// True when a scripted run launched the app, so destructive actions can be confined to seeded data.
-    static var isActive: Bool { seedsQueue || seedsLibrary || seedsAccount || openTab != nil }
+    static var isActive: Bool { seedsQueue || seedsLibrary || seedsPins || seedsAccount || openTab != nil }
     static let seedAccountId = "seed"
     private static let seedSource = MusicSourceIdentifier(type: .plex, accountId: "seed", serverId: "seed", libraryId: "1")
 
@@ -32,6 +34,12 @@ enum TVAutomation {
         }
         if seedsLibrary || seedsQueue { await seedSourceRecord(container) }
         if seedsLibrary { await seedLibrary(container) }
+        if seedsPins {
+            container.pinManager.pinAll(items: [
+                (id: "al2", sourceKey: seedSource.compositeKey, type: .album, title: "Slow Tide"),
+                (id: "p0", sourceKey: seedSource.compositeKey, type: .playlist, title: "Evening Mix")
+            ])
+        }
         await syncSeedAccount(container)
         if seedsQueue { await container.playbackService.play(tracks: seededTracks(), startingAt: 0) }
     }

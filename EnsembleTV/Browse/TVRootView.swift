@@ -144,12 +144,14 @@ struct TVRootView: View {
     let container: DependencyContainer
     let models: TVScreenModels
     @State private var shell: TVShell
+    @State private var topShelf: TVTopShelfPublisher
     @Environment(NavigationCoordinator.self) private var coordinator
 
     init(container: DependencyContainer, models: TVScreenModels, nowPlaying: NowPlayingViewModel) {
         self.container = container
         self.models = models
         _shell = State(initialValue: TVShell(nowPlaying: nowPlaying, dependencies: container))
+        _topShelf = State(initialValue: TVTopShelfPublisher(container: container, pinned: models.pinned))
     }
 
     var body: some View {
@@ -201,6 +203,8 @@ struct TVRootView: View {
         // The library loads when the Library tab opens, not at launch.
         .onChange(of: container.accountManager.plexAccounts.map(\.id)) { shell.resetNavigation() }
         .task { models.home.start() }
+        .task { topShelf.start() }
+        .onOpenURL { url in Task { await shell.handle(url) } }
         #if DEBUG
         .task {
             await TVRoot.startUpTask?.value

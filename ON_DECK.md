@@ -1118,3 +1118,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - **Apple Music on tvOS has no slow artwork pan on Now Playing (confirmed, 2026-11-21).** Evidence: the UI spec asks
   for a slow pan over the artwork for Apple Music tracks; the shared backdrop shows still artwork. Impact: cosmetic.
   Next step: add the pan to the TV Now Playing backdrop when the track's `supportsWaveform` is false.
+- **tvOS Top Shelf has no deep-link walkthrough and its artwork path is untested (2026-11-23).** Evidence:
+  `XCUIApplication` cannot open a URL on tvOS, and `simctl openurl` raises a system "Open in Ensemble?" alert that
+  only a remote Select dismisses; the seeded library has no `thumbPath`, so the shelf showed placeholder tiles.
+  Impact: link routing and the JPEG copy into the group Caches are checked by hand only. Next step: verify
+  with a real Plex library on the TV; see whether tvOS shows a title-only tile when an item has no image.

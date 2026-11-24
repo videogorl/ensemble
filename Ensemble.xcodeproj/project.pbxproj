@@ -77,6 +77,11 @@
 		E0F200000000000000000054 /* TVScrubber.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000044 /* TVScrubber.swift */; };
 		E0F200000000000000000055 /* TVAmbientOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000045 /* TVAmbientOverlay.swift */; };
 		E0F200000000000000000061 /* TVWalkthroughUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000060 /* TVWalkthroughUITests.swift */; };
+		E0F200000000000000000311 /* ContentProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000301 /* ContentProvider.swift */; };
+		E0F200000000000000000312 /* TVTopShelfSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000302 /* TVTopShelfSnapshot.swift */; };
+		E0F200000000000000000313 /* TVTopShelfSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000302 /* TVTopShelfSnapshot.swift */; };
+		E0F200000000000000000314 /* TVTopShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000306 /* TVTopShelf.swift */; };
+		E0F200000000000000000315 /* EnsembleTVTopShelf.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000305 /* EnsembleTVTopShelf.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -101,6 +106,13 @@
 			remoteGlobalIDString = E0F200000000000000000024;
 			remoteInfo = EnsembleTV;
 		};
+		E0F200000000000000000331 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E0400000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E0F200000000000000000341;
+			remoteInfo = EnsembleTVTopShelf;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -124,6 +136,17 @@
 				E0002013 /* Ensemble Watch.app in Embed Watch Content */,
 			);
 			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0F200000000000000000323 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E0F200000000000000000315 /* EnsembleTVTopShelf.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -211,6 +234,12 @@
 		E0F200000000000000000045 /* TVAmbientOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAmbientOverlay.swift; sourceTree = "<group>"; };
 		E0F200000000000000000060 /* TVWalkthroughUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVWalkthroughUITests.swift; sourceTree = "<group>"; };
 		E0F200000000000000000063 /* EnsembleTVUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EnsembleTVUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E0F200000000000000000301 /* ContentProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentProvider.swift; sourceTree = "<group>"; };
+		E0F200000000000000000302 /* TVTopShelfSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTopShelfSnapshot.swift; sourceTree = "<group>"; };
+		E0F200000000000000000303 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		E0F200000000000000000304 /* EnsembleTVTopShelf.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EnsembleTVTopShelf.entitlements; sourceTree = "<group>"; };
+		E0F200000000000000000305 /* EnsembleTVTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = EnsembleTVTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		E0F200000000000000000306 /* TVTopShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTopShelf.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -288,6 +317,7 @@
 				E0100001 /* Ensemble */,
 				E0100002 /* EnsembleWatch */,
 				E0F200000000000000000006 /* EnsembleTV */,
+				E0F200000000000000000351 /* EnsembleTVTopShelf */,
 				E0F200000000000000000062 /* EnsembleTVUITests */,
 				E0100005 /* EnsembleSiriIntentsExtension */,
 				E0100006 /* EnsembleUITests */,
@@ -343,6 +373,7 @@
 				E0000003 /* EnsembleSiriIntentsExtension.appex */,
 				E0000004 /* EnsembleUITests.xctest */,
 				E0F200000000000000000030 /* EnsembleTV.app */,
+				E0F200000000000000000305 /* EnsembleTVTopShelf.appex */,
 				E0F200000000000000000063 /* EnsembleTVUITests.xctest */,
 			);
 			name = Products;
@@ -455,11 +486,23 @@
 			path = AppIntents;
 			sourceTree = "<group>";
 		};
+		E0F200000000000000000351 /* EnsembleTVTopShelf */ = {
+			isa = PBXGroup;
+			children = (
+				E0F200000000000000000301 /* ContentProvider.swift */,
+				E0F200000000000000000302 /* TVTopShelfSnapshot.swift */,
+				E0F200000000000000000303 /* Info.plist */,
+				E0F200000000000000000304 /* EnsembleTVTopShelf.entitlements */,
+			);
+			path = EnsembleTVTopShelf;
+			sourceTree = "<group>";
+		};
 		E0F200000000000000000006 /* EnsembleTV */ = {
 			isa = PBXGroup;
 			children = (
 				E0F200000000000000000001 /* EnsembleTVApp.swift */,
 				E0F200000000000000000041 /* TVAutomation.swift */,
+				E0F200000000000000000306 /* TVTopShelf.swift */,
 				E0F200000000000000000046 /* NowPlaying */,
 				E0F200000000000000000199 /* Browse */,
 				E0F200000000000000000007 /* Assets.xcassets */,
@@ -588,11 +631,13 @@
 				E0F200000000000000000020 /* Frameworks */,
 				E0F200000000000000000021 /* Sources */,
 				E0F200000000000000000022 /* Resources */,
+				E0F200000000000000000323 /* Embed App Extensions */,
 				E0F200000000000000000023 /* ShellScript */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E0F200000000000000000332 /* PBXTargetDependency */,
 			);
 			name = EnsembleTV;
 			packageProductDependencies = (
@@ -602,6 +647,24 @@
 			productName = EnsembleTV;
 			productReference = E0F200000000000000000030 /* EnsembleTV.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E0F200000000000000000341 /* EnsembleTVTopShelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E0F200000000000000000342 /* Build configuration list for PBXNativeTarget "EnsembleTVTopShelf" */;
+			buildPhases = (
+				E0F200000000000000000321 /* Sources */,
+				E0F200000000000000000322 /* ShellScript */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = EnsembleTVTopShelf;
+			packageProductDependencies = (
+			);
+			productName = EnsembleTVTopShelf;
+			productReference = E0F200000000000000000305 /* EnsembleTVTopShelf.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		E0F200000000000000000067 /* EnsembleTVUITests */ = {
 			isa = PBXNativeTarget;
@@ -675,6 +738,7 @@
 				E0200003 /* EnsembleSiriIntentsExtension */,
 				E0200004 /* EnsembleUITests */,
 				E0F200000000000000000024 /* EnsembleTV */,
+				E0F200000000000000000341 /* EnsembleTVTopShelf */,
 				E0F200000000000000000067 /* EnsembleTVUITests */,
 			);
 		};
@@ -794,6 +858,22 @@
 			shellPath = /bin/sh;
 			shellScript = "bash \"${SRCROOT}/scripts/update_build_number.sh\"";
 		};
+		E0F200000000000000000322 /* ShellScript */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/EnsembleBuildNumber.stamp",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"${SRCROOT}/scripts/update_build_number.sh\"";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -877,6 +957,17 @@
 				E0F200000000000000000204 /* TVDetailViews.swift in Sources */,
 				E0F200000000000000000205 /* TVSearchView.swift in Sources */,
 				E0F200000000000000000206 /* TVSettingsView.swift in Sources */,
+				E0F200000000000000000313 /* TVTopShelfSnapshot.swift in Sources */,
+				E0F200000000000000000314 /* TVTopShelf.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E0F200000000000000000321 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E0F200000000000000000311 /* ContentProvider.swift in Sources */,
+				E0F200000000000000000312 /* TVTopShelfSnapshot.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -906,6 +997,11 @@
 			isa = PBXTargetDependency;
 			target = E0F200000000000000000024 /* EnsembleTV */;
 			targetProxy = E0F200000000000000000072 /* PBXContainerItemProxy */;
+		};
+		E0F200000000000000000332 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E0F200000000000000000341 /* EnsembleTVTopShelf */;
+			targetProxy = E0F200000000000000000331 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1357,6 +1453,65 @@
 			};
 			name = Release;
 		};
+		E0F200000000000000000343 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = EnsembleTVTopShelf/EnsembleTVTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 86QFS2R7RZ;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = EnsembleTVTopShelf/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.videogorl.ensemble.topshelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Debug;
+		};
+		E0F200000000000000000344 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = EnsembleTVTopShelf/EnsembleTVTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 86QFS2R7RZ;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = EnsembleTVTopShelf/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.videogorl.ensemble.topshelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
+				VALIDATE_PRODUCT = YES;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
+		};
 		E0F200000000000000000069 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1472,6 +1627,15 @@
 			buildConfigurations = (
 				E0F200000000000000000069 /* Debug */,
 				E0F200000000000000000070 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E0F200000000000000000342 /* Build configuration list for PBXNativeTarget "EnsembleTVTopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E0F200000000000000000343 /* Debug */,
+				E0F200000000000000000344 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
