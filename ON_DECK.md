@@ -1128,7 +1128,12 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exist; nothing checks `accountManager.isAppleMusicEnabled`. On iOS, `ProfileView` disconnect leaves any retained
   detail screen able to play. The TV got a guard in `TVShell.play` and `shuffle` only. Impact: a screen opened
   before a disconnect can restart Apple Music. Next step: decide whether the guard belongs in `PlaybackService`.
-- **Playback on the Apple TV takes 10 to 30 s to start (suspected, Living Room TV, 2026-11-19 and 2026-11-24).**
-  Evidence: Plex's Play Something sat on "Loading" for about 10-15 s; an Apple Music album took up to about 30 s.
-  Seen through Device Hub, which lags 2-4 s, so the numbers are rough. Impact: the TV feels unresponsive on Play.
-  Next step: time it from the app's playback log lines on the device, Plex and Apple Music separately.
+- **Apple Music playback on the Apple TV may take up to 30 s to start (suspected, Living Room TV, 2026-11-24).**
+  Evidence: an Apple Music album took up to about 30 s, seen through Device Hub (which lags 2-4 s). Plex no longer
+  reproduces: on build `202611241104.3841` (2026-11-24) a cold launch played in 1.4 s from queue to first render,
+  a warm switch in 0.5 s, and a resume after 3 min in the background in 0.9 s; PMS answers on the LAN in about 20 ms.
+  Audio then reaches the HomePods over AirPlay with a reported 2.0 s presentation latency. The 10-15 s Plex wait on
+  2026-11-19 was the removed status-screen "Play Something" on an older build. Impact: the TV feels unresponsive on
+  Play. Next step: the Apple Music path (`AppleMusicPlaybackController.performPlay`: catalog lookup,
+  `prepareToPlay`, `play`) has no `PlaybackJourneyLogger` marks; add them, reconnect Apple Music on the TV (needs
+  Felicity), and read the session log, which the TV now writes.

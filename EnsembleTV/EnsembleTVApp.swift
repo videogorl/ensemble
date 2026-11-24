@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleUI
 import OSLog
 import SwiftUI
 import UIKit
@@ -44,6 +45,14 @@ final class TVAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // The session log, as on iOS: Core, API and Persistence loggers are wired by the container.
+        let logService = TVRoot.container.persistentLogService
+        EnsembleUI.EnsembleLogger.fileLogHandler = logService.logHandler
+        logService.startSession(launch: .classify(
+            hasUserActivity: launchOptions?[.userActivityDictionary] != nil,
+            hasURL: launchOptions?[.url] != nil,
+            hasRemoteNotification: false
+        ))
         application.registerForRemoteNotifications()
         TVRoot.startUpTask = Task { await TVRoot.startUp() }
         return true
