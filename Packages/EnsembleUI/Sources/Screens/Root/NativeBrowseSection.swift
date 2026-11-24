@@ -1,3 +1,4 @@
+import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
@@ -15,7 +16,9 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
     @Binding var genre: DisplayGenre?
     @Binding var playlist: DisplayPlaylist?
     @Binding var columnVisibility: NavigationSplitViewVisibility
-    #if !os(macOS)
+    #if os(macOS)
+    @State private var isMacSidebarCollapsed = false
+    #else
     @State private var compactColumn: NavigationSplitViewColumn = .content
     #endif
 
@@ -61,10 +64,12 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
         GeometryReader { proxy in
             let rootFrame = proxy.frame(in: .named(RootChromeCoordinateSpace.name))
             MacBrowseSplitView(
-                sidebar: sidebar, picker: selectionColumn,
+                sidebar: sidebar, sidebarHeader: macSidebarHeader, picker: selectionColumn,
                 detail: detailColumn.toolbar {
-                    ToolbarItem(placement: .navigation) { MacBrowseSidebarToggle() }
-                    ToolbarItemGroup(placement: .primaryAction) { sidebarControls }
+                    if !showsMacSidebarHeader {
+                        ToolbarItem(placement: .navigation) { MacBrowseSidebarToggle() }
+                        ToolbarItemGroup(placement: .primaryAction) { sidebarControls }
+                    }
                     if isPickerToolbarVisible {
                         EnsembleBrowseToolbar {
                             pickerToolbarControls
@@ -73,6 +78,7 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
                 },
                 showsPicker: tab != nil,
                 sidebarFrameChanged: { frame in
+                    isMacSidebarCollapsed = frame == nil
                     guard let frame else {
                         sidebarChromeChanged?(.hidden)
                         return
@@ -102,6 +108,29 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
         .toolbarMaterialBackground()
         #endif
     }
+
+    #if os(macOS)
+    /// macOS 26+ pins the sidebar controls above an expanded sidebar; otherwise
+    /// they stay in the window toolbar so they remain reachable.
+    private var showsMacSidebarHeader: Bool {
+        guard #available(macOS 26.0, *) else { return false }
+        return !isMacSidebarCollapsed
+    }
+
+    private var macSidebarHeader: some View {
+        HStack(spacing: EnsembleScaffold.BrowseToolbar.itemSpacing) {
+            MacBrowseSidebarToggle()
+            Spacer(minLength: 0)
+            sidebarControls
+        }
+        .buttonStyle(.borderless)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .imageScale(.large)
+        .padding(.horizontal, EnsembleDesign.Spacing.md)
+        .padding(.vertical, EnsembleDesign.Spacing.xs)
+    }
+    #endif
 
     private var selectedID: String? {
         switch tab {

@@ -15,8 +15,10 @@ extension EnvironmentValues {
 }
 
 /// AppKit owns the panes so changing the section never replaces the sidebar.
-struct MacBrowseSplitView<Sidebar: View, Picker: View, Detail: View>: NSViewControllerRepresentable {
+struct MacBrowseSplitView<Sidebar: View, SidebarHeader: View, Picker: View, Detail: View>: NSViewControllerRepresentable {
     let sidebar: Sidebar
+    /// Pinned above the sidebar on macOS 26+; unused on earlier systems.
+    let sidebarHeader: SidebarHeader
     let picker: Picker
     let detail: Detail
     let showsPicker: Bool
@@ -41,11 +43,13 @@ struct MacBrowseSplitView<Sidebar: View, Picker: View, Detail: View>: NSViewCont
         controller.loadViewIfNeeded()
         controller.sidebarFrameChanged = sidebarFrameChanged
         let environment = context.environment
+        let toggleSidebar: () -> Void = { [weak controller] in controller?.toggleSidebar(nil) }
         controller.sidebar.rootView = pane(sidebar, environment: environment)
+        controller.sidebarHeader.rootView = pane(
+            sidebarHeader.environment(\.toggleMacBrowseSidebar, toggleSidebar), environment: environment
+        )
         controller.picker.rootView = pane(picker, environment: environment)
-        controller.detail.rootView = pane(detail.environment(\.toggleMacBrowseSidebar, { [weak controller] in
-            controller?.toggleSidebar(nil)
-        }), environment: environment)
+        controller.detail.rootView = pane(detail.environment(\.toggleMacBrowseSidebar, toggleSidebar), environment: environment)
         let collapsesPicker = !showsPicker
         if controller.pickerItem.isCollapsed != collapsesPicker {
             controller.pickerItem.isCollapsed = collapsesPicker
@@ -82,9 +86,11 @@ struct MacBrowseSplitView<Sidebar: View, Picker: View, Detail: View>: NSViewCont
         let sidebar = NSHostingController(rootView: AnyView(EmptyView()))
         let picker = NSHostingController(rootView: AnyView(EmptyView()))
         let detail = NSHostingController(rootView: AnyView(EmptyView()))
+        let sidebarHeader = NSHostingView(rootView: AnyView(EmptyView()))
         private(set) var pickerItem: NSSplitViewItem!
         var sidebarFrameChanged: ((CGRect?) -> Void)?
         private var lastSidebarFrame: CGRect?
+        private var hasPublishedSidebarFrame = false
         private var isSidebarPublicationPending = false
 
         override func viewDidLoad() {
@@ -101,6 +107,14 @@ struct MacBrowseSplitView<Sidebar: View, Picker: View, Detail: View>: NSViewCont
             sidebarItem.minimumThickness = RootSidebarColumnWidth.minimum
             sidebarItem.maximumThickness = RootSidebarColumnWidth.maximum
             sidebarItem.preferredThicknessFraction = 0.22
+            if #available(macOS 26.0, *) {
+                // The header keeps its intrinsic height; only its width follows the pane.
+                sidebarHeader.sizingOptions = [.intrinsicContentSize]
+                sidebarHeader.sceneBridgingOptions = []
+                let accessory = NSSplitViewItemAccessoryViewController()
+                accessory.view = sidebarHeader
+                sidebarItem.addTopAlignedAccessoryViewController(accessory)
+            }
             pickerItem = NSSplitViewItem(contentListWithViewController: picker)
             pickerItem.minimumThickness = 240
             pickerItem.maximumThickness = 360
@@ -114,8 +128,20 @@ struct MacBrowseSplitView<Sidebar: View, Picker: View, Detail: View>: NSViewCont
 
         override func viewDidLayout() {
             super.viewDidLayout()
+            publishSidebarFrameIfChanged()
+        }
+
+        // Collapsing a pane resizes the split's subviews without laying out this view.
+        override func splitViewDidResizeSubviews(_ notification: Notification) {
+            super.splitViewDidResizeSubviews(notification)
+            publishSidebarFrameIfChanged()
+        }
+
+        private func publishSidebarFrameIfChanged() {
             let frame: CGRect? = splitViewItems[0].isCollapsed ? nil : sidebar.view.frame
-            guard frame != lastSidebarFrame else { return }
+            // Publish the first layout even when the sidebar starts collapsed.
+            guard !hasPublishedSidebarFrame || frame != lastSidebarFrame else { return }
+            hasPublishedSidebarFrame = true
             lastSidebarFrame = frame
             guard !isSidebarPublicationPending else { return }
             isSidebarPublicationPending = true
