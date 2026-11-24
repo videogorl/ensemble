@@ -64,10 +64,10 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
         GeometryReader { proxy in
             let rootFrame = proxy.frame(in: .named(RootChromeCoordinateSpace.name))
             MacBrowseSplitView(
-                sidebar: sidebar, sidebarHeader: macSidebarHeader, picker: selectionColumn,
+                sidebar: sidebar, sidebarFooter: macSidebarFooter, picker: selectionColumn,
                 detail: detailColumn.toolbar {
-                    if !showsMacSidebarHeader {
-                        ToolbarItem(placement: .navigation) { MacBrowseSidebarToggle() }
+                    ToolbarItem(placement: .navigation) { MacBrowseSidebarToggle() }
+                    if !showsMacSidebarFooter {
                         ToolbarItemGroup(placement: .primaryAction) { sidebarControls }
                     }
                     if isPickerToolbarVisible {
@@ -110,25 +110,24 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View, SidebarControls:
     }
 
     #if os(macOS)
-    /// macOS 26+ pins the sidebar controls above an expanded sidebar; otherwise
-    /// they stay in the window toolbar so they remain reachable.
-    private var showsMacSidebarHeader: Bool {
+    /// macOS 26+ pins Downloads and Profile to the bottom of an expanded sidebar,
+    /// as Music does; otherwise they stay in the window toolbar so they remain reachable.
+    private var showsMacSidebarFooter: Bool {
         guard #available(macOS 26.0, *) else { return false }
         return !isMacSidebarCollapsed
     }
 
-    private var macSidebarHeader: some View {
+    private var macSidebarFooter: some View {
         HStack(spacing: EnsembleScaffold.BrowseToolbar.itemSpacing) {
-            MacBrowseSidebarToggle()
-            Spacer(minLength: 0)
             sidebarControls
+            Spacer(minLength: 0)
         }
         .buttonStyle(.borderless)
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .imageScale(.large)
         .padding(.horizontal, EnsembleDesign.Spacing.md)
-        .padding(.vertical, EnsembleDesign.Spacing.xs)
+        .padding(.vertical, EnsembleDesign.Spacing.sm)
     }
     #endif
 
