@@ -364,6 +364,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private var enrichedArtwork: (musicID: String, url: String)?
     private var lastPublishedEntryID: String?
     private let operations = AppleMusicPlaybackOperationCoordinator()
+    /// The track whose first `.playing` state is still owed to its playback journey.
+    private var journeyTrackIdAwaitingPlaying: String?
 
     private var currentEntry: MusicPlayer.Queue.Entry? {
         player.queue.currentEntry
@@ -510,7 +512,11 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         generation: UInt64
     ) async throws {
         beginQueuePreparation()
+        let journeyId = track.playbackIdentity
+        journeyTrackIdAwaitingPlaying = nil
+        PlaybackJourneyLogger.mark("songLookupStarted", trackId: journeyId)
         let song = try await resolveSong(for: track)
+        PlaybackJourneyLogger.mark("songLookupCompleted", trackId: journeyId)
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { return }
 
@@ -531,11 +537,15 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         player.state.shuffleMode = .off
         player.queue = ApplicationMusicPlayer.Queue(for: [song], startingAt: song)
         publishMetadata(for: song, track: track, queueGeneration: generation)
+        PlaybackJourneyLogger.mark("prepareToPlayStarted", trackId: journeyId)
         try await player.prepareToPlay()
+        PlaybackJourneyLogger.mark("prepareToPlayCompleted", trackId: journeyId)
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { return }
         player.playbackTime = startTime ?? 0
+        journeyTrackIdAwaitingPlaying = journeyId
         try await player.play()
+        PlaybackJourneyLogger.mark("playCompleted", trackId: journeyId, detail: "status=\(player.state.playbackStatus)")
         try Task.checkCancellation()
         guard acceptCompletion(for: generation) else { return }
         operations.markPlaying(generation)
@@ -576,6 +586,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             do {
                 let request = MusicCatalogResourceRequest<Song>(matching: \.id, equalTo: MusicItemID(id))
                 catalogSong = try await request.response().items.first
+                PlaybackJourneyLogger.mark("catalogLookupCompleted", trackId: track.playbackIdentity, detail: "found=\(catalogSong != nil)")
                 try Task.checkCancellation()
             } catch {
                 try Task.checkCancellation()
@@ -590,6 +601,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
                 request.limit = 1
                 request.filter(matching: \.id, equalTo: MusicItemID(id))
                 let response = try await request.response()
+                PlaybackJourneyLogger.mark("libraryLookupCompleted", trackId: track.playbackIdentity, detail: "found=\(!response.items.isEmpty)")
                 try Task.checkCancellation()
                 if let song = response.items.first {
                     if track.appleMusicCatalogID != nil {
@@ -1056,6 +1068,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
            ) {
             scheduleEndConfirmation()
         } else if playbackStatus == .playing {
+            if let journeyId = journeyTrackIdAwaitingPlaying {
+                journeyTrackIdAwaitingPlaying = nil
+                PlaybackJourneyLogger.mark("firstPlayingState", trackId: journeyId)
+            }
             let shouldReportResume = !wasPlaying && !hasReportedEnd
             pausedEndTask?.cancel()
             pausedEndTask = nil

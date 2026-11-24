@@ -195,6 +195,7 @@ extension PlaybackService {
             guard track.isAppleMusic else { return }
             let binding = RetryBinding(generation: generation, itemID: queue[currentQueueIndex].id)
 
+            PlaybackJourneyLogger.start(trackId: track.playbackIdentity, title: track.title, caller: "appleMusic")
             audioAnalyzer.pauseUpdates()
             currentTrack = track
             updatePlaybackTimes(rawTime: startTime ?? 0)
