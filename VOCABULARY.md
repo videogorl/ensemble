@@ -105,11 +105,13 @@ On iPad and AirPlay external display, the layout switches to a shared **side-by-
 | Autoplay indicator | indicator | Sparkles icon on auto-recommended tracks | `sparkles` |
 | Drag handle | control | Three-line icon for reorder drag gesture | `line.3.horizontal` |
 | Empty queue state | state | Centered icon + "Queue is empty" message | empty state |
+| Generating mix indicator | indicator | "Generating mix…" with a spinner under the queue while a Smart Shuffle is still fetching similar songs and may reorder the unplayed queue | `queue.generatingMix`, `isSmartShuffleRefining` |
 | Recommendations exhausted | indicator | "End of recommendations" text when autoplay depleted | `recommendationsExhausted` |
 | Shuffle button | control | Toggle shuffle mode (accent when active) | `shuffle` |
 | Repeat button | control | Cycle repeat mode (off/all/one, accent when active) | `repeat`, `repeat.1` |
 | SmartMix button | control | Toggle per-device silence-aware, tempo-assisted DJ-style overlap between adjacent tracks | `circle.dotted.and.circle` (`sparkles` fallback), `isSmartMixEnabled` |
 | SmartMix settings | settings page | Profile playback settings for the shared SmartMix toggle and same-album protection | `SmartMixSettingsView`, `isSmartMixDisabledForAlbums` |
+| Smart Shuffle toggle | control | On the SmartMix settings page: shuffles put songs with a similar sound, tempo and key side by side and keep an album or artist apart | `settings.smartShuffle.toggle`, `isSmartShuffleEnabled` |
 | Mixing indicator | status | Centered Now Playing scrubber status shown while a SmartMix overlap is active; scrubbing temporarily replaces it | `isSmartMixTransitionActive` |
 | SmartMix artwork dissolve | animation | Now Playing album art dissolves from the outgoing track to the incoming track at a SmartMix transition midpoint | `ControlsCard` |
 | Autoplay button | control | Toggle autoplay with cross-through when offline | `play.circle.fill`, `play.circle` |

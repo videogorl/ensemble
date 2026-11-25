@@ -544,13 +544,18 @@ public enum EnsembleScaffold {
 /// Platform-aligned browse toolbar host that keeps the macOS search spacer pattern in one place.
 public struct EnsembleBrowseToolbar<Content: View>: ToolbarContent {
     let isVisible: Bool
+    /// False in a narrow split column, where the macOS leading spacer would
+    /// push the controls past the column's edge.
+    let pushesTrailing: Bool
     @ViewBuilder let content: () -> Content
 
     public init(
         isVisible: Bool = true,
+        pushesTrailing: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.isVisible = isVisible
+        self.pushesTrailing = pushesTrailing
         self.content = content
     }
 
@@ -575,7 +580,9 @@ public struct EnsembleBrowseToolbar<Content: View>: ToolbarContent {
             }
         }
         #else
-        EnsembleToolbarLeadingSpacer()
+        if pushesTrailing {
+            EnsembleToolbarLeadingSpacer()
+        }
         ToolbarItem(placement: .primaryActionIfAvailable) {
             if isVisible {
                 HStack(spacing: EnsembleScaffold.BrowseToolbar.itemSpacing) {

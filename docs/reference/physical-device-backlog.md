@@ -1361,3 +1361,24 @@ Owed on the Living Room TV:
 - Home shelves, the Library grids and Songs list with a real library: scroll cost, artwork loading, and the focus
   section behaviour between shelves.
 - Long press on a poster or row on the Siri Remote's clickpad opens the context menu.
+## Smart Shuffle (2026-11-19, `feat/smart-shuffle-mix`)
+
+Run on the iPhone SE on 2026-11-19 (Debug build 202611191303.2048, `testG3j_SmartShuffleRefinesWithoutInterruptingPlayback`,
+an 8-song queue): playback started normally; the log showed `SMART_SHUFFLE: neighbours fetched=9 failed=0 saved=0`
+and, on a later run, `fetched=2 failed=0 saved=5`; across the refinement the current and next song, the queue
+count and the set of queued songs did not change; with Smart Shuffle off no lookup ran; no crash or error toast.
+The "Generating mix…" row was not seen (the pass is over in a moment on a short queue).
+
+Still owed on the iPhone:
+
+- Settings > SmartMix shows the Smart Shuffle toggle, and it survives a relaunch.
+- With it on, Shuffle on a long playlist starts at once; the queue shows "Generating mix…" and then settles, the
+  current and next song do not change, and the session log has `SMART_SHUFFLE: neighbours fetched=…`.
+- By ear over about 20 songs: neighbours sound related, no album or artist back to back.
+- A second shuffle of the same list is quick (`saved=` equals the queue size, `fetched=0`) and a different order.
+- On cellular with cellular streaming off, nothing is fetched and the shuffle still plays.
+- Toggling shuffle during an Apple Music item or a SmartMix overlap defers as before, and the refinement waits.
+- Shuffle off restores the original order after a refinement has run.
+- Mac: the same row under the queue list.
+- With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
+  with N above 0 once the Plex copy has been analysed.

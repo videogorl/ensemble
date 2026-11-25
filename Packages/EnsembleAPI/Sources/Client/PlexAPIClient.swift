@@ -591,6 +591,21 @@ public actor PlexAPIClient {
         return container.mediaContainer.items.filter { $0.ratingKey != ratingKey }
     }
 
+    /// The tracks of the same library section that Plex's sonic analysis places nearest to a track, closest
+    /// first. Empty when the server has not analysed the track.
+    public func getNearestTracks(ratingKey: String, limit: Int) async throws -> [PlexNearestTrack] {
+        let data = try await serverRequest(
+            path: "/library/metadata/\(ratingKey)/nearest",
+            query: [
+                "limit": String(limit),
+                "maxDistance": "1.0",
+                "excludeElements": "Media,Image,Guid",
+                "excludeFields": "summary",
+            ]
+        )
+        return try JSONDecoder().decode(PlexMediaContainer<PlexNearestTrack>.self, from: data).mediaContainer.items
+    }
+
     /// Fetch lyrics without XML/JSON transformation. Local sidecar chord files need
     /// their source whitespace preserved, and Plex's structured lyric response can
     /// strip the chord rows we need for alignment.

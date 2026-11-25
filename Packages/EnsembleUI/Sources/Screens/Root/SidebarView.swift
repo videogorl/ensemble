@@ -9,7 +9,12 @@ import AppKit
 #endif
 
 enum RootSidebarColumnWidth {
+    #if os(macOS)
+    /// Fits the sidebar toggle, Downloads and Profile above a Mac sidebar.
+    static let minimum: CGFloat = 240
+    #else
     static let minimum: CGFloat = 220
+    #endif
     static let ideal: CGFloat = 260
     static let maximum: CGFloat = 360
 }
@@ -494,7 +499,24 @@ public struct SidebarView: View {
     }
 
     private var isSidebarChromeVisible: Bool {
-        columnVisibility != .detailOnly && !(nativeBrowseTab != nil && columnVisibility == .doubleColumn)
+        // In a three-column split, double-column visibility hides the sidebar.
+        let isThreeColumn = usesMacNativeContainer || nativeBrowseTab != nil
+        return columnVisibility != .detailOnly && !(isThreeColumn && columnVisibility == .doubleColumn)
+    }
+
+    /// The name the sidebar shows for the selected single-pane section.
+    private var singlePaneTitle: String {
+        switch selection {
+        case .library(let tab): return tab.rawValue
+        case .playlist(let id, let sourceKey):
+            return (cachedSmartPlaylists + cachedRegularPlaylists)
+                .first { $0.playlistID == id && $0.sourceKey == sourceKey }?.title ?? ""
+        case .mergedPlaylist(let title, _): return title
+        case .pin(let id, let sourceKey, let type):
+            return resolvedPin(id: id, sourceKey: sourceKey, type: type)?.pinnedItem.title ?? ""
+        case .hidden: return "Hidden"
+        case nil: return ""
+        }
     }
 
     private var nativeBrowseTab: TabItem? {
@@ -600,6 +622,12 @@ public struct SidebarView: View {
             #endif
         }
         .listStyle(.sidebar)
+        #if os(macOS)
+        // Detail pages hide the window toolbar's background so artwork shows
+        // through; a hard edge keeps scrolled rows from running under the
+        // traffic lights and the buttons above the sidebar.
+        .hardTopScrollEdge()
+        #endif
         .accessibilityIdentifier("sidebar.browse")
         .safeAreaInset(edge: .bottom) {
             Color.clear
@@ -615,19 +643,15 @@ public struct SidebarView: View {
             max: RootSidebarColumnWidth.maximum
         )
         .toolbar {
-            if !usesMacNativeContainer {
-                ToolbarItemGroup(placement: .primaryActionIfAvailable) {
-                    downloadsToolbarButton
-                    #if !os(macOS)
-                    ProfileToolbarButton()
-                    #endif
-                }
-                #if os(macOS)
-                ToolbarItem {
-                    ProfileToolbarButton()
-                }
-                #endif
+            #if os(macOS)
+            // The sidebar column's items sit in the title bar above the sidebar,
+            // and leave with it; only the system collapse button stays.
+            ToolbarItemGroup {
+                if isSidebarChromeVisible { sidebarToolbarControls }
             }
+            #else
+            ToolbarItemGroup(placement: .primaryActionIfAvailable) { sidebarToolbarControls }
+            #endif
         }
         // Sync cached sidebar playlists from VM publisher. Using @State + .onReceive
         // instead of computed properties ensures updates survive NavigationSplitView
@@ -636,24 +660,22 @@ public struct SidebarView: View {
             rebuildCachedSidebarPlaylists()
         }
         .background {
-            if !usesMacNativeContainer {
-                GeometryReader { proxy in
-                    let width = proxy.size.width
-                    let frame = proxy.frame(in: .named(RootChromeCoordinateSpace.name))
-                    RootSidebarChromeRegistrationView(isVisible: isSidebarChromeVisible)
-                        .onAppear {
-                            publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: width)
-                        }
-                        .onChange(of: width) { newWidth in
-                            publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: newWidth)
-                        }
-                        .onChange(of: frame) { newFrame in
-                            publishRootSidebarChromeRegistration(frame: newFrame, fallbackWidth: width)
-                        }
-                        .onChange(of: isSidebarChromeVisible) { _ in
-                            publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: width)
-                        }
-                }
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                let frame = proxy.frame(in: .named(RootChromeCoordinateSpace.name))
+                RootSidebarChromeRegistrationView(isVisible: isSidebarChromeVisible)
+                    .onAppear {
+                        publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: width)
+                    }
+                    .onChange(of: width) { newWidth in
+                        publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: newWidth)
+                    }
+                    .onChange(of: frame) { newFrame in
+                        publishRootSidebarChromeRegistration(frame: newFrame, fallbackWidth: width)
+                    }
+                    .onChange(of: isSidebarChromeVisible) { _ in
+                        publishRootSidebarChromeRegistration(frame: frame, fallbackWidth: width)
+                    }
             }
         }
     }
@@ -960,8 +982,7 @@ public struct SidebarView: View {
         NativeBrowseSection(
             tab: nativeBrowseTab, sidebar: sidebarColumn,
             fallbackDetail: detailContainerView.macEditorToolbarRoleIfAvailable(),
-            sidebarControls: sidebarToolbarControls,
-            sidebarChromeChanged: rootSidebarChromeRegistrationHandler,
+            singlePaneTitle: singlePaneTitle,
             nowPlayingVM: nowPlayingVM, viewModels: viewModels,
             rootSelection: $selection,
             artist: $selectedArtist, genre: $selectedGenre, playlist: $selectedPlaylist,
@@ -979,7 +1000,7 @@ public struct SidebarView: View {
         if let tab = nativeBrowseTab {
             NativeBrowseSection(
                 tab: tab, sidebar: sidebarColumn,
-                fallbackDetail: EmptyView(), sidebarControls: EmptyView(),
+                fallbackDetail: EmptyView(),
                 nowPlayingVM: nowPlayingVM, viewModels: viewModels,
                 rootSelection: $selection,
                 artist: $selectedArtist, genre: $selectedGenre, playlist: $selectedPlaylist,
@@ -1451,4 +1472,17 @@ private extension View {
             }
     }
 }
+
+#if os(macOS)
+private extension View {
+    @ViewBuilder
+    func hardTopScrollEdge() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
+    }
+}
+#endif
 #endif

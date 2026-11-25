@@ -223,6 +223,10 @@ public struct QueueCard: View {
                     )
                     .padding(.horizontal, TrackListLayoutMetrics.queueOuterContentPadding)
 
+                    if queueProjection.isSmartShuffleRefining {
+                        generatingMixIndicator
+                    }
+
                     // Recommendations exhausted indicator
                     if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
                         VStack {
@@ -328,6 +332,10 @@ public struct QueueCard: View {
                 }
                 .listStyle(.plain)
                 .modifier(ClearScrollContentBackgroundModifier())
+
+                if queueProjection.isSmartShuffleRefining {
+                    generatingMixIndicator
+                }
 
                 // Recommendations exhausted indicator
                 if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
@@ -566,6 +574,20 @@ public struct QueueCard: View {
         .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
             view.ensembleStandardShadow()
         }
+    }
+
+    /// Shown under the queue while a Smart Shuffle is still fetching similar songs and may reorder it.
+    private var generatingMixIndicator: some View {
+        HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Generating mix…")
+                .font(EnsembleDesign.Typography.stateMessage)
+        }
+        .foregroundColor(EnsembleDesign.Color.secondaryText)
+        .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("queue.generatingMix")
     }
 
     private var autoplayIcon: String {

@@ -3006,6 +3006,12 @@ public final class SyncCoordinator {
             as? MusicSourceRadioProviding
     }
     
+    /// The provider of a source's own track similarity, or nil when the source has none.
+    public func makeSimilarityProvider(for sourceKey: String) -> MusicSourceSimilarityProviding? {
+        providerResolver.resolve(sourceKey: sourceKey, allowServerScope: true)?.provider
+            as? MusicSourceSimilarityProviding
+    }
+
     // MARK: - Periodic Sync During Active Use
     
     /// One foreground timer drives library sync and downloaded-playlist fallback checks.

@@ -1060,11 +1060,12 @@ extension PlaybackService {
         hasPendingShuffleReorder = false
 
         var shuffled = items
-        shuffled.shuffle()
+        shuffle(&shuffled)
 
         queue = shuffled
         currentQueueIndex = 0
         setQueueProtection(false, reason: "shufflePlay")
+        refineSmartShuffle()
 
         // Clear history for fresh session, preserve overlapping cache entries
         playbackHistory.removeAll()

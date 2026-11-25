@@ -1132,6 +1132,12 @@ extension PlaybackService {
                     return
                 }
             } else {
+                // SmartMix did not analyse this file; Smart Shuffle still orders by its tempo and key.
+                if await MainActor.run(body: { [weak self] in self?.isSmartShuffleEnabled == true }) {
+                    Task.detached(priority: .utility) { [smartMixAnalysisService, fileURL] in
+                        _ = await smartMixAnalysisService.analysis(for: trackIdentity, fileURL: fileURL)
+                    }
+                }
                 if smartMixContext.enabled,
                    let currentTrack = smartMixContext.currentTrack,
                    !PlaybackPrefetchController.shouldUseSmartMix(

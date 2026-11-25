@@ -126,7 +126,7 @@ Device for every row: the Mac, running the explicitly launched built `.app`.
 | Surface | How to reach | Check | Pass condition | Device needed |
 |---|---|---|---|---|
 | Launch and readiness | Quit, then open the built `.app` by path | Confirm the PID's executable path and version; watch the first frame | The main window appears with sidebar and cached content; the process is the build just produced | Mac |
-| Sidebar (`MacBrowseSplitView`) | Main window | Select Search, each Library row, All Playlists, one playlist, one pin | Each selection highlights and shows its screen without an empty chrome-only frame staying on screen | Mac |
+| Sidebar (`NativeBrowseSection`) | Main window | Select Search, each Library row, All Playlists, one playlist, one pin | Each selection highlights and shows its screen without an empty chrome-only frame staying on screen | Mac |
 | Browse split | Artists, Genres, or Playlists | Select two list items | The picker pane keeps its place and the detail pane changes | Mac |
 | Songs table | Sidebar > Songs | Scroll; play a track from its row; open a row context menu and dismiss | The AppKit table scrolls, the track plays, and the menu lists its actions | Mac |
 | Detail screens | Open an album, an artist, and a playlist | Check header, artwork, and tracks | Each renders and its Play action starts playback | Mac |

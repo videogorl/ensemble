@@ -160,6 +160,21 @@ without it). Each download uses a unique session ID so concurrent downloads do n
 - Prefetch and completed-file materialization share `StreamingAudioPipeline` with playback: network EOF supplies validated files for SmartMix, while incomplete transfers can be adopted without another request or writer.
 
 
+## Sonic Similarity
+
+### `GET /library/metadata/{ratingKey}/nearest`
+The tracks Plex's sonic analysis places nearest to a track, closest first, each with a `distance` (about 0.14 to
+the nearest, 0.34 to the 100th on a 4,000-track library). Used by Smart Shuffle (`PlexAPIClient.getNearestTracks`).
+
+**Parameters:** `limit`, `maxDistance` (Plex Web sends 50 and 0.25; 1.0 returns up to `limit`),
+`excludeElements=Media,Image,Guid` halves the response. `includeFields` is ignored.
+
+- Results never leave the track's library section, and a very large `limit` still returns only about a third of a
+  section. An unanalysed track returns nothing.
+- Needs sonic analysis on the server (Plex Pass). Untested for a non-owner account.
+- `GET /library/sections/{id}/computePath?startID=&endID=&count=` (Sonic Adventure) returns a path between two
+  tracks; unused.
+
 ## Waveform / Loudness Data
 
 ### `GET /library/streams/{streamId}/loudness`
