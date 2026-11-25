@@ -59,6 +59,11 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
                     .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 360)
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
+                    #else
+                    // The title item keeps a ~160 pt minimum, which pushes the
+                    // list's buttons past a 240 pt column into the detail.
+                    .toolbar(removing: .title)
+                    .environment(\.isBrowseListColumn, true)
                     #endif
             } else {
                 Color.clear.navigationSplitViewColumnWidth(0)

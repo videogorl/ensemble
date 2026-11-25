@@ -622,8 +622,11 @@ public struct SidebarView: View {
         )
         .toolbar {
             #if os(macOS)
-            // The sidebar column's items sit in the title bar above the sidebar.
-            ToolbarItemGroup { sidebarToolbarControls }
+            // The sidebar column's items sit in the title bar above the sidebar,
+            // and leave with it; only the system collapse button stays.
+            ToolbarItemGroup {
+                if isSidebarChromeVisible { sidebarToolbarControls }
+            }
             #else
             ToolbarItemGroup(placement: .primaryActionIfAvailable) { sidebarToolbarControls }
             #endif
