@@ -140,6 +140,8 @@ public final class NowPlayingQueueProjection {
     public private(set) var isAutoplayEnabled = false
     public private(set) var isSmartMixEnabled = false
     public private(set) var recommendationsExhausted = false
+    /// A Smart Shuffle is still settling the order of the unplayed queue.
+    public private(set) var isSmartShuffleRefining = false
     @ObservationIgnored private var snapshotSubscription: StreamSubscription?
 
     public var currentQueueItem: QueueItem? {
@@ -152,6 +154,9 @@ public final class NowPlayingQueueProjection {
             projection.updateQueue(snapshot.queue)
             projection.updateCurrentQueueIndex(snapshot.currentQueueIndex)
             projection.updatePlaybackHistory(snapshot.history)
+            if projection.isSmartShuffleRefining != snapshot.isSmartShuffleRefining {
+                projection.isSmartShuffleRefining = snapshot.isSmartShuffleRefining
+            }
         }
     }
 

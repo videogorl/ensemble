@@ -23,6 +23,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
     public var isSmartMixEnabled: Bool
     public var isSmartMixDisabledForAlbums: Bool
     public var isSmartMixTransitionActive: Bool
+    public var isSmartShuffleEnabled: Bool
+    public var isSmartShuffleRefining: Bool
     public var isInstrumentalModeActive: Bool
     public var isExternalPlaybackActive: Bool
 
@@ -41,6 +43,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
         isSmartMixEnabled: Bool = false,
         isSmartMixDisabledForAlbums: Bool = true,
         isSmartMixTransitionActive: Bool = false,
+        isSmartShuffleEnabled: Bool = false,
+        isSmartShuffleRefining: Bool = false,
         isInstrumentalModeActive: Bool = false,
         isExternalPlaybackActive: Bool = false
     ) {
@@ -58,6 +62,8 @@ public struct PlaybackSnapshot: Equatable, Sendable {
         self.isSmartMixEnabled = isSmartMixEnabled
         self.isSmartMixDisabledForAlbums = isSmartMixDisabledForAlbums
         self.isSmartMixTransitionActive = isSmartMixTransitionActive
+        self.isSmartShuffleEnabled = isSmartShuffleEnabled
+        self.isSmartShuffleRefining = isSmartShuffleRefining
         self.isInstrumentalModeActive = isInstrumentalModeActive
         self.isExternalPlaybackActive = isExternalPlaybackActive
     }

@@ -88,6 +88,38 @@ public enum MergingProjection {
         return preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
     }
 
+    /// One copy of a song in the library: where it is, and the merge identity it shares with its other copies.
+    public struct TrackCopy: Equatable, Sendable {
+        public let sourceKey: String
+        public let trackId: String
+        public let identity: String
+
+        public init(sourceKey: String, trackId: String, identity: String) {
+            self.sourceKey = sourceKey
+            self.trackId = trackId
+            self.identity = identity
+        }
+    }
+
+    /// Each track's copies on other sources, preferred source first, by the track's `playbackIdentity`.
+    /// Empty unless Songs merging is on: a copy is whatever merging would show as the same song.
+    public static func trackTwins(
+        of tracks: [Track],
+        among copies: [TrackCopy],
+        preferences: EnsembleMergingPreferences
+    ) -> [String: [TrackCopy]] {
+        guard preferences.isEnabled, preferences.mergeTracks else { return [:] }
+        let copiesByIdentity = Dictionary(grouping: copies, by: \.identity)
+        var twins: [String: [TrackCopy]] = [:]
+        for track in tracks {
+            guard let identity = trackIdentity(track),
+                  let others = copiesByIdentity[identity]?.filter({ $0.sourceKey != track.sourceCompositeKey }),
+                  !others.isEmpty else { continue }
+            twins[track.playbackIdentity] = preferences.ordered(others, sourceKey: \.sourceKey)
+        }
+        return twins
+    }
+
     static func trackIdentity(_ track: Track) -> String? {
         EnsembleMergeIdentity.track(
             title: track.title,

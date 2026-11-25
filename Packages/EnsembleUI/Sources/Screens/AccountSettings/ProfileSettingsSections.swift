@@ -162,6 +162,7 @@ struct SmartMixSettingsView: View {
     // Playback is not observable: read it directly until the snapshot stream reports.
     @State private var streamedSmartMixEnabled: Bool?
     @State private var streamedSmartMixDisabledForAlbums: Bool?
+    @State private var streamedSmartShuffleEnabled: Bool?
     private var isSmartMixEnabled: Bool { streamedSmartMixEnabled ?? playbackService.isSmartMixEnabled }
     private var isSmartMixDisabledForAlbums: Bool {
         streamedSmartMixDisabledForAlbums ?? playbackService.isSmartMixDisabledForAlbums
@@ -178,6 +179,12 @@ struct SmartMixSettingsView: View {
                     albumToggle
                 } footer: {
                     Text("Keep consecutive tracks from the same album gapless.")
+                }
+
+                Section {
+                    smartShuffleToggle
+                } footer: {
+                    Text(Self.smartShuffleFooter)
                 }
 
                 if let notice = accountManager.smartMixCrossSourceNotice {
@@ -200,6 +207,16 @@ struct SmartMixSettingsView: View {
                     }
                 }
 
+                EnsembleUtilityCardSection(nil) {
+                    EnsembleUtilityCardRow {
+                        smartShuffleToggle
+                    }
+                }
+
+                Text(Self.smartShuffleFooter)
+                    .font(EnsembleDesign.Typography.stateMessage)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+
                 if let notice = accountManager.smartMixCrossSourceNotice {
                     Text(notice)
                         .font(EnsembleDesign.Typography.stateMessage)
@@ -214,6 +231,9 @@ struct SmartMixSettingsView: View {
                 }
                 if streamedSmartMixDisabledForAlbums != snapshot.isSmartMixDisabledForAlbums {
                     streamedSmartMixDisabledForAlbums = snapshot.isSmartMixDisabledForAlbums
+                }
+                if streamedSmartShuffleEnabled != snapshot.isSmartShuffleEnabled {
+                    streamedSmartShuffleEnabled = snapshot.isSmartShuffleEnabled
                 }
             }
         }
@@ -246,6 +266,24 @@ struct SmartMixSettingsView: View {
             )
         }
         .disabled(!isSmartMixEnabled)
+    }
+
+    private static let smartShuffleFooter =
+        "Shuffle puts songs with a similar sound, tempo and key next to each other, and keeps an album or an artist apart."
+
+    private var smartShuffleToggle: some View {
+        Toggle(isOn: Binding(
+            get: { streamedSmartShuffleEnabled ?? playbackService.isSmartShuffleEnabled },
+            set: playbackService.setSmartShuffleEnabled
+        )) {
+            EnsembleUtilityRowLabel(
+                iconSystemName: "shuffle",
+                title: "Smart Shuffle",
+                subtitle: "Shuffle similar songs together",
+                iconColor: EnsembleDesign.Color.primaryText
+            )
+        }
+        .accessibilityIdentifier("settings.smartShuffle.toggle")
     }
 }
 

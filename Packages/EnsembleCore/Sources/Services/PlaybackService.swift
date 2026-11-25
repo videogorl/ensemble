@@ -221,12 +221,17 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     /// the UI uses to grey tracks out, so the two cannot disagree (G17).
     var trackPlayability: ((Track) -> Bool)?
 
+    /// For Smart Shuffle: each of these tracks' copies on other sources, preferred source first, by the track's
+    /// `playbackIdentity`, so a song can borrow what a copy knows. The container sets it.
+    var smartShuffleTwins: (@Sendable ([Track]) async -> [String: [MergingProjection.TrackCopy]])?
+
     enum PlaybackPreferenceKey {
         static let shuffleEnabled = "isShuffleEnabled"
         static let repeatMode = "repeatMode"
         static let autoplayEnabled = "isAutoplayEnabled"
         static let smartMixEnabled = "isSmartMixEnabled"
         static let smartMixDisabledForAlbums = "isSmartMixDisabledForAlbums"
+        static let smartShuffleEnabled = "isSmartShuffleEnabled"
     }
 
     // MARK: - Publishers
@@ -239,7 +244,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         isSmartMixEnabled: UserDefaults.standard.bool(forKey: PlaybackPreferenceKey.smartMixEnabled),
         isSmartMixDisabledForAlbums: UserDefaults.standard.object(
             forKey: PlaybackPreferenceKey.smartMixDisabledForAlbums
-        ) as? Bool ?? true
+        ) as? Bool ?? true,
+        isSmartShuffleEnabled: UserDefaults.standard.bool(forKey: PlaybackPreferenceKey.smartShuffleEnabled)
     ) {
         didSet {
             if snapshot != oldValue { snapshotBroadcast.send(snapshot) }
@@ -336,6 +342,15 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     public internal(set) var isSmartMixDisabledForAlbums: Bool {
         get { snapshot.isSmartMixDisabledForAlbums }
         set { snapshot.isSmartMixDisabledForAlbums = newValue }
+    }
+    public internal(set) var isSmartShuffleEnabled: Bool {
+        get { snapshot.isSmartShuffleEnabled }
+        set { snapshot.isSmartShuffleEnabled = newValue }
+    }
+    /// A Smart Shuffle is still fetching similar songs and may reorder the unplayed queue again.
+    public internal(set) var isSmartShuffleRefining: Bool {
+        get { snapshot.isSmartShuffleRefining }
+        set { snapshot.isSmartShuffleRefining = newValue }
     }
     public internal(set) var isSmartMixTransitionActive: Bool {
         get { snapshot.isSmartMixTransitionActive }
@@ -576,6 +591,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var pausedStreamNeedsRefresh = false
     /// A shuffle toggle waiting for the current Apple Music item or SmartMix overlap to finish.
     var hasPendingShuffleReorder = false
+    /// Fetches the sources' similar songs for a Smart Shuffle and re-chains the unplayed queue with them.
+    var smartShuffleRefinement: Task<Void, Never>?
+    var isApplyingSmartShuffleRefinement = false
+    let smartShuffleNeighbourStore = SmartShuffleNeighbourStore()
     /// A seek made while an item was loading, applied when that item starts.
     var pendingSeek: (itemID: String, time: TimeInterval)?
     /// The current session. See `beginSession()`.

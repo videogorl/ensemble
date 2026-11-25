@@ -34,6 +34,10 @@
 - SmartMix is an opt-in, device-local Plex-only enhancement. It uses the existing
   two-deck model and must gracefully fall back to ordinary gapless playback when
   analysis, device state, queue shape, route, or scheduling is unsuitable.
+- Smart Shuffle is opt-in and device-local. It changes only the order a shuffle
+  takes; the shuffle rules above hold. A signal a song lacks is neutral, never
+  a penalty. Playback starts before any lookup; refinement leaves the current
+  and next item alone and stops at a queue edit.
 - Local/stream selection follows connectivity and requested quality. Offline or
   streaming-disallowed playback is local-only; Low Data Mode prefers a valid
   local file. Otherwise stream only when requested quality exceeds the known
