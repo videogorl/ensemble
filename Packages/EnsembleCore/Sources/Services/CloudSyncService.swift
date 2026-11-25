@@ -1,13 +1,13 @@
 import CloudKit
+import EnsembleCloud
 import EnsembleDomain
 import Foundation
 #if os(macOS)
 import Security
 #endif
 
-/// Manages CloudKit synchronization for user profile data.
-/// Uses the private database in the app's iCloud container.
-/// Designed to be extensible for future sync of pins, sources, etc.
+/// EnsembleCore's adapter for the `EnsembleSettings` CloudKit zone: profile,
+/// hidden media and the synced settings, plus the transport state Settings shows.
 public actor CloudSyncService {
     public enum ProfileTransportState: Equatable {
         case unknown
@@ -20,67 +20,46 @@ public actor CloudSyncService {
         case error
     }
 
-    // MARK: - CloudKit Configuration
-
-    private let container: CKContainer?
-    private let database: CKDatabase?
-    private static let profileSubscriptionID = "profile-changes"
-
-    /// CloudKit record type for user profile
-    private static let profileRecordType = "UserProfile"
-
-    /// Fixed record ID for the single user profile record
-    private static let profileRecordID = CKRecord.ID(recordName: "currentUserProfile")
-    // ponytail: one record keeps v1 reconciliation atomic; split by identity if its payload approaches CloudKit limits.
-    private static let hiddenMediaRecordType = "HiddenMediaState"
-    private static let hiddenMediaRecordID = CKRecord.ID(recordName: "currentHiddenMediaState")
-
-    /// Field keys for the profile record
-    private enum ProfileField {
-        static let displayName = "displayName"
-        static let profileImage = "profileImage"
-        static let lastModified = "lastModified"
-    }
-
-    private enum HiddenMediaField {
-        static let mutations = "mutations"
-    }
-
     // MARK: - State
 
-    private var isSubscribed = false
-    private var profileTransportState: ProfileTransportState = .unknown
-    private var nextProfilePullAllowedAt: Date?
-    private var isPullProfileInFlight = false
-    private var pendingPullProfileContinuations: [CheckedContinuation<(profile: UserProfile, imageData: Data?)?, Never>] = []
+    /// The `EnsembleSettings` zone. Without the container entitlement it is a
+    /// disabled store that never touches CloudKit.
+    public nonisolated let settingsStore: SettingsCloudStore
+    /// False when the build lacks the CloudKit container entitlement.
+    public nonisolated let isCloudKitEnabled: Bool
 
-    /// Called on the main actor when a remote profile change is received
+    private var profileTransportState: ProfileTransportState = .unknown
+    private var fetchTask: Task<Bool, Never>?
+    private var lastSuccessfulFetch: Date?
+    /// One refresh pass (launch, foreground, manual) reads several records; fetch once for them.
+    private static let fetchReuseInterval: TimeInterval = 5
+
     public var onRemoteProfileChanged: (@Sendable (UserProfile, Data?) async -> Void)?
     public var onRemoteHiddenMediaChanged: (@Sendable ([HiddenMediaMutation]) async -> Void)?
+    public var onRemoteSettingChanged: (@Sendable (String, String) async -> Void)?
 
     // MARK: - Initialization
 
     public init(
         containerIdentifier: String = "iCloud.com.videogorl.ensemble",
-        isCloudKitAvailable: Bool? = nil
+        isCloudKitAvailable: Bool? = nil,
+        directory: URL = SettingsCloudStore.defaultDirectory
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
-        guard isAvailable else {
-            container = nil
-            database = nil
+        isCloudKitEnabled = isAvailable
+        settingsStore = SettingsCloudStore(
+            containerIdentifier: containerIdentifier,
+            directory: directory,
+            isEnabled: isAvailable
+        )
+        if !isAvailable {
             profileTransportState = .unavailable
             EnsembleLogger.error(
                 "CloudKit disabled because the app lacks the \(containerIdentifier) container entitlement"
             )
-            return
         }
-
-        let container = CKContainer(identifier: containerIdentifier)
-        self.container = container
-        database = container.privateCloudDatabase
     }
 
-    /// Set the remote change callback (actor-isolated setter)
     public func setRemoteChangeHandler(_ handler: @escaping @Sendable (UserProfile, Data?) async -> Void) {
         onRemoteProfileChanged = handler
     }
@@ -91,6 +70,19 @@ public actor CloudSyncService {
         onRemoteHiddenMediaChanged = handler
     }
 
+    public func setSettingChangeHandler(_ handler: @escaping @Sendable (String, String) async -> Void) {
+        onRemoteSettingChanged = handler
+    }
+
+    /// Starts the sync engine and routes its remote changes to the handlers.
+    public func start() async {
+        guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
+        await settingsStore.setChangeHandler { [weak self] names in
+            await self?.routeRemoteChanges(names)
+        }
+        await settingsStore.start()
+    }
+
     public func currentProfileTransportState() -> ProfileTransportState {
         profileTransportState
     }
@@ -98,266 +90,211 @@ public actor CloudSyncService {
     /// Probe the user's iCloud account availability so callers can distinguish
     /// authentication failures from transient CloudKit fetch issues.
     public func currentAccountStatus() async -> CKAccountStatus {
-        guard let container else { return .couldNotDetermine }
-        do {
-            return try await container.accountStatus()
-        } catch {
-            Self.logCloudKitError(error, context: "accountStatus")
-            return .couldNotDetermine
+        await settingsStore.accountStatus()
+    }
+
+    // MARK: - Fetch
+
+    /// Fetches zone changes. False means the zone's state is unknown: callers
+    /// must neither seed nor clear anything on it.
+    @discardableResult
+    public func refresh(force: Bool = false) async -> Bool {
+        guard isCloudKitEnabled else { return false }
+        if !force, let lastSuccessfulFetch,
+           Date().timeIntervalSince(lastSuccessfulFetch) < Self.fetchReuseInterval {
+            return true
         }
+        if let fetchTask {
+            return await fetchTask.value
+        }
+        let task = Task { await self.performFetch() }
+        fetchTask = task
+        let result = await task.value
+        fetchTask = nil
+        return result
+    }
+
+    private func performFetch() async -> Bool {
+        do {
+            if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }
+            try await settingsStore.fetchChanges()
+            profileTransportState = .available
+            lastSuccessfulFetch = Date()
+            return true
+        } catch {
+            await updateTransportState(for: error)
+            Self.logCloudKitError(error, context: "fetchChanges")
+            return false
+        }
+    }
+
+    /// Handles an iOS remote notification payload; true when it was a CloudKit one.
+    public func handleRemoteNotification(userInfo: [AnyHashable: Any]) async -> Bool {
+        guard CKNotification(fromRemoteNotificationDictionary: userInfo) != nil else {
+            return false
+        }
+        return await refresh(force: true)
+    }
+
+    private func routeRemoteChanges(_ names: Set<String>) async {
+        for name in names.sorted() {
+            switch name {
+            case SettingsCloudRecord.profileName:
+                if let profile = await storedProfile() {
+                    await onRemoteProfileChanged?(profile.profile, profile.imageData)
+                }
+            case SettingsCloudRecord.hiddenMediaName:
+                if case let .hiddenMedia(mutations)? = await settingsStore.value(for: name) {
+                    await onRemoteHiddenMediaChanged?(mutations)
+                }
+            default:
+                if let payload = await settingsStore.settingPayload(for: name) {
+                    await onRemoteSettingChanged?(name, payload)
+                }
+            }
+        }
+    }
+
+    /// Debug automation: `ENSEMBLE_AUTOMATION_MODE=1` plus
+    /// `ENSEMBLE_AUTOMATION_CLOUDKIT_UNREACHABLE=1` keeps the engine stopped and
+    /// fails every fetch, to exercise the "unknown" path at launch.
+    private static var simulatesUnreachableCloudKit: Bool {
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        return environment["ENSEMBLE_AUTOMATION_MODE"] == "1"
+            && environment["ENSEMBLE_AUTOMATION_CLOUDKIT_UNREACHABLE"] == "1"
+        #else
+        return false
+        #endif
+    }
+
+    // MARK: - Settings
+
+    /// The zone's payload for a key-value setting, and whether the fetch
+    /// succeeded. A nil payload after a successful fetch means "not migrated yet".
+    public func settingSnapshot(for key: String) async -> (fetched: Bool, payload: String?) {
+        let fetched = await refresh()
+        guard await settingsStore.hasRecord(key) else { return (fetched, nil) }
+        return (fetched, await settingsStore.settingPayload(for: key))
+    }
+
+    public func saveSetting(_ payload: String, for key: String) async {
+        guard isCloudKitEnabled else { return }
+        await settingsStore.saveSetting(payload, for: key)
+    }
+
+    /// Copies a value into a record the zone does not have yet. It is dated in
+    /// the distant past, so a record another device wrote first wins the conflict.
+    public func seedSetting(_ payload: String, for key: String) async {
+        guard isCloudKitEnabled else { return }
+        await settingsStore.seed(.setting(payload: payload, modifiedAt: .distantPast), for: key)
     }
 
     // MARK: - Profile Sync
 
-    /// Push the local profile to CloudKit
     public func pushProfile(_ profile: UserProfile, imageData: Data?) async {
-        guard let database else { return }
-        do {
-            // Fetch existing record or create new one
-            let record: CKRecord
-            do {
-                record = try await database.record(for: Self.profileRecordID)
-            } catch let error as CKError where error.code == .unknownItem {
-                record = CKRecord(recordType: Self.profileRecordType, recordID: Self.profileRecordID)
-            }
-
-            // Update fields
-            record[ProfileField.displayName] = profile.displayName as CKRecordValue?
-            record[ProfileField.lastModified] = profile.lastModified as CKRecordValue
-
-            // Handle image asset
-            if let imageData = imageData {
-                let tempURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("profile_upload_\(UUID().uuidString).jpg")
-                try imageData.write(to: tempURL)
-                record[ProfileField.profileImage] = CKAsset(fileURL: tempURL)
-            } else if profile.profileImagePath == nil {
-                record[ProfileField.profileImage] = nil
-            }
-
-            // Save with last-writer-wins policy
-            let modifyOp = CKModifyRecordsOperation(recordsToSave: [record])
-            modifyOp.savePolicy = .changedKeys
-            modifyOp.qualityOfService = .utility
-
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                modifyOp.modifyRecordsResultBlock = { result in
-                    switch result {
-                    case .success:
-                        continuation.resume()
-                    case .failure(let error):
-                        continuation.resume(throwing: error)
-                    }
-                }
-                database.add(modifyOp)
-            }
-
-            profileTransportState = .available
-            nextProfilePullAllowedAt = nil
-            EnsembleLogger.info("Profile pushed to CloudKit successfully")
-        } catch {
-            await updateTransportState(for: error)
-            Self.logCloudKitError(error, context: "pushProfile")
-        }
+        guard isCloudKitEnabled else { return }
+        await settingsStore.saveProfile(
+            displayName: profile.displayName,
+            lastModified: profile.lastModified,
+            imageData: imageData,
+            clearsImage: imageData == nil && profile.profileImagePath == nil
+        )
+        EnsembleLogger.info("Profile queued for CloudKit")
     }
 
-    /// Pull the latest profile from CloudKit
+    /// The zone's profile; when the zone has none yet, the default-zone record
+    /// of earlier builds is copied in. Nil when there is none or the fetch failed.
     public func pullProfile() async -> (profile: UserProfile, imageData: Data?)? {
-        guard database != nil else { return nil }
-        if let nextAllowed = nextProfilePullAllowedAt, nextAllowed > Date() {
-            // Preserve auth-related states during local cooldown windows so
-            // iOS 15 devices don't flap between "Sign In Required" and
-            // "Rate Limited" while CloudKit account state settles.
-            if profileTransportState != .notAuthenticated &&
-                profileTransportState != .error {
-                profileTransportState = .rateLimited
-            }
-            return nil
+        guard await refresh() else { return nil }
+        if await settingsStore.hasRecord(SettingsCloudRecord.profileName) {
+            return await storedProfile()
         }
-
-        if isPullProfileInFlight {
-            return await withCheckedContinuation { continuation in
-                pendingPullProfileContinuations.append(continuation)
-            }
-        }
-
-        isPullProfileInFlight = true
-        let result = await performProfilePullRequest()
-        isPullProfileInFlight = false
-
-        if !pendingPullProfileContinuations.isEmpty {
-            let continuations = pendingPullProfileContinuations
-            pendingPullProfileContinuations.removeAll(keepingCapacity: true)
-            for continuation in continuations {
-                continuation.resume(returning: result)
-            }
-        }
-
-        return result
-    }
-
-    private func performProfilePullRequest() async -> (profile: UserProfile, imageData: Data?)? {
-        guard let database else { return nil }
         do {
-            let record = try await database.record(for: Self.profileRecordID)
-            profileTransportState = .available
-            nextProfilePullAllowedAt = nil
-            return parseProfileRecord(record)
-        } catch let error as CKError where error.code == .unknownItem {
-            // No profile record exists yet — this is normal for first launch
-            profileTransportState = .available
-            nextProfilePullAllowedAt = nil
-            EnsembleLogger.info("No CloudKit profile record found (first launch)")
-            return nil
+            guard case let .profile(displayName, lastModified, hasImage)? =
+                try await settingsStore.legacyDefaultZoneValue(for: SettingsCloudRecord.profileName) else {
+                EnsembleLogger.info("No CloudKit profile record found (first launch)")
+                return nil
+            }
+            let imageData = hasImage ? await settingsStore.legacyProfileImageData() : nil
+            await settingsStore.saveProfile(
+                displayName: displayName,
+                lastModified: lastModified,
+                imageData: imageData,
+                clearsImage: imageData == nil
+            )
+            EnsembleLogger.info("Sync profile: copied the default-zone profile into the settings zone")
+            return (Self.profile(displayName, lastModified, hasImage: imageData != nil), imageData)
         } catch {
             await updateTransportState(for: error)
-            Self.logCloudKitError(error, context: "pullProfile")
+            Self.logCloudKitError(error, context: "pullProfile legacy")
             return nil
         }
     }
 
-    /// Subscribe to remote profile changes via silent push notifications
-    public func subscribeToChanges() async {
-        guard let database else { return }
-        guard !isSubscribed else { return }
-
-        do {
-            // Check if subscription already exists
-            do {
-                _ = try await database.subscription(for: Self.profileSubscriptionID)
-                isSubscribed = true
-                profileTransportState = .available
-                EnsembleLogger.info("CloudKit profile subscription already exists")
-                return
-            } catch {
-                // Subscription doesn't exist — create it
-            }
-
-            let subscription = CKDatabaseSubscription(subscriptionID: Self.profileSubscriptionID)
-            let notificationInfo = CKSubscription.NotificationInfo()
-            notificationInfo.shouldSendContentAvailable = true // Silent push
-            subscription.notificationInfo = notificationInfo
-
-            _ = try await database.save(subscription)
-            isSubscribed = true
-            profileTransportState = .available
-            nextProfilePullAllowedAt = nil
-            EnsembleLogger.info("CloudKit profile subscription created")
-        } catch {
-            await updateTransportState(for: error)
-            Self.logCloudKitError(error, context: "subscribeToChanges")
-        }
+    private func storedProfile() async -> (profile: UserProfile, imageData: Data?)? {
+        guard case let .profile(displayName, lastModified, hasImage)? =
+            await settingsStore.value(for: SettingsCloudRecord.profileName) else { return nil }
+        let imageData = hasImage ? await settingsStore.profileImageData() : nil
+        return (Self.profile(displayName, lastModified, hasImage: imageData != nil), imageData)
     }
 
-    /// Handle a CloudKit remote notification — fetches changes and calls the callback
-    public func handleRemoteNotification() async {
-        if let result = await pullProfile() {
-            await onRemoteProfileChanged?(result.profile, result.imageData)
-        }
-        if let mutations = await pullHiddenMedia() {
-            await onRemoteHiddenMediaChanged?(mutations)
-        }
-    }
-
-    /// Handles an iOS remote notification payload and returns true when it matches
-    /// the profile subscription that this service owns.
-    public func handleRemoteNotification(userInfo: [AnyHashable: Any]) async -> Bool {
-        guard let notification = CKNotification(fromRemoteNotificationDictionary: userInfo) else {
-            return false
-        }
-
-        guard notification.subscriptionID == Self.profileSubscriptionID else {
-            return false
-        }
-
-        await handleRemoteNotification()
-        return true
+    private static func profile(_ displayName: String?, _ lastModified: Date, hasImage: Bool) -> UserProfile {
+        UserProfile(
+            displayName: displayName,
+            profileImagePath: hasImage ? "avatar.jpg" : nil,
+            lastModified: lastModified
+        )
     }
 
     // MARK: - Hidden Media Sync
 
+    /// The zone's hidden-media mutations, else the default-zone record of earlier
+    /// builds, else empty. Nil when the fetch failed: the state is unknown.
     public func pullHiddenMedia() async -> [HiddenMediaMutation]? {
-        guard let database else { return nil }
+        guard await refresh() else { return nil }
+        if case let .hiddenMedia(mutations)? = await settingsStore.value(for: SettingsCloudRecord.hiddenMediaName),
+           await settingsStore.hasRecord(SettingsCloudRecord.hiddenMediaName) {
+            return mutations
+        }
         do {
-            let record = try await database.record(for: Self.hiddenMediaRecordID)
-            guard let data = record[HiddenMediaField.mutations] as? Data else { return [] }
-            return try JSONDecoder().decode([HiddenMediaMutation].self, from: data)
-        } catch let error as CKError where error.code == .unknownItem {
-            return []
+            guard case let .hiddenMedia(mutations)? =
+                try await settingsStore.legacyDefaultZoneValue(for: SettingsCloudRecord.hiddenMediaName) else {
+                return []
+            }
+            EnsembleLogger.info("Sync hidden items: read \(mutations.count) mutations from the default zone to seed the settings zone")
+            return mutations
         } catch {
             await updateTransportState(for: error)
-            Self.logCloudKitError(error, context: "pullHiddenMedia")
+            Self.logCloudKitError(error, context: "pullHiddenMedia legacy")
             return nil
         }
     }
 
+    /// Merges `local` into the zone's value and queues it. Returns the merge.
     public func pushHiddenMedia(_ local: [HiddenMediaMutation]) async -> [HiddenMediaMutation]? {
-        guard let database else { return nil }
-        for attempt in 0..<3 {
-            do {
-                let record: CKRecord
-                do {
-                    record = try await database.record(for: Self.hiddenMediaRecordID)
-                } catch let error as CKError where error.code == .unknownItem {
-                    record = CKRecord(recordType: Self.hiddenMediaRecordType, recordID: Self.hiddenMediaRecordID)
-                }
-
-                let remote: [HiddenMediaMutation]
-                if let data = record[HiddenMediaField.mutations] as? Data {
-                    remote = (try? JSONDecoder().decode([HiddenMediaMutation].self, from: data)) ?? []
-                } else {
-                    remote = []
-                }
-                let merged = Self.mergeHiddenMedia(local, remote)
-                record[HiddenMediaField.mutations] = try JSONEncoder().encode(merged) as CKRecordValue
-                _ = try await database.save(record)
-                profileTransportState = .available
-                return merged
-            } catch let error as CKError where error.code == .serverRecordChanged && attempt < 2 {
-                continue
-            } catch {
-                await updateTransportState(for: error)
-                Self.logCloudKitError(error, context: "pushHiddenMedia")
-                return nil
-            }
+        guard isCloudKitEnabled else { return nil }
+        let name = SettingsCloudRecord.hiddenMediaName
+        var remote: [HiddenMediaMutation] = []
+        if case let .hiddenMedia(mutations)? = await settingsStore.value(for: name) {
+            remote = mutations
         }
-        return nil
+        let merged = Self.mergeHiddenMedia(local, remote)
+        if await settingsStore.hasRecord(name), merged == Self.mergeHiddenMedia(remote, []) {
+            return merged
+        }
+        await settingsStore.saveHiddenMedia(merged)
+        return merged
     }
 
     public static func mergeHiddenMedia(
         _ lhs: [HiddenMediaMutation],
         _ rhs: [HiddenMediaMutation]
     ) -> [HiddenMediaMutation] {
-        Dictionary((lhs + rhs).map { ($0.identity, $0) }, uniquingKeysWith: { current, candidate in
-            current.modifiedAt >= candidate.modifiedAt ? current : candidate
-        }).values.sorted { $0.identity.id < $1.identity.id }
+        HiddenMediaMutation.merged(lhs, rhs)
     }
 
     // MARK: - Helpers
-
-    /// Parse a CKRecord into a UserProfile + optional image data
-    private func parseProfileRecord(_ record: CKRecord) -> (profile: UserProfile, imageData: Data?) {
-        let displayName = record[ProfileField.displayName] as? String
-        let lastModified = record.modificationDate ?? (record[ProfileField.lastModified] as? Date) ?? Date()
-
-        var imageData: Data?
-        var imagePath: String?
-        if let asset = record[ProfileField.profileImage] as? CKAsset,
-           let fileURL = asset.fileURL {
-            imageData = try? Data(contentsOf: fileURL)
-            if imageData != nil {
-                imagePath = "avatar.jpg"
-            }
-        }
-
-        let profile = UserProfile(
-            displayName: displayName,
-            profileImagePath: imagePath,
-            lastModified: lastModified
-        )
-
-        return (profile, imageData)
-    }
 
     /// Log CloudKit errors with appropriate severity
     private static func logCloudKitError(_ error: Error, context: String) {
@@ -380,69 +317,35 @@ public actor CloudSyncService {
         }
     }
 
+    /// Maps a CloudKit failure to the state Settings shows. Retry timing is the
+    /// sync engine's job, so this only describes what happened.
     private func updateTransportState(for error: Error) async {
         guard let ckError = error as? CKError else {
             profileTransportState = .error
-            nextProfilePullAllowedAt = nil
             return
         }
 
         switch ckError.code {
         case .networkUnavailable, .networkFailure:
             profileTransportState = .networkUnavailable
-            nextProfilePullAllowedAt = nil
         case .notAuthenticated:
-            let accountStatus = await accountStatusForTransportDecision()
+            let accountStatus = await settingsStore.accountStatus()
             EnsembleLogger.info(
                 "CloudKit transport decision for notAuthenticated: \(Self.describeAccountStatus(accountStatus))"
             )
             switch accountStatus {
-            case .available:
-                // iOS 15 occasionally reports notAuthenticated during transient CloudKit auth
-                // churn even while account status resolves as available.
-                if profileTransportState != .rateLimited {
-                    profileTransportState = .error
-                }
-                nextProfilePullAllowedAt = Date().addingTimeInterval(15)
             case .noAccount, .restricted:
                 profileTransportState = .notAuthenticated
-                nextProfilePullAllowedAt = nil
-            case .temporarilyUnavailable, .couldNotDetermine:
+            default:
+                // Account churn can report notAuthenticated while the account resolves as available.
                 profileTransportState = .error
-                nextProfilePullAllowedAt = Date().addingTimeInterval(15)
-            @unknown default:
-                profileTransportState = .error
-                nextProfilePullAllowedAt = Date().addingTimeInterval(15)
             }
         case .quotaExceeded:
             profileTransportState = .quotaExceeded
-            nextProfilePullAllowedAt = nil
         case .requestRateLimited:
-            let retryAfter = (ckError.retryAfterSeconds ?? 30)
-            if profileTransportState == .notAuthenticated && retryAfter <= 5 {
-                // iOS 15 can bounce between notAuthenticated and short request
-                // throttles during account resolution; keep the auth state stable.
-                nextProfilePullAllowedAt = Date().addingTimeInterval(15)
-            } else {
-                profileTransportState = .rateLimited
-                if retryAfter > 0 {
-                    nextProfilePullAllowedAt = Date().addingTimeInterval(retryAfter)
-                } else {
-                    nextProfilePullAllowedAt = Date().addingTimeInterval(30)
-                }
-            }
+            profileTransportState = .rateLimited
         default:
             profileTransportState = .error
-            nextProfilePullAllowedAt = nil
-        }
-    }
-
-    private func accountStatusForTransportDecision() async -> CKAccountStatus {
-        guard let container else { return .couldNotDetermine }
-        do {
-            return try await container.accountStatus()
-        } catch {
-            return .couldNotDetermine
         }
     }
 

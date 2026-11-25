@@ -124,7 +124,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         let kvs = KVSSyncService(store: store)
         let coordinator = CloudSyncCoordinator(
             userProfileStore: UserProfileStore(profileDirectory: directory.appendingPathComponent("profile")),
-            cloudSyncService: CloudSyncService(isCloudKitAvailable: false),
+            cloudSyncService: CloudSyncService(isCloudKitAvailable: false, directory: directory.appendingPathComponent("cloud")),
             syncSettingsManager: toggles,
             kvsSyncService: kvs,
             settingsManager: settings,

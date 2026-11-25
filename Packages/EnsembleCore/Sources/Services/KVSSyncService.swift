@@ -2,9 +2,9 @@ import Combine
 import EnsembleDomain
 import Foundation
 
-/// Wraps NSUbiquitousKeyValueStore for syncing app data via iCloud KVS.
-/// Handles push (local → iCloud), pull (iCloud → local), and remote change observation.
-/// Used for accent color, track swipe layout, pins, and library enabled flags.
+/// Wraps NSUbiquitousKeyValueStore. Since the `EnsembleSettings` CloudKit zone
+/// took over, it is the seed for records the zone lacks and a fallback copy kept
+/// for one release; it delivers remote changes only when CloudKit is unavailable.
 @MainActor
 public final class KVSSyncService {
 
@@ -35,6 +35,10 @@ public final class KVSSyncService {
     public var onRemoteLibraryFlagsChanged: ((Data) -> Void)?
     public var onRemoteMergingPreferencesChanged: ((Data) -> Void)?
     public var onInitialSyncCompleted: (() -> Void)?
+
+    /// False while CloudKit is the settings transport: the key-value store is then
+    /// only written as a fallback copy and read to seed missing records.
+    public var deliversRemoteChanges = true
 
     /// Guards against echo loops when pushing a value that just arrived remotely
     private var suppressedKeys = Set<String>()
@@ -166,6 +170,7 @@ public final class KVSSyncService {
         }
 
         markInitialSyncCompleted()
+        guard deliversRemoteChanges else { return }
 
         // Get the changed keys
         guard let changedKeys = userInfo[NSUbiquitousKeyValueStoreChangedKeysKey] as? [String] else {

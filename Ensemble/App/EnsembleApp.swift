@@ -800,6 +800,12 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         pinned.start() // its observers keep the Dock list current; idempotent
         Task { await pinned.loadPinnedItemsIfNeeded() }
+        // CKSyncEngine fetches the settings zone when CloudKit pushes arrive.
+        NSApplication.shared.registerForRemoteNotifications()
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

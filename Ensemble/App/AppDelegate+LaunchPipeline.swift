@@ -59,7 +59,7 @@ extension AppDelegate {
             dependencies.offlineDownloadService.beginInBackground()
         }
 
-        // CloudKit profile sync relies on silent push delivery for live updates.
+        // The settings zone's sync engine relies on silent push delivery for live updates.
         application.registerForRemoteNotifications()
         logLaunchPhase("remoteNotifications.requested")
 

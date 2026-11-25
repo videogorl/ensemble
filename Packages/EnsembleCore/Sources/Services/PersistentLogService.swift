@@ -1,4 +1,5 @@
 import EnsembleAPI
+import EnsembleCloud
 import EnsemblePersistence
 import Foundation
 import Observation
@@ -252,6 +253,8 @@ public final class PersistentLogService {
 
         // EnsemblePersistence logger (imported at top of file)
         EnsemblePersistence.EnsembleLogger.fileLogHandler = handler
+
+        EnsembleCloudLogger.fileLogHandler = handler
     }
 
     /// Returns the log handler closure for external callers to wire

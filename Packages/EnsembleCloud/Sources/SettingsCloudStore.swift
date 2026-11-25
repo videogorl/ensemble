@@ -1,0 +1,435 @@
+import CloudKit
+import EnsembleDomain
+import Foundation
+
+/// Syncs the `EnsembleSettings` zone of the private database with `CKSyncEngine`
+/// and keeps a local snapshot of every record, so reads are synchronous and
+/// survive a launch without network. Shared by the phone, Mac and watch.
+public actor SettingsCloudStore: CKSyncEngineDelegate {
+    public static let zoneID = CKRecordZone.ID(
+        zoneName: SettingsCloudRecord.zoneName,
+        ownerName: CKCurrentUserDefaultName
+    )
+
+    public let isEnabled: Bool
+    private let container: CKContainer?
+    private let snapshotURL: URL
+    private let profileImageURL: URL
+    private var state = SettingsCloudState()
+    private var engine: CKSyncEngine?
+    private var changeHandler: (@Sendable (Set<String>) async -> Void)?
+
+    /// - Parameter directory: where the snapshot and profile image are kept.
+    /// - Parameter isEnabled: false when the build lacks the container entitlement.
+    public init(
+        containerIdentifier: String = "iCloud.com.videogorl.ensemble",
+        directory: URL = SettingsCloudStore.defaultDirectory,
+        isEnabled: Bool = true
+    ) {
+        self.isEnabled = isEnabled
+        container = isEnabled ? CKContainer(identifier: containerIdentifier) : nil
+        snapshotURL = directory.appendingPathComponent("settings-cloud.json")
+        profileImageURL = directory.appendingPathComponent("settings-cloud-profile.jpg")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: snapshotURL),
+           let saved = try? JSONDecoder().decode(SettingsCloudState.self, from: data) {
+            state = saved
+        }
+    }
+
+    public static var defaultDirectory: URL {
+        (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("EnsembleCloud", isDirectory: true)
+    }
+
+    /// Called with the names whose local value changed from a fetch or a merge.
+    public func setChangeHandler(_ handler: @escaping @Sendable (Set<String>) async -> Void) {
+        changeHandler = handler
+    }
+
+    // MARK: - Reads
+
+    public func value(for name: String) -> SettingsCloudValue? {
+        state.value(for: name)
+    }
+
+    /// The `SyncedSetting` payload, or nil when the zone has no such record yet.
+    public func settingPayload(for name: String) -> String? {
+        guard case let .setting(payload, _) = state.value(for: name) else { return nil }
+        return payload
+    }
+
+    /// False means "not migrated yet": seed it. True when the server has it or this device queued it.
+    public func hasRecord(_ name: String) -> Bool {
+        state.hasRecord(name)
+    }
+
+    public func profileImageData() -> Data? {
+        try? Data(contentsOf: profileImageURL)
+    }
+
+    // MARK: - Writes
+
+    public func saveSetting(_ payload: String, for name: String) {
+        if case let .setting(current, _) = state.value(for: name), current == payload, state.hasRecord(name) {
+            return
+        }
+        save(.setting(payload: payload, modifiedAt: Date()), for: name)
+    }
+
+    /// Saves a seed copied from elsewhere, keeping its original timestamp so a
+    /// newer record on another device still wins the conflict.
+    public func seed(_ value: SettingsCloudValue, for name: String) {
+        guard !state.hasRecord(name) else { return }
+        save(value, for: name)
+    }
+
+    /// - Parameter imageData: a new image, or nil to keep or clear the current one.
+    public func saveProfile(displayName: String?, lastModified: Date, imageData: Data?, clearsImage: Bool) {
+        if let imageData {
+            try? imageData.write(to: profileImageURL, options: .atomic)
+        } else if clearsImage {
+            try? FileManager.default.removeItem(at: profileImageURL)
+        }
+        let hasImage = FileManager.default.fileExists(atPath: profileImageURL.path)
+        save(
+            .profile(displayName: displayName, lastModified: lastModified, hasImage: hasImage),
+            for: SettingsCloudRecord.profileName
+        )
+    }
+
+    public func saveHiddenMedia(_ mutations: [HiddenMediaMutation]) {
+        save(.hiddenMedia(mutations), for: SettingsCloudRecord.hiddenMediaName)
+    }
+
+    private func save(_ value: SettingsCloudValue, for name: String) {
+        guard state.saveLocal(value, for: name) else {
+            EnsembleCloudLogger.error("Settings cloud: kept \(name) unchanged because iCloud holds a newer schema")
+            return
+        }
+        persist()
+        guard let engine else { return }
+        engine.state.add(pendingRecordZoneChanges: [.saveRecord(Self.recordID(name))])
+        Task { [engine] in
+            // A partial failure also arrives as `sentRecordZoneChanges`; it is handled there.
+            do { try await engine.sendChanges() } catch {
+                EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(Self.describe(error))")
+            }
+        }
+    }
+
+    // MARK: - Engine
+
+    /// Creates the engine on first use. Safe to call repeatedly.
+    public func start() {
+        guard engine == nil, let container else { return }
+        let serialization = state.engineState.flatMap {
+            try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0)
+        }
+        let configuration = CKSyncEngine.Configuration(
+            database: container.privateCloudDatabase,
+            stateSerialization: serialization,
+            delegate: self
+        )
+        let engine = CKSyncEngine(configuration)
+        self.engine = engine
+        if serialization == nil {
+            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+        }
+        requeuePending(on: engine)
+        EnsembleCloudLogger.info(
+            "Settings cloud: engine started savedState=\(serialization != nil) records=\(state.entries.count) pending=\(state.pending.count)"
+        )
+    }
+
+    /// Fetches zone changes. Throws when the result is unknown; callers must not
+    /// treat a throw as "no records".
+    public func fetchChanges() async throws {
+        start()
+        guard let engine else { throw CKError(.notAuthenticated) }
+        try await engine.fetchChanges()
+    }
+
+    public func sendChanges() async throws {
+        start()
+        guard let engine else { return }
+        try await engine.sendChanges()
+    }
+
+    public func accountStatus() async -> CKAccountStatus {
+        guard let container else { return .couldNotDetermine }
+        return (try? await container.accountStatus()) ?? .couldNotDetermine
+    }
+
+    /// Reads a record from the private database's default zone, where builds
+    /// before the zone kept `UserProfile` and `HiddenMediaState`. Nil when it
+    /// does not exist; throws when the answer is unknown or unreadable.
+    public func legacyDefaultZoneValue(for name: String) async throws -> SettingsCloudValue? {
+        guard let container else { throw CKError(.notAuthenticated) }
+        do {
+            let record = try await container.privateCloudDatabase.record(for: CKRecord.ID(recordName: name))
+            // An unreadable record is unknown, not empty.
+            guard let value = decode(record, adoptingImage: false).value else { throw CocoaError(.coderReadCorrupt) }
+            return value
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
+    }
+
+    public func legacyProfileImageData() async -> Data? {
+        guard let container,
+              let record = try? await container.privateCloudDatabase.record(
+                for: CKRecord.ID(recordName: SettingsCloudRecord.profileName)
+              ),
+              let url = (record[ProfileField.image] as? CKAsset)?.fileURL else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    public func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        switch event {
+        case .stateUpdate(let update):
+            state.engineState = try? JSONEncoder().encode(update.stateSerialization)
+            persist()
+        case .accountChange(let change):
+            switch change.changeType {
+            case .signIn:
+                EnsembleCloudLogger.info("Settings cloud: iCloud account signed in")
+            case .signOut, .switchAccounts:
+                // Unsent edits belonged to the previous account. Local values stay.
+                EnsembleCloudLogger.info("Settings cloud: iCloud account signed out or switched; keeping local values")
+                state.forgetServerState(dropPending: true)
+                persist()
+            @unknown default:
+                break
+            }
+        case .fetchedDatabaseChanges(let changes):
+            if changes.deletions.contains(where: { $0.zoneID == Self.zoneID }) {
+                EnsembleCloudLogger.info("Settings cloud: zone deleted on the server; keeping local values")
+                state.forgetServerState(dropPending: false)
+                persist()
+            }
+        case .fetchedRecordZoneChanges(let changes):
+            var changed = Set<String>()
+            for modification in changes.modifications where modification.record.recordID.zoneID == Self.zoneID {
+                if receive(modification.record) {
+                    changed.insert(modification.record.recordID.recordName)
+                }
+            }
+            for deletion in changes.deletions where deletion.recordID.zoneID == Self.zoneID {
+                // Never clear local data from a remote deletion.
+                state.forgetServerRecord(deletion.recordID.recordName)
+            }
+            persist()
+            EnsembleCloudLogger.info(
+                "Settings cloud: fetched \(changes.modifications.count) changes, \(changes.deletions.count) deletions, applied \(changed.sorted())"
+            )
+            notify(changed)
+        case .sentRecordZoneChanges(let sent):
+            var changed = Set<String>()
+            for record in sent.savedRecords {
+                let name = record.recordID.recordName
+                state.confirmSaved(decode(record, adoptingImage: false).value, systemFields: Self.systemFields(of: record), for: name)
+            }
+            for failure in sent.failedRecordSaves {
+                if handleFailedSave(failure.record, error: failure.error, engine: syncEngine) {
+                    changed.insert(failure.record.recordID.recordName)
+                }
+            }
+            persist()
+            EnsembleCloudLogger.info(
+                "Settings cloud: sent \(sent.savedRecords.map(\.recordID.recordName).sorted()), \(sent.failedRecordSaves.count) failed"
+            )
+            notify(changed)
+        case .sentDatabaseChanges(let sent):
+            for failure in sent.failedZoneSaves {
+                EnsembleCloudLogger.error("Settings cloud: zone save failed: \(Self.describe(failure.error))")
+            }
+        case .willFetchChanges, .willFetchRecordZoneChanges, .didFetchRecordZoneChanges,
+             .didFetchChanges, .willSendChanges, .didSendChanges:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    public func nextRecordZoneChangeBatch(
+        _ context: CKSyncEngine.SendChangesContext,
+        syncEngine: CKSyncEngine
+    ) async -> CKSyncEngine.RecordZoneChangeBatch? {
+        let changes = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
+        var records: [CKRecord.ID: CKRecord] = [:]
+        for case .saveRecord(let id) in changes {
+            if let record = makeRecord(id.recordName) {
+                records[id] = record
+            } else {
+                syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+            }
+        }
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { records[$0] }
+    }
+
+    // MARK: - Records
+
+    private enum Field {
+        static let payload = "payload"
+        static let schemaVersion = "schemaVersion"
+        static let modifiedAt = "modifiedAt"
+        static let mutations = "mutations"
+    }
+
+    private enum ProfileField {
+        static let displayName = "displayName"
+        static let image = "profileImage"
+        static let lastModified = "lastModified"
+    }
+
+    private static func recordID(_ name: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: name, zoneID: zoneID)
+    }
+
+    /// Returns true when the local value changed.
+    private func receive(_ record: CKRecord) -> Bool {
+        let name = record.recordID.recordName
+        let decoded = decode(record, adoptingImage: true)
+        let changed = state.receive(
+            decoded.value,
+            isNewerSchema: decoded.isNewerSchema,
+            systemFields: Self.systemFields(of: record),
+            for: name
+        )
+        if name == SettingsCloudRecord.profileName, let server = decoded.value, state.value(for: name) == server {
+            adoptProfileImage(from: record)
+        }
+        return changed
+    }
+
+    private func decode(_ record: CKRecord, adoptingImage: Bool) -> (value: SettingsCloudValue?, isNewerSchema: Bool) {
+        switch record.recordType {
+        case SettingsCloudRecord.settingRecordType:
+            let version = record[Field.schemaVersion] as? Int64 ?? SettingsCloudRecord.schemaVersion
+            guard version <= SettingsCloudRecord.schemaVersion else { return (nil, true) }
+            guard let payload = record[Field.payload] as? String else { return (nil, false) }
+            let modifiedAt = record[Field.modifiedAt] as? Date ?? record.modificationDate ?? .distantPast
+            return (.setting(payload: payload, modifiedAt: modifiedAt), false)
+        case SettingsCloudRecord.profileRecordType:
+            let lastModified = record[ProfileField.lastModified] as? Date ?? record.modificationDate ?? .distantPast
+            return (.profile(
+                displayName: record[ProfileField.displayName] as? String,
+                lastModified: lastModified,
+                hasImage: record[ProfileField.image] is CKAsset
+            ), false)
+        case SettingsCloudRecord.hiddenMediaRecordType:
+            guard let data = record[Field.mutations] as? Data else { return (.hiddenMedia([]), false) }
+            guard let mutations = try? JSONDecoder().decode([HiddenMediaMutation].self, from: data) else {
+                return (nil, false)
+            }
+            return (.hiddenMedia(mutations), false)
+        default:
+            return (nil, false)
+        }
+    }
+
+    private func adoptProfileImage(from record: CKRecord) {
+        if let url = (record[ProfileField.image] as? CKAsset)?.fileURL, let data = try? Data(contentsOf: url) {
+            try? data.write(to: profileImageURL, options: .atomic)
+        } else if record[ProfileField.image] == nil {
+            try? FileManager.default.removeItem(at: profileImageURL)
+        }
+    }
+
+    private func makeRecord(_ name: String) -> CKRecord? {
+        guard let entry = state.entries[name], let value = entry.value,
+              let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
+        let record = entry.systemFields.flatMap(Self.record(fromSystemFields:))
+            ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))
+        switch value {
+        case let .setting(payload, modifiedAt):
+            record[Field.payload] = payload
+            record[Field.schemaVersion] = SettingsCloudRecord.schemaVersion
+            record[Field.modifiedAt] = modifiedAt
+        case let .profile(displayName, lastModified, hasImage):
+            record[ProfileField.displayName] = displayName
+            record[ProfileField.lastModified] = lastModified
+            if hasImage, FileManager.default.fileExists(atPath: profileImageURL.path) {
+                record[ProfileField.image] = CKAsset(fileURL: profileImageURL)
+            } else {
+                record[ProfileField.image] = nil
+            }
+        case let .hiddenMedia(mutations):
+            guard let data = try? JSONEncoder().encode(mutations) else { return nil }
+            record[Field.mutations] = data
+        }
+        return record
+    }
+
+    /// Returns true when a conflict merge changed the local value.
+    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) -> Bool {
+        let name = record.recordID.recordName
+        switch error.code {
+        case .serverRecordChanged:
+            guard let serverRecord = error.serverRecord else { return false }
+            let changed = receive(serverRecord)
+            EnsembleCloudLogger.info("Settings cloud: merged conflict on \(name), resend=\(state.pending.contains(name))")
+            requeuePending(on: engine)
+            return changed
+        case .zoneNotFound:
+            EnsembleCloudLogger.info("Settings cloud: zone missing; recreating it before resending \(name)")
+            state.forgetServerState(dropPending: false)
+            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+            requeuePending(on: engine)
+        case .unknownItem:
+            state.forgetServerRecord(name)
+            requeuePending(on: engine)
+        case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
+             .zoneBusy, .notAuthenticated, .accountTemporarilyUnavailable, .operationCancelled:
+            // The engine retries these itself; the edit stays in `pending`.
+            EnsembleCloudLogger.info("Settings cloud: will retry \(name) after \(Self.describe(error))")
+        default:
+            EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(Self.describe(error))")
+        }
+        return false
+    }
+
+    private func requeuePending(on engine: CKSyncEngine) {
+        let queued = Set(engine.state.pendingRecordZoneChanges)
+        let missing = state.pending
+            .map { CKSyncEngine.PendingRecordZoneChange.saveRecord(Self.recordID($0)) }
+            .filter { !queued.contains($0) }
+        if !missing.isEmpty {
+            engine.state.add(pendingRecordZoneChanges: missing)
+        }
+    }
+
+    private func notify(_ names: Set<String>) {
+        guard !names.isEmpty, let changeHandler else { return }
+        Task { await changeHandler(names) }
+    }
+
+    private func persist() {
+        do {
+            try JSONEncoder().encode(state).write(to: snapshotURL, options: .atomic)
+        } catch {
+            EnsembleCloudLogger.error("Settings cloud: could not save the local snapshot: \(error.localizedDescription)")
+        }
+    }
+
+    private static func systemFields(of record: CKRecord) -> Data {
+        let coder = NSKeyedArchiver(requiringSecureCoding: true)
+        record.encodeSystemFields(with: coder)
+        coder.finishEncoding()
+        return coder.encodedData
+    }
+
+    private static func record(fromSystemFields data: Data) -> CKRecord? {
+        guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
+        coder.requiresSecureCoding = true
+        defer { coder.finishDecoding() }
+        return CKRecord(coder: coder)
+    }
+
+    static func describe(_ error: Error) -> String {
+        guard let error = error as? CKError else { return error.localizedDescription }
+        return "CKError \(error.code.rawValue)"
+    }
+}
