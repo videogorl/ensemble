@@ -1150,3 +1150,7 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   stops after two failures (`ed06bcb7` timing marks). The TV now leaves such songs out of every queue, but any other
   song that fails at runtime on any platform still stops the queue. Impact: one bad song ends a long queue. Next
   step: decide whether `PlaybackService` should skip past a failed song and keep playing.
+- **The first full tvOS walkthrough run on a freshly booted simulator fails on focus (confirmed, 2026-11-24 and
+  2026-11-25).** Evidence: twice, the first `EnsembleTVUITests` run after boot and reinstall failed 13-14 tests on
+  focus; a second full run passed every test. Impact: false failures for any agent running the suite once. Next
+  step: add a warm-up wait in the test setup (wait for the tab bar to be focused) instead of fixed delays.
