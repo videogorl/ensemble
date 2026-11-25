@@ -49,6 +49,11 @@ public final class KVSSyncService {
 
     public init(store: NSUbiquitousKeyValueStore = .default) {
         self.store = store
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else {
+            isAvailable = false
+            initialSyncState = .unavailable
+            return
+        }
         observeRemoteChanges()
 
         // Force an initial sync pull from iCloud.

@@ -132,7 +132,7 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
 
     /// Directory for storing downloaded tracks
     public static let downloadsDirectory: URL = {
-        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let documentsURL = EnsembleDirectories.documents
         let downloadsURL = documentsURL.appendingPathComponent("Downloads", isDirectory: true)
 
         if !FileManager.default.fileExists(atPath: downloadsURL.path) {

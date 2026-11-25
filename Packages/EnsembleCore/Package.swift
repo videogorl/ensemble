@@ -6,7 +6,8 @@ let package = Package(
     name: "EnsembleCore",
     platforms: [
         .iOS(.v17),
-        .macOS("15.0")
+        .macOS("15.0"),
+        .tvOS("26.0")
     ],
     products: [
         .library(

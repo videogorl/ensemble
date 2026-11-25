@@ -188,11 +188,17 @@ public enum EnsembleScaffold {
     public enum AccountSetup {
         public static let macMinimumWidth: CGFloat = 720
         public static let macMinimumHeight: CGFloat = 560
+        #if os(tvOS)
+        public static let contentMaxWidth: CGFloat = 1400
+        public static let pinCodeMaxWidth: CGFloat = 640
+        public static let pinCodeFontSize: CGFloat = 110
+        #else
         public static let contentMaxWidth: CGFloat = 620
         public static let pinCodeMaxWidth: CGFloat = 320
+        public static let pinCodeFontSize: CGFloat = 48
+        #endif
         public static let rowIconWidth: CGFloat = 44
         public static let iconSize: CGFloat = 60
-        public static let pinCodeFontSize: CGFloat = 48
         public static let pinCodeTracking: CGFloat = 8
         public static let contentSpacing = EnsembleDesign.Spacing.xxl
         public static let sectionSpacing = EnsembleDesign.Spacing.lg
@@ -234,6 +240,8 @@ public enum EnsembleScaffold {
         public static var insetIconBackground: Color {
             #if os(iOS)
             return Color(UIColor.tertiarySystemGroupedBackground)
+            #elseif os(tvOS)
+            return Color.white.opacity(0.1)
             #else
             return Color(NSColor.controlBackgroundColor)
             #endif

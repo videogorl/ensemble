@@ -1,5 +1,5 @@
 import Foundation
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import MusicKit
 #endif
 
@@ -32,7 +32,7 @@ struct AppleMusicCatalogSearchClient: Sendable {
 
     static let live = Self(
         search: { term in
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else {
                 throw AppleMusicCatalogSearchAvailabilityError.unavailable
             }
@@ -42,7 +42,7 @@ struct AppleMusicCatalogSearchClient: Sendable {
             #endif
         },
         albumTracks: { albumID in
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else {
                 throw AppleMusicCatalogSearchAvailabilityError.unavailable
             }
@@ -138,7 +138,7 @@ private actor AppleMusicCatalogRequestRace<Value: Sendable> {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 @available(iOS 18, *)
 extension MusicKit.Artwork {
     func ensembleResolvableURL(size: Int = 1200) -> String? {

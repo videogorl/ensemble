@@ -173,11 +173,15 @@ public struct MusicSourceAccountDetailView: View {
     }
 
     private var pendingChangesLink: some View {
+        #if os(tvOS)
+        EmptyView() // The pending-changes list is not part of the TV app.
+        #else
         NavigationLink {
             PendingMutationsView(dependencies: dependencies)
         } label: {
             PendingChangesRow(count: viewModel.pendingMutationCount)
         }
+        #endif
     }
 
     private func serverHeader(_ server: MusicSourceAccountDetailViewModel.ServerSection) -> some View {

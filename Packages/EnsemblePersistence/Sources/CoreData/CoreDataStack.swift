@@ -1,4 +1,5 @@
 import CoreData
+import EnsembleSupport
 import Foundation
 
 public final class CoreDataStack: @unchecked Sendable {
@@ -27,6 +28,12 @@ public final class CoreDataStack: @unchecked Sendable {
             description.url = URL(fileURLWithPath: "/dev/null")
         } else if let storeURL {
             description.url = storeURL
+        } else {
+            #if os(tvOS)
+            // Application Support cannot be created on tvOS; the system may purge Caches,
+            // and a missing store starts empty and resyncs.
+            description.url = EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble.sqlite")
+            #endif
         }
         description.setOption(true as NSNumber, forKey: NSMigratePersistentStoresAutomaticallyOption)
         description.setOption(true as NSNumber, forKey: NSInferMappingModelAutomaticallyOption)

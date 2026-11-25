@@ -1,8 +1,5 @@
 import EnsembleCore
 import SwiftUI
-#if os(iOS)
-import MusicKit
-#endif
 
 public struct AddSourceView: View {
     @Environment(DependencyContainer.self) private var dependencies
@@ -136,25 +133,8 @@ public struct AddSourceView: View {
         errorMessage = nil
         isAddingAppleMusic = true
         defer { isAddingAppleMusic = false }
-        let authorization = await MusicAuthorization.request()
-        guard !Task.isCancelled else { return }
-        guard authorization == .authorized else {
-            errorMessage = "Allow Apple Music access in Settings to add this source."
-            return
-        }
-
         do {
-            let subscription = try await MusicSubscription.current
-            guard !Task.isCancelled else { return }
-            guard subscription.canPlayCatalogContent else {
-                errorMessage = "An active Apple Music subscription is required."
-                return
-            }
-            accountManager.setAppleMusicEnabled(true)
-            syncCoordinator.refreshProviders()
-            Task {
-                await syncCoordinator.sync(source: .appleMusic)
-            }
+            try await syncCoordinator.connectAppleMusic()
             completeSourceAddition()
         } catch is CancellationError {
             return

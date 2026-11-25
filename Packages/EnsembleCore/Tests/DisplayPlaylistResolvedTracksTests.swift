@@ -70,6 +70,34 @@ final class DisplayPlaylistResolvedTracksTests: XCTestCase {
         XCTAssertTrue(repository.fetchPlaylistCalls.isEmpty)
     }
 
+    /// The iPhone, iPad and Mac path must keep the original algorithm: `tracksArray` per playlist, then interleave.
+    /// `resolvedItems` (tvOS only) differs by keeping memberships with no synced track.
+    func testResolvedTracksMatchesTheOriginalAlgorithmAndDropsPlaceholders() async throws {
+        let context = CoreDataStack.inMemory().viewContext
+        let first = Playlist(id: "playlist-1", key: "/playlists/1", title: "Mix", sourceCompositeKey: "source-a")
+        let second = Playlist(id: "playlist-2", key: "/playlists/2", title: "Mix", sourceCompositeKey: "source-b")
+        let cachedFirst = makeCachedPlaylist(first, trackIDs: ["a1", "a2", "a3"], context: context)
+        let cachedSecond = makeCachedPlaylist(second, trackIDs: ["b1", "b2"], context: context)
+        // A membership whose track is not synced: no CDTrack behind it.
+        let orphan = CDPlaylistTrack(context: context)
+        orphan.order = 1
+        orphan.playlist = cachedFirst
+        orphan.trackRatingKey = "gone"
+        orphan.trackSourceCompositeKey = "source-a"
+        cachedFirst.playlistTracks = (cachedFirst.playlistTracks ?? []).adding(orphan) as NSSet
+        let repository = PlaylistRepositoryMock()
+        repository.playlists["source-a|playlist-1"] = cachedFirst
+        repository.playlists["source-b|playlist-2"] = cachedSecond
+
+        let expected = DisplayPlaylist.interleave([cachedFirst, cachedSecond].map { $0.tracksArray.map { Track(from: $0) } })
+        let tracks = try await DisplayPlaylist.resolvedTracks(for: [first, second], using: repository)
+        let items = try await DisplayPlaylist.resolvedItems(for: [first, second], using: repository)
+
+        XCTAssertEqual(tracks.map(\.id), expected.map(\.id))
+        XCTAssertFalse(tracks.contains { $0.id == "gone" })
+        XCTAssertTrue(items.contains { $0.track.id == "gone" }, "the TV list keeps the placeholder")
+    }
+
     func testResolvedTracksSkipsLegacyUnscopedPlaylistInsteadOfFetchingAmbiguousID() async throws {
         let context = CoreDataStack.inMemory().viewContext
         let playlist = Playlist(id: "playlist-legacy", key: "/playlists/legacy", title: "Legacy")

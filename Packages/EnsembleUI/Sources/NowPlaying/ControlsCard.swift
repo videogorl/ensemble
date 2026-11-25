@@ -659,7 +659,9 @@ private struct PlaybackScrubber: View {
                 }
                 .frame(height: EnsembleScaffold.NowPlaying.scrubberHeight)
                 .clipped()
+                #if !os(tvOS) // tvOS: TVScrubber in EnsembleTV replaces the gesture
                 .gesture(scrubberGesture(width: geometry.size.width))
+                #endif
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Playback position")
                 .accessibilityValue(MediaFormatters.trackClock(accessibilityProgress * displayDuration))
@@ -749,6 +751,7 @@ private struct PlaybackScrubber: View {
         seekToProgress(adjustedProgress)
     }
 
+    #if !os(tvOS)
     private func scrubberGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -779,6 +782,7 @@ private struct PlaybackScrubber: View {
                 isDragging = false
             }
     }
+    #endif
 
     @ViewBuilder
     private func waveformContent(width: CGFloat) -> some View {

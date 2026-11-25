@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
@@ -481,3 +482,4 @@ enum MainTabInitialSelectionPolicy {
         return .routeThroughMore(selectedTab)
     }
 }
+#endif

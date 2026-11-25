@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsembleDomain
@@ -1483,4 +1484,5 @@ private extension View {
         }
     }
 }
+#endif
 #endif

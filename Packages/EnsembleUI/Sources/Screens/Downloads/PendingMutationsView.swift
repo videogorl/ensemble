@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import EnsemblePersistence
@@ -177,3 +178,4 @@ private struct MutationRowView: View {
         }
     }
 }
+#endif

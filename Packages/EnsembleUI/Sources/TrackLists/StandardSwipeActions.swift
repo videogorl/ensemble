@@ -27,6 +27,10 @@ public extension View {
 /// Removes the default opaque background from List/ScrollView.
 struct ClearScrollContentBackgroundModifier: ViewModifier {
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        content
+        #else
         content.scrollContentBackground(.hidden)
+        #endif
     }
 }

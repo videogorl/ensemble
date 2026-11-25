@@ -235,7 +235,7 @@ public final class AccountManager {
         self.networkMonitor = networkMonitor
         self.urlSession = urlSession
         self.libraryFlagModifiedAt = Self.loadLibraryFlagModifiedAt()
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         let appleMusicSetupState = Self.loadAppleMusicSetupState()
         self.isAppleMusicEnabled = appleMusicSetupState.isEnabled
         self.isAppleMusicInitialSyncPending = appleMusicSetupState.isInitialSyncPending
@@ -858,7 +858,7 @@ public final class AccountManager {
             }
         }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if isAppleMusicEnabled {
             configuredSources.append(.appleMusic)
             enabledSources.append(.appleMusic)
@@ -882,7 +882,7 @@ public final class AccountManager {
     }
 
     public func setAppleMusicEnabled(_ isEnabled: Bool) {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         guard isAppleMusicEnabled != isEnabled else { return }
         Self.persistAppleMusicEnabled(isEnabled)
         isAppleMusicInitialSyncPending = isEnabled
@@ -892,7 +892,7 @@ public final class AccountManager {
     }
 
     func markAppleMusicInitialSyncCompleted() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         guard isAppleMusicInitialSyncPending else { return }
         Self.persistAppleMusicInitialSyncCompleted()
         isAppleMusicInitialSyncPending = false
@@ -938,7 +938,7 @@ public final class AccountManager {
                 }
             }
         }
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if isAppleMusicEnabled {
             sources.append(.appleMusic)
         }
@@ -1045,7 +1045,7 @@ public final class AccountManager {
 
     /// Whether any sources are configured
     public var hasAnySources: Bool {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         !plexAccounts.isEmpty || isAppleMusicEnabled
         #else
         !plexAccounts.isEmpty

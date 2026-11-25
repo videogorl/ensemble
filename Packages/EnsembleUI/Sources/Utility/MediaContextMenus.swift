@@ -1437,3 +1437,60 @@ extension Playlist {
         )
     }
 }
+
+/// Provides the presenter the shared track menus expect, and its source picker, to a root other than `RootView`.
+private struct MediaSourceActionHost: ViewModifier {
+    @State private var presenter = MediaSourceActionPresenter()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(presenter)
+            .sheet(item: $presenter.pendingRequest, onDismiss: presenter.completeSelection) { request in
+                MediaSourceActionPicker(request: request, presenter: presenter)
+            }
+    }
+}
+
+public extension View {
+    func mediaSourceActionHost() -> some View { modifier(MediaSourceActionHost()) }
+}
+
+struct MediaSourceActionPicker: View {
+    let request: MediaSourceActionRequest
+    let presenter: MediaSourceActionPresenter
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(request.choices) { choice in
+                Button {
+                    presenter.choose(choice)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(choice.title)
+                            .foregroundColor(EnsembleDesign.Color.primaryText)
+                        Text(choice.source)
+                            .font(.caption)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        if let reason = choice.availability.reason, !choice.availability.isAvailable {
+                            Text(reason)
+                                .font(.caption)
+                                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        }
+                    }
+                }
+                .disabled(!choice.availability.isAvailable)
+                .accessibilityHint(choice.availability.reason ?? "")
+            }
+            .navigationTitle(request.title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        presenter.cancel()
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}

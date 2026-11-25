@@ -145,7 +145,7 @@ extension PlaybackService {
         caller: String = #function,
         recoverySlotRelease: (@MainActor () -> Void)? = nil
     ) async {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             appleMusicQueueMutationGeneration &+= 1
         #endif
 
@@ -185,7 +185,7 @@ extension PlaybackService {
         // lookup below; a load cancelled during it must still end the previous item's markers.
         reconcileItemFailureMarkers()
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), queue[currentQueueIndex].track.isAppleMusic {
                 audioEngine?.stop()
                 guard ensureAudioSessionConfigured(mixWithOthers: true) else {
@@ -239,6 +239,11 @@ extension PlaybackService {
             return
         }
 
+        // The engine hop above can let a source prune empty the queue and reset the index.
+        guard requestGeneration == sessionGeneration, queue.indices.contains(currentQueueIndex) else {
+            endTrackTransitionBackgroundTask(for: requestGeneration)
+            return
+        }
         let queuedTrack = queue[currentQueueIndex].track
         let track = await resolveTrackForPlaybackIfNeeded(queuedTrack)
         guard Self.shouldContinuePlaybackRequest(
@@ -1237,7 +1242,7 @@ extension PlaybackService {
                 endTrackTransitionBackgroundTask(for: generation)
                 return false
             }
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *),
                    !ensureAudioSessionConfigured(mixWithOthers: false) {
                     await Task.yield()

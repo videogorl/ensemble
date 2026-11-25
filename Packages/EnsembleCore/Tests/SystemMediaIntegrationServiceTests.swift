@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import CoreSpotlight
 import EnsembleDomain
 import EnsemblePersistence
@@ -514,3 +515,4 @@ final class SystemMediaIntegrationServiceTests: XCTestCase {
         )
     }
 }
+#endif

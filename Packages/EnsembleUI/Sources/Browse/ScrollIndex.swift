@@ -28,6 +28,8 @@ public struct ScrollIndex: View {
     public static func isVisible(forContainerWidth width: CGFloat) -> Bool {
         #if os(macOS)
         return false
+        #elseif os(tvOS)
+        return false
         #elseif os(iOS)
         guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
         return width < EnsembleDesign.Breakpoint.browseSplitMinimumWidth
@@ -56,6 +58,7 @@ public struct ScrollIndex: View {
             }
             .padding(.vertical, verticalPadding)
 
+            #if !os(tvOS)
             Color.clear
                 .frame(width: hitTargetWidth, height: indexHeight)
                 .contentShape(Rectangle())
@@ -72,6 +75,7 @@ public struct ScrollIndex: View {
                         }
                 )
                 .accessibilityHidden(true)
+            #endif
         }
         .padding(.trailing, EnsembleDesign.Spacing.none)
         #if os(iOS)

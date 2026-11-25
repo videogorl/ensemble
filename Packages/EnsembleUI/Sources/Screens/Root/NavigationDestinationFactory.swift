@@ -228,11 +228,15 @@ private struct NavigationTabContentView: View {
     let isSelectedRoot: Bool
 
     var body: some View {
+        #if os(tvOS)
+        tabBody
+        #else
         if isMoreRoot {
             MoreView()
         } else {
             tabBody
         }
+        #endif
     }
 
     @ViewBuilder
@@ -255,7 +259,11 @@ private struct NavigationTabContentView: View {
         case .search:
             SearchView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.search, pinnedVM: viewModels.pinned, dependencies: viewModels.dependencies)
         case .downloads:
+            #if os(tvOS)
+            EmptyView() // The TV app has no downloads.
+            #else
             DownloadsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.downloads)
+            #endif
         case .settings:
             ProfileView()
         }

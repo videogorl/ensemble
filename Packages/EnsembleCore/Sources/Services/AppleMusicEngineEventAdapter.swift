@@ -1,6 +1,6 @@
 import Foundation
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
     /// Turns `AppleMusicPlaybackControlling` callbacks into session-stamped engine events.
     ///
     /// The controller stamps callbacks with its own queue generation; only those from

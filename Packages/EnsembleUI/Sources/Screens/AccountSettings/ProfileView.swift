@@ -204,7 +204,9 @@ public struct ProfileView: View {
                 // About
                 aboutSection
             }
+            #if !os(tvOS)
             .listStyle(.insetGrouped)
+            #endif
             .onAppear {
                 applyAutomationScrollIfNeeded(scrollProxy)
             }

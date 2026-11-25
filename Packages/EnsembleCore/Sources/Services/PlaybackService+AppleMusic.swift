@@ -62,7 +62,7 @@ extension PlaybackService {
 
     @MainActor
     var isAppleMusicStationActive: Bool {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             return appleMusicPlaybackController?.isStationActive == true
         #else
             return false
@@ -78,7 +78,7 @@ extension PlaybackService {
         let removedTrackIDs = removeDuplicateFutureAutoplayItemsIfNeeded(
             shouldInvalidateGaplessSchedule: false
         )
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 for trackID in removedTrackIDs {
                     guard let catalogID = tracks.first(where: {
@@ -95,7 +95,7 @@ extension PlaybackService {
     }
 
     func synchronizeAppleMusicQueueAfterMutation() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *),
                   let queueItemID = Self.appleMusicQueueItemIDNeedingSynchronization(
                       queue: queue,
@@ -137,7 +137,7 @@ extension PlaybackService {
 
     @MainActor
     func startAppleMusicAutoplayStationIfPossible(seed: Track) async -> Bool {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *),
                   seed.isAppleMusic,
                   syncCoordinator.accountManager.isAppleMusicEnabled else { return false }
@@ -168,7 +168,7 @@ extension PlaybackService {
 
     @MainActor
     func setupAppleMusicPlayback() {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *) else { return }
             guard appleMusicPlaybackController == nil else { return }
             let controller = AppleMusicPlaybackController()
@@ -182,7 +182,7 @@ extension PlaybackService {
         #endif
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
         @available(iOS 18, *)
         @MainActor
         func playCurrentAppleMusicTrack(
@@ -195,6 +195,9 @@ extension PlaybackService {
             guard track.isAppleMusic else { return }
             let binding = RetryBinding(generation: generation, itemID: queue[currentQueueIndex].id)
 
+            // The controller's phase marks need a journey; it ends when the start returns, whatever the outcome.
+            PlaybackJourneyLogger.start(trackId: track.playbackIdentity, title: track.title, caller: "appleMusic")
+            defer { PlaybackJourneyLogger.finish("appleMusicStartReturned", trackId: track.playbackIdentity) }
             audioAnalyzer.pauseUpdates()
             currentTrack = track
             updatePlaybackTimes(rawTime: startTime ?? 0)

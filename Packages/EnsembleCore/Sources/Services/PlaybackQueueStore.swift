@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 
 struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
@@ -122,10 +123,7 @@ final class PlaybackQueueStore {
     ) {
         self.defaults = defaults
         self.snapshotSaveDelay = snapshotSaveDelay
-        let applicationSupportURL = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        )[0]
+        let applicationSupportURL = EnsembleDirectories.applicationSupport
         self.snapshotURL = snapshotURL
             ?? applicationSupportURL.appendingPathComponent("PlaybackQueueSnapshot.json")
         self.progressURL = progressURL

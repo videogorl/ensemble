@@ -262,6 +262,15 @@ struct MediaMenuState: Equatable {
 }
 
 /// Shared policy for media menu action order, grouping, and context gating.
+#if os(tvOS)
+// The TV app has no downloads and no share sheet.
+private let platformSupportsDownloads = false
+private let platformSupportsSharing = false
+#else
+private let platformSupportsDownloads = true
+private let platformSupportsSharing = true
+#endif
+
 enum MediaMenuCatalog {
     static func sections(
         for itemKind: MediaMenuItemKind,
@@ -339,13 +348,13 @@ enum MediaMenuCatalog {
         sections.append(section(.navigation, navigationActions))
 
         var shareActions: [MediaMenuActionID] = []
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             shareActions.append(.shareEnsembleLink)
         }
-        if availability.canShareLink {
+        if availability.canShareLink && platformSupportsSharing {
             shareActions.append(.shareLink)
         }
-        if availability.canShareAudioFile {
+        if availability.canShareAudioFile && platformSupportsSharing {
             shareActions.append(.shareAudioFile)
         }
         sections.append(section(.sharing, shareActions))
@@ -399,10 +408,10 @@ enum MediaMenuCatalog {
         sections.append(section(.navigation, navigationActions))
 
         var shareActions: [MediaMenuActionID] = []
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             shareActions.append(.shareEnsembleLink)
         }
-        if availability.canShareLink {
+        if availability.canShareLink && platformSupportsSharing {
             shareActions.append(.shareLink)
         }
         if !shareActions.isEmpty {
@@ -410,7 +419,7 @@ enum MediaMenuCatalog {
         }
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -442,7 +451,7 @@ enum MediaMenuCatalog {
         ]
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -450,7 +459,7 @@ enum MediaMenuCatalog {
         }
         sections.append(section(.offline, offlinePinning))
 
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             sections.append(section(.sharing, [.shareEnsembleLink]))
         }
 
@@ -473,7 +482,7 @@ enum MediaMenuCatalog {
         ]
 
         var offlinePinning: [MediaMenuActionID] = []
-        if availability.canDownload {
+        if availability.canDownload && platformSupportsDownloads {
             offlinePinning.append(.download)
         }
         if availability.canPin {
@@ -481,7 +490,7 @@ enum MediaMenuCatalog {
         }
         sections.append(section(.offline, offlinePinning))
 
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             sections.append(section(.sharing, [.shareEnsembleLink]))
         }
 
@@ -508,16 +517,16 @@ enum MediaMenuCatalog {
         context: MediaMenuContext,
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
-        var sections = [
-            section(.playback, [.play, .shuffle, .playNext, .playLast]),
-            section(.offline, [.download])
-        ]
+        var sections = [section(.playback, [.play, .shuffle, .playNext, .playLast])]
+        if platformSupportsDownloads {
+            sections.append(section(.offline, [.download]))
+        }
 
         if context == .pinned || context == .sidebar {
             sections.append(section(.pinning, [.unpinAll], role: .destructive))
         }
 
-        if availability.canShareEnsembleLink {
+        if availability.canShareEnsembleLink && platformSupportsSharing {
             sections.append(section(.sharing, [.shareEnsembleLink]))
         }
 

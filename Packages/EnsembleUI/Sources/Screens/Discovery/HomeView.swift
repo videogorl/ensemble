@@ -58,6 +58,7 @@ public struct HomeView: View {
             }
         }
         .navigationTitle(feedTitle)
+        #if !os(tvOS) // Hub reordering is not part of the TV app.
         .toolbar {
             #if os(macOS)
                 EnsembleToolbarLeadingSpacer()
@@ -74,6 +75,7 @@ public struct HomeView: View {
         .sheet(isPresented: $viewModel.isEditingOrder) {
             HubOrderingSheet(viewModel: viewModel)
         }
+        #endif
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         #if os(macOS)

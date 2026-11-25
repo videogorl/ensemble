@@ -1,5 +1,6 @@
 import EnsembleAPI
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 import Observation
 import OSLog
@@ -101,10 +102,7 @@ public final class PersistentLogService {
 
     /// Directory where session log files are stored.
     private static let logsDirectory: URL = {
-        let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory, in: .userDomainMask
-        )[0]
-        let logsDir = appSupport
+        let logsDir = EnsembleDirectories.applicationSupport
             .appendingPathComponent("Ensemble", isDirectory: true)
             .appendingPathComponent("Logs", isDirectory: true)
         try? FileManager.default.createDirectory(
@@ -315,7 +313,7 @@ public final class PersistentLogService {
 
     /// Human-readable device description for the session header.
     private func deviceDescription() -> String {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         var systemInfo = utsname()
         uname(&systemInfo)
         let machine = withUnsafePointer(to: &systemInfo.machine) {
@@ -324,7 +322,12 @@ public final class PersistentLogService {
             }
         }
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(machine) (iOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion))"
+        #if os(tvOS)
+        let platform = "tvOS"
+        #else
+        let platform = "iOS"
+        #endif
+        return "\(machine) (\(platform) \(version.majorVersion).\(version.minorVersion).\(version.patchVersion))"
         #elseif os(macOS)
         let version = ProcessInfo.processInfo.operatingSystemVersion
         return "macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"

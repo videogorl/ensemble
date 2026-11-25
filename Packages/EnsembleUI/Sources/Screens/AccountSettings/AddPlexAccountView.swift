@@ -1,6 +1,9 @@
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
+#if os(tvOS)
+import CoreImage.CIFilterBuiltins
+#endif
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -28,6 +31,9 @@ public struct AddPlexAccountView: View {
         ))
         self.isEmbedded = embedded
         self.onCompletion = onCompletion
+        #if os(tvOS)
+        viewModel.renewsExpiredPIN = true
+        #endif
     }
 
     public var body: some View {
@@ -112,6 +118,10 @@ public struct AddPlexAccountView: View {
                 onCompletion()
             }
         }
+        #if os(tvOS)
+        // Dismissing with Menu skips Cancel; stop polling and PIN renewal with the cover.
+        .onDisappear { viewModel.cancelAuth() }
+        #endif
     }
 
     private var contentStack: some View {
@@ -148,7 +158,20 @@ public struct AddPlexAccountView: View {
     private var authContent: some View {
         switch viewModel.state {
         case .ready:
+            #if os(tvOS)
+            // The TV status screen already asked to sign in; show a code straight away.
+            VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
+                if viewModel.error != nil {
+                    Button("Try Again") { Task { await viewModel.startAuth() } }
+                        .accessibilityIdentifier("tv.signin.retry")
+                } else {
+                    ProgressView()
+                }
+            }
+            .task { await viewModel.startAuth() }
+            #else
             signInButton
+            #endif
 
         case .authenticating(let code, let linkURL):
             pinView(code: code, linkURL: linkURL)
@@ -186,6 +209,77 @@ public struct AddPlexAccountView: View {
         .padding(.horizontal, EnsembleScaffold.AccountSetup.prominentHorizontalPadding)
     }
 
+    private func pinCodeCard(code: String) -> some View {
+        VStack(spacing: EnsembleScaffold.AccountSetup.cardSpacing) {
+            Text(code)
+                .font(.system(
+                    size: EnsembleScaffold.AccountSetup.pinCodeFontSize,
+                    weight: .bold,
+                    design: .monospaced
+                ))
+                .tracking(EnsembleScaffold.AccountSetup.pinCodeTracking)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            #if !os(tvOS)
+            HStack(spacing: EnsembleScaffold.AccountSetup.inlineIconSpacing) {
+                Image(systemName: EnsembleDesign.Icon.copy)
+                Text("Tap to copy")
+            }
+            .font(EnsembleDesign.Typography.rowSecondary)
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
+            #endif
+        }
+        .padding(EnsembleScaffold.AccountSetup.cardPadding)
+        .background(EnsembleScaffold.AccountSetup.cardBackground)
+        .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
+        .frame(maxWidth: EnsembleScaffold.AccountSetup.pinCodeMaxWidth)
+    }
+
+    #if os(tvOS)
+    private func pinView(code: String, linkURL: URL) -> some View {
+        HStack(alignment: .center, spacing: 120) {
+            VStack(alignment: .leading, spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
+                Text("Scan the code or visit")
+                    .font(EnsembleDesign.Typography.actionLabel)
+                Text("plex.tv/link")
+                    .font(EnsembleDesign.Typography.actionLabel.bold())
+                Text("and enter the code shown. This screen continues by itself.")
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                ProgressView()
+                Button("Cancel") {
+                    viewModel.cancelAuth()
+                    dismiss()
+                }
+                .accessibilityIdentifier("tv.signin.cancel")
+            }
+            VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
+                if let qr = Self.qrImage(for: linkURL) {
+                    qr.interpolation(.none)
+                        .resizable()
+                        .frame(width: 320, height: 320)
+                        .padding(16)
+                        .background(Color.white)
+                        .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
+                        .accessibilityIdentifier("tv.signin.qr")
+                }
+                pinCodeCard(code: code)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(code)
+                    .accessibilityIdentifier("tv.signin.code")
+            }
+        }
+    }
+
+    private static func qrImage(for url: URL) -> Image? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cgImage = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return Image(cgImage, scale: 1, label: Text("QR code for plex.tv/link"))
+    }
+    #else
     private func pinView(code: String, linkURL: URL) -> some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.contentSpacing) {
             Text("Enter this code at plex.tv/link")
@@ -203,28 +297,7 @@ public struct AddPlexAccountView: View {
                     )
                 )
             } label: {
-                VStack(spacing: EnsembleScaffold.AccountSetup.cardSpacing) {
-                    Text(code)
-                        .font(.system(
-                            size: EnsembleScaffold.AccountSetup.pinCodeFontSize,
-                            weight: .bold,
-                            design: .monospaced
-                        ))
-                        .tracking(EnsembleScaffold.AccountSetup.pinCodeTracking)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-
-                    HStack(spacing: EnsembleScaffold.AccountSetup.inlineIconSpacing) {
-                        Image(systemName: EnsembleDesign.Icon.copy)
-                        Text("Tap to copy")
-                    }
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                .padding(EnsembleScaffold.AccountSetup.cardPadding)
-                .background(EnsembleScaffold.AccountSetup.cardBackground)
-                .cornerRadius(EnsembleScaffold.AccountSetup.cardCornerRadius)
-                .frame(maxWidth: EnsembleScaffold.AccountSetup.pinCodeMaxWidth)
+                pinCodeCard(code: code)
             }
             .buttonStyle(.plain)
 
@@ -254,6 +327,7 @@ public struct AddPlexAccountView: View {
             .foregroundColor(EnsembleDesign.Color.secondaryText)
         }
     }
+    #endif
 
     private var serverLibrarySelectionView: some View {
         VStack(spacing: EnsembleScaffold.AccountSetup.sectionSpacing) {
@@ -327,13 +401,18 @@ public struct AddPlexAccountView: View {
                 } label: {
                     Text("Add Account")
                 }
+                #if os(tvOS)
+                .buttonStyle(.borderedProminent) // the custom style's label vanishes under the focus platter
+                #else
                 .buttonStyle(EnsemblePrimaryActionButtonStyle())
+                #endif
                 .padding(.horizontal, EnsembleScaffold.AccountSetup.prominentHorizontalPadding)
                 .disabled(viewModel.selectedLibraryCompositeKeys.isEmpty)
             }
         }
     }
 
+    #if !os(tvOS)
     private func copyToClipboard(_ value: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = value
@@ -342,6 +421,7 @@ public struct AddPlexAccountView: View {
         NSPasteboard.general.setString(value, forType: .string)
         #endif
     }
+    #endif
 
     private func displayServerName(_ serverName: String) -> String {
         DemoModeRedaction.serverName(serverName, isEnabled: settingsManager.demoModeEnabled)

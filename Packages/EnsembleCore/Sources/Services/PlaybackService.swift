@@ -509,7 +509,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var handoffSettleTask: Task<Void, Never>?
     // Background task identifier used to keep the app alive during track transitions.
     // Without this, iOS may suspend the app between tracks when no audio is playing.
-    #if canImport(UIKit)
+    #if os(iOS)
         var trackTransitionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
         var trackTransitionBackgroundTaskOwnership = PlaybackBackgroundTaskOwnership()
         var endTransitionLeaseGeneration: UInt64?
@@ -569,7 +569,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     /// Queue limiting: keep small lookahead of auto-generated next suggestions (5 tracks)
     let maxQueueLookahead = 5 // Max number of future tracks to keep queued
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
         var appleMusicPlaybackController: AppleMusicPlaybackControlling?
         var appleMusicEngineAdapter: AppleMusicEngineEventAdapter?
     #endif

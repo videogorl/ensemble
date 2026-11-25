@@ -37,7 +37,7 @@ public struct VisualizerSettingsView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
-        #else
+        #elseif os(macOS)
         .listStyle(.inset)
         #endif
         .navigationTitle("Visualizer")

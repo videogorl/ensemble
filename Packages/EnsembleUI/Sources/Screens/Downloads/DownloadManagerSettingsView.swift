@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -142,3 +143,4 @@ public struct DownloadManagerSettingsView: View {
         }
     }
 }
+#endif

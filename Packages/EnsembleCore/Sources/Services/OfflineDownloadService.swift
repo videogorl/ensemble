@@ -483,6 +483,8 @@ public final class OfflineDownloadService {
             }
         }
 
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+
         observeNetworkState()
         if let powerStateMonitor {
             subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
@@ -501,6 +503,7 @@ public final class OfflineDownloadService {
     /// Called when PMS download queue completes an item (via WebSocket activity event).
     /// Restarts the download queue if it's idle, ensuring prepared downloads are picked up.
     public func handleDownloadQueueCompleted() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !queueCoordinator.hasActiveTask else { return }
         EnsembleLogger.debug("⬇️ WebSocket: download queue completed — restarting idle queue")
         startQueueIfNeeded()
@@ -582,6 +585,7 @@ public final class OfflineDownloadService {
     }
 
     public func setFavoritesDownloadEnabled(isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.favoritesTargetKey
         if isEnabled {
             await enableTarget(
@@ -599,6 +603,7 @@ public final class OfflineDownloadService {
     /// Reconciles the favorites download target if it exists.
     /// Called after rating changes and source syncs to keep downloaded favorites in sync.
     public func reconcileFavoritesTargetIfEnabled() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard isFavoritesDownloadEnabled() else { return }
         do {
             try await reconcileTarget(key: Self.favoritesTargetKey)
@@ -616,6 +621,7 @@ public final class OfflineDownloadService {
         displayName: String,
         isEnabled: Bool
     ) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
             await enableTarget(
@@ -631,6 +637,7 @@ public final class OfflineDownloadService {
     }
 
     public func setAlbumDownloadEnabled(_ album: Album, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = album.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .album, ratingKey: album.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -654,6 +661,7 @@ public final class OfflineDownloadService {
     }
 
     public func setArtistDownloadEnabled(_ artist: Artist, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = artist.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .artist, ratingKey: artist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -677,6 +685,7 @@ public final class OfflineDownloadService {
     }
 
     public func setPlaylistDownloadEnabled(_ playlist: Playlist, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = playlist.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .playlist, ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -736,6 +745,7 @@ public final class OfflineDownloadService {
     /// Re-download completed tracks in a target whose stored quality differs from
     /// the current download quality setting. Failed tracks remain owned by retry.
     public func redownloadTargetAtCurrentQuality(key: String) async -> OfflineDownloadQualityRefreshResult {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return OfflineDownloadQualityRefreshResult(requeuedCount: 0, skippedUnsupportedCount: 0) }
         do {
             try await reconcileTarget(key: key)
 
@@ -808,6 +818,7 @@ public final class OfflineDownloadService {
     }
 
     public func handlePlaylistRefreshCompleted(serverSourceKey: String) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         _ = await reconcileAfterRefresh(
             librarySourceKeys: [],
             playlistServerSourceKeys: [serverSourceKey]
@@ -820,6 +831,7 @@ public final class OfflineDownloadService {
         librarySourceKeys: Set<String>,
         playlistServerSourceKeys: Set<String>
     ) async -> Bool {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return true }
         guard !Task.isCancelled else { return false }
         guard !librarySourceKeys.isEmpty || !playlistServerSourceKeys.isEmpty else { return true }
 
@@ -882,6 +894,7 @@ public final class OfflineDownloadService {
 
     /// Requeue a failed/offline download for a specific track and wake the queue immediately.
     public func retryDownload(trackRatingKey: String, sourceCompositeKey: String?) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey,
               MediaSourceIdentity.parse(sourceCompositeKey) != nil else {
             EnsembleLogger.debug("❌ Retry download failed: invalid music source")
@@ -1043,6 +1056,7 @@ public final class OfflineDownloadService {
 
     /// Resumes the download queue, temporarily overriding connected network restrictions when needed.
     public func resumeQueue() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isUserPaused = false
         if temporaryNetworkPolicyReason != nil {
             startNetworkPolicyOverride()
@@ -1111,6 +1125,7 @@ public final class OfflineDownloadService {
     /// track's sidecar is generated first, and playback switches the queue into a
     /// lower-impact mode.
     public func observePlayback(_ snapshots: AsyncStream<PlaybackSnapshot>) {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         subscriptions.append(snapshots.observe(self) { service, snapshot in
             if let localPath = snapshot.currentTrack?.localFilePath,
                localPath != service.lastPrioritizedLocalPath {
@@ -1163,6 +1178,7 @@ public final class OfflineDownloadService {
     /// Called when the app backgrounds. Suspends discretionary queue work unless
     /// the OS explicitly grants a continued-processing window later.
     public func handleAppDidEnterBackground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = true
         allowsBackgroundContinuation = true
         try? await applyNetworkPolicy()
@@ -1201,6 +1217,7 @@ public final class OfflineDownloadService {
 
     /// Called when the app foregrounds so the queue can resume under the current policy.
     public func handleAppWillEnterForeground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = false
         allowsBackgroundContinuation = false
         await recoverInterruptedDownloads(reason: .foreground, resumeEligibleWork: true)
@@ -1860,6 +1877,7 @@ public final class OfflineDownloadService {
     /// Re-evaluates network policy and restarts the queue if conditions now allow downloads.
     /// Called when the user toggles the cellular download setting.
     public func reevaluateQueuePolicy() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         try? await applyNetworkPolicy()
         refreshQueueStatusReason()
         if canExecuteDownloads {
@@ -2079,6 +2097,7 @@ public final class OfflineDownloadService {
 
     /// CoreData remains authoritative; a failed read must never discard retained bytes.
     func reconcileNativeTransfers(installCompleted: Bool = false) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !(await backgroundDownloads.identities()).isEmpty else { return }
         guard let downloads = try? await downloadManager.fetchDownloads() else { return }
         var allowed: Set<String> = []

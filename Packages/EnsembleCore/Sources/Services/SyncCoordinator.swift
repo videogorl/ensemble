@@ -4,6 +4,21 @@ import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
+#if os(iOS) || os(tvOS)
+import MusicKit
+#endif
+
+public enum AppleMusicConnectError: LocalizedError {
+    case accessDenied
+    case subscriptionRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .accessDenied: "Allow Apple Music access in Settings to add this source."
+        case .subscriptionRequired: "An active Apple Music subscription is required."
+        }
+    }
+}
 
 /// The user-visible result of syncing one configured music source.
 public enum MusicSourceSyncOutcome: Sendable, Equatable {
@@ -237,7 +252,7 @@ public final class SyncCoordinator {
     }
 
     private var backgroundRefreshHandoffURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        EnsembleDirectories.applicationSupport
             .appendingPathComponent("Ensemble/background-refresh-pending.json")
     }
 
@@ -535,7 +550,7 @@ public final class SyncCoordinator {
     public func refreshProviders() {
         syncProviders.removeAll()
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
         if accountManager.isAppleMusicEnabled {
             if #available(iOS 18, *) {
                 let provider = AppleMusicConnector()
@@ -1398,12 +1413,27 @@ public final class SyncCoordinator {
         )
     }
 
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
     @available(iOS 18, *)
     public func getAppleMusicCatalogPlaylistTracks(playlistID: String) async throws -> [Track] {
         guard let provider = syncProviders[MusicSourceIdentifier.appleMusic.compositeKey] as? AppleMusicConnector
         else { throw PlaylistMutationError.invalidSource }
         return try await provider.getCatalogPlaylistTracks(playlistID: playlistID)
+    }
+
+    /// Asks for MusicKit access, requires a subscription, then enables Apple Music and starts its first
+    /// sync. Throws `CancellationError` if the caller's task is cancelled.
+    @available(iOS 18, *)
+    public func connectAppleMusic() async throws {
+        let authorization = await MusicAuthorization.request()
+        try Task.checkCancellation()
+        guard authorization == .authorized else { throw AppleMusicConnectError.accessDenied }
+        let subscription = try await MusicSubscription.current
+        try Task.checkCancellation()
+        guard subscription.canPlayCatalogContent else { throw AppleMusicConnectError.subscriptionRequired }
+        accountManager.setAppleMusicEnabled(true)
+        refreshProviders()
+        Task { await sync(source: .appleMusic) }
     }
     #endif
 
@@ -1431,7 +1461,7 @@ public final class SyncCoordinator {
         if let sourceLibraryAddHandlerForTesting {
             addToLibrary = { try await sourceLibraryAddHandlerForTesting(catalogID) }
         } else {
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
             guard #available(iOS 18, *),
                   let provider = syncProviders[sourceKey] as? AppleMusicConnector else {
                 throw PlaylistMutationError.invalidSource

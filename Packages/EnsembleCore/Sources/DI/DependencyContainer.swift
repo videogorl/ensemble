@@ -877,8 +877,14 @@ public final class DependencyContainer: @unchecked Sendable {
         }
     }
 
+    /// The download service, or nil where the platform runs no downloads.
+    private var activeOfflineDownloadService: OfflineDownloadService? {
+        PlatformCapabilities.supportsOfflineDownloads ? offlineDownloadService : nil
+    }
+
     @MainActor
     private func wireWebSocketCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         webSocketCoordinator.onLibraryUpdate = { [weak syncCoordinator] sectionKey, serverKey, changes in
             await syncCoordinator?.syncSectionIncremental(
                 sectionKey: sectionKey,
@@ -923,6 +929,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
     @MainActor
     private func wireOfflineCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         syncCoordinator.onRefreshRecoveryStarted = { [weak systemMediaIntegrationService] in
             await systemMediaIntegrationService?.refreshSiriCatalog() ?? false
         }
@@ -952,7 +959,7 @@ public final class DependencyContainer: @unchecked Sendable {
         syncCoordinator.onFavoritesRatingChanged = { [weak offlineDownloadService] in
             await offlineDownloadService?.reconcileFavoritesTargetIfEnabled()
         }
-        offlineDownloadService.observePlayback(playbackService.snapshots())
+        offlineDownloadService?.observePlayback(playbackService.snapshots())
         syncCoordinator.shouldDeferForegroundHealthRefresh = { [weak offlineDownloadService] in
             offlineDownloadService?.shouldDeferForegroundHealthRefresh ?? false
         }
@@ -960,6 +967,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
     @MainActor
     private func wirePlaybackCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         playbackService.setMutationCoordinator(mutationCoordinator)
         playbackService.onNetworkWorkPressureChanged = { [weak syncCoordinator, weak offlineDownloadService] low in
             syncCoordinator?.isPlaybackBufferLow = low

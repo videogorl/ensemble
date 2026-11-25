@@ -150,11 +150,13 @@ public struct AlbumCard: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
+        #if !os(tvOS)
         .if(allowsDragExport) { view in
             view.onDrag {
                 MediaDragExportPolicy.itemProvider(for: MediaDragPayload.album(album))
             }
         }
+        #endif
     }
 
 }

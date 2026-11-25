@@ -97,7 +97,9 @@ struct NowPlayingWidePanelLayout: View {
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 }
                 .buttonStyle(.plain)
+                #if !os(tvOS)
                 .keyboardShortcut(.cancelAction)
+                #endif
             }
         }
         .frame(maxWidth: maxContentWidth)
@@ -184,7 +186,7 @@ struct NowPlayingPanelSelector: View {
 }
 
 extension NowPlayingPanelPage {
-    func title(showsHistory: Bool = false) -> String {
+    public func title(showsHistory: Bool = false) -> String {
         switch self {
         case .queue:
             return showsHistory ? "History" : "Queue"

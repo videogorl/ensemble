@@ -180,6 +180,9 @@ public struct SearchView: View {
                     }
             #endif
         }
+        #if os(tvOS)
+        content
+        #else
         if #available(iOS 18.0, macOS 15.0, *) {
             if shouldShowSearchChrome {
                 content.searchFocused($isSearchFieldFocused)
@@ -189,6 +192,7 @@ public struct SearchView: View {
         } else {
             content
         }
+        #endif
     }
 
     private var isSearchTabActive: Bool {
@@ -254,9 +258,11 @@ public struct SearchView: View {
 
     private func collapseSearchPresentation() {
         dismissSearch()
+        #if !os(tvOS)
         if #available(iOS 18.0, macOS 15.0, *) {
             isSearchFieldFocused = false
         }
+        #endif
     }
 
     // MARK: - Explore View (Empty State)
@@ -399,6 +405,9 @@ public struct SearchView: View {
                 await viewModel.loadExploreContent()
             }
             // Native reordering owns pin drops on iOS 27; a second drop target here takes them from it.
+            #if os(tvOS)
+            content
+            #else
             if #available(iOS 27.0, macOS 27.0, *) {
                 content
             } else {
@@ -411,6 +420,7 @@ public struct SearchView: View {
                     )
                 )
             }
+            #endif
         }
     }
 
@@ -419,6 +429,13 @@ public struct SearchView: View {
     private var recentSearchesList: some View {
         let items = Array(viewModel.recentSearches.prefix(3))
 
+        #if os(tvOS)
+        // tvOS has no swipe actions; deleting a recent search comes with the TV search step.
+        VStack(spacing: 0) {
+            recentSearchRows(items)
+        }
+        .background(EnsembleDesign.Color.neutralBadge)
+        #else
         if #available(iOS 27.0, macOS 27.0, watchOS 27.0, *) {
             VStack(spacing: 0) {
                 recentSearchRows(items)
@@ -428,6 +445,7 @@ public struct SearchView: View {
         } else {
             legacyRecentSearchesList(items)
         }
+        #endif
     }
 
     @ViewBuilder
@@ -451,6 +469,7 @@ public struct SearchView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if !os(tvOS)
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
                     viewModel.removeRecentSearch(search)
@@ -458,9 +477,11 @@ public struct SearchView: View {
                     Label("Delete", systemImage: EnsembleDesign.Icon.delete)
                 }
             }
+            #endif
         }
     }
 
+    #if !os(tvOS)
     private func legacyRecentSearchesList(_ items: [String]) -> some View {
         let listHeight = CGFloat(items.count) * EnsembleScaffold.Discovery.recentSearchRowHeight
             + EnsembleScaffold.Discovery.recentSearchExtraHeight
@@ -495,6 +516,7 @@ public struct SearchView: View {
 
         return AnyView(list.scrollDisabled(true))
     }
+    #endif
 
     private func exploreSection<T: Identifiable, ID: Hashable, Content: View>(
         title: String,
@@ -615,15 +637,20 @@ public struct SearchView: View {
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
                     .padding(.horizontal)
             } else {
+                #if os(tvOS)
+                legacyPinnedGrid(displayItems)
+                #else
                 if #available(iOS 27.0, macOS 27.0, *) {
                     nativePinnedGrid(displayItems)
                 } else {
                     legacyPinnedGrid(displayItems)
                 }
+                #endif
             }
         }
     }
 
+    #if !os(tvOS)
     @available(iOS 27.0, macOS 27.0, *)
     private func nativePinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
         let items = displayItems.map { PinnedReorderTransfer(id: $0.id) }
@@ -668,6 +695,7 @@ public struct SearchView: View {
         }
         .padding(.horizontal)
     }
+    #endif
 
     private func legacyPinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
         LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
@@ -678,6 +706,7 @@ public struct SearchView: View {
         .padding(.horizontal)
     }
 
+    #if !os(tvOS)
     /// Background drop delegate to ensure dragging state is cleared even if dropped outside an item
     private struct PinnedGridBackgroundDropDelegate: DropDelegate {
         let viewModel: PinnedViewModel
@@ -710,6 +739,8 @@ public struct SearchView: View {
             }
         }
     }
+
+    #endif
 
     /// Renders the appropriate route-owned card for a resolved pin.
     @ViewBuilder
@@ -788,6 +819,9 @@ public struct SearchView: View {
             .opacity(pinnedVM.draggingPinId == pin.id ? 0.1 : 1.0)
             .accessibilityIdentifier("search.pin.\(pin.id)")
 
+        #if os(tvOS)
+        label
+        #else
         if usesNativeReordering {
             label
         } else {
@@ -805,8 +839,10 @@ public struct SearchView: View {
                 )
             )
         }
+        #endif
     }
 
+    #if !os(tvOS)
     /// Delegate for handling interactive grid reordering
     private struct PinnedDropDelegate: DropDelegate {
         let item: ResolvedPin
@@ -837,6 +873,7 @@ public struct SearchView: View {
             return true
         }
     }
+    #endif
 
     private func beginPinDrag() {
         guard pinnedVM.draggingPin == nil, let pinDragSource else { return }

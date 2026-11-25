@@ -144,6 +144,8 @@ final class CloudSyncCoordinator {
     }
 
     func wireKVSSyncCallbacks() {
+        // KVS is unavailable here, so no local change can be pushed and none should be recorded as pushed.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else { return }
         let settings = settingsManager
         let kvs = kvsSyncService
         let syncToggles = syncSettingsManager
@@ -599,6 +601,7 @@ final class CloudSyncCoordinator {
         }
 
         let waitingForSources =
+            PlatformCapabilities.syncsViaICloudKeychainAndKVS &&
             Self.shouldRetryFirstConnectForSources(
                 sourcesFeatureEnabled: syncSettingsManager.isFeatureEnabled(.sources),
                 hasAnySources: accountManager.hasAnySources,
@@ -726,6 +729,13 @@ final class CloudSyncCoordinator {
 
     private func bootstrapSources(reason: String) -> Bool {
         guard syncSettingsManager.isFeatureEnabled(.sources) else {
+            syncSettingsManager.setFeatureState(.idle, for: .sources)
+            return true
+        }
+
+        // No keychain sync reaches this platform, so there is nothing to wait for.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else {
+            accountManager.setAwaitingCloudSources(false)
             syncSettingsManager.setFeatureState(.idle, for: .sources)
             return true
         }

@@ -39,11 +39,13 @@ public struct PlaylistCard: View {
                 onTap?()
             }
         }
+        #if !os(tvOS)
         .if(allowsDragExport) { view in
             view.onDrag {
                 MediaDragExportPolicy.itemProvider(for: MediaDragPayload.playlist(playlist))
             }
         }
+        #endif
     }
 }
 
@@ -124,9 +126,11 @@ public struct PlaylistRow: View {
         }
         .contentShape(Rectangle())
         .opacity(isDisabled ? 0.55 : 1.0)
+        #if !os(tvOS)
         .onDrag {
             MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
         }
+        #endif
     }
 }
 
