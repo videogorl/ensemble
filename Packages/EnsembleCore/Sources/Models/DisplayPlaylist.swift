@@ -192,16 +192,24 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> [Track] {
-        try await resolvedItems(for: playlists, using: playlistRepository)
-            .map(\.track)
-            .filter(\.isLibraryAvailable)
+        let cachedPlaylists = try await cachedBodies(for: playlists, using: playlistRepository)
+        return interleave(cachedPlaylists.map { $0.tracksArray.map { Track(from: $0) } })
     }
 
-    /// Like `resolvedTracks`, but keeps memberships whose track is outside the synced libraries.
+    /// For the tvOS playlist screen only: like `resolvedTracks`, but keeps memberships whose track is outside the
+    /// synced libraries (as unavailable placeholders), so a playlist shows all of its songs.
     public static func resolvedItems(
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> [PlaylistItem] {
+        let cachedPlaylists = try await cachedBodies(for: playlists, using: playlistRepository)
+        return PlexPlaylistMergeRules.interleaved(cachedPlaylists.map { $0.playlistItemsArray.map(PlaylistItem.init(from:)) })
+    }
+
+    private static func cachedBodies(
+        for playlists: [Playlist],
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> [CDPlaylist] {
         guard !playlists.isEmpty else { return [] }
 
         let references = playlists.compactMap { playlist -> SourceScopedArtworkReference? in
@@ -215,20 +223,18 @@ public struct DisplayPlaylist: Identifiable, Equatable {
             ? [:]
             : try await playlistRepository.fetchPlaylistBodies(forReferences: references)
 
-        var itemSets: [[PlaylistItem]] = []
-        itemSets.reserveCapacity(playlists.count)
+        var cached: [CDPlaylist] = []
+        cached.reserveCapacity(playlists.count)
         for playlist in playlists {
             guard let sourceCompositeKey = playlist.sourceCompositeKey else { continue }
             let reference = SourceScopedArtworkReference(
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-            let cachedPlaylist = playlistsByReference[reference.lookupKey]
-
-            if let cachedPlaylist {
-                itemSets.append(cachedPlaylist.playlistItemsArray.map(PlaylistItem.init(from:)))
+            if let cachedPlaylist = playlistsByReference[reference.lookupKey] {
+                cached.append(cachedPlaylist)
             }
         }
-        return PlexPlaylistMergeRules.interleaved(itemSets)
+        return cached
     }
 }
