@@ -27,9 +27,9 @@ public struct ProfileView: View {
 
     #if DEBUG
     @AppStorage("debugSimulateOffline") private var debugSimulateOffline = false
+    #endif
     @AppStorage(ExternalDisplayPreference.nowPlayingEnabledKey)
     private var externalDisplayNowPlayingEnabled = ExternalDisplayPreference.defaultNowPlayingEnabled
-    #endif
 
     private static let supportURL = URL(string: "https://ensemble.videogorl.me")!
     private static let storageScrollTarget = "profile-storage-section"
