@@ -86,6 +86,7 @@ struct WatchRootView: View {
             switch newPhase {
             case .active:
                 hasHandledRemotePresentationForActivePhase = false
+                experience.refreshCloudPreferences()
             case .background:
                 experience.persistPlaybackQueue()
                 hasHandledRemotePresentationForActivePhase = false

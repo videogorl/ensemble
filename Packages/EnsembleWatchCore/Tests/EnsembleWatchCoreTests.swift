@@ -1,5 +1,6 @@
 import XCTest
 import Combine
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsemblePlex
@@ -689,13 +690,13 @@ final class EnsembleWatchCoreTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("hidden.json")
-        let store = WatchHiddenMediaCloudStore(cacheURL: url)
+        let store = WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url)
         let identities: Set<HiddenMediaIdentity> = [.init(kind: .album, itemID: "album", sourceCompositeKey: "plex:a:s:3")]
         try await store.save(identities)
-        let restored = await WatchHiddenMediaCloudStore(cacheURL: url).cachedIdentities()
+        let restored = await WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url).cachedIdentities()
         XCTAssertEqual(restored, identities)
         try await store.save([])
-        let empty = await WatchHiddenMediaCloudStore(cacheURL: url).cachedIdentities()
+        let empty = await WatchHiddenMediaCloudStore(settings: SettingsCloudStore(directory: directory, isEnabled: false), cacheURL: url).cachedIdentities()
         XCTAssertTrue(empty.isEmpty)
     }
 

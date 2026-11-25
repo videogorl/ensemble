@@ -16,6 +16,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../EnsembleAPI"),
+        .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleDomain"),
         .package(path: "../EnsemblePersistence"),
         .package(path: "../EnsemblePlex"),
@@ -25,6 +26,7 @@ let package = Package(
             name: "EnsembleWatchCore",
             dependencies: [
                 "EnsembleAPI",
+                "EnsembleCloud",
                 "EnsembleDomain",
                 "EnsemblePersistence",
                 "EnsemblePlex",
@@ -33,7 +35,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EnsembleWatchCoreTests",
-            dependencies: ["EnsembleWatchCore"],
+            dependencies: ["EnsembleWatchCore", "EnsembleCloud"],
             path: "Tests"
         ),
     ]

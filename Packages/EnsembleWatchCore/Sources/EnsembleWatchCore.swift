@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import CloudKit
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsemblePlex
@@ -207,37 +208,74 @@ public struct WatchPinnedReference: Codable, Equatable, Sendable {
     }
 }
 
+/// The watch's synced preferences. Reads come from the `EnsembleSettings` zone's
+/// local snapshot, so launch stays synchronous; the key-value store is the
+/// fallback for records the zone does not have yet and is still written for one release.
 public actor WatchCloudPreferenceStore {
-    public init() {}
+    public nonisolated let settings: SettingsCloudStore
+    private let keyValueStore: NSUbiquitousKeyValueStore
 
-    public func synchronize() {
-        NSUbiquitousKeyValueStore.default.synchronize()
+    public init(
+        settings: SettingsCloudStore = WatchCloudPreferenceStore.defaultSettingsStore(),
+        keyValueStore: NSUbiquitousKeyValueStore = .default
+    ) {
+        self.settings = settings
+        self.keyValueStore = keyValueStore
     }
 
-    public func selectedLibraryFlagEntries() -> [String: EnsembleLibraryFlagEntry] {
-        synchronize()
-        let store = NSUbiquitousKeyValueStore.default
-        guard let data = store.data(forKey: EnsembleKVSKey.libraryFlags) else { return [:] }
+    /// CloudKit only on the watch; the macOS test host lacks the container entitlement.
+    public static func defaultSettingsStore() -> SettingsCloudStore {
+        #if os(watchOS)
+        SettingsCloudStore()
+        #else
+        SettingsCloudStore(isEnabled: false)
+        #endif
+    }
+
+    /// Fetches zone changes; the change handler then reports what moved.
+    public func refresh() async {
+        keyValueStore.synchronize()
+        do {
+            try await settings.fetchChanges()
+        } catch {
+            WatchCloudLog.logger.info("Watch settings fetch failed; keeping the local snapshot")
+        }
+    }
+
+    public func setChangeHandler(_ handler: @escaping @Sendable () async -> Void) async {
+        await settings.setChangeHandler { _ in await handler() }
+    }
+
+    private func payload(for key: String) async -> Data? {
+        if let payload = await settings.settingPayload(for: key) {
+            return Data(payload.utf8)
+        }
+        return keyValueStore.data(forKey: key)
+    }
+
+    private func save(_ data: Data, for key: String) async {
+        await settings.saveSetting(String(decoding: data, as: UTF8.self), for: key)
+        keyValueStore.set(data, forKey: key)
+        keyValueStore.synchronize()
+    }
+
+    public func selectedLibraryFlagEntries() async -> [String: EnsembleLibraryFlagEntry] {
+        guard let data = await payload(for: EnsembleKVSKey.libraryFlags) else { return [:] }
         return EnsembleLibraryFlagPolicy.decodedEntries(from: data) ?? [:]
     }
 
-    public func saveSelectedLibraryFlagEntries(_ entries: [String: EnsembleLibraryFlagEntry]) {
-        let store = NSUbiquitousKeyValueStore.default
-        let existingEntries = store.data(forKey: EnsembleKVSKey.libraryFlags)
-            .flatMap(EnsembleLibraryFlagPolicy.decodedEntries) ?? [:]
+    public func saveSelectedLibraryFlagEntries(_ entries: [String: EnsembleLibraryFlagEntry]) async {
         let mergedEntries = EnsembleLibraryFlagPolicy.merged(
-            local: existingEntries,
+            local: await selectedLibraryFlagEntries(),
             remote: entries
         )
         let sortedEntries = mergedEntries.values.sorted { $0.key < $1.key }
         guard let data = try? JSONEncoder().encode(sortedEntries) else { return }
-        store.set(data, forKey: EnsembleKVSKey.libraryFlags)
-        synchronize()
+        await save(data, for: EnsembleKVSKey.libraryFlags)
     }
 
-    public func pinnedReferences() -> [WatchPinnedReference]? {
-        synchronize()
-        return Self.decodePinnedReferences(NSUbiquitousKeyValueStore.default.data(forKey: EnsembleKVSKey.pins))
+    public func pinnedReferences() async -> [WatchPinnedReference]? {
+        Self.decodePinnedReferences(await payload(for: EnsembleKVSKey.pins))
     }
 
     nonisolated static func decodePinnedReferences(_ data: Data?) -> [WatchPinnedReference]? {
@@ -245,34 +283,41 @@ public actor WatchCloudPreferenceStore {
         return try? JSONDecoder().decode([WatchPinnedReference].self, from: data)
     }
 
-    public func savePinnedReferences(_ pins: [WatchPinnedReference]) {
-        if pins.isEmpty {
-            NSUbiquitousKeyValueStore.default.removeObject(forKey: EnsembleKVSKey.pins)
-            synchronize()
-            return
-        }
+    /// No pins is written as an explicit empty list, never as a missing record.
+    public func savePinnedReferences(_ pins: [WatchPinnedReference]) async {
         guard let data = try? JSONEncoder().encode(pins) else { return }
-        NSUbiquitousKeyValueStore.default.set(data, forKey: EnsembleKVSKey.pins)
-        synchronize()
+        await settings.saveSetting(String(decoding: data, as: UTF8.self), for: EnsembleKVSKey.pins)
+        if pins.isEmpty {
+            keyValueStore.removeObject(forKey: EnsembleKVSKey.pins)
+        } else {
+            keyValueStore.set(data, forKey: EnsembleKVSKey.pins)
+        }
+        keyValueStore.synchronize()
     }
 
-    public func accentColorName() -> String {
-        synchronize()
-        return NSUbiquitousKeyValueStore.default.string(forKey: EnsembleKVSKey.accentColor) ?? "blue"
+    public func accentColorName() async -> String {
+        if let name = await settings.settingPayload(for: EnsembleKVSKey.accentColor) {
+            return name
+        }
+        return keyValueStore.string(forKey: EnsembleKVSKey.accentColor) ?? "blue"
     }
 
-    public func mergingPreferences() -> EnsembleMergingPreferences {
-        synchronize()
-        guard let data = NSUbiquitousKeyValueStore.default.data(forKey: EnsembleKVSKey.mergingPreferences),
+    public func mergingPreferences() async -> EnsembleMergingPreferences {
+        guard let data = await payload(for: EnsembleKVSKey.mergingPreferences),
               let preferences = try? JSONDecoder().decode(EnsembleMergingPreferences.self, from: data)
         else { return .default }
         return preferences
     }
 
-    public func saveAccentColorName(_ name: String) {
-        NSUbiquitousKeyValueStore.default.set(name, forKey: EnsembleKVSKey.accentColor)
-        synchronize()
+    public func saveAccentColorName(_ name: String) async {
+        await settings.saveSetting(name, for: EnsembleKVSKey.accentColor)
+        keyValueStore.set(name, forKey: EnsembleKVSKey.accentColor)
+        keyValueStore.synchronize()
     }
+}
+
+private enum WatchCloudLog {
+    static let logger = Logger(subsystem: "com.videogorl.ensemble", category: "watch.cloud")
 }
 
 struct WatchPlaybackQueue {
@@ -1191,11 +1236,15 @@ public final class WatchPlaybackController: ObservableObject {
 }
 
 actor WatchHiddenMediaCloudStore {
-    private let recordID = CKRecord.ID(recordName: "currentHiddenMediaState")
+    private let settings: SettingsCloudStore
     private let cacheURL: URL
 
-    init(cacheURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("ensemble.watch.hiddenMedia.json")) {
+    init(
+        settings: SettingsCloudStore,
+        cacheURL: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ensemble.watch.hiddenMedia.json")
+    ) {
+        self.settings = settings
         self.cacheURL = cacheURL
     }
 
@@ -1211,20 +1260,23 @@ actor WatchHiddenMediaCloudStore {
         try data.write(to: cacheURL, options: .atomic)
     }
 
+    /// Throws when iCloud's answer is unknown, so the caller keeps its cache.
     func activeIdentities() async throws -> Set<HiddenMediaIdentity> {
         #if os(watchOS)
-        let database = CKContainer(identifier: "iCloud.com.videogorl.ensemble").privateCloudDatabase
-        let identities: Set<HiddenMediaIdentity>
-        do {
-            let record = try await database.record(for: recordID)
-            guard let data = record["mutations"] as? Data else {
-                throw CocoaError(.coderReadCorrupt)
-            }
-            let mutations = try JSONDecoder().decode([HiddenMediaMutation].self, from: data)
-            identities = Set(mutations.filter(\.isHidden).map(\.identity))
-        } catch let error as CKError where error.code == .unknownItem {
-            identities = []
+        try await settings.fetchChanges()
+        let name = SettingsCloudRecord.hiddenMediaName
+        let value: SettingsCloudValue?
+        if await settings.hasRecord(name) {
+            value = await settings.value(for: name)
+        } else {
+            // Until the phone migrates, the list is still in the default zone.
+            value = try await settings.legacyDefaultZoneValue(for: name)
         }
+        var mutations: [HiddenMediaMutation] = []
+        if case let .hiddenMedia(stored)? = value {
+            mutations = stored
+        }
+        let identities = Set(mutations.filter(\.isHidden).map(\.identity))
         try Task.checkCancellation()
         try save(identities)
         return identities
@@ -1273,7 +1325,7 @@ public final class WatchExperienceModel: ObservableObject {
     private let playbackQueueStore: WatchPlaybackQueueStore
     private let cloudPreferences: WatchCloudPreferenceStore
     private let authService: PlexAuthService
-    private let hiddenMediaCloud = WatchHiddenMediaCloudStore()
+    private let hiddenMediaCloud: WatchHiddenMediaCloudStore
     private let detailStore = WatchDetailStore()
     private var hiddenIdentities: Set<HiddenMediaIdentity> = []
     private var allCatalogSnapshot: EnsemblePlexCatalogSnapshot?
@@ -1320,6 +1372,7 @@ public final class WatchExperienceModel: ObservableObject {
         self.playbackQueueStore = playbackQueueStore
         self.playbackQueue = WatchPlaybackQueue()
         self.cloudPreferences = cloudPreferences
+        self.hiddenMediaCloud = WatchHiddenMediaCloudStore(settings: cloudPreferences.settings)
         self.authService = authService
         playback.playbackEndedHandler = { [weak self] in
             self?.advanceAfterPlaybackEnded()
@@ -1478,6 +1531,21 @@ public final class WatchExperienceModel: ObservableObject {
     public func start() {
         guard bootstrapTask == nil else { return }
         startBootstrapTask(forceRefresh: false)
+        Task { [weak self, cloudPreferences] in
+            await cloudPreferences.setChangeHandler { [weak self] in
+                await self?.cloudPreferencesDidChange()
+            }
+            await cloudPreferences.refresh()
+            self?.refreshHiddenMedia()
+        }
+    }
+
+    /// Fetches settings-zone changes when the watch app comes forward.
+    public func refreshCloudPreferences() {
+        Task { [cloudPreferences, weak self] in
+            await cloudPreferences.refresh()
+            self?.refreshHiddenMedia()
+        }
     }
 
     public func refresh() {
@@ -1485,7 +1553,7 @@ public final class WatchExperienceModel: ObservableObject {
         startBootstrapTask(forceRefresh: true)
     }
 
-    /// Applies pin preferences after iCloud delivers an external KVS update.
+    /// Applies synced preferences after the settings zone or the key-value store changes.
     public func cloudPreferencesDidChange() {
         Task { [weak self] in
             guard let self else { return }
