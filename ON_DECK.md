@@ -1179,3 +1179,7 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   2026-11-25).** Evidence: twice, the first `EnsembleTVUITests` run after boot and reinstall failed 13-14 tests on
   focus; a second full run passed every test. Impact: false failures for any agent running the suite once. Next
   step: add a warm-up wait in the test setup (wait for the tab bar to be focused) instead of fixed delays.
+- **The Apple Music `firstPlayingState` timing mark logs `elapsedMs=-1` (confirmed, 2026-11-25).** Evidence: the
+  Apple Music diagnostic journey now finishes when the start returns (to stop unbounded records), so the later
+  first-playing mark has no journey to measure from. Impact: that one timing line loses its value. Next step: log
+  the first-playing time against the start's own timestamp instead of the journey.
