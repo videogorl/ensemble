@@ -382,6 +382,7 @@ struct EnsembleApp: App {
                 // Restart display timer if music was actively playing when backgrounded.
                 // Also resumes sidecar analysis so pending FFT jobs process in foreground.
                 AppRoot.container.audioAnalyzer.exitBackground()
+                AppRoot.container.playbackService.setVisualizerBackgrounded(false)
                 await AppRoot.container.offlineDownloadService.resumeSidecarAnalysis()
                 WatchCompanionBridge.shared.refresh()
                 if !isInitialActivation {
@@ -408,6 +409,7 @@ struct EnsembleApp: App {
                 // Uses enterBackground() rather than pauseUpdates() so the music-pause
                 // flag is preserved — exitBackground() on foreground restarts correctly.
                 AppRoot.container.audioAnalyzer.enterBackground()
+                AppRoot.container.playbackService.setVisualizerBackgrounded(true)
 
                 // Stop foreground connectivity before suspending async work so a
                 // newer active phase cannot be overtaken by this background phase.

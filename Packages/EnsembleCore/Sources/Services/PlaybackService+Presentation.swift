@@ -295,18 +295,6 @@ extension PlaybackService {
         }
     }
 
-    /// Bridge pre-computed frequency bands from the analyzer to the published property.
-    /// Works during AirPlay since the visualizer is decoupled from the audio pipeline.
-    func setupAudioAnalyzer() {
-        audioAnalyzerCancellable = MainActor.assumeIsolated {
-            audioAnalyzer.frequencyBandsPublisher
-        }
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] bands in
-            self?.frequencyBands = bands
-        }
-    }
-
     /// React to visualizer setting changes without coupling UserDefaults
     /// observation to playback side effects.
     func handleVisualizerSettingChanged(_ isEnabled: Bool) {
@@ -337,7 +325,12 @@ extension PlaybackService {
         audioAnalyzer.updatePlaybackPosition(time)
     }
 
+    /// Stops the live visualizer feed while the app is backgrounded.
+    public func setVisualizerBackgrounded(_ backgrounded: Bool) {
+        liveBands.setBackgrounded(backgrounded)
+    }
+
     public func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool) {
-        audioAnalyzer.setVisualizationConsumer(consumer, isVisible: isVisible)
+        liveBands.setConsumer(consumer, isVisible: isVisible)
     }
 }

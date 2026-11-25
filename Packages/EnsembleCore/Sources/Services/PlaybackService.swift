@@ -321,7 +321,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     @Published public internal(set) var waveformHeights: [Double] = []
     /// Decoupled from @Published to avoid firing objectWillChange at 30Hz.
     /// Views that need frequency data subscribe via frequencyBandsPublisher instead.
-    let frequencyBandsSubject = CurrentValueSubject<[Double], Never>([])
+    lazy var liveBands = LiveFrequencyBands(feed: liveAudioFeed)
+    var frequencyBandsSubject: CurrentValueSubject<[Double], Never> { liveBands.subject }
     public var frequencyBands: [Double] {
         get { frequencyBandsSubject.value }
         set { frequencyBandsSubject.send(newValue) }
@@ -565,7 +566,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var mutationCoordinator: MutationCoordinator?
     var originalQueue: [QueueItem] = [] // For shuffle restore
     var lastPlaybackSnapshotTime: TimeInterval = 0
-    var audioAnalyzerCancellable: AnyCancellable?
 
     /// Queue limiting: keep small lookahead of auto-generated next suggestions (5 tracks)
     let maxQueueLookahead = 5 // Max number of future tracks to keep queued
@@ -753,7 +753,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         setupSystemSleepObservation()
         setupHealthCheckObservation()
         setupAccountSourcesObservation()
-        setupAudioAnalyzer()
         setupPlaybackSettingsObservation()
         setupDownloadChangeObservation()
         setupArtworkCacheResetObservation()
