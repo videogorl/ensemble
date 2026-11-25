@@ -281,19 +281,12 @@ public actor CloudSyncService {
         if case let .hiddenMedia(mutations)? = await settingsStore.value(for: name) {
             remote = mutations
         }
-        let merged = Self.mergeHiddenMedia(local, remote)
-        if await settingsStore.hasRecord(name), merged == Self.mergeHiddenMedia(remote, []) {
+        let merged = HiddenMediaMutation.merged(local, remote)
+        if await settingsStore.hasRecord(name), merged == HiddenMediaMutation.merged(remote, []) {
             return merged
         }
         await settingsStore.saveHiddenMedia(merged)
         return merged
-    }
-
-    public static func mergeHiddenMedia(
-        _ lhs: [HiddenMediaMutation],
-        _ rhs: [HiddenMediaMutation]
-    ) -> [HiddenMediaMutation] {
-        HiddenMediaMutation.merged(lhs, rhs)
     }
 
     // MARK: - Helpers

@@ -172,12 +172,6 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         try await engine.fetchChanges()
     }
 
-    public func sendChanges() async throws {
-        start()
-        guard let engine else { return }
-        try await engine.sendChanges()
-    }
-
     public func accountStatus() async -> CKAccountStatus {
         guard let container else { return .couldNotDetermine }
         return (try? await container.accountStatus()) ?? .couldNotDetermine
@@ -191,7 +185,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         do {
             let record = try await container.privateCloudDatabase.record(for: CKRecord.ID(recordName: name))
             // An unreadable record is unknown, not empty.
-            guard let value = decode(record, adoptingImage: false).value else { throw CocoaError(.coderReadCorrupt) }
+            guard let value = decode(record).value else { throw CocoaError(.coderReadCorrupt) }
             return value
         } catch let error as CKError where error.code == .unknownItem {
             return nil
@@ -210,7 +204,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         } catch let error as CKError where error.code == .unknownItem {
             return state.value(for: name)
         }
-        guard case let .profile(displayName, lastModified, hasImage)? = decode(record, adoptingImage: false).value
+        guard case let .profile(displayName, lastModified, hasImage)? = decode(record).value
         else { throw CocoaError(.coderReadCorrupt) }
         var imageData: Data?
         if hasImage {
@@ -269,7 +263,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             var changed = Set<String>()
             for record in sent.savedRecords {
                 let name = record.recordID.recordName
-                state.confirmSaved(decode(record, adoptingImage: false).value, systemFields: Self.systemFields(of: record), for: name)
+                state.confirmSaved(decode(record).value, systemFields: Self.systemFields(of: record), for: name)
             }
             for failure in sent.failedRecordSaves {
                 if handleFailedSave(failure.record, error: failure.error, engine: syncEngine) {
@@ -340,7 +334,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     /// Returns true when the local value changed.
     private func receive(_ record: CKRecord) -> Bool {
         let name = record.recordID.recordName
-        let decoded = decode(record, adoptingImage: true)
+        let decoded = decode(record)
         let changed = state.receive(
             decoded.value,
             isNewerSchema: decoded.isNewerSchema,
@@ -353,7 +347,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         return changed
     }
 
-    private func decode(_ record: CKRecord, adoptingImage: Bool) -> (value: SettingsCloudValue?, isNewerSchema: Bool) {
+    private func decode(_ record: CKRecord) -> (value: SettingsCloudValue?, isNewerSchema: Bool) {
         switch record.recordType {
         case SettingsCloudRecord.settingRecordType:
             let version = record[Field.schemaVersion] as? Int64 ?? SettingsCloudRecord.schemaVersion
