@@ -503,6 +503,21 @@ public struct SidebarView: View {
         return columnVisibility != .detailOnly && !(isThreeColumn && columnVisibility == .doubleColumn)
     }
 
+    /// The name the sidebar shows for the selected single-pane section.
+    private var singlePaneTitle: String {
+        switch selection {
+        case .library(let tab): return tab.rawValue
+        case .playlist(let id, let sourceKey):
+            return (cachedSmartPlaylists + cachedRegularPlaylists)
+                .first { $0.playlistID == id && $0.sourceKey == sourceKey }?.title ?? ""
+        case .mergedPlaylist(let title, _): return title
+        case .pin(let id, let sourceKey, let type):
+            return resolvedPin(id: id, sourceKey: sourceKey, type: type)?.pinnedItem.title ?? ""
+        case .hidden: return "Hidden"
+        case nil: return ""
+        }
+    }
+
     private var nativeBrowseTab: TabItem? {
         switch selection {
         case .library(.artists): return .artists
@@ -606,6 +621,12 @@ public struct SidebarView: View {
             #endif
         }
         .listStyle(.sidebar)
+        #if os(macOS)
+        // Detail pages hide the window toolbar's background so artwork shows
+        // through; a hard edge keeps scrolled rows from running under the
+        // traffic lights and the buttons above the sidebar.
+        .hardTopScrollEdge()
+        #endif
         .accessibilityIdentifier("sidebar.browse")
         .safeAreaInset(edge: .bottom) {
             Color.clear
@@ -960,6 +981,7 @@ public struct SidebarView: View {
         NativeBrowseSection(
             tab: nativeBrowseTab, sidebar: sidebarColumn,
             fallbackDetail: detailContainerView.macEditorToolbarRoleIfAvailable(),
+            singlePaneTitle: singlePaneTitle,
             nowPlayingVM: nowPlayingVM, viewModels: viewModels,
             rootSelection: $selection,
             artist: $selectedArtist, genre: $selectedGenre, playlist: $selectedPlaylist,
@@ -1449,3 +1471,16 @@ private extension View {
             }
     }
 }
+
+#if os(macOS)
+private extension View {
+    @ViewBuilder
+    func hardTopScrollEdge() -> some View {
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
+    }
+}
+#endif

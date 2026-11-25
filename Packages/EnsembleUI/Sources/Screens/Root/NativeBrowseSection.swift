@@ -6,6 +6,8 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
     let tab: TabItem?
     let sidebar: Sidebar
     let fallbackDetail: FallbackDetail
+    /// The window title for a single-pane section, whose empty middle column owns the title item.
+    var singlePaneTitle = ""
     let nowPlayingVM: NowPlayingViewModel
     let viewModels: RootScreenModels
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
@@ -66,7 +68,9 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
                     .environment(\.isBrowseListColumn, true)
                     #endif
             } else {
-                Color.clear.navigationSplitViewColumnWidth(0)
+                Color.clear
+                    .navigationSplitViewColumnWidth(0)
+                    .navigationTitle(singlePaneTitle)
             }
         } detail: {
             detailColumn

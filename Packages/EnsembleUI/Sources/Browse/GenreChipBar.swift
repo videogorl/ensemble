@@ -77,6 +77,7 @@ public struct GenreChipBar: View {
     @Binding var excludedGenres: Set<String>
     @Binding var favoriteFilter: FavoriteFilter?
     let reservesEmptySpace: Bool
+    @Environment(\.isBrowseListColumn) private var isBrowseListColumn
 
     public init(
         availableGenres: [String],
@@ -115,6 +116,9 @@ public struct GenreChipBar: View {
             }
             .genreChipScrollClipping()
             .frame(height: GenreChipBarLayout.barHeight)
+            // A narrow list column cuts chips mid-capsule; fading its edges
+            // shows the row continues instead of looking clipped.
+            .if(isBrowseListColumn) { $0.mask(GenreChipBarLayout.edgeFade) }
         } else if reservesEmptySpace {
             Color.clear
                 .frame(height: GenreChipBarLayout.barHeight)
@@ -241,6 +245,17 @@ public struct GenreChipBar: View {
 private enum GenreChipBarLayout {
     static let materialBleed = EnsembleDesign.Spacing.lg
     static let barHeight = EnsembleScaffold.Chip.barHeight + (materialBleed * 2)
+
+    /// Fades over the row's own inset, so chips at rest stay fully opaque.
+    static var edgeFade: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: TrackListLayoutMetrics.rowHorizontalPadding)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: TrackListLayoutMetrics.rowHorizontalPadding)
+        }
+    }
 }
 
 // MARK: - Genre Chip State
