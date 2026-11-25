@@ -1145,3 +1145,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   album or artist browsing. Impact: library-only songs may be unreachable on iOS. Next step: browse to one by album,
   then check the search index for `apple-library` rows. Evidence:
   `$TMPDIR/../claude-501/.../scratchpad/evidence/` (16 Pro and SE session logs).
+- **Playback stops at an unplayable song instead of skipping it (suspected, 2026-11-25).** Evidence: on the Apple TV a
+  library-only Apple Music song fails MusicKit prepare (`MPMusicPlayerControllerErrorDomain` error 1) and the queue
+  stops after two failures (`ed06bcb7` timing marks). The TV now leaves such songs out of every queue, but any other
+  song that fails at runtime on any platform still stops the queue. Impact: one bad song ends a long queue. Next
+  step: decide whether `PlaybackService` should skip past a failed song and keep playing.

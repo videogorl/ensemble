@@ -155,7 +155,7 @@ struct TVTrackRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.callout).lineLimit(1)
-                    if showsArtwork {
+                    if showsArtwork || unplayableReason != nil {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -174,14 +174,16 @@ struct TVTrackRow: View {
             .frame(minHeight: TVMetrics.rowHeight)
         }
         .buttonStyle(TVRowButtonStyle())
-        .contextMenu { if track.isLibraryAvailable { TVTrackActions(track: track) } }
-        .disabled(!track.isLibraryAvailable)
+        .contextMenu { if track.isPlayable { TVTrackActions(track: track) } }
+        .disabled(!track.isPlayable)
         .accessibilityIdentifier("tv.track.\(track.title)")
     }
 
+    private var unplayableReason: String? { track.unavailableReason ?? track.platformUnplayableReason }
+
     private var subtitle: String {
-        let detail = [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ")
-        return [detail, track.unavailableReason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = showsArtwork ? [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ") : ""
+        return [detail, unplayableReason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private static func clock(_ seconds: TimeInterval) -> String {
@@ -198,8 +200,8 @@ struct TVTrackActions: View {
 
     var body: some View {
         let isFavorited = shell.nowPlaying.isTrackFavorited(track)
-        Button("Play Next", systemImage: "text.insert") { shell.nowPlaying.playNext(track) }
-        Button("Play Last", systemImage: "text.append") { shell.nowPlaying.playLast(track) }
+        Button("Play Next", systemImage: "text.insert") { shell.playNext([track]) }
+        Button("Play Last", systemImage: "text.append") { shell.playLast([track]) }
         Button("Add to Playlist…", systemImage: "text.badge.plus") { shell.addToPlaylist([track]) }
         Button(isFavorited ? "Unfavorite" : "Favorite", systemImage: isFavorited ? "heart.slash" : "heart") {
             Task { await shell.nowPlaying.toggleTrackFavorite(track) }
@@ -267,8 +269,8 @@ struct TVCollectionActions: View {
     var body: some View {
         Button("Play", systemImage: "play.fill") { Task { shell.play(await tracks()) } }
         Button("Shuffle", systemImage: "shuffle") { Task { shell.shuffle(await tracks()) } }
-        Button("Play Next", systemImage: "text.insert") { Task { shell.nowPlaying.playNext(await tracks()) } }
-        Button("Play Last", systemImage: "text.append") { Task { shell.nowPlaying.playLast(await tracks()) } }
+        Button("Play Next", systemImage: "text.insert") { Task { shell.playNext(await tracks()) } }
+        Button("Play Last", systemImage: "text.append") { Task { shell.playLast(await tracks()) } }
         Button("Add to Playlist…", systemImage: "text.badge.plus") { Task { shell.addToPlaylist(await tracks()) } }
         if let pin { TVPinButton(target: pin) }
     }

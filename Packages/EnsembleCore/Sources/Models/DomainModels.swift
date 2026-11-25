@@ -171,6 +171,26 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
         unavailableReason == nil
     }
 
+    /// Why this platform cannot play the song even though its library is synced; nil when it can.
+    public var platformUnplayableReason: String? {
+        #if os(tvOS)
+        Self.platformUnplayableReason(isAppleMusic: isAppleMusic, hasCatalogID: appleMusicCatalogID != nil, isTVOS: true)
+        #else
+        Self.platformUnplayableReason(isAppleMusic: isAppleMusic, hasCatalogID: appleMusicCatalogID != nil, isTVOS: false)
+        #endif
+    }
+
+    /// Whether the song can be queued here: its library is synced and this platform can play it.
+    public var isPlayable: Bool {
+        isLibraryAvailable && platformUnplayableReason == nil
+    }
+
+    /// MusicKit on tvOS cannot prepare a library-only Apple Music song (no catalog ID): it throws
+    /// `MPMusicPlayerControllerErrorDomain` error 1 at once, measured on a real Apple TV.
+    static func platformUnplayableReason(isAppleMusic: Bool, hasCatalogID: Bool, isTVOS: Bool) -> String? {
+        isTVOS && isAppleMusic && !hasCatalogID ? "Not playable on Apple TV" : nil
+    }
+
     public var formattedDuration: String {
         MediaFormatters.trackClock(duration)
     }

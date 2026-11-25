@@ -285,6 +285,26 @@ final class TVBrowseUITests: TVUITestCase {
         pause(1)
     }
 
+    /// Library-only Apple Music songs (no catalog ID) cannot play on tvOS: the album lists them dimmed with the
+    /// reason, and with nothing else in it Play and Shuffle are disabled.
+    func testLibraryOnlyAppleMusicSongsAreMarked() {
+        let app = launch(Self.seed + ["-EnsembleTVSeedAppleMusic", "YES", "-EnsembleTVOpenTab", "library"])
+        enterLibrary(app)
+        press(.right, gap: 1.5)
+        let album = app.buttons["tv.album.Library Only"]
+        XCTAssertTrue(album.waitForExistence(timeout: 10), "the Apple Music album is in Albums")
+        for _ in 0..<8 where !album.hasFocus { press(.right, gap: 0.8) }
+        XCTAssertTrue(album.hasFocus)
+        press(.select, gap: 2.5)
+        let row = app.buttons["tv.track.Library Only 1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertFalse(row.isEnabled, "the song is dimmed and cannot be selected")
+        XCTAssertTrue(app.staticTexts["Not playable on Apple TV"].firstMatch.exists, "it says why")
+        XCTAssertFalse(app.buttons["detail.play"].isEnabled, "an album of unplayable songs has Play disabled")
+        XCTAssertFalse(app.buttons["detail.shuffle"].isEnabled)
+        pause(1)
+    }
+
     /// Settings lists Apple Music with Connect; pressing it asks MusicKit for access and the app survives the answer.
     func testAppleMusicSourceEntry() {
         let app = launch(Self.seed + ["-EnsembleTVOpenTab", "settings"])

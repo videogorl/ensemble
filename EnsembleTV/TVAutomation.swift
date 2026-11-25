@@ -9,18 +9,22 @@ import Foundation
 /// - `-EnsembleTVSeedAccount YES`: signs in a fake Plex account that owns the seeded library, to exercise sign-out.
 ///   A launch without it removes that account again, so runs do not leave it behind.
 /// - `-EnsembleTVSeedPin YES`: with the seeded library, pins the album "Slow Tide" and the playlist "Evening Mix" to Home.
+/// - `-EnsembleTVSeedAppleMusic YES`: with the seeded library, turns Apple Music on and adds the album "Library Only", whose two
+///   songs exist only in the Apple Music library (no catalog ID), which tvOS cannot play. A launch without it turns Apple Music off
+///   again in the simulator.
 /// - `-EnsembleTVOpenTab home|library|nowPlaying|search|settings`: selects that tab at launch.
 enum TVAutomation {
     static var seedsQueue: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedQueue") }
     static var seedsLibrary: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedLibrary") }
     static var seedsPins: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedPin") }
+    static var seedsAppleMusic: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedAppleMusic") }
     static var seedsAccount: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedAccount") }
     static var openTab: String? {
         UserDefaults.standard.string(forKey: "EnsembleTVOpenTab")
     }
 
     /// True when a scripted run launched the app, so destructive actions can be confined to seeded data.
-    static var isActive: Bool { seedsQueue || seedsLibrary || seedsPins || seedsAccount || openTab != nil }
+    static var isActive: Bool { seedsQueue || seedsLibrary || seedsPins || seedsAccount || seedsAppleMusic || openTab != nil }
     static let seedAccountId = "seed"
     private static let seedSource = MusicSourceIdentifier(type: .plex, accountId: "seed", serverId: "seed", libraryId: "1")
 
@@ -34,6 +38,7 @@ enum TVAutomation {
         }
         if seedsLibrary || seedsQueue { await seedSourceRecord(container) }
         if seedsLibrary { await seedLibrary(container) }
+        await syncSeedAppleMusic(container)
         if seedsPins {
             container.pinManager.pinAll(items: [
                 (id: "al2", sourceKey: seedSource.compositeKey, type: .album, title: "Slow Tide"),
@@ -58,6 +63,55 @@ enum TVAutomation {
             container.syncCoordinator.refreshProviders()
         } else if !seedsAccount, hasAccount {
             manager.removePlexAccount(id: seedAccountId)
+            container.syncCoordinator.refreshProviders()
+        }
+    }
+
+    /// Apple Music on, with one album of library-only songs, or off again so later runs start clean.
+    @MainActor
+    private static func syncSeedAppleMusic(_ container: DependencyContainer) async {
+        let manager = container.accountManager
+        guard seedsAppleMusic else {
+            #if targetEnvironment(simulator)
+            if manager.isAppleMusicEnabled {
+                manager.setAppleMusicEnabled(false)
+                container.syncCoordinator.refreshProviders()
+            }
+            #endif
+            return
+        }
+        let source = MusicSourceIdentifier.appleMusic
+        let key = source.compositeKey
+        let now = Date()
+        do {
+            let repository = container.libraryRepository
+            _ = try await repository.upsertMusicSource(
+                compositeKey: key, type: "appleMusic", accountId: source.accountId, serverId: source.serverId,
+                libraryId: source.libraryId, displayName: "Apple Music", accountName: "Apple Music"
+            )
+            try await repository.batchUpsertArtists([
+                ArtistUpsertInput(ratingKey: "i.seed-artist", key: "apple-library:i.seed-artist", name: "Library Only Artist", summary: nil, thumbPath: nil, artPath: nil, dateAdded: now, dateModified: now)
+            ], sourceCompositeKey: key)
+            try await repository.batchUpsertAlbums([
+                AlbumUpsertInput(
+                    ratingKey: "i.seed-album", key: "apple-library:i.seed-album", title: "Library Only", artistName: "Library Only Artist",
+                    albumArtist: "Library Only Artist", artistRatingKey: "i.seed-artist", summary: nil, thumbPath: nil, artPath: nil,
+                    year: 2020, trackCount: 2, dateAdded: now, dateModified: now, rating: nil, genreNames: "Ambient"
+                )
+            ], sourceCompositeKey: key)
+            try await repository.batchUpsertTracks([1, 2].map { (number: Int) -> TrackUpsertInput in
+                TrackUpsertInput(
+                    ratingKey: "i.seed-\(number)", key: "apple-library:i.seed-\(number)", title: "Library Only \(number)",
+                    artistName: "Library Only Artist", albumName: "Library Only", albumRatingKey: "i.seed-album", trackNumber: number, discNumber: 1,
+                    duration: 180_000, thumbPath: nil, streamKey: nil, dateAdded: now, dateModified: now, lastPlayed: nil, rating: nil,
+                    isFavorite: false, playCount: 0, genreNames: "Ambient"
+                )
+            }, sourceCompositeKey: key)
+        } catch {
+            TVRoot.logger.error("Seeding Apple Music failed: \(error.localizedDescription, privacy: .public)")
+        }
+        if !manager.isAppleMusicEnabled {
+            manager.setAppleMusicEnabled(true)
             container.syncCoordinator.refreshProviders()
         }
     }

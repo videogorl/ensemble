@@ -100,8 +100,8 @@ private struct TVMediaDetail<Header: View>: View {
     @Environment(TVShell.self) private var shell
     @FocusState private var isPlayFocused: Bool
 
-    /// Songs from libraries that are not synced are listed but cannot be played.
-    private var playable: [Track] { tracks.filter(\.isLibraryAvailable) }
+    /// Songs from libraries that are not synced, or that tvOS cannot play, are listed but left out of the queue.
+    private var playable: [Track] { shell.playable(tracks) }
 
     var body: some View {
         HStack(alignment: .top, spacing: TVMetrics.gutter) {
@@ -116,8 +116,8 @@ private struct TVMediaDetail<Header: View>: View {
                     Button { shell.shuffle(playable) } label: { Label("Shuffle", systemImage: "shuffle") }
                         .accessibilityIdentifier("detail.shuffle")
                     Menu {
-                        Button("Play Next", systemImage: "text.insert") { shell.nowPlaying.playNext(playable) }
-                        Button("Play Last", systemImage: "text.append") { shell.nowPlaying.playLast(playable) }
+                        Button("Play Next", systemImage: "text.insert") { shell.playNext(playable) }
+                        Button("Play Last", systemImage: "text.append") { shell.playLast(playable) }
                         Button("Add to Playlist…", systemImage: "text.badge.plus") { shell.addToPlaylist(playable) }
                     } label: {
                         Image(systemName: "ellipsis")

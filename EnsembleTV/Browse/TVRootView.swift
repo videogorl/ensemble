@@ -57,9 +57,9 @@ final class TVShell {
         return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
     }
 
-    /// Songs from a source that has been disconnected: a screen loaded before the disconnect can still offer them.
-    private func playable(_ tracks: [Track]) -> [Track] {
-        dependencies.accountManager.isAppleMusicEnabled ? tracks : tracks.filter { !$0.isAppleMusic }
+    /// Songs this TV can queue: not from a disconnected source, and not ones tvOS cannot play.
+    func playable(_ tracks: [Track]) -> [Track] {
+        tracks.filter { $0.isPlayable && (dependencies.accountManager.isAppleMusicEnabled || !$0.isAppleMusic) }
     }
 
     /// Drops every pushed screen, so none outlives the source whose library it shows.
@@ -85,8 +85,12 @@ final class TVShell {
         selectedTab = .nowPlaying
     }
 
+    func playNext(_ tracks: [Track]) { nowPlaying.playNext(playable(tracks)) }
+
+    func playLast(_ tracks: [Track]) { nowPlaying.playLast(playable(tracks)) }
+
     func addToPlaylist(_ tracks: [Track]) {
-        playlistRequest = PlaylistActionPresentationHost.request(for: tracks)
+        playlistRequest = PlaylistActionPresentationHost.request(for: playable(tracks))
     }
 
     /// Pushes onto the current browsing tab; from Now Playing or Settings it opens in Library.
