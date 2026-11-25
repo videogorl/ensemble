@@ -185,9 +185,19 @@ public actor CloudSyncService {
 
     /// Copies a value into a record the zone does not have yet. It is dated in
     /// the distant past, so a record another device wrote first wins the conflict.
-    public func seedSetting(_ payload: String, for key: String) async {
-        guard isCloudKitEnabled else { return }
-        await settingsStore.seed(.setting(payload: payload, modifiedAt: .distantPast), for: key)
+    /// Returns the payload the zone now holds, which is what the caller applies.
+    public func seedSetting(_ payload: String, for key: String) async -> String {
+        guard isCloudKitEnabled,
+              case let .setting(stored, _)? = await settingsStore.seed(
+                .setting(payload: payload, modifiedAt: .distantPast),
+                for: key
+              ) else { return payload }
+        return stored
+    }
+
+    /// Records whose sync switch is off must not upload their queued edits.
+    public func setSendFilter(_ filter: @escaping @Sendable (String) async -> Bool) async {
+        await settingsStore.setSendFilter(filter)
     }
 
     // MARK: - Profile Sync
@@ -211,20 +221,11 @@ public actor CloudSyncService {
             return await storedProfile()
         }
         do {
-            guard case let .profile(displayName, lastModified, hasImage)? =
-                try await settingsStore.legacyDefaultZoneValue(for: SettingsCloudRecord.profileName) else {
+            guard try await settingsStore.seedProfileFromDefaultZone() != nil else {
                 EnsembleLogger.info("No CloudKit profile record found (first launch)")
                 return nil
             }
-            let imageData = hasImage ? await settingsStore.legacyProfileImageData() : nil
-            await settingsStore.saveProfile(
-                displayName: displayName,
-                lastModified: lastModified,
-                imageData: imageData,
-                clearsImage: imageData == nil
-            )
-            EnsembleLogger.info("Sync profile: copied the default-zone profile into the settings zone")
-            return (Self.profile(displayName, lastModified, hasImage: imageData != nil), imageData)
+            return await storedProfile()
         } catch {
             await updateTransportState(for: error)
             Self.logCloudKitError(error, context: "pullProfile legacy")
@@ -253,8 +254,9 @@ public actor CloudSyncService {
     /// builds, else empty. Nil when the fetch failed: the state is unknown.
     public func pullHiddenMedia() async -> [HiddenMediaMutation]? {
         guard await refresh() else { return nil }
-        if case let .hiddenMedia(mutations)? = await settingsStore.value(for: SettingsCloudRecord.hiddenMediaName),
-           await settingsStore.hasRecord(SettingsCloudRecord.hiddenMediaName) {
+        // A queued local edit is not a migrated record: the default-zone list still has to come in.
+        if await settingsStore.hasServerRecord(SettingsCloudRecord.hiddenMediaName),
+           case let .hiddenMedia(mutations)? = await settingsStore.value(for: SettingsCloudRecord.hiddenMediaName) {
             return mutations
         }
         do {

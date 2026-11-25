@@ -25,15 +25,15 @@ final class CloudSyncServiceTests: XCTestCase {
     }
 
     /// Seeding and deletion safety: a missing record is seeded, preferring the
-    /// key-value copy; a failed fetch never seeds, and nothing ever clears.
+    /// key-value copy; a failed fetch neither seeds nor applies, so local values stay.
     func testSettingBootstrapSeedsOnlyMissingRecordsAfterASuccessfulFetch() {
         typealias Action = CloudSyncCoordinator.SettingBootstrapAction
         let cases: [(fetched: Bool, cloud: String?, keyValue: String?, expected: Action)] = [
             (true, "red", "blue", .apply("red")),
             (true, nil, "blue", .seedFromKeyValue("blue")),
             (true, nil, nil, .seedLocal),
-            (false, "red", "blue", .apply("red")),
-            (false, nil, "blue", .apply("blue")),
+            (false, "red", "blue", .wait),
+            (false, nil, "blue", .wait),
             (false, nil, nil, .wait),
         ]
         for testCase in cases {

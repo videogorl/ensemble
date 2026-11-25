@@ -1264,18 +1264,11 @@ actor WatchHiddenMediaCloudStore {
     func activeIdentities() async throws -> Set<HiddenMediaIdentity> {
         #if os(watchOS)
         try await settings.fetchChanges()
-        let name = SettingsCloudRecord.hiddenMediaName
-        let value: SettingsCloudValue?
-        if await settings.hasRecord(name) {
-            value = await settings.value(for: name)
-        } else {
-            // Until the phone migrates, the list is still in the default zone.
-            value = try await settings.legacyDefaultZoneValue(for: name)
-        }
-        var mutations: [HiddenMediaMutation] = []
-        if case let .hiddenMedia(stored)? = value {
-            mutations = stored
-        }
+        // Only a readable zone record replaces the cache. A missing one means the
+        // phone has not migrated yet (or the record is gone): keep what was verified.
+        guard await settings.hasServerRecord(SettingsCloudRecord.hiddenMediaName),
+              case let .hiddenMedia(mutations)? = await settings.value(for: SettingsCloudRecord.hiddenMediaName)
+        else { return cachedIdentities() }
         let identities = Set(mutations.filter(\.isHidden).map(\.identity))
         try Task.checkCancellation()
         try save(identities)

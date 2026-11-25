@@ -18,6 +18,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     private var state = SettingsCloudState()
     private var engine: CKSyncEngine?
     private var changeHandler: (@Sendable (Set<String>) async -> Void)?
+    private var sendFilter: (@Sendable (String) async -> Bool)?
 
     /// - Parameter directory: where the snapshot and profile image are kept.
     /// - Parameter isEnabled: false when the build lacks the container entitlement.
@@ -48,6 +49,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         changeHandler = handler
     }
 
+    /// Decides at send time whether a record may go out. A record it rejects
+    /// loses its unsent edit, so a switched-off feature never uploads.
+    public func setSendFilter(_ filter: @escaping @Sendable (String) async -> Bool) {
+        sendFilter = filter
+    }
+
     // MARK: - Reads
 
     public func value(for name: String) -> SettingsCloudValue? {
@@ -65,24 +72,38 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         state.hasRecord(name)
     }
 
+    /// True only when the server has confirmed the record; a queued edit does not count.
+    public func hasServerRecord(_ name: String) -> Bool {
+        state.entries[name]?.systemFields != nil || state.entries[name]?.isNewerSchema == true
+    }
+
     public func profileImageData() -> Data? {
         try? Data(contentsOf: profileImageURL)
     }
 
     // MARK: - Writes
 
+    /// Library flags merge per entry with the zone's value, so a device that knows
+    /// only some libraries never drops another device's entries.
     public func saveSetting(_ payload: String, for name: String) {
-        if case let .setting(current, _) = state.value(for: name), current == payload, state.hasRecord(name) {
-            return
+        var value = SettingsCloudValue.setting(payload: payload, modifiedAt: Date())
+        if let current = state.value(for: name), state.hasRecord(name) {
+            if case let .setting(currentPayload, _) = current, currentPayload == payload { return }
+            if name == EnsembleKVSKey.libraryFlags {
+                value = SettingsCloudMerge.resolve(name: name, local: value, server: current)
+                if value == current { return }
+            }
         }
-        save(.setting(payload: payload, modifiedAt: Date()), for: name)
+        save(value, for: name)
     }
 
-    /// Saves a seed copied from elsewhere, keeping its original timestamp so a
-    /// newer record on another device still wins the conflict.
-    public func seed(_ value: SettingsCloudValue, for name: String) {
-        guard !state.hasRecord(name) else { return }
-        save(value, for: name)
+    /// Saves a seed copied from elsewhere unless the zone already has the record,
+    /// and returns the value the zone now holds, which is what the caller applies.
+    public func seed(_ value: SettingsCloudValue, for name: String) -> SettingsCloudValue? {
+        if !state.hasRecord(name) {
+            save(value, for: name)
+        }
+        return state.value(for: name)
     }
 
     /// - Parameter imageData: a new image, or nil to keep or clear the current one.
@@ -177,13 +198,30 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         }
     }
 
-    public func legacyProfileImageData() async -> Data? {
-        guard let container,
-              let record = try? await container.privateCloudDatabase.record(
-                for: CKRecord.ID(recordName: SettingsCloudRecord.profileName)
-              ),
-              let url = (record[ProfileField.image] as? CKAsset)?.fileURL else { return nil }
-        return try? Data(contentsOf: url)
+    /// Copies the default-zone profile of earlier builds into the zone, unless the
+    /// zone gained a profile meanwhile. Returns the zone's profile afterwards, or
+    /// nil when neither exists; throws when the record or its image is unreadable.
+    public func seedProfileFromDefaultZone() async throws -> SettingsCloudValue? {
+        guard let container else { throw CKError(.notAuthenticated) }
+        let name = SettingsCloudRecord.profileName
+        let record: CKRecord
+        do {
+            record = try await container.privateCloudDatabase.record(for: CKRecord.ID(recordName: name))
+        } catch let error as CKError where error.code == .unknownItem {
+            return state.value(for: name)
+        }
+        guard case let .profile(displayName, lastModified, hasImage)? = decode(record, adoptingImage: false).value
+        else { throw CocoaError(.coderReadCorrupt) }
+        var imageData: Data?
+        if hasImage {
+            guard let url = (record[ProfileField.image] as? CKAsset)?.fileURL,
+                  let data = try? Data(contentsOf: url) else { throw CocoaError(.fileReadUnknown) }
+            imageData = data
+        }
+        guard !state.hasRecord(name) else { return state.value(for: name) }
+        saveProfile(displayName: displayName, lastModified: lastModified, imageData: imageData, clearsImage: !hasImage)
+        EnsembleCloudLogger.info("Settings cloud: copied the default-zone profile into the zone")
+        return state.value(for: name)
     }
 
     public func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
@@ -194,7 +232,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         case .accountChange(let change):
             switch change.changeType {
             case .signIn:
+                // The engine resets its queue on account changes; resend what is still unsent.
                 EnsembleCloudLogger.info("Settings cloud: iCloud account signed in")
+                requeuePending(on: syncEngine)
             case .signOut, .switchAccounts:
                 // Unsent edits belonged to the previous account. Local values stay.
                 EnsembleCloudLogger.info("Settings cloud: iCloud account signed out or switched; keeping local values")
@@ -236,6 +276,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                     changed.insert(failure.record.recordID.recordName)
                 }
             }
+            // An edit made while an older save was in flight is still unsent.
+            requeuePending(on: syncEngine)
             persist()
             EnsembleCloudLogger.info(
                 "Settings cloud: sent \(sent.savedRecords.map(\.recordID.recordName).sorted()), \(sent.failedRecordSaves.count) failed"
@@ -260,7 +302,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         let changes = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
         var records: [CKRecord.ID: CKRecord] = [:]
         for case .saveRecord(let id) in changes {
-            if let record = makeRecord(id.recordName) {
+            let name = id.recordName
+            if let sendFilter, !(await sendFilter(name)) {
+                EnsembleCloudLogger.info("Settings cloud: dropped the unsent \(name) edit because its sync switch is off")
+                state.pending.remove(name)
+                persist()
+            }
+            // Only a current app-side edit goes out, never one a newer schema or a merge replaced.
+            if let record = makeRecord(name) {
                 records[id] = record
             } else {
                 syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
@@ -320,7 +369,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 hasImage: record[ProfileField.image] is CKAsset
             ), false)
         case SettingsCloudRecord.hiddenMediaRecordType:
-            guard let data = record[Field.mutations] as? Data else { return (.hiddenMedia([]), false) }
+            // A record without its field is unreadable, not empty.
+            guard let data = record[Field.mutations] as? Data else { return (nil, false) }
             guard let mutations = try? JSONDecoder().decode([HiddenMediaMutation].self, from: data) else {
                 return (nil, false)
             }
@@ -339,7 +389,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     private func makeRecord(_ name: String) -> CKRecord? {
-        guard let entry = state.entries[name], let value = entry.value,
+        guard state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
+              let value = entry.value,
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
         let record = entry.systemFields.flatMap(Self.record(fromSystemFields:))
             ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))

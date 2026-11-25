@@ -2,6 +2,7 @@ import CloudKit
 import AsyncAlgorithms
 import Combine
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsembleSupport
 import Foundation
@@ -122,6 +123,12 @@ final class CloudSyncCoordinator {
             await cloudSyncService?.setSettingChangeHandler { [weak self] key, payload in
                 await MainActor.run { self?.applyRemoteSetting(payload, for: key) }
             }
+            await cloudSyncService?.setSendFilter { [weak syncSettings] name in
+                await MainActor.run {
+                    guard let feature = Self.syncFeature(forRecordName: name) else { return true }
+                    return syncSettings?.isFeatureEnabled(feature) ?? false
+                }
+            }
             await cloudSyncService?.start()
         }
 
@@ -144,6 +151,21 @@ final class CloudSyncCoordinator {
                     }
                 }
         })
+    }
+
+    /// The sync switch that governs a settings-zone record; nil for the profile,
+    /// which syncs regardless of the switches.
+    nonisolated static func syncFeature(forRecordName name: String) -> SyncSettingsManager.SyncFeature? {
+        switch name {
+        case EnsembleKVSKey.accentColor: return .accentColor
+        case EnsembleKVSKey.swipeLayout: return .swipeActions
+        case EnsembleKVSKey.nowPlayingActions: return .nowPlayingActions
+        case EnsembleKVSKey.pins: return .pins
+        case EnsembleKVSKey.libraryFlags: return .libraries
+        case EnsembleKVSKey.mergingPreferences: return .merging
+        case SettingsCloudRecord.hiddenMediaName: return .hiddenItems
+        default: return nil
+        }
     }
 
     /// Routes a remote CloudKit setting through the same apply path the key-value
@@ -173,7 +195,7 @@ final class CloudSyncCoordinator {
         let cloud = cloudSyncService
         Task {
             if seed {
-                await cloud.seedSetting(payload, for: key)
+                _ = await cloud.seedSetting(payload, for: key)
             } else {
                 await cloud.saveSetting(payload, for: key)
             }
@@ -824,13 +846,13 @@ final class CloudSyncCoordinator {
 
     /// What bootstrap does with one synced setting (web-client-design §3.3, §4.2).
     enum SettingBootstrapAction: Equatable {
-        /// The zone has the record (or, offline, the key-value copy is the fallback).
+        /// The zone has the record.
         case apply(String)
         /// The zone has no record yet: copy the key-value value into it.
         case seedFromKeyValue(String)
         /// Neither has a value: seed this device's setting.
         case seedLocal
-        /// The zone's state is unknown and there is nothing to fall back on.
+        /// The fetch failed, so the zone's state is unknown: keep local values as they are.
         case wait
     }
 
@@ -841,8 +863,8 @@ final class CloudSyncCoordinator {
         cloudPayload: String?,
         keyValuePayload: String?
     ) -> SettingBootstrapAction {
+        guard fetched else { return .wait }
         if let cloudPayload { return .apply(cloudPayload) }
-        guard fetched else { return keyValuePayload.map(SettingBootstrapAction.apply) ?? .wait }
         return keyValuePayload.map(SettingBootstrapAction.seedFromKeyValue) ?? .seedLocal
     }
 
@@ -880,12 +902,14 @@ final class CloudSyncCoordinator {
             keyValuePayload: keyValuePayload(for: key)
         )
         switch action {
-        case .apply(let payload):
+        case .apply(var payload):
+            // Library flags merge per entry, so key-value entries the zone lacks still come in.
+            if key == EnsembleKVSKey.libraryFlags, let keyValue = keyValuePayload(for: key) {
+                await cloudSyncService.saveSetting(keyValue, for: key)
+                payload = await cloudSyncService.settingSnapshot(for: key).payload ?? payload
+            }
             applyRemoteSetting(payload, for: key)
-            guard !snapshot.fetched else { return true }
-            EnsembleLogger.info("Sync bootstrap: applied the last known \(label) while CloudKit is unreachable after \(reason)")
-            syncSettingsManager.setFeatureState(.waitingForTransport, for: feature)
-            return false
+            return true
         case .seedFromKeyValue(let payload):
             return await seedFromKeyValue(payload, key: key, label: label, reason: reason)
         case .seedLocal:
@@ -917,8 +941,8 @@ final class CloudSyncCoordinator {
 
     private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
         EnsembleLogger.info("Sync bootstrap: copying the key-value \(label) into CloudKit after \(reason)")
-        applyRemoteSetting(payload, for: key)
-        await cloudSyncService.seedSetting(payload, for: key)
+        // If another device's record arrived meanwhile, the zone keeps it and that is what applies.
+        applyRemoteSetting(await cloudSyncService.seedSetting(payload, for: key), for: key)
         return true
     }
 
@@ -1097,6 +1121,10 @@ final class CloudSyncCoordinator {
             EnsembleLogger.info("Sync bootstrap: waiting for CloudKit hidden items after \(reason)")
             syncSettingsManager.setFeatureState(.waitingForTransport, for: .hiddenItems)
             return false
+        }
+        guard syncSettingsManager.isFeatureEnabled(.hiddenItems) else {
+            syncSettingsManager.setFeatureState(.idle, for: .hiddenItems)
+            return true
         }
 
         EnsembleLogger.info("Sync bootstrap: pulled \(remote.count) hidden-item mutations after \(reason)")
