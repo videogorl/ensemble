@@ -149,11 +149,6 @@ No unresolved critical issues are currently documented.
 - **Status:** Timer may fire early for the last track over high-latency outputs. Gapless transitions are protected.
 - **Mitigation if reproducible:** Increase grace period or route-aware suppression.
 
-### First-Play Visualizer Delay
-
-- **Area:** `AudioAnalyzer`, sidecar frequency analysis.
-- **Status:** Tracks without cached `.freq` sidecars may show no visualizer data until analysis completes. Playback is unaffected.
-
 ### Feed Shows "Loading..." After Cold Launch On Mac
 
 - **Area:** `HomeView`, hub loader, `AppReadinessCoordinator`.

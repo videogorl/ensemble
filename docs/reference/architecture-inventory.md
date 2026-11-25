@@ -198,9 +198,7 @@ Watch: EnsembleDomain + EnsemblePlex + EnsemblePersistence + EnsembleWatchCore (
 - `OfflineDownloadCleanupCoordinator` (@MainActor) -- Internal offline seam extracted from `OfflineDownloadService`; scans completed downloads for zero-membership tracks and removes stray files/records during startup and healing refreshes
 - `OfflineDownloadNotificationBridge` (@MainActor) -- Internal offline seam extracted from `OfflineDownloadService`; owns debounced `downloadsDidChange` posting, refresh fan-out, and queue-completion toast routing while the service keeps target and transfer logic
 - `OfflineDownloadBackgroundCoordinating` / `OfflineBackgroundExecutionCoordinator` (@MainActor) -- Offline download background boundary. Owns iOS 26+ `BGContinuedProcessingTask` registration/request/progress, app-delegate background URLSession completion-handler registry, and macOS `NSWorkspace` sleep/wake hooks. `OfflineDownloadService` remains the queue/source of truth; the coordinator only grants execution windows and routes platform events into recovery.
-- `FrequencyAnalysisService` -- Pre-computed audio frequency analysis using Accelerate FFT; produces `FrequencyTimeline` data for visualizer display decoupled from the audio pipeline
-  - Owns a `VisualizationConsumer` visibility registry (`phoneOverlay`, `nowPlayingSheet`, `nowPlayingViewport`, `stageFlow`, `externalDisplay`, `rootBackdrop`) so the display timer only runs while at least one visible surface needs frames
-  - Keeps the display timer demand-driven; visual surfaces select their own render-cost tier without throttling audio playback state updates
+- `LiveFrequencyBands` (@MainActor) -- Aurora's frequency source. Reads the engine's live PCM tap (`LiveAudioFeed`) through `LiveAudioAnalyzer`, folds the spectrum into 24 log-spaced bands, and publishes them at 30 Hz through `PlaybackService.frequencyBandsPublisher`. Owns a `VisualizationConsumer` visibility registry (`phoneOverlay`, `nowPlayingSheet`, `nowPlayingViewport`, `stageFlow`, `externalDisplay`, `rootBackdrop`); the tap and timer run only while at least one surface is visible and the app is foregrounded
 - `PowerStateMonitor` (@MainActor ObservableObject) -- Observes iOS Low Power Mode via `NSProcessInfoPowerStateDidChange` and publishes `isLowPowerMode: Bool`. Consumers (Aurora visualizer, LyricsCard, download service) read this to reduce GPU passes, frame rates, and network work when the device is in LPM
 - `SongLinkService` (actor) -- Resolves universal song.link URLs for tracks and albums via MusicKit catalog search + song.link API; in-memory cache with positive/negative entries
 - `ShareService` (@MainActor) -- Coordinates share payloads: link (song.link/Apple Music URL), text (fallback), or file (local download or temp download via Plex stream URL)
@@ -339,24 +337,20 @@ Displays audio waveforms in NowPlayingView:
 
 5. WaveformView (EnsembleUI) -- Horizontal bars with playback progress
 
-## Subsystem: Pre-Computed Frequency Visualizer
+## Subsystem: Live Frequency Visualizer
 
-Frequency analysis is pre-computed on disk and decoupled from the audio pipeline:
+Aurora and the Metal visualizer read the audio actually playing, so streams, cached files, seeks and first play all behave the same:
 
-1. **FrequencyAnalysisService** (`EnsembleCore`) -- Analyzes audio files using Accelerate FFT (1024-pt FFT, 24 log-spaced bands 60Hz-16kHz). Produces `FrequencyTimeline` (time-indexed frequency snapshots at 30fps, ~216KB per 5-min song). Manages an in-memory cache of active timelines plus a `VisualizationConsumer` registry for currently visible aurora surfaces.
-2. **FrequencyTimeline** -- Model containing an array of `FrequencySnapshot` frames with timestamps and band magnitudes. Supports binary serialization for sidecar persistence.
-3. **FrequencyTimelinePersistence** -- Reads/writes `.freq` binary sidecar files alongside offline downloads for instant visualizer load on cached tracks.
-4. **PlaybackService Integration** -- On track load, requests analysis from `FrequencyAnalysisService`. A demand-driven display timer reads `player.currentTime()` and looks up the matching frame from the active timeline only while at least one registered visualizer surface is visible. No `MTAudioProcessingTap`, `audioMix`, fade timers, or simulated bands.
-5. **Scrubber Sync** -- `ControlsCard` scrubber drag calls `NowPlayingViewModel.updateVisualizerPosition()` so the visualizer tracks seek position in real time.
-6. **Offline Sidecar** -- `OfflineDownloadService` generates `.freq` sidecar after downloading a track. `DownloadManager` cleans up sidecars when downloads are removed.
-7. **Extension Probing** -- `FrequencyAnalysisService` probes unrecognized file extensions to determine if they are readable audio formats before attempting analysis.
+1. **LiveAudioFeed / LiveAudioAnalyzer** (`EnsembleCore`) -- The playback engine taps its main mixer only while a reader is registered; the analyzer turns the current window into a waveform and a 64-band spectrum.
+2. **LiveFrequencyBands** (`EnsembleCore`) -- Registers as a reader while an Aurora surface is visible, folds the spectrum into 24 bands, and publishes them at 30 Hz.
+3. **Legacy `.freq` sidecars** -- Earlier builds wrote `.freq` files beside downloads. Nothing reads or writes them now; `DownloadManager` still deletes them with their download.
 
 ## Subsystem: Aurora Visualization
 
 Dynamic background effect that reacts to music intensity:
 
 1. **Root Integration** -- Mounted in `RootView` using a `ZStack` at the bottom layer.
-2. **Reactivity** -- Observes `PlaybackService` for playback state, current time, and frequency band data from the pre-computed `FrequencyTimeline`.
+2. **Reactivity** -- Observes `PlaybackService` for playback state, current time, and live frequency band data from `LiveFrequencyBands`.
 3. **Sampling** -- `AuroraVisualizationView` advances a lightweight render model from `PlaybackService.frequencyBandsPublisher`; render surfaces read the model without mutating SwiftUI state per frame.
 4. **Drawing** -- Uses `MetalAuroraSurface` (`MTKView`) where Metal is available, with the previous `Canvas`/`TimelineView` implementation retained as the fallback. Phone-root consumers (`phoneOverlay`, `rootBackdrop`) run in a low-cost tier with fewer glow passes; dedicated Now Playing surfaces escalate to the richer tier.
 5. **Blending** -- Overlapping sectors naturally create "denser" areas of light as they intersect. Full-quality surfaces still use 3 glow passes (blur=18, 12, 8 in the Canvas fallback); low-cost surfaces cap the effect at 2 passes.

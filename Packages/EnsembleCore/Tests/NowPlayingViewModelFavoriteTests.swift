@@ -359,7 +359,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             appliedRatings.append((trackIdentity: track.sourceScopedID, rating: rating))
         }
 
-        func updateVisualizerPosition(_: TimeInterval) {}
         func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool) {}
         func currentPlaybackFileInfo() -> PlaybackFileInfo? { nil }
     }

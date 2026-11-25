@@ -2,18 +2,8 @@ import XCTest
 @testable import EnsembleCore
 
 final class PlaybackSettingsObserverTests: XCTestCase {
-    func testVisualizerEnabledDefaultsToTrueWhenUnset() {
-        let defaults = makeDefaults()
-
-        XCTAssertTrue(PlaybackSettingsObserver.visualizerEnabled(in: defaults))
-
-        let observer = PlaybackSettingsObserver(defaults: defaults)
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(visualizerEnabled: nil, streamingQuality: nil))
-    }
-
     func testPollChangesIgnoresUnchangedSettings() {
         let defaults = makeDefaults()
-        defaults.set(false, forKey: AuroraVisualizationPreference.enabledKey)
         defaults.set(
             AudioQualityPreference.defaultStreamingQuality,
             forKey: AudioQualityPreference.streamingQualityKey
@@ -21,7 +11,7 @@ final class PlaybackSettingsObserverTests: XCTestCase {
 
         let observer = PlaybackSettingsObserver(defaults: defaults)
 
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(visualizerEnabled: nil, streamingQuality: nil))
+        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(streamingQuality: nil))
     }
 
     func testPollChangesReportsOnlyChangedSettings() {
@@ -32,11 +22,8 @@ final class PlaybackSettingsObserverTests: XCTestCase {
         )
         let observer = PlaybackSettingsObserver(defaults: defaults)
 
-        defaults.set(false, forKey: AuroraVisualizationPreference.enabledKey)
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(visualizerEnabled: false, streamingQuality: nil))
-
         defaults.set("low", forKey: AudioQualityPreference.streamingQualityKey)
-        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(visualizerEnabled: nil, streamingQuality: "low"))
+        XCTAssertEqual(observer.pollChanges(), PlaybackSettingsChange(streamingQuality: "low"))
     }
 
     func testStoredStreamingQualityDefaultsToHighWhenUnset() {

@@ -355,10 +355,6 @@ extension PlaybackService {
         playbackState = .paused
         updateNowPlayingInfo()
 
-        Task { @MainActor in
-            audioAnalyzer.pauseUpdates()
-        }
-
         if let track = currentTrack {
             reportingController.reportState(track: track, state: "paused", time: currentTime)
         }

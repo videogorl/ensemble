@@ -195,7 +195,6 @@ extension PlaybackService {
             guard track.isAppleMusic else { return }
             let binding = RetryBinding(generation: generation, itemID: queue[currentQueueIndex].id)
 
-            audioAnalyzer.pauseUpdates()
             currentTrack = track
             updatePlaybackTimes(rawTime: startTime ?? 0)
             waveformHeights = []

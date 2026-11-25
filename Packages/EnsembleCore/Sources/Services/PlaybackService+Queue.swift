@@ -714,7 +714,6 @@ extension PlaybackService {
         audioEngine?.clearScheduledFiles()
         audioEngine?.stop()
         endTrackTransitionBackgroundTask()
-        audioAnalyzer.pauseUpdates()
 
         currentQueueIndex = index
         currentTrack = queue[index].track

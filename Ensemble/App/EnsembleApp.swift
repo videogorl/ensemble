@@ -379,11 +379,9 @@ struct EnsembleApp: App {
                 await AppRoot.container.mutationCoordinator.drainQueue()
                 guard !Task.isCancelled else { return }
 
-                // Restart display timer if music was actively playing when backgrounded.
-                // Also resumes sidecar analysis so pending FFT jobs process in foreground.
-                AppRoot.container.audioAnalyzer.exitBackground()
+                // Restart the live frequency feed if an Aurora surface is visible.
                 AppRoot.container.playbackService.setVisualizerBackgrounded(false)
-                await AppRoot.container.offlineDownloadService.resumeSidecarAnalysis()
+                await AppRoot.container.offlineDownloadService.resumeDerivedArtifacts()
                 WatchCompanionBridge.shared.refresh()
                 if !isInitialActivation {
                     if AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh {
@@ -404,11 +402,8 @@ struct EnsembleApp: App {
                 AppRoot.container.persistentLogService.flushSession()
                 AppRoot.container.playbackService.persistPlaybackStateSnapshot()
 
-                // Stop the frequency display timer to prevent it from burning main thread
-                // CPU during background audio playback (~3ms/sec saved on main thread).
-                // Uses enterBackground() rather than pauseUpdates() so the music-pause
-                // flag is preserved — exitBackground() on foreground restarts correctly.
-                AppRoot.container.audioAnalyzer.enterBackground()
+                // Stop the live frequency feed so it does not burn CPU during
+                // background audio playback.
                 AppRoot.container.playbackService.setVisualizerBackgrounded(true)
 
                 // Stop foreground connectivity before suspending async work so a
@@ -417,10 +412,9 @@ struct EnsembleApp: App {
                 AppRoot.container.webSocketCoordinator.stop()
                 AppRoot.container.syncCoordinator.stopPeriodicSync()
 
-                // Suspend sidecar FFT analysis. Without this, a 75-track batch download
-                // completing in background can sustain ~95% CPU (FFT at background priority
-                // outlasts iOS's background CPU budget), triggering a SIGKILL after ~2min.
-                await AppRoot.container.offlineDownloadService.suspendSidecarAnalysis()
+                // Suspend derived-artifact work so a large batch download completing
+                // in the background cannot outlast iOS's background CPU budget.
+                await AppRoot.container.offlineDownloadService.suspendDerivedArtifacts()
                 guard !Task.isCancelled else { return }
                 await AppRoot.container.offlineDownloadService.handleAppDidEnterBackground()
 

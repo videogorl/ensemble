@@ -7,6 +7,16 @@ import os
 /// Reads the playback engine's live PCM tap (`LiveAudioFeed`), so it behaves the
 /// same for streams, cached files, seeks and first play. The tap and the 30 Hz
 /// timer run only while an Aurora surface is visible.
+/// Aurora surfaces that can ask for live frequency data.
+public enum VisualizationConsumer: String, CaseIterable, Sendable {
+    case phoneOverlay
+    case nowPlayingSheet
+    case nowPlayingViewport
+    case stageFlow
+    case externalDisplay
+    case rootBackdrop
+}
+
 @MainActor
 final class LiveFrequencyBands {
     static let bandCount = 24
@@ -25,7 +35,6 @@ final class LiveFrequencyBands {
     private var visibleConsumers = Set<VisualizationConsumer>()
     private var isBackgrounded = false
     private var timer: Timer?
-    private var tickCount = 0
     /// For each Aurora band, the live spectrum bands it summarises.
     private let sourceRanges: [Range<Int>]
 
@@ -77,14 +86,10 @@ final class LiveFrequencyBands {
     }
 
     private func tick() {
-        let live = analyzer.update()
+        analyzer.update()
         let spectrum = analyzer.spectrum
         let bands = sourceRanges.map { range in
             min(1, pow(Double(spectrum[range].max() ?? 0), Self.responseExponent) * Self.gain)
-        }
-        tickCount += 1
-        if tickCount % 30 == 0 {
-            EnsembleLogger.playback("[AuroraLive] live=\(live) peak=\(bands.max() ?? 0) mean=\(bands.reduce(0, +) / Double(bands.count))")
         }
         publish(bands)
     }

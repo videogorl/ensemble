@@ -44,51 +44,6 @@ extension PlaybackService {
         return max(baseDuration, itemDuration)
     }
 
-    func visualizerPlan(
-        for context: PlaybackLaunchCoordinator.VisualizerLoadContext
-    ) -> PlaybackLaunchCoordinator.VisualizerPlan? {
-        PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: isVisualizerEnabled,
-            isInstrumentalModeActive: isInstrumentalModeActive,
-            processorCount: processorCount,
-            context: context
-        )
-    }
-
-    func enqueueVisualizerTimelineLoad(
-        track: Track,
-        fileURL: URL,
-        plan: PlaybackLaunchCoordinator.VisualizerPlan
-    ) {
-        let analyzer = audioAnalyzer
-        let trackIdentity = track.playbackIdentity
-        let startDelayNanoseconds = plan.startDelayNanoseconds
-
-        EnsembleLogger.debug(
-            "[Visualizer] Dispatching loadTimeline for '\(track.title)', url=\(fileURL.lastPathComponent), isFile=\(fileURL.isFileURL)"
-        )
-        Task.detached {
-            if startDelayNanoseconds > 0 {
-                try? await Task.sleep(nanoseconds: startDelayNanoseconds)
-                guard !Task.isCancelled else { return }
-            }
-            await analyzer.loadTimeline(
-                for: trackIdentity,
-                fileURL: fileURL,
-                priority: plan.priority,
-                throttled: plan.throttled
-            )
-        }
-    }
-
-    /// Whether the visualizer may still want this track's timeline: it is playing or next up.
-    func isVisualizerTrackRelevant(_ trackIdentity: String) -> Bool {
-        if currentTrack?.playbackIdentity == trackIdentity { return true }
-        if queue.indices.contains(currentQueueIndex),
-           queue[currentQueueIndex].track.playbackIdentity == trackIdentity { return true }
-        return upcomingQueueIndices(depth: 2).contains { queue[$0].track.playbackIdentity == trackIdentity }
-    }
-
     func generateWaveform(for trackIdentity: String) {
         guard currentTrack?.isAppleMusic != true else {
             waveformHeights = []
@@ -218,10 +173,6 @@ extension PlaybackService {
 
     func refreshPresentationTime() {
         presentationTime = presentationTime(for: currentTime)
-        let syncedPresentationTime = presentationTime
-        Task { @MainActor [audioAnalyzer] in
-            audioAnalyzer.updatePlaybackPosition(syncedPresentationTime)
-        }
     }
 
     func refreshPresentationLatencyEstimate() {
@@ -293,36 +244,6 @@ extension PlaybackService {
         } catch {
             EnsembleLogger.playback("INSTRUMENTAL: toggle failed -- \(error.localizedDescription)")
         }
-    }
-
-    /// React to visualizer setting changes without coupling UserDefaults
-    /// observation to playback side effects.
-    func handleVisualizerSettingChanged(_ isEnabled: Bool) {
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-
-            // Keep the analyzer's timer gate in sync so it stops/starts the 30Hz timer
-            self.audioAnalyzer.visualizationEnabled = isEnabled
-
-            // Only act when toggled ON during active playback
-            guard isEnabled, self.playbackState == .playing,
-                  let track = self.currentTrack,
-                  let fileURL = self.getCachedFileURL(for: track.playbackIdentity) else { return }
-
-            EnsembleLogger.debug("[Visualizer] Setting toggled ON mid-song — loading timeline for '\(track.title)'")
-            if let plan = self.visualizerPlan(for: .userVisibleToggle) {
-                self.enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            }
-            self.audioAnalyzer.activateTimeline(for: track.playbackIdentity)
-            self.audioAnalyzer.resumeUpdates()
-        }
-    }
-
-    /// Update the pre-computed visualizer's playback position.
-    /// Called from scrubber drag gesture for instant visual feedback.
-    @MainActor
-    public func updateVisualizerPosition(_ time: TimeInterval) {
-        audioAnalyzer.updatePlaybackPosition(time)
     }
 
     /// Stops the live visualizer feed while the app is backgrounded.

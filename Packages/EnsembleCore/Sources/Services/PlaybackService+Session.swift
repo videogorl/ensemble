@@ -342,7 +342,6 @@ extension PlaybackService {
         guard playbackState == .loading || playbackState == .buffering else { return }
         playbackState = .playing
         updateNowPlayingInfo()
-        audioAnalyzer.resumeUpdates()
         endTrackTransitionBackgroundTask(for: session.rawValue)
     }
 
@@ -377,7 +376,6 @@ extension PlaybackService {
             isFinalEntryReset: isFinalEntryReset
         ))
         persistPlaybackSnapshotIfNeeded(forObservedTime: position)
-        audioAnalyzer.updatePlaybackPosition(presentationTime)
         reportingController.observePlayingProgress(
             track: currentTrack,
             time: position,
@@ -500,8 +498,6 @@ extension PlaybackService {
         waveformHeights = []
         reportingController.resetForTrack()
         guard let track = currentTrack else { return }
-        audioAnalyzer.activateTimeline(for: track.playbackIdentity, at: position)
-        audioAnalyzer.resumeUpdates()
         generateWaveform(for: track.playbackIdentity)
     }
 
@@ -1394,7 +1390,6 @@ extension PlaybackService {
                             self.refreshPresentationLatencyEstimate()
                             self.playbackState = .playing
                             self.updateNowPlayingInfo()
-                            self.audioAnalyzer.resumeUpdates()
                             Task { await self.prefetchNextItem() }
                             Task { await self.checkAndRefreshAutoplayQueue() }
                             if let track = self.currentTrack {
@@ -1459,7 +1454,6 @@ extension PlaybackService {
             return
         }
         endTrackTransitionBackgroundTask()
-        audioAnalyzer.resumeUpdates()
         refreshPresentationLatencyEstimate()
         playbackState = .playing
         updateNowPlayingInfo()

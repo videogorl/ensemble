@@ -1,7 +1,6 @@
 import Foundation
 
 struct PlaybackSettingsChange: Equatable {
-    let visualizerEnabled: Bool?
     let streamingQuality: String?
 }
 
@@ -10,7 +9,6 @@ final class PlaybackSettingsObserver {
     private let defaults: UserDefaults
     private let notificationCenter: NotificationCenter
     private var observer: NSObjectProtocol?
-    private var lastKnownVisualizerEnabled: Bool
     private var lastObservedStreamingQuality: String
 
     init(
@@ -19,7 +17,6 @@ final class PlaybackSettingsObserver {
     ) {
         self.defaults = defaults
         self.notificationCenter = notificationCenter
-        self.lastKnownVisualizerEnabled = Self.visualizerEnabled(in: defaults)
         self.lastObservedStreamingQuality = AudioQualityPreference.storedStreamingQuality(in: defaults)
     }
 
@@ -28,7 +25,6 @@ final class PlaybackSettingsObserver {
     }
 
     func start(
-        visualizerChanged: @escaping (Bool) -> Void,
         streamingQualityChanged: @escaping (String) -> Void
     ) {
         stop()
@@ -39,9 +35,6 @@ final class PlaybackSettingsObserver {
         ) { [weak self] _ in
             guard let self else { return }
             let change = self.pollChanges()
-            if let visualizerEnabled = change.visualizerEnabled {
-                visualizerChanged(visualizerEnabled)
-            }
             if let streamingQuality = change.streamingQuality {
                 streamingQualityChanged(streamingQuality)
             }
@@ -56,15 +49,6 @@ final class PlaybackSettingsObserver {
     }
 
     func pollChanges() -> PlaybackSettingsChange {
-        let visualizerEnabled = Self.visualizerEnabled(in: defaults)
-        let changedVisualizerEnabled: Bool?
-        if visualizerEnabled != lastKnownVisualizerEnabled {
-            lastKnownVisualizerEnabled = visualizerEnabled
-            changedVisualizerEnabled = visualizerEnabled
-        } else {
-            changedVisualizerEnabled = nil
-        }
-
         let streamingQuality = AudioQualityPreference.storedStreamingQuality(in: defaults)
         let changedStreamingQuality: String?
         if streamingQuality != lastObservedStreamingQuality {
@@ -74,13 +58,6 @@ final class PlaybackSettingsObserver {
             changedStreamingQuality = nil
         }
 
-        return PlaybackSettingsChange(
-            visualizerEnabled: changedVisualizerEnabled,
-            streamingQuality: changedStreamingQuality
-        )
-    }
-
-    static func visualizerEnabled(in defaults: UserDefaults) -> Bool {
-        AuroraVisualizationPreference.storedEnabled(in: defaults)
+        return PlaybackSettingsChange(streamingQuality: changedStreamingQuality)
     }
 }

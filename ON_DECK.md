@@ -5,14 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: Release builds fail to compile in ProfileView (2026-11-24)
-
-- Evidence: `Packages/EnsembleUI/Sources/Screens/AccountSettings/ProfileView.swift:440` binds
-  `$externalDisplayNowPlayingEnabled`, but its `@AppStorage` (line 30) sits inside `#if DEBUG`; added in 5abafb3b.
-  A macOS Release build of 46540650 and of the Mac split rebuild both fail there.
-- Impact: no Release or archive build is possible until fixed; Debug is unaffected.
-- Next step: move `#endif` up so only `debugSimulateOffline` stays Debug-only, then build Release once.
-
 ## Confirmed: the EnsembleCore tests do not build in release (2026-11-19)
 
 - Evidence: `swift build -c release --build-tests -Xswiftc -enable-testing` in `Packages/EnsembleCore` fails at
@@ -867,41 +859,6 @@ five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no inva
   present, plus the baseline diff. An item in neither the current catalog nor the saved baseline is never deleted.
 - Impact: a leftover result for a playlist deleted before the upgrade; unmeasured.
 - Next step: delete the app's Spotlight domains once for the projection version, then reindex in full.
-
-## Suspected: audio frequency analysis is Ensemble's largest CPU cost during playback (2026-11-11)
-
-- Evidence (iPhone 16 Pro, Debug build `202611111703.9499`, Time Profiler attached for 3 minutes while the
-  phone was in thermal state Serious): `FrequencyAnalysisService.analyzeFile` (`AudioAnalyzer.swift:628`) took
-  2.9 s of Ensemble's 10.2 s of CPU, in four bursts of 1 to 1.8 s about 20 s apart, on a worker thread.
-  Ensemble as a whole was 5.6% of one core (idle floor 2 to 3%); a cold launch cost 14.9 s of CPU in 23.6 s.
-  Debug builds inflate this (unspecialised generics). No disk writes and negligible GPU were seen.
-  Report: `$TMPDIR/ensemble-16pro/warm-phone-profile.md` (temporary file).
-- Impact: not the cause of the warm phone in that recording (test tooling, screen-on time and Siri AI were
-  larger), but it is recurring work during playback.
-- On-device power trace, same day, unplugged, Debug build (analysis: `$TMPDIR/ensemble-16pro/power-trace-analysis.md`,
-  temporary file): 7 minutes of locked background playback against 6 minutes paused. Whole-phone drain was about
-  7.9 %/hr playing (busy stretch excluded) against 4.2 %/hr paused. Ensemble used about 2.8% of one core while
-  playing, no GPU, almost no network after the first 20 s, and nothing at all once paused (suspended 7 s after
-  the pause). One burst (34 G instructions, 1.5 s on core) had FLAC-scanning stacks consistent with this
-  analysis. SwiftUI/AttributeGraph frames were in 34 of 96 steady samples while the screen was locked, and
-  WatchConnectivity frames appeared every 20 to 60 s.
-- Code findings (2026-11-11, branch `perf/playback-background-cpu`): the analysis feeds only the Aurora
-  visualizer (SmartMix, loudness and the Plex waveform use other data). It ran for every track change and every
-  scheduled prefetch whenever the visualizer setting was on, regardless of scene phase or visible surface. The
-  four bursts were four different tracks (a tester skipping), not re-analysis: results are cached per track in
-  memory (cleared only by `stopAnalysis`, never evicted) and persisted as a `.freq` sidecar only for files under
-  `Downloads`, so streamed/cache files are re-analysed every launch.
-- Fixed on the branch: analysis is deferred while the app is backgrounded or no visualization surface is visible
-  and replayed (current track first) when one appears; the in-memory cache is bounded to 8; the Mini Player
-  waveform and Now Playing scrubber ignore progress ticks while the scene is backgrounded and resync on return;
-  the watch position tick is sent only while the watch is reachable.
-- Remaining, not built: persist sidecars for cache files too (disk and invalidation policy); stop an in-flight
-  analysis when the app backgrounds; remaining SwiftUI work while locked is unidentified (needs a trace);
-  `WatchCompanionSessionSnapshot.updatedAt` makes the publisher's equality check never match.
-- Phone confirmation: Release or Debug build, same 7-minute locked playback power trace as before, visualizer on,
-  Now Playing closed. Compare Ensemble CPU time per minute, the count of `analyzeFile` bursts (expect none while
-  locked or with Now Playing closed), SwiftUI/AttributeGraph samples while locked (was 34 of 96) and
-  WatchConnectivity samples (expect none with the watch app closed).
 
 ## Siri AI (iOS 27) resolves audio requests before our SiriKit extension (suspected, evidence in console log 2026-11-11)
 - Evidence: for the 18:49 to 18:58 typed "Add this song to playlist ZZ Test Voice" attempts the iPhone log has no
