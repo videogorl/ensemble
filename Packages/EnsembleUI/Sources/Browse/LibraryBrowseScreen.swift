@@ -218,17 +218,24 @@ private struct BrowseSearchModifier: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    /// True for a browse list in the middle column of a split, where its
+    /// controls sit in that column's narrow toolbar section.
+    @Entry var isBrowseListColumn = false
+}
+
 private struct BrowseToolbarModifier<Controls: View>: ViewModifier {
     let isVisible: Bool
     let hasControls: Bool
     @ViewBuilder let controls: () -> Controls
+    @Environment(\.isBrowseListColumn) private var isBrowseListColumn
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if hasControls {
             content
                 .toolbar {
-                    EnsembleBrowseToolbar(isVisible: isVisible, content: controls)
+                    EnsembleBrowseToolbar(isVisible: isVisible, pushesTrailing: !isBrowseListColumn, content: controls)
                 }
                 .ensembleBrowseToolbarMinimization()
         } else {

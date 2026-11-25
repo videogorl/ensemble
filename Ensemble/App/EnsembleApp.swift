@@ -166,6 +166,8 @@ struct EnsembleApp: App {
             #endif
 
             #if os(macOS)
+            // View > Show/Hide Sidebar (⌃⌘S) for the native split view.
+            SidebarCommands()
             CommandGroup(after: .sidebar) {
                 Button(focusedRefreshAction?.title ?? "Refresh") {
                     guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesRefreshCommand,

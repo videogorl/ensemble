@@ -22,19 +22,20 @@
 - Keep persistent navigation and scroll roots structurally stable across runtime
   environment changes; pass changing values into modifiers instead of choosing
   conditional modifier branches.
-- On macOS, `MacBrowseSplitView` owns the permanent sidebar/picker/detail
-  panes. Only its detail host bridges the window title, toolbar, and search;
-  picker controls reuse the leaf builders and view-model bindings. Forward app
-  context explicitly between hosting roots, not SwiftUI's whole environment.
-  Derive picker behavior from the leaf's presentation mode. Shared browse
-  controls own their Filter/New Playlist sheets; avoid parent-to-picker sheet bindings.
-  iPad retains its native SwiftUI split. Commit macOS sidebar coordinator changes
-  after the native List's binding update, distinguishing input from routed paths.
+- On macOS, `NativeBrowseSection` keeps one permanent three-column
+  `NavigationSplitView` for every root selection; single-pane sections give the
+  middle column zero width. Never swap two- and three-column containers: it
+  rebuilds the sidebar and measured far slower. Each column owns its own
+  toolbar items: sidebar items sit above the sidebar, list search and controls
+  over the list. A window holds one toolbar search field (two crash macOS 27),
+  so a detail beside a list uses `detailSearchable`, which becomes an inline
+  find field while `isBesideBrowseList` is set. Shared browse controls own their
+  Filter/New Playlist sheets. Commit macOS sidebar coordinator changes after the
+  native List's binding update, distinguishing input from routed paths.
 - StageFlow is iPhone-only and requires compact height plus landscape geometry.
   `MainTabView` owns activation, orientation support, and root chrome suppression. Browse screens only consume
   `isStageFlowActive`; do not add local rotation detection or delay timers.
-- Use `TrackListLayoutMetrics`, `NativeBrowseSection` (with
-  `MacBrowseSplitView` on the Mac), `EnsembleBrowseToolbar`, and native
+- Use `TrackListLayoutMetrics`, `NativeBrowseSection`, `EnsembleBrowseToolbar`, and native
   track-list hosts rather than duplicating
   spacing, pane math, row gestures, or table columns.
 - Keep intentional native bridges for native tables, AirPlay, Metal aurora,

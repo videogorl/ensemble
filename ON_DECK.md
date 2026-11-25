@@ -5,6 +5,14 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Release builds fail to compile in ProfileView (2026-11-24)
+
+- Evidence: `Packages/EnsembleUI/Sources/Screens/AccountSettings/ProfileView.swift:440` binds
+  `$externalDisplayNowPlayingEnabled`, but its `@AppStorage` (line 30) sits inside `#if DEBUG`; added in 5abafb3b.
+  A macOS Release build of 46540650 and of the Mac split rebuild both fail there.
+- Impact: no Release or archive build is possible until fixed; Debug is unaffected.
+- Next step: move `#endif` up so only `debugSimulateOffline` stays Debug-only, then build Release once.
+
 ## Open: Siri AI does not route voice add or create station to the app (2026-11-12)
 
 - Evidence: six phone builds on an iPhone 16 Pro (iOS 27.3, typed Siri); table in the investigation note, "Withdrawn
