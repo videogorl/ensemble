@@ -1236,3 +1236,23 @@ Still owed on the iPhone:
 - Mac: the same row under the queue list.
 - With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
   with N above 0 once the Plex copy has been analysed.
+
+## CloudKit settings zone (2026-11-25, `feature/cloudkit-settings`, commits `b0f13f70`..`e955b5f7`)
+
+Proven on the Mac (Minibar, Debug build, Development CloudKit): a launch with CloudKit made unreachable
+(`ENSEMBLE_AUTOMATION_CLOUDKIT_UNREACHABLE=1`) applied, seeded and cleared nothing; a normal launch then copied
+all six key-value settings plus the default-zone profile and hidden items into the `EnsembleSettings` zone; after
+deleting the local snapshot, a fresh fetch returned all eight records with values identical to what was seeded.
+No second signed-in device was available, so cross-device sync was not exercised.
+
+Needs the iPhone 16 Pro (signed in to Felicity's iCloud; the SE's account differs) and the paired watch:
+
+- Install this build on the phone. Its first launch logs `Settings cloud: engine started` and either fetches the
+  eight records the Mac seeded or seeds none of them a second time; nothing on the phone changes.
+- Change each setting on the phone (accent color, swipe actions, Now Playing actions, merging, a pin, a library
+  switch, hide an album, the profile name): each appears on the Mac within seconds while it is in front, and the
+  reverse. A remote profile change now arrives by push (the old default-zone subscription never fired, ON_DECK).
+- Turn a sync switch off on one device, change that setting on both: neither applies the other's value.
+- Conflict: with both devices offline, switch different libraries on each, reconnect: both end with both changes.
+- Watch: launch shows the last accent color, pins and hidden items at once; after a change on the phone and
+  bringing the watch app forward, the watch shows it. Pinning on the watch reaches the phone.

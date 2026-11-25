@@ -65,17 +65,15 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: health checks, WebSockets and startup sync start later on a plain launch; not yet shown to be visible.
 - Next step: measure time-to-content on Home before and after; only if the delay is visible, look for an earlier signal.
 
-## Suspected: the iCloud profile subscription never fires (2026-11-10)
+## Cleanup owed one release after the CloudKit settings zone (2026-11-25)
 
-- Evidence: `CloudSyncService` registers a `CKDatabaseSubscription` (`profile-changes`), but
-  saves `UserProfile` and `HiddenMediaState` without a zone, so they live in the private
-  database's default zone. Apple documents database subscriptions as covering custom zones
-  only. Not reproduced.
-- Impact: a profile or hidden-media change on one device may only reach the others on their
-  next pull, not by push.
-- Next step: change the profile name on one device and watch the other's log for a remote
-  notification. The fix in `docs/reference/web-client-design.md` section 3.1 moves both
-  records into a custom zone.
+- Evidence: `feature/cloudkit-settings` keeps `KVSSyncService` writing every setting and reading it as a seed,
+  keeps the default-zone `UserProfile`/`HiddenMediaState` reads that seed the zone, and leaves the old
+  `profile-changes` `CKDatabaseSubscription` on the server. It now also fires for the zone, so a change can
+  arrive as two pushes; each only triggers a fetch.
+- Impact: none functionally; duplicate pushes and code kept for one release (web-client-design §4.2 step 4).
+- Next step: once every device runs the zone build, delete the key-value code, the seed paths, the old
+  subscription and the default-zone records, and the watch's key-value observer.
 
 ## Suspected: other EnsembleCore tests fail under heavy host load (2026-11-10)
 
