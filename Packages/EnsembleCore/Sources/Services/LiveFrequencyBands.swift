@@ -2,11 +2,6 @@ import Combine
 import Foundation
 import os
 
-/// Publishes Aurora's 24 frequency bands from the audio actually playing.
-///
-/// Reads the playback engine's live PCM tap (`LiveAudioFeed`), so it behaves the
-/// same for streams, cached files, seeks and first play. The tap and the 30 Hz
-/// timer run only while an Aurora surface is visible.
 /// Aurora surfaces that can ask for live frequency data.
 public enum VisualizationConsumer: String, CaseIterable, Sendable {
     case phoneOverlay
@@ -17,6 +12,11 @@ public enum VisualizationConsumer: String, CaseIterable, Sendable {
     case rootBackdrop
 }
 
+/// Publishes Aurora's 24 frequency bands from the audio actually playing.
+///
+/// Reads the playback engine's live PCM tap (`LiveAudioFeed`), so it behaves the
+/// same for streams, cached files, seeks and first play. The tap and the 30 Hz
+/// timer run only while an Aurora surface is visible.
 @MainActor
 final class LiveFrequencyBands {
     static let bandCount = 24
@@ -78,9 +78,11 @@ final class LiveFrequencyBands {
             }
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
+            EnsembleLogger.info("[Visualizer] Aurora reading live PCM (consumers=\(visibleConsumers.map(\.rawValue).sorted()))")
         } else if !shouldRun, timer != nil {
             timer?.invalidate()
             timer = nil
+            EnsembleLogger.info("[Visualizer] Aurora stopped reading live PCM (backgrounded=\(isBackgrounded))")
             publish([Double](repeating: 0, count: Self.bandCount))
         }
     }
