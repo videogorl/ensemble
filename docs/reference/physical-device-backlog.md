@@ -1385,18 +1385,25 @@ Still owed on the iPhone:
 
 ## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
 
-Proven by package tests only (`QueueSnapshotForPlaylistSaveTests`, `testMixedSourceCreateSendsEachSourceItsOwnTracksAndRetriesOnlyFailures`);
-nothing was run in the app.
+Run on the iPhone SE on 2026-11-28 through Device MCP (Debug build 202611281019.0476, commit 0de4e7a6; two Plex
+servers plus Apple Music): a 17-song playlist with a Play Next and a Play Last song saved 19 songs in queue order
+with no duplicates; after Next into an autoplay song the save held the heard autoplay song and left the waiting
+ones out; a queue across both Plex servers saved one playlist per server (4 and 25 songs), and with an Apple
+Music catalog song added it saved three playlists (1, 4 and 25); saving under a name that existed on one server
+only asked "Create missing playlist?", created it on the other server and appended to the existing one.
+
+Found on that run:
+
+- Start Track Radio queues its station songs as Autoplay rows, so saving right after starting a radio saves only
+  the seed song. Whether that is wanted is undecided.
+- The app cannot delete an Apple Music playlist, so a mixed-source save leaves its Apple Music copy behind.
+- Get Info on the Apple Music copy showed "Tracks 0" while the merged playlist counted its one song (suspected).
+- In the save sheet, "Favorite Songs" was subtitled "Create on Minibar…" (suspected wrong label).
 
 Still owed on the iPhone:
 
-- Start a radio station, open the queue, Save Queue as Playlist under a new name: the playlist holds the station's songs.
-- With Autoplay on, play into an autoplay song, then save: the heard autoplay songs are in the playlist, the
-  ones still waiting are not.
-- Queue with Plex songs from two servers and an Apple Music song, save under a new name: one playlist per source,
-  each with its own songs in queue order. Use a disposable name and delete the playlists afterwards.
-- Save under a name that already exists on one source only: the other source's playlist is created and the toast
-  offers a retry.
+- The full per-source order of a mixed-source save (only the first rows were compared).
+- A source that fails mid-save (offline server): the others are created and the toast offers a retry.
 
 Still owed on the Mac and Apple TV:
 
