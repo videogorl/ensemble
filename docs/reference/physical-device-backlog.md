@@ -1382,3 +1382,22 @@ Still owed on the iPhone:
 - Mac: the same row under the queue list.
 - With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
   with N above 0 once the Plex copy has been analysed.
+
+## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
+
+Proven by package tests only (`QueueSnapshotForPlaylistSaveTests`, `testMixedSourceCreateSendsEachSourceItsOwnTracksAndRetriesOnlyFailures`);
+nothing was run in the app.
+
+Still owed on the iPhone:
+
+- Start a radio station, open the queue, Save Queue as Playlist under a new name: the playlist holds the station's songs.
+- With Autoplay on, play into an autoplay song, then save: the heard autoplay songs are in the playlist, the
+  ones still waiting are not.
+- Queue with Plex songs from two servers and an Apple Music song, save under a new name: one playlist per source,
+  each with its own songs in queue order. Use a disposable name and delete the playlists afterwards.
+- Save under a name that already exists on one source only: the other source's playlist is created and the toast
+  offers a retry.
+
+Still owed on the Mac and Apple TV:
+
+- Queue > History lists the most recent song first, and tapping a row plays that song.

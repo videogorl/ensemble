@@ -278,7 +278,8 @@ public struct QueueCard: View {
             if queueProjection.showHistory {
                 // History list
                 List {
-                    ForEach(Array(queueProjection.playbackHistory.enumerated()), id: \.element.id) { index, item in
+                    // Newest first, as on iOS; `index` stays the stored position.
+                    ForEach(Array(queueProjection.playbackHistory.enumerated().reversed()), id: \.element.id) { index, item in
                         tappableRow(macOSQueueRow(item: item, isAutoplay: false)) { viewModel.playFromHistory(at: index) }
                             .listRowBackground(Color.clear)
                             .contextMenu { historyContextMenu(for: item) }
