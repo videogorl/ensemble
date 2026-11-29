@@ -18,9 +18,13 @@ An entry does not authorize the work; Felicity picks what gets done.
   (`SettingsCloudStore.fetchChanges()` reads the fixed records directly, since the engine's manual fetch is a
   no-op without a push).
 - Impact: the Mac sees another device's change within a minute; one small CloudKit read a minute while it runs.
+- A stock `-configuration Release` Mac build changes nothing: it is signed Apple Development with the Mac Team
+  Provisioning Profile, embeds `aps-environment` development, and runs against Development CloudKit (cloudd:
+  `iCloud.com.videogorl.ensemble:Sandbox`). Two phone accent changes (11:44:02, 11:44:16) reached it only by the
+  60 s refresh (11:44:08, 11:45:08), with no push logged; the topic stayed non-waking.
 - Next step (suspected, untested): find out whether a waking topic needs notification authorization
-  (`UNUserNotificationCenter`) or a Developer ID/Release build. Remove the timer only if pushes then arrive in
-  seconds.
+  (`UNUserNotificationCenter`) or production signing (Developer ID or App Store, production APS with Production
+  CloudKit, tested against a production-signed phone). Remove the timer only if pushes then arrive in seconds.
 
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 
