@@ -3,7 +3,7 @@ import XCTest
 
 final class NowPlayingSecondaryLayoutTests: XCTestCase {
     func testDefaultsAndSanitizationPreserveSlotPositions() {
-        XCTAssertEqual(NowPlayingSecondaryLayout.default.slots, [.airPlay, .favorite, .addToPlaylist, .visualizer])
+        XCTAssertEqual(NowPlayingSecondaryLayout.default.slots, [.airPlay, .favorite, .addToPlaylist, nil])
         let cases: [([NowPlayingSecondaryAction?], [NowPlayingSecondaryAction?])] = [
             ([], [nil, nil, nil, nil]),
             ([.favorite], [.favorite, nil, nil, nil]),
