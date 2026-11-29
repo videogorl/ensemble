@@ -545,13 +545,15 @@ private struct WatchCategoryView: View {
         .navigationTitle(category.title)
         .searchable(text: $searchText, prompt: "Filter \(category.title)")
         .watchNowPlayingToolbar()
+        .watchViewOptions {
+            orderPicker
+        }
     }
 
     @ViewBuilder
     private var mediaList: some View {
         if #available(watchOS 26.0, *) {
             List {
-                viewOptions
                 if sections.isEmpty { emptyCategoryRow }
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) {
@@ -563,7 +565,6 @@ private struct WatchCategoryView: View {
             .listSectionIndexVisibility(.visible)
         } else {
             List {
-                viewOptions
                 if sections.isEmpty { emptyCategoryRow }
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) { rows(for: section.items) }
@@ -574,7 +575,6 @@ private struct WatchCategoryView: View {
 
     private var genreList: some View {
         List {
-            viewOptions
             if sortedGenres.isEmpty { emptyCategoryRow }
             ForEach(sortedGenres) { genre in
                 NavigationLink(destination: WatchTrackCollectionDetailView(
@@ -592,7 +592,6 @@ private struct WatchCategoryView: View {
         let tracks = songTracks
         let sections = songSections(for: tracks)
         return List {
-            viewOptions
             if tracks.isEmpty {
                 emptyCategoryRow
             } else {
@@ -626,7 +625,6 @@ private struct WatchCategoryView: View {
     private var playlistList: some View {
         if #available(watchOS 26.0, *) {
             List {
-                viewOptions
                 if playlistSections.isEmpty { emptyCategoryRow }
                 ForEach(playlistSections, id: \.letter) { section in
                     Section(section.letter) {
@@ -638,7 +636,6 @@ private struct WatchCategoryView: View {
             .listSectionIndexVisibility(.visible)
         } else {
             List {
-                viewOptions
                 if playlistSections.isEmpty { emptyCategoryRow }
                 ForEach(playlistSections, id: \.letter) { section in
                     Section(section.letter) {
@@ -747,12 +744,10 @@ private struct WatchCategoryView: View {
         }
     }
 
-    private var viewOptions: some View {
-        Section("View") {
-            Picker("Order", selection: $sortDirection) {
-                ForEach(SortDirection.allCases, id: \.self) { direction in
-                    Text(direction.label).tag(direction)
-                }
+    private var orderPicker: some View {
+        Picker("Order", selection: $sortDirection) {
+            ForEach(SortDirection.allCases, id: \.self) { direction in
+                Text(direction.label).tag(direction)
             }
         }
     }
@@ -811,9 +806,10 @@ private struct WatchArtistAlbumsView: View {
     let item: EnsembleMediaSummary
     @State private var searchText = ""
     @State private var sortDirection = SortDirection.ascending
+    @State private var page = WatchDetailPage.hero
 
     var body: some View {
-        TabView {
+        TabView(selection: $page) {
             VStack(spacing: 4) {
                 WatchCollectionHero(
                     title: item.title,
@@ -826,15 +822,9 @@ private struct WatchArtistAlbumsView: View {
                     tracks: experience.detailTracks
                 )
             }
+            .tag(WatchDetailPage.hero)
 
             List {
-                Section("View") {
-                    Picker("Order", selection: $sortDirection) {
-                        ForEach(SortDirection.allCases, id: \.self) { direction in
-                            Text(direction.label).tag(direction)
-                        }
-                    }
-                }
                 if artistAlbums.isEmpty {
                     Text(experience.detailStatusMessage)
                         .font(.caption)
@@ -855,11 +845,19 @@ private struct WatchArtistAlbumsView: View {
                     }
                 }
             }
+            .tag(WatchDetailPage.items)
         }
         .tabViewStyle(.verticalPage)
-        .navigationTitle("Artist")
+        .navigationTitle(item.title)
         .searchable(text: $searchText, prompt: "Filter Albums")
         .watchNowPlayingToolbar()
+        .watchViewOptions(isAvailable: page == .items) {
+            Picker("Order", selection: $sortDirection) {
+                ForEach(SortDirection.allCases, id: \.self) { direction in
+                    Text(direction.label).tag(direction)
+                }
+            }
+        }
         .onAppear {
             experience.tracks(for: item)
         }
@@ -887,9 +885,10 @@ private struct WatchTrackCollectionDetailView: View {
     let source: WatchTrackCollectionSource
     @State private var sortOrder = WatchTrackSortOrder.collection
     @State private var favoritesOnly = false
+    @State private var page = WatchDetailPage.hero
 
     var body: some View {
-        TabView {
+        TabView(selection: $page) {
             VStack(spacing: 4) {
                 collectionHero
                 if let headerActionTarget {
@@ -900,10 +899,22 @@ private struct WatchTrackCollectionDetailView: View {
                     )
                 }
             }
-            trackList
+            .tag(WatchDetailPage.hero)
+            List {
+                trackSections
+            }
+            .tag(WatchDetailPage.items)
         }
         .tabViewStyle(.verticalPage)
         .watchNowPlayingToolbar()
+        .watchViewOptions(isAvailable: page == .items) {
+            Picker("Sort", selection: $sortOrder) {
+                ForEach(WatchTrackSortOrder.allCases) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            Toggle("Favorites Only", isOn: $favoritesOnly)
+        }
         .onAppear {
             switch source {
             case .media(let item):
@@ -924,20 +935,6 @@ private struct WatchTrackCollectionDetailView: View {
             artworkItem: artworkItem,
             fallbackArtworkTrack: tracks.first
         )
-    }
-
-    private var trackList: some View {
-        List {
-            Section("View") {
-                Picker("Sort", selection: $sortOrder) {
-                    ForEach(WatchTrackSortOrder.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                Toggle("Favorites Only", isOn: $favoritesOnly)
-            }
-            trackSections
-        }
     }
 
     @ViewBuilder
@@ -1069,6 +1066,51 @@ private struct WatchTrackCollectionDetailView: View {
         case .artistAlbum(let album):
             return album.mediaSummary
         }
+    }
+}
+
+private enum WatchDetailPage: Hashable {
+    case hero
+    case items
+}
+
+/// Sort and filter controls live behind a toolbar button so lists open on their content.
+/// watchOS has no `Menu`, so the button opens a small sheet.
+private struct WatchViewOptionsModifier<Options: View>: ViewModifier {
+    let isAvailable: Bool
+    @ViewBuilder let options: () -> Options
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    if isAvailable {
+                        Spacer()
+                        Button {
+                            isPresented = true
+                        } label: {
+                            Image(systemName: EnsembleDesign.Icon.sort)
+                        }
+                        .accessibilityLabel("Sort and Filter")
+                    }
+                }
+            }
+            .sheet(isPresented: $isPresented) {
+                NavigationStack {
+                    List { options() }
+                        .navigationTitle("View")
+                }
+            }
+    }
+}
+
+private extension View {
+    func watchViewOptions<Options: View>(
+        isAvailable: Bool = true,
+        @ViewBuilder _ options: @escaping () -> Options
+    ) -> some View {
+        modifier(WatchViewOptionsModifier(isAvailable: isAvailable, options: options))
     }
 }
 
@@ -2035,6 +2077,7 @@ private struct WatchCollectionPlaybackControls: View {
     let title: String
     let target: WatchMediaActionTarget
     let tracks: [EnsembleTrack]
+    @State private var loadingKind: WatchCompanionCommandKind?
 
     var body: some View {
         VStack(spacing: 2) {
@@ -2062,28 +2105,51 @@ private struct WatchCollectionPlaybackControls: View {
         kind: WatchCompanionCommandKind
     ) -> some View {
         Button {
-            if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
+            if tracks.isEmpty {
+                // Tracks are still loading: show progress on this button and play once they arrive.
+                loadingKind = kind
+                Task {
+                    let loaded = await target.loadTracks(in: experience)
+                    guard loadingKind == kind else { return }
+                    loadingKind = nil
+                    play(kind, tracks: loaded)
+                }
             } else {
-                switch kind {
-                case .shuffle:
-                    target.play(tracks, in: experience, shuffled: true)
-                case .radio:
-                    experience.playRadio(tracks)
-                default:
-                    target.play(tracks, in: experience)
+                play(kind, tracks: tracks)
+            }
+        } label: {
+            ZStack {
+                if loadingKind == kind {
+                    ProgressView()
+                } else {
+                    Image(systemName: systemImage)
                 }
             }
-            openNowPlaying()
-        } label: {
-            Image(systemName: systemImage)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(EnsembleDesign.Color.secondaryControlFill))
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(EnsembleDesign.Color.secondaryControlFill))
         }
         .buttonStyle(.plain)
         .tint(EnsembleDesign.Color.primaryText)
         .accessibilityLabel("\(label) \(title)")
-        .disabled(tracks.isEmpty || remotePlaybackDisabled)
+        .accessibilityValue(loadingKind == kind ? "Loading" : "")
+        .disabled(loadingKind != nil || remotePlaybackDisabled)
+    }
+
+    private func play(_ kind: WatchCompanionCommandKind, tracks: [EnsembleTrack]) {
+        guard !tracks.isEmpty else { return }
+        if experience.routeNewPlayback(phone: remoteSession) == .remote {
+            remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
+        } else {
+            switch kind {
+            case .shuffle:
+                target.play(tracks, in: experience, shuffled: true)
+            case .radio:
+                experience.playRadio(tracks)
+            default:
+                target.play(tracks, in: experience)
+            }
+        }
+        openNowPlaying()
     }
 
     private var remotePlaybackDisabled: Bool {
