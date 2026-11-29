@@ -76,9 +76,22 @@ struct WatchRootView: View {
             #if DEBUG
             guard isReady, !hasAppliedAutomationRoute else { return }
             hasAppliedAutomationRoute = true
-            if let route = UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface"),
-               EnsembleLibraryCategory(rawValue: route) != nil || route == "queue" {
+            guard let route = UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface") else { return }
+            switch route {
+            case "queue":
                 navigationPath.append(route)
+            case "album", "artist":
+                // Opens the first cached album or artist; add -EnsembleAutomationDetailPage items for its list page.
+                let items = route == "album" ? experience.libraryAlbums : experience.libraryArtists
+                if let item = items.first {
+                    navigationPath.append(WatchMediaActionDestination(item: item))
+                }
+            case "nowPlaying", "nowPlaying.more":
+                showsNowPlaying = true
+            default:
+                if EnsembleLibraryCategory(rawValue: route) != nil {
+                    navigationPath.append(route)
+                }
             }
             #endif
         }
@@ -802,7 +815,7 @@ private struct WatchArtistAlbumsView: View {
     let item: EnsembleMediaSummary
     @State private var searchText = ""
     @State private var sortDirection = SortDirection.ascending
-    @State private var page = WatchDetailPage.hero
+    @State private var page = WatchDetailPage.initial
 
     var body: some View {
         TabView(selection: $page) {
@@ -881,7 +894,7 @@ private struct WatchTrackCollectionDetailView: View {
     let source: WatchTrackCollectionSource
     @State private var sortOrder = WatchTrackSortOrder.collection
     @State private var favoritesOnly = false
-    @State private var page = WatchDetailPage.hero
+    @State private var page = WatchDetailPage.initial
 
     var body: some View {
         TabView(selection: $page) {
@@ -1065,6 +1078,13 @@ private struct WatchTrackCollectionDetailView: View {
 private enum WatchDetailPage: Hashable {
     case hero
     case items
+
+    static var initial: WatchDetailPage {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "EnsembleAutomationDetailPage") == "items" { return .items }
+        #endif
+        return .hero
+    }
 }
 
 /// Sort and filter controls live behind a toolbar button so lists open on their content.
@@ -2728,6 +2748,13 @@ private struct WatchNowPlayingView: View {
         }
         .sheet(isPresented: $showsMoreActions) {
             moreActions
+        }
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface") == "nowPlaying.more" {
+                showsMoreActions = true
+            }
+            #endif
         }
         .task(id: artworkIdentity) {
             await loadArtwork()
