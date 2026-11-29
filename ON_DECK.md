@@ -5,19 +5,22 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: CloudKit pushes do not reach the Mac app (2026-11-29)
+## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 
-- Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the app registers for remote
-  notifications (logged), yet `didReceiveRemoteNotification` never fired and the settings engine ran no
-  push-triggered fetch for TV changes over several minutes, running or in front. The TV receives the Mac's
-  changes by push in seconds. The engine's manual `fetchChanges()` returns in about 1 ms without reaching the
-  server unless it already knows of changes, so it cannot stand in for a missed push.
-- Workaround in place: `SettingsCloudStore.fetchChanges()` also reads the zone's fixed records by ID, and the Mac
-  app refreshes every 60 seconds while running.
-- Impact: the Mac sees another device's change within a minute instead of seconds; one small CloudKit read a
-  minute while the Mac app runs.
-- Next step: check the macOS push path (aps-environment, the engine's database subscription, whether the
-  sandboxed Debug app gets silent pushes) and remove the timer once pushes arrive.
+- Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the entitlement
+  (`aps-environment` development) is embedded, registration succeeds, and `didReceiveRemoteNotification` forwards
+  to the settings engine. A phone accent change at 11:14:23 produced no push on the Mac until apsd's sandbox
+  keep-alive at 11:29:28; the app then logged `Remote notifications: received a push` and the engine fetched.
+  `apsctl status` lists `com.apple.icloud-container.com.videogorl.ensemble` (and `com.videogorl.ensemble`) under
+  `usernoted` as **non-waking** topics, and the keep-alive interval is 1800 s. The phone gets the same pushes in
+  about 2 s.
+- Workaround in place: the Mac app re-reads the settings zone every 60 seconds while running
+  (`SettingsCloudStore.fetchChanges()` reads the fixed records directly, since the engine's manual fetch is a
+  no-op without a push).
+- Impact: the Mac sees another device's change within a minute; one small CloudKit read a minute while it runs.
+- Next step (suspected, untested): find out whether a waking topic needs notification authorization
+  (`UNUserNotificationCenter`) or a Developer ID/Release build. Remove the timer only if pushes then arrive in
+  seconds.
 
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 

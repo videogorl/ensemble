@@ -799,14 +799,24 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
         Task { await pinned.loadPinnedItemsIfNeeded() }
         // CKSyncEngine fetches the settings zone when CloudKit pushes arrive.
         NSApplication.shared.registerForRemoteNotifications()
-        // Those pushes do not reliably reach the Mac app (ON_DECK), so also re-read the
-        // small settings zone while the app runs.
+        // macOS holds these low-priority pushes for a non-waking topic until apsd's next
+        // keep-alive (up to 30 minutes, ON_DECK), so also re-read the small settings zone
+        // while the app runs.
         settingsRefreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
             Task { _ = await AppRoot.container.cloudSyncService.refresh() }
         }
     }
 
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        AppLogger.info("Remote notifications: registered")
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        AppLogger.error("Remote notifications: registration failed: \(error.localizedDescription)")
+    }
+
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        AppLogger.info("Remote notifications: received a push")
         Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
     }
 
