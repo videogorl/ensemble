@@ -42,6 +42,11 @@ final class WatchSessionModel: NSObject, ObservableObject {
         snapshot?.playbackState.isPlaying ?? false
     }
 
+    /// The iPhone is reachable and playing, so playback started on the Watch should go there.
+    var isPlayingOnPhone: Bool {
+        isReachable && isPlaying
+    }
+
     var currentTrackTitle: String {
         snapshot?.currentTrack?.title ?? "Not Playing"
     }

@@ -118,16 +118,22 @@ struct WatchRootView: View {
               !hasHandledRemotePresentationForActivePhase else { return }
 
         hasHandledRemotePresentationForActivePhase = true
-        experience.playbackTarget = .remote
-        remoteSession.setSystemNowPlayingProxyEnabled(true)
+        selectNowPlayingSource()
         showsNowPlaying = true
     }
 
+    /// Points Now Playing at the device that is playing; a manual choice stands while neither plays.
     private func selectNowPlayingSource() {
-        if experience.playback.currentTrack == nil,
-           remoteSession.snapshot?.currentTrack != nil {
+        let watchHasTrack = experience.playback.currentTrack != nil
+        let phoneHasTrack = remoteSession.snapshot?.currentTrack != nil
+        switch experience.playbackTarget {
+        case .local where !experience.playback.isPlaying
+            && (remoteSession.isPlayingOnPhone || (!watchHasTrack && phoneHasTrack)):
             experience.playbackTarget = .remote
-            remoteSession.setSystemNowPlayingProxyEnabled(true)
+        case .remote where experience.playback.isPlaying || (!phoneHasTrack && watchHasTrack):
+            experience.playbackTarget = .local
+        default:
+            break
         }
     }
 
@@ -608,7 +614,7 @@ private struct WatchCategoryView: View {
                     Section(section.letter) {
                         ForEach(section.tracks, id: \.watchListID) { track in
                             Button {
-                                if experience.playbackTarget == .remote {
+                                if experience.routeNewPlayback(phone: remoteSession) == .remote {
                                     // Remote mode is deliberately queue-only: the iPhone owns playback.
                                     remoteSession.requestQueueReplacement(
                                         .play,
@@ -986,7 +992,7 @@ private struct WatchTrackCollectionDetailView: View {
         @ViewBuilder row: () -> Row
     ) -> some View {
         Button {
-            if experience.playbackTarget == .remote {
+            if experience.routeNewPlayback(phone: remoteSession) == .remote {
                 remoteSession.requestQueueReplacement(
                     .play,
                     tracks: [track.companionPayload]
@@ -1684,7 +1690,7 @@ private struct WatchMediaActionButtons: View {
         Button {
             Task {
                 let tracks = await target.loadTracks(in: experience)
-                if experience.playbackTarget == .remote {
+                if experience.routeNewPlayback(phone: remoteSession) == .remote {
                     if kind == .playNext || kind == .playLast {
                         remoteSession.send(kind, tracks: tracks.map(\.companionPayload))
                     } else {
@@ -1714,9 +1720,10 @@ private struct WatchMediaActionButtons: View {
     }
 
     private func actionAvailability(for action: EnsembleMediaAction) -> MusicItemActionAvailability {
-        guard experience.playbackTarget == .remote,
-              [.play, .shuffle, .radio, .playNext, .playLast, .addToPlaylist,
-               .addToRecentPlaylist, .favorite].contains(action) else {
+        let isPlaybackAction = [.play, .shuffle, .radio, .playNext, .playLast].contains(action)
+        let device = isPlaybackAction ? experience.newPlaybackTarget(phone: remoteSession) : experience.playbackTarget
+        guard device == .remote,
+              isPlaybackAction || [.addToPlaylist, .addToRecentPlaylist, .favorite].contains(action) else {
             return .available
         }
         guard remoteSession.isReachable else {
@@ -2059,7 +2066,7 @@ private struct WatchCollectionPlaybackControls: View {
         kind: WatchCompanionCommandKind
     ) -> some View {
         Button {
-            if experience.playbackTarget == .remote {
+            if experience.routeNewPlayback(phone: remoteSession) == .remote {
                 remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
             } else {
                 switch kind {
@@ -2084,7 +2091,7 @@ private struct WatchCollectionPlaybackControls: View {
     }
 
     private var remotePlaybackDisabled: Bool {
-        experience.playbackTarget == .remote
+        experience.newPlaybackTarget(phone: remoteSession) == .remote
             && !remoteSession.canControl(sourceKeys: target.sourceKeys)
     }
 }
@@ -2170,6 +2177,20 @@ private struct WatchNavigateToMediaKey: EnvironmentKey {
 
 private struct WatchOpenNowPlayingKey: EnvironmentKey {
     static let defaultValue: () -> Void = {}
+}
+
+private extension WatchExperienceModel {
+    /// Playback started on the Watch plays here, unless the iPhone is already playing.
+    func newPlaybackTarget(phone: WatchSessionModel) -> EnsemblePlaybackTarget {
+        !playback.isPlaying && phone.isPlayingOnPhone ? .remote : .local
+    }
+
+    /// Points controls at the device new playback goes to and returns it.
+    func routeNewPlayback(phone: WatchSessionModel) -> EnsemblePlaybackTarget {
+        let target = newPlaybackTarget(phone: phone)
+        playbackTarget = target
+        return target
+    }
 }
 
 private extension EnvironmentValues {
@@ -2609,7 +2630,7 @@ private struct WatchNowPlayingView: View {
                 .padding()
             }
         }
-        .navigationTitle("")
+        .navigationTitle(experience.playbackTarget == .remote ? "iPhone" : "Watch")
         .navigationBarBackButtonHidden(true)
         .digitalCrownAccessory {
             WatchSystemVolumeControl(origin: volumeControlOrigin)
@@ -3039,6 +3060,7 @@ private extension View {
 
 private struct WatchNowPlayingToolbarLink: View {
     @EnvironmentObject private var experience: WatchExperienceModel
+    @EnvironmentObject private var playback: WatchPlaybackController
     @EnvironmentObject private var remoteSession: WatchSessionModel
     @Environment(\.watchOpenNowPlaying) private var openNowPlaying
 
@@ -3049,26 +3071,47 @@ private struct WatchNowPlayingToolbarLink: View {
             ZStack {
                 Circle()
                     .fill(EnsembleDesign.Color.secondaryControlFill)
-                Image(
-                    systemName: experience.playbackTarget == .local
-                        ? EnsembleDesign.Icon.deviceWatch
-                        : EnsembleDesign.Icon.devicePhone
-                )
+                Image(systemName: EnsembleDesign.Icon.waveform)
+                    .font(.system(size: 15, weight: .semibold))
+                    .symbolEffect(.variableColor.iterative, isActive: isPlaying)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(EnsembleDesign.Color.primaryText, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 34, height: 34)
+            .overlay(alignment: .bottomTrailing) {
+                if hasTrack {
+                    Image(systemName: isOnPhone ? EnsembleDesign.Icon.devicePhone : EnsembleDesign.Icon.deviceWatch)
+                        .font(.system(size: 8, weight: .bold))
+                        .frame(width: 15, height: 15)
+                        .background(Circle().fill(EnsembleDesign.Color.accent))
+                        .foregroundStyle(.white)
+                        .offset(x: 3, y: 3)
+                }
+            }
         }
         .buttonStyle(.plain)
         .tint(EnsembleDesign.Color.primaryText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Now Playing")
+        .accessibilityValue(hasTrack ? (isOnPhone ? "On iPhone" : "On Watch") : "Nothing playing")
+    }
+
+    private var isOnPhone: Bool {
+        experience.playbackTarget == .remote
+    }
+
+    private var hasTrack: Bool {
+        isOnPhone ? remoteSession.snapshot?.currentTrack != nil : playback.currentTrack != nil
+    }
+
+    private var isPlaying: Bool {
+        isOnPhone ? remoteSession.isPlaying : playback.isPlaying
     }
 
     private var progress: Double {
-        experience.playbackTarget == .local ? experience.playback.progress : remoteSession.progress
+        isOnPhone ? remoteSession.progress : playback.progress
     }
 }
 
