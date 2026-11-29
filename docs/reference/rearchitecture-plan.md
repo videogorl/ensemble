@@ -572,8 +572,10 @@ store, with a line budget set in the step's detailed design.
 ### Step 6. Browse, detail, and panes
 
 Sub-steps 6a to 6d landed between 2026-11-04 and 2026-11-10 on simulator and
-Mac evidence, not verified; design and what is owed (the Mac pop-in re-measure,
-the Mac native split question, the Penpot question, iPad and iPhone checks):
+Mac evidence, not verified. The close-out on 2026-11-29 ran the Mac re-measure and
+the iPad pane checks ([note](../investigations/2026-11-29-step-6-close-out.md)); still
+owed are the iPhone checks, a few hand checks in the device backlog, the Mac native
+split question and the Penpot question. Design:
 [`browse-detail-panes-design.md`](browse-detail-panes-design.md) and the
 [6d note](../investigations/2026-11-10-step-6d-track-list-host.md).
 

@@ -135,8 +135,10 @@ settle it. Step 6 addresses the cause directly:
 6c status: the first two are in. Roots still rebuild on a sidebar switch
 (`SidebarView` keys the detail root by selection). Home's hubs, header blur
 and hub artwork already seed from root-owned or cached state, so a rebuild
-loses scroll offsets, not data. Keeping roots alive is not adopted until the
-Mac re-measure shows a remaining pop-in.
+loses scroll offsets, not data. Keeping roots alive is not adopted: the
+like-for-like Mac re-measure on 2026-11-29 found a warm median of 201 ms
+against 299 ms and no empty frame, only artwork filling a frame late
+([close-out note](../investigations/2026-11-29-step-6-close-out.md)).
 
 After the consolidation, re-measure Mac sidebar switching with the
 2026-10-01 method. Re-testing the native SwiftUI split is optional (open
@@ -240,6 +242,6 @@ iPhone checks are deferred, so each is also added to
 3. **Artist detail.** Resolved in 6a: Artist builds on `DetailScreen` and
    keeps its artwork continuity store.
 4. **Mac native split.** Open. 6c keeps the AppKit split; the pop-in
-   re-measure is still owed.
+   re-measure was done on 2026-11-29 (201 ms warm median against 299 ms).
 5. **iPad Pro.** The physical iPad is approved for step 6. Connect it for the
    pane checks, or defer it like the iPhone checks?

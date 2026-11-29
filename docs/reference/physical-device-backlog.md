@@ -435,6 +435,9 @@ Not run or only partly run on the simulator:
 
 Every other iPhone row passed on the simulator and still needs one physical
 pass before step 0 is called verified.
+- Step 6 rows below: build `202611291215.1620` (`16b2c076`) was installed on
+  the 16 Pro on 2026-11-29 but not run; the phone stayed locked (unlock
+  request unanswered). Rating redraws are skipped by Felicity's decision.
 - Step 6 shared detail screen: album, artist (including a merged artist),
   playlist (single and merged), genre, Favorites and Mood each open, show
   their sections and artwork, and play. On Artist, check the hero artwork
@@ -482,23 +485,14 @@ pass before step 0 is called verified.
 - Step 1d at `2544a52a`: sleep the Mac while playing; after wake it stays
   paused (G22). Play and pause from the keyboard shortcut still work after
   the main-actor change.
-- Step 6 shared detail screen in the built Mac app (not run: no GUI driver
-  was available): the same detail kinds as the iPhone row, with artist detail
-  inside the Mac split.
-- Step 6b shared browse screen in the built Mac app (not run; the Mac launch
-  check comes with 6c): the same five browse kinds and the picker columns for
-  Artists, Genres and Playlists.
-- Step 6d part 1 in the built Mac app, at `ea5b1f2c` or later: Songs and
-  one album detail rendered, double-click played and context menus opened in
-  the Debug build; Mac swipe (trackpad row actions), drag-out, Search,
-  Favorites, Mood, artist and playlist track lists were not driven.
-- Step 6d part 2 in the built Mac app, at `d27961ee` or later: a rating or
-  download change redraws visible rows without a reload, and Mac swipe and
-  drag-out still work on the shared row model (not driven).
-- Step 6d part 3 in the built Mac app, at `6dc28d59` or later: the queue
-  list renders with artwork, follows a track change, and reorder and remove
-  work. Its code is unchanged by part 3; not driven
-  because the Mac's session was locked during the run.
+- Step 6d in the built Mac app, at `d27961ee` or later, by hand: trackpad
+  swipe on a track row reveals its row actions, and dragging a track row into
+  a Finder folder writes an audio file (synthesized input could do neither on
+  2026-11-29). A rating change redraws the visible row (skipped by Felicity's
+  decision: it changes the Plex library). Detail, browse, the queue, the
+  download redraw and the Search, Favorites, Mood, artist and playlist tables
+  passed on 2026-11-10 and 2026-11-29
+  ([close-out note](../investigations/2026-11-29-step-6-close-out.md)).
 - Mac smoke, 2026-11-10, build 202611101933.9772 (Debug, `develop` at `f97addb7`,
   driven with Cua Driver; the Mac was heavily loaded):
   - Launch after the account-polling cleanup at `82b1928e`: Passed with a caveat. The
@@ -523,19 +517,17 @@ pass before step 0 is called verified.
   - Favorites header gap: Confirmed, see ON_DECK.md (about 97 px extra above).
   - Window without `-ApplePersistenceIgnoreState YES`: a window appeared within 20 s,
     so the ON_DECK item did not reproduce.
-- Step 6c panes on a physical iPad (not run): native `NavigationSplitView`
-  now serves every iPad, including iPadOS 17; Artists, Genres and Playlists
-  show detail in the next column, rotation and Split View resizing keep the
-  selection, and full-width kinds push. Also the iPhone tab flow after the
-  shell removal, and the built Mac app (launch, ten sidebar switches, switch
-  time against the 299 ms baseline).
+- Step 6c panes: Split View or Slide Over resizing on the iPad Pro keeps the
+  selection (no tool could drive it on 2026-11-29; the column, rotation, push
+  and back checks passed there), and the iPhone tab flow after the shell
+  removal.
 
 ## iPad Pro and Apple Watch
 
-- iPad, step 6d part 2 at `d27961ee` or later: in landscape at full width,
-  Songs shows the artist and album columns; album detail shows no album
-  column; a playlist's "Library not synced" rows show artist and album in the
-  columns, stay dimmed, and a tap shows the "Library not synced" toast.
+- iPad, step 6d part 2 at `d27961ee` or later: a playlist's "Library not
+  synced" rows show artist and album in the columns, stay dimmed, and a tap
+  shows the "Library not synced" toast. The iPad Pro had no such rows on
+  2026-11-29; the Songs and album-detail column checks passed.
 
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
