@@ -770,6 +770,7 @@ private final class MacDockPinAction: NSObject {
 
 @MainActor
 private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
+    private var settingsRefreshTimer: Timer?
     private enum RepeatActionTag {
         static let off = 0
         static let all = 1
@@ -798,6 +799,11 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
         Task { await pinned.loadPinnedItemsIfNeeded() }
         // CKSyncEngine fetches the settings zone when CloudKit pushes arrive.
         NSApplication.shared.registerForRemoteNotifications()
+        // Those pushes do not reliably reach the Mac app (ON_DECK), so also re-read the
+        // small settings zone while the app runs.
+        settingsRefreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { _ = await AppRoot.container.cloudSyncService.refresh() }
+        }
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {

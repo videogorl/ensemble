@@ -1393,7 +1393,9 @@ No second signed-in device was available, so cross-device sync was not exercised
 
 Mac + Living Room TV (2026-11-29, merge `b56d469f` plus follow-up): the TV fetched the 8 records the Mac seeded
 and applied them; a library switch turned on on the Mac reached the TV live; the TV's accent change reached the
-server, but the Mac saw it only after its local snapshot was reset (ON_DECK). The first run exposed and fixed two
+server, but the Mac saw it only after its local snapshot was reset. Fixed and re-run the same day: with the
+snapshot intact, a relaunched Mac applied the TV's change within 6 s and a running Mac within 42 s (60 s
+refresh; CloudKit pushes do not reach the Mac app, ON_DECK); a library switch on the Mac reached the TV live. The first run exposed and fixed two
 tvOS defects: the snapshot folder was not writable on tvOS, and a device that had never edited its library flags
 stamped them with its launch time and switched off three libraries on the Mac (restored). The two-device
 library-switch conflict was not run.

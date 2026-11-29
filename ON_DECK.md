@@ -5,19 +5,19 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: the Mac misses CloudKit settings changes made on the Apple TV (2026-11-29)
+## Confirmed: CloudKit pushes do not reach the Mac app (2026-11-29)
 
-- Evidence (`feature/cloudkit-settings`, Minibar Debug build and the Living Room TV, Development CloudKit): the TV
-  logged `sent ["ensemble.sync.accentColor"], 0 failed` at 09:18:11 and 09:26:38. The Mac, running and in front,
-  never logged a fetch; relaunches at 09:24 and 09:27 started from the saved engine state and fetched nothing. With
-  the Mac's `EnsembleCloud/settings-cloud.json` moved aside, the next launch fetched all 8 records and applied the
-  TV's value within 3 s. The reverse works live: a Mac library change reached the TV by push in seconds. One
-  incremental Mac fetch did work (09:16, the TV's first write).
-- Impact: Mac users do not see a change made on another device until the snapshot is reset; pushes to the Mac
-  are not arriving either (the build carries `aps-environment` development).
-- Next step: log whether the Mac's `didReceiveRemoteNotification` fires, and log every fetch result (including
-  zero changes and the engine's `willFetchChanges`/`didFetchChanges`); then check whether the saved
-  `stateSerialization` is reloaded unchanged across launches.
+- Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the app registers for remote
+  notifications (logged), yet `didReceiveRemoteNotification` never fired and the settings engine ran no
+  push-triggered fetch for TV changes over several minutes, running or in front. The TV receives the Mac's
+  changes by push in seconds. The engine's manual `fetchChanges()` returns in about 1 ms without reaching the
+  server unless it already knows of changes, so it cannot stand in for a missed push.
+- Workaround in place: `SettingsCloudStore.fetchChanges()` also reads the zone's fixed records by ID, and the Mac
+  app refreshes every 60 seconds while running.
+- Impact: the Mac sees another device's change within a minute instead of seconds; one small CloudKit read a
+  minute while the Mac app runs.
+- Next step: check the macOS push path (aps-environment, the engine's database subscription, whether the
+  sandboxed Debug app gets silent pushes) and remove the timer once pushes arrive.
 
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 

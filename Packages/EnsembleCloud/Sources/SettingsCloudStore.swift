@@ -165,10 +165,31 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
 
     /// Fetches zone changes. Throws when the result is unknown; callers must not
     /// treat a throw as "no records".
+    ///
+    /// A manual `CKSyncEngine` fetch only reaches the server when the engine already
+    /// knows of unfetched changes (from a push it received), so a missed push would
+    /// leave this device stale. The zone holds a fixed set of records, so read them
+    /// by ID as well; a record that is absent is never treated as a deletion.
     public func fetchChanges() async throws {
         start()
-        guard let engine else { throw CKError(.notAuthenticated) }
+        guard let engine, let container else { throw CKError(.notAuthenticated) }
         try await engine.fetchChanges()
+        let names = SettingsCloudRecord.settingNames.union([SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName])
+        let results: [CKRecord.ID: Result<CKRecord, any Error>]
+        do {
+            results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
+        } catch let error as CKError where error.code == .zoneNotFound {
+            results = [:] // Nothing migrated yet; the first save creates the zone.
+        }
+        var changed = Set<String>()
+        for case let (id, .success(record)) in results where receive(record) {
+            changed.insert(id.recordName)
+        }
+        persist()
+        if !changed.isEmpty {
+            EnsembleCloudLogger.info("Settings cloud: read the zone directly, applied \(changed.sorted())")
+        }
+        notify(changed)
     }
 
     public func accountStatus() async -> CKAccountStatus {
@@ -280,8 +301,11 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             for failure in sent.failedZoneSaves {
                 EnsembleCloudLogger.error("Settings cloud: zone save failed: \(Self.describe(failure.error))")
             }
-        case .willFetchChanges, .willFetchRecordZoneChanges, .didFetchRecordZoneChanges,
-             .didFetchChanges, .willSendChanges, .didSendChanges:
+        case .didFetchRecordZoneChanges(let fetch):
+            if let error = fetch.error {
+                EnsembleCloudLogger.error("Settings cloud: zone fetch failed: \(Self.describe(error))")
+            }
+        case .willFetchChanges, .didFetchChanges, .willFetchRecordZoneChanges, .willSendChanges, .didSendChanges:
             break
         @unknown default:
             break
