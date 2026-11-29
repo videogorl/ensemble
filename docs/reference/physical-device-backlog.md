@@ -1476,3 +1476,24 @@ Still owed on the iPhone:
 Still owed on the Mac and Apple TV:
 
 - Queue > History lists the most recent song first, and tapping a row plays that song.
+
+## Watch navigation and controls (branch feature/watch-nav-controls, 2026-11-29)
+
+Checked on the Apple Watch SE 3 (40 mm, watchOS 26.5) simulator with a cached library, through DEBUG launch
+routes only (no taps, no iPhone pairing, network discovery off): Home has no "Syncing Libraries" row; the Now
+Playing toolbar button shows a waveform with a device badge; Songs, Albums and album tracks open on their rows
+with sort in a bottom-bar button; the artist page is titled with the artist's name; Now Playing shows the device
+glyph before the artist; More is one list (Queue, Control iPhone, track actions) without Output; Queue has no Done.
+
+Still owed on the physical Watch and iPhone:
+
+- With the iPhone idle, a Watch Play or track tap plays on the Watch; with the iPhone playing, it goes to the
+  iPhone and the toolbar badge shows a phone.
+- Opening Ensemble from the system Now Playing app while the Watch plays keeps Now Playing on the Watch.
+- In iPhone mode, tapping album track 3 queues the album from track 3 with Next enabled; tapping a song deep in
+  Songs queues up to 100 songs around it.
+- More: each row works (Add to Playlist picker, Favorite closes the menu, Go to Album/Artist closes Now Playing
+  and opens the page, Share, Delete confirmation); Control iPhone/Watch switches Now Playing.
+- Play on a detail page tapped before tracks load shows a spinner and then plays.
+- The startup refresh no longer shows on Home; the footer reports it, and Settings > Plex reads "Shown on Watch".
+- The sort button floats over the second row on 40 mm lists (standard watchOS bottom toolbar); judge if that's OK.
