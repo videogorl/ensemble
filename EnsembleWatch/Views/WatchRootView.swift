@@ -1528,17 +1528,21 @@ private struct WatchMediaActionButtons: View {
     let actions: [EnsembleMediaAction]
     let openPlaylistPicker: ([EnsembleTrack]) -> Void
     let requestDelete: () -> Void
+    /// Called after an action that finishes on tap, so a list-based menu can close itself.
+    let didPerform: () -> Void
 
     init(
         target: WatchMediaActionTarget,
         actions: [EnsembleMediaAction] = EnsembleMediaActionCatalog.ordered.map(\.action),
         openPlaylistPicker: @escaping ([EnsembleTrack]) -> Void,
-        requestDelete: @escaping () -> Void
+        requestDelete: @escaping () -> Void,
+        didPerform: @escaping () -> Void = {}
     ) {
         self.target = target
         self.actions = actions
         self.openPlaylistPicker = openPlaylistPicker
         self.requestDelete = requestDelete
+        self.didPerform = didPerform
     }
 
     var body: some View {
@@ -1608,6 +1612,7 @@ private struct WatchMediaActionButtons: View {
                             targetSourceKey: recent.sourceKey
                         )
                     }
+                    didPerform()
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
@@ -1620,6 +1625,7 @@ private struct WatchMediaActionButtons: View {
                         let compatibleTracks = tracks.filter { isCompatible($0, with: recent) }
                         _ = await experience.addToPlaylist(compatibleTracks, target: recent)
                     }
+                    didPerform()
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
@@ -1636,6 +1642,7 @@ private struct WatchMediaActionButtons: View {
                     } else {
                         experience.toggleFavorite(track)
                     }
+                    didPerform()
                 } label: {
                     Label(
                         track.isFavorite == true ? "Unfavorite" : descriptor.title,
@@ -1647,7 +1654,10 @@ private struct WatchMediaActionButtons: View {
             }
         case .pin:
             if target.canPin(in: experience) {
-                Button { target.togglePin(in: experience) } label: {
+                Button {
+                    target.togglePin(in: experience)
+                    didPerform()
+                } label: {
                     Label(
                         target.isPinned(in: experience) ? "Unpin" : descriptor.title,
                         systemImage: target.isPinned(in: experience)
@@ -2325,7 +2335,6 @@ private enum WatchQueueSection: String, CaseIterable, Identifiable {
 private struct WatchQueueView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
     @EnvironmentObject private var remoteSession: WatchSessionModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -2336,11 +2345,6 @@ private struct WatchQueueView: View {
             }
         }
         .navigationTitle("Queue")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { dismiss() }
-            }
-        }
         .task(id: "\(experience.playbackTarget)-\(remoteSession.isReachable)") {
             if experience.playbackTarget == .remote, remoteSession.isReachable {
                 remoteSession.requestQueue()
@@ -2570,15 +2574,12 @@ private struct WatchNowPlayingView: View {
     @EnvironmentObject private var playback: WatchPlaybackController
     @EnvironmentObject private var remoteSession: WatchSessionModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.watchNavigateToMedia) private var navigateToMedia
     @State private var artwork: UIImage?
     @State private var blurredArtwork: UIImage?
     @State private var showsMoreActions = false
-    @State private var showsQueue = false
-    @State private var showsPlaybackTargets = false
-    @State private var showsSystemNowPlaying = false
     @State private var currentPlaylistTracks: [EnsembleTrack] = []
     @State private var showsCurrentPlaylistPicker = false
-    @State private var showsCurrentItemActions = false
     @State private var showsCurrentDeleteConfirmation = false
 
     var body: some View {
@@ -2662,83 +2663,8 @@ private struct WatchNowPlayingView: View {
                 nextButton
             }
         }
-        .confirmationDialog("More Actions", isPresented: $showsMoreActions, titleVisibility: .visible) {
-            Button {
-                showsQueue = true
-            } label: {
-                Label("Queue", systemImage: EnsembleDesign.Icon.queue)
-            }
-
-            Button {
-                showsPlaybackTargets = true
-            } label: {
-                Label(
-                    "Playback Target",
-                    systemImage: experience.playbackTarget == .local
-                        ? EnsembleDesign.Icon.deviceWatch
-                        : EnsembleDesign.Icon.devicePhone
-                )
-            }
-
-            Button {
-                showsSystemNowPlaying = true
-            } label: {
-                Label("Output", systemImage: EnsembleDesign.Icon.airPlayAudio)
-            }
-
-            Button {
-                showsCurrentItemActions = true
-            } label: {
-                Label("Current Item Actions", systemImage: EnsembleDesign.Icon.trackActionsCircle)
-            }
-        }
-        .confirmationDialog("Playback Target", isPresented: $showsPlaybackTargets, titleVisibility: .visible) {
-            playbackTargetButtons
-        }
-        .confirmationDialog(
-            "Current Item Actions",
-            isPresented: $showsCurrentItemActions,
-            titleVisibility: .visible
-        ) {
-            currentItemActionButtons
-        }
-        .sheet(isPresented: $showsQueue) {
-            NavigationStack {
-                WatchQueueView()
-            }
-        }
-        .sheet(isPresented: $showsSystemNowPlaying) {
-            NowPlayingView()
-        }
-        .sheet(isPresented: $showsCurrentPlaylistPicker) {
-            NavigationStack {
-                if experience.playbackTarget == .remote {
-                    WatchRemotePlaylistPicker(tracks: currentPlaylistTracks)
-                } else {
-                    WatchPlaylistPicker(tracks: currentPlaylistTracks)
-                }
-            }
-        }
-        .alert(
-            "Delete \(currentActionTrack?.title ?? "Track")?",
-            isPresented: $showsCurrentDeleteConfirmation
-        ) {
-            if let track = currentActionTrack {
-                Button("Delete", role: .destructive) {
-                    if experience.playbackTarget == .remote {
-                        remoteSession.send(
-                            .deleteCurrentItem,
-                            itemID: track.id,
-                            itemSourceKey: track.sourceKey
-                        )
-                    } else {
-                        Task { _ = await experience.delete(track.summary) }
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This removes it from your Plex library.")
+        .sheet(isPresented: $showsMoreActions) {
+            moreActions
         }
         .task(id: artworkIdentity) {
             await loadArtwork()
@@ -2781,28 +2707,78 @@ private struct WatchNowPlayingView: View {
         }
     }
 
-    @ViewBuilder
-    private var playbackTargetButtons: some View {
-        Button {
-            experience.playbackTarget = .local
-        } label: {
-            Label(
-                "This Watch",
-                systemImage: experience.playbackTarget == .local
-                    ? EnsembleDesign.Icon.selectionCheckmark
-                    : EnsembleDesign.Icon.deviceWatch
-            )
-        }
+    /// One flat list of full-width rows, laid out like Apple Music's Now Playing More menu.
+    private var moreActions: some View {
+        NavigationStack {
+            List {
+                NavigationLink {
+                    WatchQueueView()
+                } label: {
+                    Label("Queue", systemImage: EnsembleDesign.Icon.queue)
+                }
 
-        Button {
-            experience.playbackTarget = .remote
-        } label: {
-            Label(
-                "iPhone",
-                systemImage: experience.playbackTarget == .remote
-                    ? EnsembleDesign.Icon.selectionCheckmark
-                    : EnsembleDesign.Icon.devicePhone
-            )
+                Button {
+                    experience.playbackTarget = experience.playbackTarget == .local ? .remote : .local
+                    showsMoreActions = false
+                } label: {
+                    if experience.playbackTarget == .local {
+                        Label("Control iPhone", systemImage: EnsembleDesign.Icon.devicePhone)
+                    } else {
+                        Label("Control Watch", systemImage: EnsembleDesign.Icon.deviceWatch)
+                    }
+                }
+
+                if let currentTrack = currentActionTrack {
+                    WatchMediaActionButtons(
+                        target: .track(currentTrack, queue: experience.libraryTracks),
+                        actions: [.addToPlaylist, .addToRecentPlaylist, .favorite,
+                                  .goToAlbum, .goToArtist, .share, .delete],
+                        openPlaylistPicker: { tracks in
+                            currentPlaylistTracks = tracks
+                            showsCurrentPlaylistPicker = true
+                        },
+                        requestDelete: { showsCurrentDeleteConfirmation = true },
+                        didPerform: { showsMoreActions = false }
+                    )
+                }
+            }
+            .navigationTitle("More")
+        }
+        .environment(\.watchNavigateToMedia) { destination in
+            showsMoreActions = false
+            dismiss()
+            navigateToMedia(destination)
+        }
+        .sheet(isPresented: $showsCurrentPlaylistPicker) {
+            NavigationStack {
+                if experience.playbackTarget == .remote {
+                    WatchRemotePlaylistPicker(tracks: currentPlaylistTracks)
+                } else {
+                    WatchPlaylistPicker(tracks: currentPlaylistTracks)
+                }
+            }
+        }
+        .alert(
+            "Delete \(currentActionTrack?.title ?? "Track")?",
+            isPresented: $showsCurrentDeleteConfirmation
+        ) {
+            if let track = currentActionTrack {
+                Button("Delete", role: .destructive) {
+                    if experience.playbackTarget == .remote {
+                        remoteSession.send(
+                            .deleteCurrentItem,
+                            itemID: track.id,
+                            itemSourceKey: track.sourceKey
+                        )
+                    } else {
+                        Task { _ = await experience.delete(track.summary) }
+                    }
+                    showsMoreActions = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes it from your Plex library.")
         }
     }
 
@@ -2921,42 +2897,6 @@ private struct WatchNowPlayingView: View {
 
     private var currentEmptyMessage: String {
         experience.playbackTarget == .local ? experience.playbackStatusMessage : remoteSession.statusMessage
-    }
-
-    private var remoteRepeatTitle: String {
-        switch remoteSession.snapshot?.repeatMode {
-        case .all:
-            return "Repeat All"
-        case .one:
-            return "Repeat One"
-        case .off, nil:
-            return "Repeat Off"
-        }
-    }
-
-    private var localRepeatTitle: String {
-        switch experience.repeatMode {
-        case .all: return "Repeat All"
-        case .one: return "Repeat One"
-        case .off: return "Repeat Off"
-        }
-    }
-
-    @ViewBuilder
-    private var currentItemActionButtons: some View {
-        if let currentTrack = currentActionTrack {
-            WatchMediaActionButtons(
-                target: .track(currentTrack, queue: experience.libraryTracks),
-                actions: [.addToPlaylist, .addToRecentPlaylist, .favorite,
-                          .goToAlbum, .goToArtist, .share, .delete],
-                openPlaylistPicker: { tracks in
-                    currentPlaylistTracks = tracks
-                    showsCurrentPlaylistPicker = true
-                }
-            ) {
-                showsCurrentDeleteConfirmation = true
-            }
-        }
     }
 
     private var currentActionTrack: EnsembleTrack? {
