@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
+
+- Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the entitlement
+  (`aps-environment` development) is embedded, registration succeeds, and `didReceiveRemoteNotification` forwards
+  to the settings engine. A phone accent change at 11:14:23 produced no push on the Mac until apsd's sandbox
+  keep-alive at 11:29:28; the app then logged `Remote notifications: received a push` and the engine fetched.
+  `apsctl status` lists `com.apple.icloud-container.com.videogorl.ensemble` (and `com.videogorl.ensemble`) under
+  `usernoted` as **non-waking** topics, and the keep-alive interval is 1800 s. The phone gets the same pushes in
+  about 2 s.
+- Workaround in place: the Mac app re-reads the settings zone every 60 seconds while running
+  (`SettingsCloudStore.fetchChanges()` reads the fixed records directly, since the engine's manual fetch is a
+  no-op without a push).
+- Impact: the Mac sees another device's change within a minute; one small CloudKit read a minute while it runs.
+- A stock `-configuration Release` Mac build changes nothing: it is signed Apple Development with the Mac Team
+  Provisioning Profile, embeds `aps-environment` development, and runs against Development CloudKit (cloudd:
+  `iCloud.com.videogorl.ensemble:Sandbox`). Two phone accent changes (11:44:02, 11:44:16) reached it only by the
+  60 s refresh (11:44:08, 11:45:08), with no push logged; the topic stayed non-waking.
+- Next step (suspected, untested): find out whether a waking topic needs notification authorization
+  (`UNUserNotificationCenter`) or production signing (Developer ID or App Store, production APS with Production
+  CloudKit, tested against a production-signed phone). Remove the timer only if pushes then arrive in seconds.
+
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 
 - Evidence: `QueueCard.swift` passes only `upcomingQueue.prefix(queueDisplayLimit)` (50) to the list; the
@@ -76,17 +97,15 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: health checks, WebSockets and startup sync start later on a plain launch; not yet shown to be visible.
 - Next step: measure time-to-content on Home before and after; only if the delay is visible, look for an earlier signal.
 
-## Suspected: the iCloud profile subscription never fires (2026-11-10)
+## Cleanup owed one release after the CloudKit settings zone (2026-11-25)
 
-- Evidence: `CloudSyncService` registers a `CKDatabaseSubscription` (`profile-changes`), but
-  saves `UserProfile` and `HiddenMediaState` without a zone, so they live in the private
-  database's default zone. Apple documents database subscriptions as covering custom zones
-  only. Not reproduced.
-- Impact: a profile or hidden-media change on one device may only reach the others on their
-  next pull, not by push.
-- Next step: change the profile name on one device and watch the other's log for a remote
-  notification. The fix in `docs/reference/web-client-design.md` section 3.1 moves both
-  records into a custom zone.
+- Evidence: `feature/cloudkit-settings` keeps `KVSSyncService` writing every setting and reading it as a seed,
+  keeps the default-zone `UserProfile`/`HiddenMediaState` reads that seed the zone, and leaves the old
+  `profile-changes` `CKDatabaseSubscription` on the server. It now also fires for the zone, so a change can
+  arrive as two pushes; each only triggers a fetch.
+- Impact: none functionally; duplicate pushes and code kept for one release (web-client-design §4.2 step 4).
+- Next step: once every device runs the zone build, delete the key-value code, the seed paths, the old
+  subscription and the default-zone records, and the watch's key-value observer.
 
 ## Suspected: other EnsembleCore tests fail under heavy host load (2026-11-10)
 

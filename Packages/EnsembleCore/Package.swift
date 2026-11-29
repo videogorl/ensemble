@@ -18,6 +18,7 @@ let package = Package(
     dependencies: [
         .package(path: "../EnsembleSupport"),
         .package(path: "../EnsembleDomain"),
+        .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleAPI"),
         .package(path: "../EnsemblePersistence"),
         .package(path: "../EnsembleSiriShared"),
@@ -30,6 +31,7 @@ let package = Package(
             dependencies: [
                 "EnsembleSupport",
                 "EnsembleDomain",
+                "EnsembleCloud",
                 "EnsembleAPI",
                 "EnsemblePersistence",
                 "EnsembleSiriShared",

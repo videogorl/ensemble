@@ -479,7 +479,7 @@ public final class AccountManager {
             LibraryFlagEntry(
                 key: key,
                 isEnabled: flags[key] ?? false,
-                updatedAt: ensureLibraryFlagModifiedAt(for: key)
+                updatedAt: libraryFlagModifiedAt(for: key)
             )
         }
         let encoder = JSONEncoder()
@@ -1310,14 +1310,10 @@ public final class AccountManager {
         saveLibraryFlagModifiedAt()
     }
 
-    private func ensureLibraryFlagModifiedAt(for key: String) -> TimeInterval {
-        if let timestamp = libraryFlagModifiedAt[key] {
-            return timestamp
-        }
-        let timestamp = Date().timeIntervalSince1970
-        libraryFlagModifiedAt[key] = timestamp
-        saveLibraryFlagModifiedAt()
-        return timestamp
+    /// A flag no one has edited or synced here is older than any real edit, so a device
+    /// joining sync for the first time never overrides the other devices' choices.
+    private func libraryFlagModifiedAt(for key: String) -> TimeInterval {
+        libraryFlagModifiedAt[key] ?? 0
     }
 
     private func preservingExistingConfiguration(in account: PlexAccountConfig) -> PlexAccountConfig {

@@ -14,8 +14,8 @@ Layer 3: EnsembleUI
 Layer 2: EnsembleCore
 Layer 1: EnsembleAPI + EnsemblePersistence
 Layer 0: EnsembleSupport
-Shared: EnsembleDomain + EnsembleSiriShared
-Watch: EnsembleDomain + EnsemblePlex + EnsembleWatchCore
+Shared: EnsembleDomain + EnsembleSiriShared + EnsembleCloud
+Watch: EnsembleDomain + EnsembleCloud + EnsemblePlex + EnsembleWatchCore
 ```
 
 Dependency flow is one-way:
@@ -35,8 +35,9 @@ Dependency flow is one-way:
 | `EnsemblePersistence` | CoreData model/stack, repositories, download/artwork persistence, SwiftPM compiled model bundle. |
 | `EnsembleSiriShared` | Pure Siri/system-media identity, index models, payload codecs, phrase normalization/scoring, query variants, resolver logic, App Group constants. |
 | `EnsembleDomain` | Cross-client hidden-media wire identity plus Watch-portable account, media, category, and playback-status models. |
+| `EnsembleCloud` | The `EnsembleSettings` CloudKit zone: `CKSyncEngine`, its local snapshot and unsent edits, record conflict merges. Shared by the app and the watch; feature switches and seeding stay with their callers. |
 | `EnsemblePlex` | Watch-portable Plex discovery/catalog/detail/stream facade using `EnsembleAPI`. |
-| `EnsembleWatchCore` | Watch bootstrap, Plex Link fallback, credential restore, KVS hints, catalog cache, local playback, local/remote Now Playing target state. |
+| `EnsembleWatchCore` | Watch bootstrap, Plex Link fallback, credential restore, synced preferences, catalog cache, local playback, local/remote Now Playing target state. |
 | `EnsembleCore` | ViewModels, services, DI, domain models, sync, playback, offline downloads, metadata mutations, profile/cloud, navigation state. |
 | `EnsembleUI` | SwiftUI views/components, platform UI adapters, native table/menu/share/AirPlay/Metal/toast bridges. |
 

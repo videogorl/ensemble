@@ -8,6 +8,9 @@
       location = "group:Packages/EnsembleAPI">
    </FileRef>
    <FileRef
+      location = "group:Packages/EnsembleCloud">
+   </FileRef>
+   <FileRef
       location = "group:Packages/EnsembleCore">
    </FileRef>
    <FileRef

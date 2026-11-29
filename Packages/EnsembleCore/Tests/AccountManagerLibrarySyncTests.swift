@@ -343,6 +343,21 @@ final class AccountManagerLibrarySyncTests: XCTestCase {
         XCTAssertFalse(libraries[1].isEnabled)
     }
 
+    /// A device that never edited its library flags (a new Apple TV joining sync) must not
+    /// override another device's real choices when the two are merged.
+    func testUneditedLibraryFlagsLoseToAnyEditedFlag() throws {
+        let manager = AccountManager(keychain: TestKeychain())
+        manager.addPlexAccount(
+            makeAccount(libraries: [PlexLibraryConfig(id: "lib-1", key: "1", title: "Main", isEnabled: false)])
+        )
+        let exported = try XCTUnwrap(manager.exportLibraryFlags())
+        let local = try XCTUnwrap(EnsembleLibraryFlagPolicy.decodedEntries(from: exported))
+        let key = try XCTUnwrap(local.keys.first)
+        let remote = [key: EnsembleLibraryFlagEntry(key: key, isEnabled: true, updatedAt: 1_000)]
+
+        XCTAssertEqual(EnsembleLibraryFlagPolicy.merged(local: local, remote: remote)[key]?.isEnabled, true)
+    }
+
     func testExportLibraryFlagsIsDeterministicAcrossAccountMetadataChanges() throws {
         let keychain = TestKeychain()
         let manager = AccountManager(keychain: keychain)

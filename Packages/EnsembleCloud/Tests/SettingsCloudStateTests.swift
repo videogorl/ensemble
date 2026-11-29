@@ -1,0 +1,135 @@
+import EnsembleDomain
+import XCTest
+@testable import EnsembleCloud
+
+final class SettingsCloudStateTests: XCTestCase {
+    private let fields = Data("system".utf8)
+    private let old = Date(timeIntervalSince1970: 1_000)
+    private let new = Date(timeIntervalSince1970: 2_000)
+
+    func testServerSideLossNeverClearsLocalValues() {
+        let pins = EnsembleKVSKey.pins
+        let losses: [(String, (inout SettingsCloudState) -> Void)] = [
+            ("record deleted", { $0.forgetServerRecord(pins) }),
+            ("zone deleted", { $0.forgetServerState(dropPending: false) }),
+            ("account switched", { $0.forgetServerState(dropPending: true) }),
+        ]
+        for (label, loss) in losses {
+            var state = SettingsCloudState()
+            _ = state.receive(.setting(payload: "[]", modifiedAt: old), isNewerSchema: false, systemFields: fields, for: pins)
+            XCTAssertTrue(state.hasRecord(pins), label)
+            loss(&state)
+            XCTAssertEqual(state.value(for: pins), .setting(payload: "[]", modifiedAt: old), label)
+            XCTAssertFalse(state.hasRecord(pins), "\(label): reads as missing so it is seeded again")
+        }
+
+        // An unreadable record keeps the last good value.
+        var state = SettingsCloudState()
+        _ = state.receive(.setting(payload: "blue", modifiedAt: old), isNewerSchema: false, systemFields: fields, for: EnsembleKVSKey.accentColor)
+        XCTAssertFalse(state.receive(nil, isNewerSchema: false, systemFields: fields, for: EnsembleKVSKey.accentColor))
+        XCTAssertEqual(state.value(for: EnsembleKVSKey.accentColor), .setting(payload: "blue", modifiedAt: old))
+    }
+
+    func testConflictsMergeLibraryFlagsPerEntryAndOtherwiseNewestWins() throws {
+        func flags(_ entries: [EnsembleLibraryFlagEntry]) throws -> String {
+            try XCTUnwrap(SettingsCloudMerge.encodedLibraryFlags(Dictionary(uniqueKeysWithValues: entries.map { ($0.key, $0) })))
+        }
+        let localFlags = try flags([
+            EnsembleLibraryFlagEntry(key: "a", isEnabled: false, updatedAt: 20),
+            EnsembleLibraryFlagEntry(key: "b", isEnabled: true, updatedAt: 10),
+        ])
+        let serverFlags = try flags([
+            EnsembleLibraryFlagEntry(key: "a", isEnabled: true, updatedAt: 10),
+            EnsembleLibraryFlagEntry(key: "b", isEnabled: false, updatedAt: 20),
+        ])
+        let mergedFlags = try flags([
+            EnsembleLibraryFlagEntry(key: "a", isEnabled: false, updatedAt: 20),
+            EnsembleLibraryFlagEntry(key: "b", isEnabled: false, updatedAt: 20),
+        ])
+
+        let cases: [(name: String, local: SettingsCloudValue, server: SettingsCloudValue, expected: SettingsCloudValue, staysPending: Bool)] = [
+            (EnsembleKVSKey.libraryFlags, .setting(payload: localFlags, modifiedAt: new), .setting(payload: serverFlags, modifiedAt: old),
+             .setting(payload: mergedFlags, modifiedAt: new), true),
+            (EnsembleKVSKey.accentColor, .setting(payload: "red", modifiedAt: new), .setting(payload: "blue", modifiedAt: old),
+             .setting(payload: "red", modifiedAt: new), true),
+            (EnsembleKVSKey.accentColor, .setting(payload: "red", modifiedAt: old), .setting(payload: "blue", modifiedAt: new),
+             .setting(payload: "blue", modifiedAt: new), false),
+            (SettingsCloudRecord.profileName, .profile(displayName: "Me", lastModified: old, hasImage: false),
+             .profile(displayName: "Them", lastModified: new, hasImage: true),
+             .profile(displayName: "Them", lastModified: new, hasImage: true), false),
+        ]
+        for testCase in cases {
+            var state = SettingsCloudState()
+            XCTAssertTrue(state.saveLocal(testCase.local, for: testCase.name))
+            _ = state.receive(testCase.server, isNewerSchema: false, systemFields: fields, for: testCase.name)
+            XCTAssertEqual(state.value(for: testCase.name), testCase.expected, testCase.name)
+            XCTAssertEqual(state.pending.contains(testCase.name), testCase.staysPending, testCase.name)
+        }
+
+        let identity = HiddenMediaIdentity(kind: .album, itemID: "1", sourceCompositeKey: "plex:a:s:1")
+        let other = HiddenMediaIdentity(kind: .track, itemID: "2", sourceCompositeKey: "plex:a:s:1")
+        var state = SettingsCloudState()
+        _ = state.saveLocal(.hiddenMedia([HiddenMediaMutation(identity: identity, isHidden: true, modifiedAt: new)]), for: SettingsCloudRecord.hiddenMediaName)
+        _ = state.receive(
+            .hiddenMedia([HiddenMediaMutation(identity: other, isHidden: true, modifiedAt: old)]),
+            isNewerSchema: false, systemFields: fields, for: SettingsCloudRecord.hiddenMediaName
+        )
+        guard case let .hiddenMedia(merged) = state.value(for: SettingsCloudRecord.hiddenMediaName) else {
+            return XCTFail("hidden media missing")
+        }
+        XCTAssertEqual(Set(merged.map(\.identity)), [identity, other])
+    }
+
+    func testNewerSchemaIsNeitherAppliedNorOverwritten() {
+        var state = SettingsCloudState()
+        _ = state.saveLocal(.setting(payload: "blue", modifiedAt: old), for: EnsembleKVSKey.accentColor)
+        XCTAssertFalse(state.receive(nil, isNewerSchema: true, systemFields: fields, for: EnsembleKVSKey.accentColor))
+        XCTAssertEqual(state.value(for: EnsembleKVSKey.accentColor), .setting(payload: "blue", modifiedAt: old))
+        XCTAssertTrue(state.hasRecord(EnsembleKVSKey.accentColor))
+        XCTAssertFalse(state.pending.contains(EnsembleKVSKey.accentColor))
+        XCTAssertFalse(state.saveLocal(.setting(payload: "red", modifiedAt: new), for: EnsembleKVSKey.accentColor))
+    }
+
+    func testSaveIsConfirmedOnlyWhenNoEditFollowedIt() {
+        var state = SettingsCloudState()
+        let first = SettingsCloudValue.setting(payload: "red", modifiedAt: old)
+        _ = state.saveLocal(first, for: EnsembleKVSKey.accentColor)
+        _ = state.saveLocal(.setting(payload: "green", modifiedAt: new), for: EnsembleKVSKey.accentColor)
+        state.confirmSaved(first, systemFields: fields, for: EnsembleKVSKey.accentColor)
+        XCTAssertTrue(state.pending.contains(EnsembleKVSKey.accentColor))
+        state.confirmSaved(.setting(payload: "green", modifiedAt: new), systemFields: fields, for: EnsembleKVSKey.accentColor)
+        XCTAssertFalse(state.pending.contains(EnsembleKVSKey.accentColor))
+    }
+}
+
+final class SettingsCloudStoreTests: XCTestCase {
+    func testLocalSavesMergeLibraryFlagsAndSeedsNeverReplaceARecord() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = SettingsCloudStore(directory: directory, isEnabled: false)
+        let key = EnsembleKVSKey.libraryFlags
+        func payload(_ entries: [EnsembleLibraryFlagEntry]) throws -> String {
+            try XCTUnwrap(SettingsCloudMerge.encodedLibraryFlags(Dictionary(uniqueKeysWithValues: entries.map { ($0.key, $0) })))
+        }
+
+        await store.saveSetting(try payload([EnsembleLibraryFlagEntry(key: "a", isEnabled: true, updatedAt: 10)]), for: key)
+        // A device that knows only library b must not drop a.
+        await store.saveSetting(try payload([EnsembleLibraryFlagEntry(key: "b", isEnabled: false, updatedAt: 20)]), for: key)
+        let savedPayload = await store.settingPayload(for: key)
+        let saved = try XCTUnwrap(savedPayload)
+        XCTAssertEqual(EnsembleLibraryFlagPolicy.decodedEntries(from: Data(saved.utf8)).map { Set($0.keys) }, ["a", "b"])
+
+        let before = await store.value(for: key)
+        let seeded = await store.seed(.setting(payload: "[]", modifiedAt: .distantPast), for: key)
+        XCTAssertEqual(seeded, before, "a seed never replaces a record")
+
+        // The snapshot survives a relaunch.
+        let reopened = SettingsCloudStore(directory: directory, isEnabled: false)
+        let reopenedPayload = await reopened.settingPayload(for: key)
+        let reopenedHasRecord = await reopened.hasRecord(key)
+        let reopenedHasServerRecord = await reopened.hasServerRecord(key)
+        XCTAssertEqual(reopenedPayload, saved)
+        XCTAssertTrue(reopenedHasRecord)
+        XCTAssertFalse(reopenedHasServerRecord, "a queued edit is not a migrated record")
+    }
+}

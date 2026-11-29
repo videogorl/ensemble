@@ -2,6 +2,7 @@ import CloudKit
 import AsyncAlgorithms
 import Combine
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsembleSupport
 import Foundation
@@ -119,7 +120,16 @@ final class CloudSyncCoordinator {
                     )
                 }
             }
-            await cloudSyncService?.subscribeToChanges()
+            await cloudSyncService?.setSettingChangeHandler { [weak self] key, payload in
+                await MainActor.run { self?.applyRemoteSetting(payload, for: key) }
+            }
+            await cloudSyncService?.setSendFilter { [weak syncSettings] name in
+                await MainActor.run {
+                    guard let feature = Self.syncFeature(forRecordName: name) else { return true }
+                    return syncSettings?.isFeatureEnabled(feature) ?? false
+                }
+            }
+            await cloudSyncService?.start()
         }
 
         kvsSyncSubscriptions.append(hiddenMediaStore.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(hiddenMediaStore) { [weak cloudSyncService, weak syncSettingsManager] hiddenMediaStore, _ in
@@ -143,11 +153,67 @@ final class CloudSyncCoordinator {
         })
     }
 
+    /// The sync switch that governs a settings-zone record; nil for the profile,
+    /// which syncs regardless of the switches.
+    nonisolated static func syncFeature(forRecordName name: String) -> SyncSettingsManager.SyncFeature? {
+        switch name {
+        case EnsembleKVSKey.accentColor: return .accentColor
+        case EnsembleKVSKey.swipeLayout: return .swipeActions
+        case EnsembleKVSKey.nowPlayingActions: return .nowPlayingActions
+        case EnsembleKVSKey.pins: return .pins
+        case EnsembleKVSKey.libraryFlags: return .libraries
+        case EnsembleKVSKey.mergingPreferences: return .merging
+        case SettingsCloudRecord.hiddenMediaName: return .hiddenItems
+        default: return nil
+        }
+    }
+
+    /// Routes a remote CloudKit setting through the same apply path the key-value
+    /// store used; each callback checks its feature switch.
+    private func applyRemoteSetting(_ payload: String, for key: String) {
+        let data = Data(payload.utf8)
+        switch key {
+        case EnsembleKVSKey.accentColor: kvsSyncService.onRemoteAccentColorChanged?(payload)
+        case EnsembleKVSKey.swipeLayout: kvsSyncService.onRemoteSwipeLayoutChanged?(data)
+        case EnsembleKVSKey.nowPlayingActions: kvsSyncService.onRemoteNowPlayingActionsChanged?(data)
+        case EnsembleKVSKey.pins: kvsSyncService.onRemotePinsChanged?(data)
+        case EnsembleKVSKey.libraryFlags: kvsSyncService.onRemoteLibraryFlagsChanged?(data)
+        case EnsembleKVSKey.mergingPreferences: kvsSyncService.onRemoteMergingPreferencesChanged?(data)
+        default: break
+        }
+    }
+
+    /// Writes a local setting to CloudKit and keeps the key-value copy current
+    /// for one release. `seed` dates it in the past so an existing record wins.
+    private func pushSetting(_ payload: String, for key: String, seed: Bool = false) {
+        if !PlatformCapabilities.syncsViaICloudKeychainAndKVS {
+            // No key-value store on this platform.
+        } else if key == EnsembleKVSKey.accentColor {
+            kvsSyncService.pushString(payload, forKey: key)
+        } else {
+            kvsSyncService.pushData(Data(payload.utf8), forKey: key)
+        }
+        guard cloudSyncService.isCloudKitEnabled else { return }
+        let cloud = cloudSyncService
+        Task {
+            if seed {
+                _ = await cloud.seedSetting(payload, for: key)
+            } else {
+                await cloud.saveSetting(payload, for: key)
+            }
+        }
+    }
+
+    private func pushSetting(_ data: Data, for key: String, seed: Bool = false) {
+        pushSetting(String(decoding: data, as: UTF8.self), for: key, seed: seed)
+    }
+
     func wireKVSSyncCallbacks() {
-        // KVS is unavailable here, so no local change can be pushed and none should be recorded as pushed.
-        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else { return }
+        // tvOS has no key-value store but still syncs settings through CloudKit,
+        // whose apply and upload paths are these callbacks.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS || cloudSyncService.isCloudKitEnabled else { return }
+        kvsSyncService.deliversRemoteChanges = !cloudSyncService.isCloudKitEnabled
         let settings = settingsManager
-        let kvs = kvsSyncService
         let syncToggles = syncSettingsManager
         let pins = pinManager
         let acctMgr = accountManager
@@ -222,8 +288,8 @@ final class CloudSyncCoordinator {
             settings.setMergingPreferences(preferences)
         }
 
-        kvsSyncSubscriptions.append(settings.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(self) { [weak kvs, weak syncToggles] coordinator, settings in
-                guard let kvs, let syncToggles else { return }
+        kvsSyncSubscriptions.append(settings.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(self) { [weak syncToggles] coordinator, settings in
+                guard let syncToggles else { return }
                 if syncToggles.isFeatureEnabled(.accentColor),
                    settings.accentColorName != coordinator.lastSyncedAccentColor {
                     coordinator.lastSyncedAccentColor = settings.accentColorName
@@ -233,7 +299,7 @@ final class CloudSyncCoordinator {
                         direction: .pushedFromThisDevice,
                         detail: "Pushed accent color from this device."
                     )
-                    kvs.pushString(settings.accentColorName, forKey: KVSSyncService.KVSKey.accentColor)
+                    coordinator.pushSetting(settings.accentColorName, for: EnsembleKVSKey.accentColor)
                 }
 
                 if syncToggles.isFeatureEnabled(.swipeActions) {
@@ -247,7 +313,7 @@ final class CloudSyncCoordinator {
                             detail: "Pushed swipe actions from this device."
                         )
                         if let data = try? JSONEncoder().encode(currentLayout) {
-                            kvs.pushData(data, forKey: KVSSyncService.KVSKey.swipeLayout)
+                            coordinator.pushSetting(data, for: EnsembleKVSKey.swipeLayout)
                         }
                     }
                 }
@@ -263,7 +329,7 @@ final class CloudSyncCoordinator {
                             detail: "Pushed Now Playing actions from this device."
                         )
                         if let data = try? JSONEncoder().encode(currentLayout) {
-                            kvs.pushData(data, forKey: KVSSyncService.KVSKey.nowPlayingActions)
+                            coordinator.pushSetting(data, for: EnsembleKVSKey.nowPlayingActions)
                         }
                     }
                 }
@@ -282,7 +348,7 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed merging preferences from this device."
                 )
-                kvs.pushData(data, forKey: KVSSyncService.KVSKey.mergingPreferences)
+                coordinator.pushSetting(data, for: EnsembleKVSKey.mergingPreferences)
         })
 
         kvsSyncService.onRemotePinsChanged = { [weak self, weak pins] data in
@@ -300,8 +366,8 @@ final class CloudSyncCoordinator {
             }
         }
 
-        kvsSyncSubscriptions.append(pins.pinnedItemUpdates().dropFirst().debounce(for: .milliseconds(500)).observe(pins) { [weak self, weak kvs, weak syncToggles] pins, _ in
-                guard let self, let kvs, let syncToggles else { return }
+        kvsSyncSubscriptions.append(pins.pinnedItemUpdates().dropFirst().debounce(for: .milliseconds(500)).observe(pins) { [weak self, weak syncToggles] pins, _ in
+                guard let self, let syncToggles else { return }
                 guard syncToggles.isFeatureEnabled(.pins) else { return }
                 if let lastApply = pins.lastRemoteApplyTime,
                    Date().timeIntervalSince(lastApply) < 2.0 {
@@ -315,7 +381,7 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed pins from this device."
                 )
-                kvs.pushData(data, forKey: KVSSyncService.KVSKey.pins)
+                self.pushSetting(data, for: EnsembleKVSKey.pins)
         })
 
         acctMgr.onNewAccountsFromSync = { [weak self, weak acctMgr, weak syncToggles] newCredentials in
@@ -426,8 +492,8 @@ final class CloudSyncCoordinator {
             }
         }
 
-        kvsSyncSubscriptions.append(acctMgr.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(acctMgr) { [weak kvs, weak syncToggles] acctMgr, _ in
-                guard let kvs, let syncToggles else { return }
+        kvsSyncSubscriptions.append(acctMgr.snapshots().dropFirst().debounce(for: .milliseconds(500)).observe(acctMgr) { [weak self, weak syncToggles] acctMgr, _ in
+                guard let self, let syncToggles else { return }
                 guard syncToggles.isFeatureEnabled(.libraries) else { return }
                 if let data = acctMgr.exportLibraryFlags() {
                     syncToggles.recordFeatureActivity(
@@ -436,7 +502,7 @@ final class CloudSyncCoordinator {
                         direction: .pushedFromThisDevice,
                         detail: "Pushed library selection from this device."
                     )
-                    kvs.pushData(data, forKey: KVSSyncService.KVSKey.libraryFlags)
+                    self.pushSetting(data, for: EnsembleKVSKey.libraryFlags)
                 }
         })
 
@@ -791,27 +857,124 @@ final class CloudSyncCoordinator {
         return true
     }
 
-    /// All KVS features share the same pull-before-seed and initial-sync boundary.
-    private func bootstrapKVSFeature<Value>(
+    /// What bootstrap does with one synced setting (web-client-design §3.3, §4.2).
+    enum SettingBootstrapAction: Equatable {
+        /// The zone has the record.
+        case apply(String)
+        /// The zone has no record yet: copy the key-value value into it.
+        case seedFromKeyValue(String)
+        /// Neither has a value: seed this device's setting.
+        case seedLocal
+        /// The fetch failed, so the zone's state is unknown: keep local values as they are.
+        case wait
+    }
+
+    /// A missing record means "not migrated yet"; a failed fetch means "unknown"
+    /// and never seeds or clears anything.
+    nonisolated static func settingBootstrapAction(
+        fetched: Bool,
+        cloudPayload: String?,
+        keyValuePayload: String?
+    ) -> SettingBootstrapAction {
+        guard fetched else { return .wait }
+        if let cloudPayload { return .apply(cloudPayload) }
+        return keyValuePayload.map(SettingBootstrapAction.seedFromKeyValue) ?? .seedLocal
+    }
+
+    private func keyValuePayload(for key: String) -> String? {
+        if key == EnsembleKVSKey.accentColor {
+            return kvsSyncService.pullString(forKey: key)
+        }
+        return kvsSyncService.pullData(forKey: key).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    private func bootstrapSetting(
         _ feature: SyncSettingsManager.SyncFeature,
+        key: String,
         reason: String,
         label: String,
-        readRemote: () -> Value?,
-        applyRemote: (Value) -> Void,
         seedLocal: () -> Bool
     ) async -> Bool {
         guard syncSettingsManager.isFeatureEnabled(feature) else {
             syncSettingsManager.setFeatureState(.idle, for: feature)
             return true
         }
+        guard cloudSyncService.isCloudKitEnabled else {
+            return await bootstrapKeyValueSetting(feature, key: key, reason: reason, label: label, seedLocal: seedLocal)
+        }
+        syncSettingsManager.setFeatureState(.bootstrapping, for: feature)
+        let snapshot = await cloudSyncService.settingSnapshot(for: key)
+        guard syncSettingsManager.isFeatureEnabled(feature) else {
+            syncSettingsManager.setFeatureState(.idle, for: feature)
+            return true
+        }
+        kvsSyncService.synchronize()
+        let action = Self.settingBootstrapAction(
+            fetched: snapshot.fetched,
+            cloudPayload: snapshot.payload,
+            keyValuePayload: keyValuePayload(for: key)
+        )
+        switch action {
+        case .apply(var payload):
+            // Library flags merge per entry, so key-value entries the zone lacks still come in.
+            if key == EnsembleKVSKey.libraryFlags, let keyValue = keyValuePayload(for: key) {
+                await cloudSyncService.saveSetting(keyValue, for: key)
+                payload = await cloudSyncService.settingSnapshot(for: key).payload ?? payload
+            }
+            applyRemoteSetting(payload, for: key)
+            return true
+        case .seedFromKeyValue(let payload):
+            return await seedFromKeyValue(payload, key: key, label: label, reason: reason)
+        case .seedLocal:
+            if kvsSyncService.initialSyncState != .unavailable {
+                let didSettle = await kvsSyncService.waitForInitialSync()
+                if let payload = keyValuePayload(for: key) {
+                    return await seedFromKeyValue(payload, key: key, label: label, reason: reason)
+                }
+                guard didSettle else {
+                    EnsembleLogger.info("Sync bootstrap: waiting for key-value \(label) before seeding after \(reason)")
+                    syncSettingsManager.setFeatureState(.waitingForTransport, for: feature)
+                    return false
+                }
+            }
+            return seedLocal()
+        case .wait:
+            if Self.isBootstrapTransportUnavailable(
+                accountStatus: lastKnownICloudAccountStatus,
+                profileTransportState: lastKnownProfileTransportState
+            ) {
+                syncSettingsManager.setFeatureState(.transportUnavailable, for: feature)
+                return true
+            }
+            EnsembleLogger.info("Sync bootstrap: waiting for CloudKit \(label) after \(reason)")
+            syncSettingsManager.setFeatureState(.waitingForTransport, for: feature)
+            return false
+        }
+    }
+
+    private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
+        EnsembleLogger.info("Sync bootstrap: copying the key-value \(label) into CloudKit after \(reason)")
+        // If another device's record arrived meanwhile, the zone keeps it and that is what applies.
+        applyRemoteSetting(await cloudSyncService.seedSetting(payload, for: key), for: key)
+        return true
+    }
+
+    /// The key-value-only path, for builds without the CloudKit entitlement.
+    private func bootstrapKeyValueSetting(
+        _ feature: SyncSettingsManager.SyncFeature,
+        key: String,
+        reason: String,
+        label: String,
+        seedLocal: () -> Bool
+    ) async -> Bool {
         guard kvsSyncService.isAvailable else {
             syncSettingsManager.setFeatureState(.transportUnavailable, for: feature)
             return true
         }
         syncSettingsManager.setFeatureState(.bootstrapping, for: feature)
         kvsSyncService.synchronize()
-        if let value = readRemote() {
-            applyRemote(value)
+        if let payload = keyValuePayload(for: key) {
+            applyRemoteSetting(payload, for: key)
             return true
         }
         if Self.isBootstrapTransportUnavailable(accountStatus: lastKnownICloudAccountStatus) {
@@ -819,8 +982,8 @@ final class CloudSyncCoordinator {
             return true
         }
         let didSettleInitialSync = await kvsSyncService.waitForInitialSync()
-        if let value = readRemote() {
-            applyRemote(value)
+        if let payload = keyValuePayload(for: key) {
+            applyRemoteSetting(payload, for: key)
             return true
         }
         guard didSettleInitialSync else {
@@ -832,12 +995,11 @@ final class CloudSyncCoordinator {
     }
 
     private func bootstrapAccentColor(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .accentColor,
+            key: EnsembleKVSKey.accentColor,
             reason: reason,
             label: "accent color",
-            readRemote: { kvsSyncService.pullString(forKey: KVSSyncService.KVSKey.accentColor) },
-            applyRemote: { kvsSyncService.onRemoteAccentColorChanged?($0) },
             seedLocal: {
                 lastSyncedAccentColor = settingsManager.accentColorName
                 EnsembleLogger.info("Sync bootstrap: seeding local accent color after \(reason)")
@@ -847,19 +1009,18 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed accent color from this device."
                 )
-                kvsSyncService.pushString(settingsManager.accentColorName, forKey: KVSSyncService.KVSKey.accentColor)
+                pushSetting(settingsManager.accentColorName, for: EnsembleKVSKey.accentColor, seed: true)
                 return true
             }
         )
     }
 
     private func bootstrapSwipeActions(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .swipeActions,
+            key: EnsembleKVSKey.swipeLayout,
             reason: reason,
             label: "swipe layout",
-            readRemote: { kvsSyncService.pullData(forKey: KVSSyncService.KVSKey.swipeLayout) },
-            applyRemote: { kvsSyncService.onRemoteSwipeLayoutChanged?($0) },
             seedLocal: {
                 lastSyncedSwipeLayout = settingsManager.trackSwipeLayout
                 guard let data = try? JSONEncoder().encode(settingsManager.trackSwipeLayout) else {
@@ -874,19 +1035,18 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed swipe actions from this device."
                 )
-                kvsSyncService.pushData(data, forKey: KVSSyncService.KVSKey.swipeLayout)
+                pushSetting(data, for: EnsembleKVSKey.swipeLayout, seed: true)
                 return true
             }
         )
     }
 
     func bootstrapNowPlayingActions(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .nowPlayingActions,
+            key: EnsembleKVSKey.nowPlayingActions,
             reason: reason,
             label: "Now Playing layout",
-            readRemote: { kvsSyncService.pullData(forKey: KVSSyncService.KVSKey.nowPlayingActions) },
-            applyRemote: { kvsSyncService.onRemoteNowPlayingActionsChanged?($0) },
             seedLocal: {
                 guard syncSettingsManager.isFeatureEnabled(.nowPlayingActions) else {
                     syncSettingsManager.setFeatureState(.idle, for: .nowPlayingActions)
@@ -905,19 +1065,18 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed Now Playing actions from this device."
                 )
-                kvsSyncService.pushData(data, forKey: KVSSyncService.KVSKey.nowPlayingActions)
+                pushSetting(data, for: EnsembleKVSKey.nowPlayingActions, seed: true)
                 return true
             }
         )
     }
 
     private func bootstrapMergingPreferences(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .merging,
+            key: EnsembleKVSKey.mergingPreferences,
             reason: reason,
             label: "merging preferences",
-            readRemote: { kvsSyncService.pullData(forKey: KVSSyncService.KVSKey.mergingPreferences) },
-            applyRemote: { kvsSyncService.onRemoteMergingPreferencesChanged?($0) },
             seedLocal: {
                 guard let data = try? JSONEncoder().encode(settingsManager.mergingPreferences) else {
                     syncSettingsManager.setFeatureState(.waitingForTransport, for: .merging)
@@ -932,19 +1091,18 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed merging preferences from this device."
                 )
-                kvsSyncService.pushData(data, forKey: KVSSyncService.KVSKey.mergingPreferences)
+                pushSetting(data, for: EnsembleKVSKey.mergingPreferences, seed: true)
                 return true
             }
         )
     }
 
     private func bootstrapPins(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .pins,
+            key: EnsembleKVSKey.pins,
             reason: reason,
             label: "pins",
-            readRemote: { kvsSyncService.pullData(forKey: KVSSyncService.KVSKey.pins) },
-            applyRemote: { kvsSyncService.onRemotePinsChanged?($0) },
             seedLocal: {
                 guard !pinManager.pinnedItems.isEmpty, let data = pinManager.exportPinsData() else {
                     syncSettingsManager.setFeatureState(.idle, for: .pins)
@@ -959,7 +1117,7 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed pins from this device."
                 )
-                kvsSyncService.pushData(data, forKey: KVSSyncService.KVSKey.pins)
+                pushSetting(data, for: EnsembleKVSKey.pins, seed: true)
                 return true
             }
         )
@@ -976,6 +1134,10 @@ final class CloudSyncCoordinator {
             EnsembleLogger.info("Sync bootstrap: waiting for CloudKit hidden items after \(reason)")
             syncSettingsManager.setFeatureState(.waitingForTransport, for: .hiddenItems)
             return false
+        }
+        guard syncSettingsManager.isFeatureEnabled(.hiddenItems) else {
+            syncSettingsManager.setFeatureState(.idle, for: .hiddenItems)
+            return true
         }
 
         EnsembleLogger.info("Sync bootstrap: pulled \(remote.count) hidden-item mutations after \(reason)")
@@ -1012,12 +1174,11 @@ final class CloudSyncCoordinator {
     }
 
     private func bootstrapLibraryFlags(reason: String) async -> Bool {
-        await bootstrapKVSFeature(
+        await bootstrapSetting(
             .libraries,
+            key: EnsembleKVSKey.libraryFlags,
             reason: reason,
             label: "library flags",
-            readRemote: { kvsSyncService.pullData(forKey: KVSSyncService.KVSKey.libraryFlags) },
-            applyRemote: { kvsSyncService.onRemoteLibraryFlagsChanged?($0) },
             seedLocal: {
                 guard accountManager.hasAnySources, let data = accountManager.exportLibraryFlags() else {
                     syncSettingsManager.setFeatureState(.idle, for: .libraries)
@@ -1031,7 +1192,7 @@ final class CloudSyncCoordinator {
                     direction: .pushedFromThisDevice,
                     detail: "Pushed library selection from this device."
                 )
-                kvsSyncService.pushData(data, forKey: KVSSyncService.KVSKey.libraryFlags)
+                pushSetting(data, for: EnsembleKVSKey.libraryFlags, seed: true)
                 return true
             }
         )

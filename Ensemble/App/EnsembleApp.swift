@@ -770,6 +770,7 @@ private final class MacDockPinAction: NSObject {
 
 @MainActor
 private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
+    private var settingsRefreshTimer: Timer?
     private enum RepeatActionTag {
         static let off = 0
         static let all = 1
@@ -796,6 +797,27 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         pinned.start() // its observers keep the Dock list current; idempotent
         Task { await pinned.loadPinnedItemsIfNeeded() }
+        // CKSyncEngine fetches the settings zone when CloudKit pushes arrive.
+        NSApplication.shared.registerForRemoteNotifications()
+        // macOS holds these low-priority pushes for a non-waking topic until apsd's next
+        // keep-alive (up to 30 minutes, ON_DECK), so also re-read the small settings zone
+        // while the app runs.
+        settingsRefreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+            Task { _ = await AppRoot.container.cloudSyncService.refresh() }
+        }
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        AppLogger.info("Remote notifications: registered")
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        AppLogger.error("Remote notifications: registration failed: \(error.localizedDescription)")
+    }
+
+    func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
+        AppLogger.info("Remote notifications: received a push")
+        Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

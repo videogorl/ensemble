@@ -119,11 +119,10 @@ public extension View {
     }
 
     /// Adds bottom spacing for the mini player/tab bar area so content can
-    /// scroll clear of the floating player overlay.
+    /// scroll clear of the floating player overlay. Windows without a mini
+    /// player skip it: on macOS the empty inset swallows clicks.
     func miniPlayerBottomSpacing(_ height: CGFloat = TrackListLayoutMetrics.miniPlayerBottomSpacing) -> some View {
-        safeAreaInset(edge: .bottom) {
-            Color.clear.frame(height: height)
-        }
+        modifier(MiniPlayerBottomSpacing(height: height))
     }
 
     /// Measures the native tab bar's window-bottom clearance.
@@ -305,5 +304,21 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+extension EnvironmentValues {
+    /// False in windows that never show the floating mini player.
+    @Entry var hasMiniPlayer = true
+}
+
+private struct MiniPlayerBottomSpacing: ViewModifier {
+    let height: CGFloat
+    @Environment(\.hasMiniPlayer) private var hasMiniPlayer
+
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom) {
+            Color.clear.frame(height: hasMiniPlayer ? height : 0)
+        }
     }
 }

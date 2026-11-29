@@ -1383,6 +1383,40 @@ Still owed on the iPhone:
 - With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
   with N above 0 once the Plex copy has been analysed.
 
+## CloudKit settings zone (2026-11-25, `feature/cloudkit-settings`, commits `b0f13f70`..`e955b5f7`)
+
+Proven on the Mac (Minibar, Debug build, Development CloudKit): a launch with CloudKit made unreachable
+(`ENSEMBLE_AUTOMATION_CLOUDKIT_UNREACHABLE=1`) applied, seeded and cleared nothing; a normal launch then copied
+all six key-value settings plus the default-zone profile and hidden items into the `EnsembleSettings` zone; after
+deleting the local snapshot, a fresh fetch returned all eight records with values identical to what was seeded.
+No second signed-in device was available, so cross-device sync was not exercised.
+
+Mac + Living Room TV (2026-11-29, merge `b56d469f` plus follow-up): the TV fetched the 8 records the Mac seeded
+and applied them; a library switch turned on on the Mac reached the TV live; the TV's accent change reached the
+server, but the Mac saw it only after its local snapshot was reset. Fixed and re-run the same day: with the
+snapshot intact, a relaunched Mac applied the TV's change within 6 s and a running Mac within 42 s (60 s
+refresh; macOS delivers CloudKit pushes up to 30 minutes late, ON_DECK); a library switch on the Mac reached the TV live. The first run exposed and fixed two
+tvOS defects: the snapshot folder was not writable on tvOS, and a device that had never edited its library flags
+stamped them with its launch time and switched off three libraries on the Mac (restored). The two-device
+library-switch conflict was not run.
+
+iPhone 16 Pro + Mac (2026-11-29, push follow-up): a phone accent change reached the running Mac in 51 s by the
+60 s refresh, and its push arrived about 15 minutes later at apsd's keep-alive (`received a push`, engine fetch).
+A Mac accent change reached the running phone by push in about 2 s, with no relaunch. Mouse clicks on the Mac
+Profile window's accent swatches and other bottom rows now work.
+
+Needs the iPhone 16 Pro (signed in to Felicity's iCloud; the SE's account differs) and the paired watch:
+
+- Install this build on the phone. Its first launch logs `Settings cloud: engine started` and either fetches the
+  eight records the Mac seeded or seeds none of them a second time; nothing on the phone changes.
+- Change each setting on the phone (accent color, swipe actions, Now Playing actions, merging, a pin, a library
+  switch, hide an album, the profile name): each appears on the Mac within seconds while it is in front, and the
+  reverse. A remote profile change now arrives by push (the old default-zone subscription never fired, ON_DECK).
+- Turn a sync switch off on one device, change that setting on both: neither applies the other's value.
+- Conflict: with both devices offline, switch different libraries on each, reconnect: both end with both changes.
+- Watch: launch shows the last accent color, pins and hidden items at once; after a change on the phone and
+  bringing the watch app forward, the watch shows it. Pinning on the watch reaches the phone.
+
 ## Aurora reads live audio (2026-11-25, `fix/aurora-first-track-repro`)
 
 Run on the iPhone SE (Release build 202611251220.4217 lineage): first play after relaunch, a seek and a track change all
