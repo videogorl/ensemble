@@ -1391,6 +1391,13 @@ all six key-value settings plus the default-zone profile and hidden items into t
 deleting the local snapshot, a fresh fetch returned all eight records with values identical to what was seeded.
 No second signed-in device was available, so cross-device sync was not exercised.
 
+Mac + Living Room TV (2026-11-29, merge `b56d469f` plus follow-up): the TV fetched the 8 records the Mac seeded
+and applied them; a library switch turned on on the Mac reached the TV live; the TV's accent change reached the
+server, but the Mac saw it only after its local snapshot was reset (ON_DECK). The first run exposed and fixed two
+tvOS defects: the snapshot folder was not writable on tvOS, and a device that had never edited its library flags
+stamped them with its launch time and switched off three libraries on the Mac (restored). The two-device
+library-switch conflict was not run.
+
 Needs the iPhone 16 Pro (signed in to Felicity's iCloud; the SE's account differs) and the paired watch:
 
 - Install this build on the phone. Its first launch logs `Settings cloud: engine started` and either fetches the

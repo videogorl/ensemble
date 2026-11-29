@@ -5,6 +5,20 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Mac misses CloudKit settings changes made on the Apple TV (2026-11-29)
+
+- Evidence (`feature/cloudkit-settings`, Minibar Debug build and the Living Room TV, Development CloudKit): the TV
+  logged `sent ["ensemble.sync.accentColor"], 0 failed` at 09:18:11 and 09:26:38. The Mac, running and in front,
+  never logged a fetch; relaunches at 09:24 and 09:27 started from the saved engine state and fetched nothing. With
+  the Mac's `EnsembleCloud/settings-cloud.json` moved aside, the next launch fetched all 8 records and applied the
+  TV's value within 3 s. The reverse works live: a Mac library change reached the TV by push in seconds. One
+  incremental Mac fetch did work (09:16, the TV's first write).
+- Impact: Mac users do not see a change made on another device until the snapshot is reset; pushes to the Mac
+  are not arriving either (the build carries `aps-environment` development).
+- Next step: log whether the Mac's `didReceiveRemoteNotification` fires, and log every fetch result (including
+  zero changes and the engine's `willFetchChanges`/`didFetchChanges`); then check whether the saved
+  `stateSerialization` is reloaded unchanged across launches.
+
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 
 - Evidence: `QueueCard.swift` passes only `upcomingQueue.prefix(queueDisplayLimit)` (50) to the list; the

@@ -1,5 +1,6 @@
 import CloudKit
 import EnsembleDomain
+import EnsembleSupport
 import Foundation
 
 /// Syncs the `EnsembleSettings` zone of the private database with `CKSyncEngine`
@@ -39,9 +40,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     public static var defaultDirectory: URL {
-        (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory)
-            .appendingPathComponent("EnsembleCloud", isDirectory: true)
+        EnsembleDirectories.applicationSupport.appendingPathComponent("EnsembleCloud", isDirectory: true)
     }
 
     /// Called with the names whose local value changed from a fetch or a merge.
