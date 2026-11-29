@@ -344,6 +344,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         func moveQueueItem(byId _: String, from _: Int, to _: Int, destinationSource _: QueueItemSource?) {}
         func toggleShuffle() {}
         func cycleRepeatMode() {}
+        func setRepeatMode(_ mode: RepeatMode) { repeatModeSubject.send(mode) }
         func toggleAutoplay() {}
         func toggleSmartMix() {
             smartMixEnabledSubject.send(!smartMixEnabledSubject.value)

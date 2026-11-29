@@ -28,6 +28,16 @@ public struct SiriPlaybackRequest: Sendable, Equatable {
     }
 }
 
+extension RepeatMode {
+    init(_ siriRepeat: SiriPlaybackRepeat) {
+        switch siriRepeat {
+        case .off: self = .off
+        case .all: self = .all
+        case .one: self = .one
+        }
+    }
+}
+
 /// User-facing error mapping for Siri in-app playback execution.
 public enum SiriPlaybackCoordinatorError: Error, LocalizedError, Equatable {
     case unsupportedPayloadVersion(Int)
@@ -110,7 +120,7 @@ public final class SiriPlaybackCoordinator {
             throw SiriPlaybackCoordinatorError.unsupportedPayloadVersion(payload.schemaVersion)
         }
 
-        EnsembleLogger.debug("Siri payload schema=\(payload.schemaVersion) kind=\(payload.kind.rawValue) hasSource=\(payload.sourceCompositeKey != nil) hasDisplayName=\(payload.displayName != nil)")
+        EnsembleLogger.debug("Siri payload schema=\(payload.schemaVersion) kind=\(payload.kind.rawValue) hasSource=\(payload.sourceCompositeKey != nil) hasDisplayName=\(payload.displayName != nil) \(payload.playbackOptionsLogDescription)")
 
         let request = SiriPlaybackRequest(
             entityID: payload.entityID,
@@ -120,23 +130,33 @@ public final class SiriPlaybackCoordinator {
             shuffle: payload.shuffle ?? false
         )
 
-        switch payload.kind {
-        case .track where payload.kindIsUnspecified == true:
-            try await executePlayUnspecifiedKind(request: request)
-        case .track:
-            try await executePlayTrack(request: request)
-        case .album:
-            try await executePlayAlbum(request: request)
-        case .artist:
-            try await executePlayArtist(request: request)
-        case .playlist:
-            try await executePlayPlaylist(request: request)
+        var (kind, resolvedRequest) = (payload.kind, request)
+        if payload.kind == .track, payload.kindIsUnspecified == true {
+            (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
+        }
+        switch payload.queueLocation ?? .now {
+        case .now:
+            try await play(kind, request: resolvedRequest)
+        case .next:
+            try await enqueue(kind: kind, request: resolvedRequest, playNext: true)
+        case .later:
+            try await enqueue(kind: kind, request: resolvedRequest, playNext: false)
+        }
+        if let repeatMode = payload.repeatMode {
+            playbackService.setRepeatMode(RepeatMode(repeatMode))
         }
     }
 
     /// Plays the best match for a name Siri gave no kind for, across songs, albums, artists and playlists among visible
     /// items only, ranked by the resolver the extension ranks with when the index is current (artist hint included).
     public func executePlayUnspecifiedKind(request: SiriPlaybackRequest) async throws {
+        let (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
+        try await play(kind, request: resolvedRequest)
+    }
+
+    private func bestUnspecifiedKindMatch(
+        for request: SiriPlaybackRequest
+    ) async throws -> (SiriMediaKind, SiriPlaybackRequest) {
         guard let name = request.displayName, !name.isEmpty else { throw SiriPlaybackCoordinatorError.mediaNotFound(.track) }
         // A spoken name is complete, unlike a picker keystroke, so a one-character title ("U") is searched too.
         var candidates = try await libraryCandidates(kind: nil, matching: name, limit: 10, minimumQueryLength: 1)
@@ -150,7 +170,7 @@ public final class SiriPlaybackCoordinator {
             for: name, requestedKinds: nil, index: SiriMediaIndex(items: candidates),
             artistHint: request.artistHint, minimumScore: SiriMediaIndexResolver.defaultMinimumMatchScore
         ).first?.item else { throw SiriPlaybackCoordinatorError.mediaNotFound(.track) }
-        try await play(top.kind, request: SiriPlaybackRequest(
+        return (top.kind, SiriPlaybackRequest(
             entityID: top.id, sourceCompositeKey: top.sourceCompositeKey, displayName: top.displayName,
             artistHint: request.artistHint, shuffle: request.shuffle
         ))

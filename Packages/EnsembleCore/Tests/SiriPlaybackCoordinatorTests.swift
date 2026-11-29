@@ -167,6 +167,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         func moveQueueItem(byId itemId: String, from sourceIndex: Int, to destinationIndex: Int, destinationSource: QueueItemSource?) {}
         func toggleShuffle() {}
         func cycleRepeatMode() {}
+        func setRepeatMode(_ mode: RepeatMode) { repeatModeSubject.send(mode) }
         func toggleAutoplay() {}
         func toggleSmartMix() {}
         func setSmartMixEnabled(_ enabled: Bool) { smartMixEnabledSubject.send(enabled) }
@@ -236,6 +237,36 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.playbackService.insertedNext.count, nextCount)
         XCTAssertEqual(fixture.playbackService.insertedLast.map(\.id), fixture.playbackService.insertedNext.map(\.id))
         XCTAssertTrue(fixture.playbackService.lastQueuedTracks.isEmpty)
+    }
+
+    /// Siri's queue location: now (or none named) replaces the queue; next and later add to it without starting
+    /// anything, for a named kind and for a name Siri gave no kind for. A requested repeat mode is applied.
+    func testExecuteHonorsSiriQueueLocationAndRepeat() async throws {
+        let cases: [(location: SiriPlaybackQueueLocation?, unspecified: Bool, repeatMode: SiriPlaybackRepeat?,
+                     played: [String], next: [String], last: [String], expectedRepeat: RepeatMode)] = [
+            (nil, false, nil, ["track-1", "track-2"], [], [], .off),
+            (.now, false, .all, ["track-1", "track-2"], [], [], .all),
+            (.next, false, .one, [], ["track-1", "track-2"], [], .one),
+            (.later, false, .off, [], [], ["track-1", "track-2"], .off),
+            (.next, true, nil, [], ["track-1", "track-2"], [], .off)
+        ]
+        for testCase in cases {
+            let fixture = try await makeFixture()
+            try await fixture.coordinator.execute(payload: SiriPlaybackRequestPayload(
+                kind: testCase.unspecified ? .track : .album,
+                entityID: testCase.unspecified ? "Album One" : "album-1",
+                sourceCompositeKey: testCase.unspecified ? nil : fixture.librarySourceKey,
+                displayName: "Album One",
+                kindIsUnspecified: testCase.unspecified ? true : nil,
+                queueLocation: testCase.location,
+                repeatMode: testCase.repeatMode
+            ))
+            let label = "\(testCase.location?.rawValue ?? "none") unspecified=\(testCase.unspecified)"
+            XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), testCase.played, label)
+            XCTAssertEqual(fixture.playbackService.insertedNext.map(\.id), testCase.next, label)
+            XCTAssertEqual(fixture.playbackService.insertedLast.map(\.id), testCase.last, label)
+            XCTAssertEqual(fixture.playbackService.repeatMode, testCase.expectedRepeat, label)
+        }
     }
 
     func testAStartThatLeavesPlaybackFailedThrowsInsteadOfSucceeding() async throws {

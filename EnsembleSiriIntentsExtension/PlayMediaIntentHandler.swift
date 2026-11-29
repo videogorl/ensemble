@@ -130,6 +130,29 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         }
     }
 
+    public func resolvePlaybackQueueLocation(
+        for intent: INPlayMediaIntent,
+        with completion: @escaping (INPlaybackQueueLocationResolutionResult) -> Void
+    ) {
+        // Every location is supported: now replaces the queue, next and later add to it in the app.
+        if intent.playbackQueueLocation == .unknown {
+            completion(.notRequired())
+        } else {
+            completion(.success(with: intent.playbackQueueLocation))
+        }
+    }
+
+    public func resolvePlaybackRepeatMode(
+        for intent: INPlayMediaIntent,
+        with completion: @escaping (INPlaybackRepeatModeResolutionResult) -> Void
+    ) {
+        if intent.playbackRepeatMode == .unknown {
+            completion(.notRequired())
+        } else {
+            completion(.success(with: intent.playbackRepeatMode))
+        }
+    }
+
     // confirm is intentionally NOT implemented. Apple recommends skipping
     // confirm for media intents (WWDC23 session 10238). Implementing it with
     // .ready prevented handle() from being called on HomePod requests, which
@@ -153,17 +176,12 @@ public final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
         let shuffleRequested = payload.shuffle
             ?? effectivePlayShuffled(from: intent, mediaType: requestedMediaType)
             ?? false
+        let playbackPayload = (shuffleRequested ? payload.updatingShuffle(true) : payload)
+            .updatingPlaybackOptions(from: intent.ensembleSiriPlaybackFields)
         SiriExtensionLogger.info(
-            "SIRI_EXT: handle ENTRY mediaType=\(requestedMediaType.rawValue) shuffle=\(shuffleRequested)"
+            "SIRI_EXT: handle ENTRY mediaType=\(requestedMediaType.rawValue) \(playbackPayload.playbackOptionsLogDescription)"
         )
-        logger.debug("handle: mediaType=\(requestedMediaType.rawValue, privacy: .public) shuffle=\(shuffleRequested, privacy: .public)")
-
-        let playbackPayload: SiriPayloadIdentifier
-        if shuffleRequested {
-            playbackPayload = payload.updatingShuffle(true)
-        } else {
-            playbackPayload = payload
-        }
+        logger.debug("handle: mediaType=\(requestedMediaType.rawValue, privacy: .public) \(playbackPayload.playbackOptionsLogDescription, privacy: .public)")
 
         // Do not fail in the extension based on index trackCount metadata.
         // Index data can be stale or partial, so playback viability must be
