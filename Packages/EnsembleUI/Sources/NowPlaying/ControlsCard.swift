@@ -177,8 +177,7 @@ public struct ControlsCard: View {
                 playbackProjection: playbackProjection,
                 track: track,
                 isActive: isActivePage || isAlwaysVisible,
-                seekToProgress: viewModel.seekToProgress,
-                updateVisualizerPosition: viewModel.updateVisualizerPosition
+                seekToProgress: viewModel.seekToProgress
             )
                 .frame(minHeight: layout.progressRowMinHeight)
                 .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
@@ -630,7 +629,6 @@ private struct PlaybackScrubber: View {
     let isActive: Bool
     @Environment(\.scenePhase) private var scenePhase
     let seekToProgress: (Double) -> Void
-    let updateVisualizerPosition: (Double) -> Void
 
     @State private var isDragging = false
     @State private var dragStartY: CGFloat = 0
@@ -775,7 +773,6 @@ private struct PlaybackScrubber: View {
                 let progressChange = ((value.location.x - lastDragX) / width) * scrubRate
                 localProgress = max(0, min(1, localProgress + progressChange))
                 lastDragX = value.location.x
-                updateVisualizerPosition(localProgress)
             }
             .onEnded { _ in
                 seekToProgress(localProgress)

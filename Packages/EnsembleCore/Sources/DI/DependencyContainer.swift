@@ -32,7 +32,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
     public let networkMonitor: NetworkMonitor
     public let serverHealthChecker: ServerHealthChecker
-    public let audioAnalyzer: AudioAnalyzerProtocol
     public let playbackService: PlaybackService
     public let artworkLoader: ArtworkLoaderProtocol
     public let settingsManager: SettingsManager
@@ -143,7 +142,6 @@ public final class DependencyContainer: @unchecked Sendable {
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
         let artworkLoader: ArtworkLoaderProtocol
-        let audioAnalyzer: AudioAnalyzerProtocol
         let playbackService: PlaybackService
         let cacheManager: CacheManager
         let songLinkService: SongLinkService
@@ -250,7 +248,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
-        audioAnalyzer = playback.audioAnalyzer
         playbackService = playback.playbackService
         cacheManager = playback.cacheManager
         songLinkService = playback.songLinkService
@@ -511,16 +508,12 @@ public final class DependencyContainer: @unchecked Sendable {
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
-        let audioAnalyzer = MainActor.assumeIsolated {
-            FrequencyAnalysisService()
-        }
         let trackRatingLocalStore = TrackRatingLocalStore(coreDataStack: core.coreDataStack)
         let playbackService = MainActor.assumeIsolated {
             PlaybackService(
                 syncCoordinator: sync.syncCoordinator,
                 networkMonitor: network.networkMonitor,
                 artworkLoader: artworkLoader,
-                audioAnalyzer: audioAnalyzer,
                 downloadManager: core.downloadManager,
                 trackRatingLocalStore: trackRatingLocalStore,
                 foregroundWorkScheduler: foregroundWorkScheduler,
@@ -557,7 +550,6 @@ public final class DependencyContainer: @unchecked Sendable {
         return PlaybackBootstrap(
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
-            audioAnalyzer: audioAnalyzer,
             playbackService: playbackService,
             cacheManager: cacheManager,
             songLinkService: songLinkService,
@@ -994,12 +986,6 @@ public final class DependencyContainer: @unchecked Sendable {
                 }
             }
             return MergingProjection.trackTwins(of: tracks, among: copies, preferences: preferences)
-        }
-        if let audioAnalyzer = audioAnalyzer as? FrequencyAnalysisService {
-            audioAnalyzer.visualizationEnabled = PlaybackSettingsObserver.visualizerEnabled(in: .standard)
-            audioAnalyzer.isTrackRelevant = { [weak playbackService] in
-                playbackService?.isVisualizerTrackRelevant($0) ?? false
-            }
         }
     }
 

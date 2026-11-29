@@ -278,7 +278,6 @@ extension PlaybackService {
             self.bufferedProgress = 0
             self.waveformHeights = []
             audioEngine?.pause()
-            audioAnalyzer.pauseUpdates()
             playbackState = .loading
             self.updateNowPlayingInfo()
         }
@@ -1172,12 +1171,6 @@ extension PlaybackService {
                     return
                 }
             }
-
-            if let plan = await MainActor.run(body: { [weak self] in
-                self?.visualizerPlan(for: .scheduledPrefetch)
-            }) {
-                self.enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            }
         } catch is DirectDownloadBusy {
             EnsembleLogger.debug("[prefetch] Deferred '\(track.title)': a direct download from its server is in flight")
         } catch {
@@ -1271,10 +1264,6 @@ extension PlaybackService {
         // Clear any scheduled gapless files from the previous track
         engine.clearScheduledFiles()
 
-        if source.fileURL != nil {
-            audioAnalyzer.activateTimeline(for: trackIdentity)
-        }
-
         bufferedProgress = source.initialBufferedProgress
 
         // CRITICAL: If the audio session is currently interrupted or a route change
@@ -1359,11 +1348,8 @@ extension PlaybackService {
             playbackState = isStreamingSource ? .buffering : .playing
             updateNowPlayingInfo()
             if !isStreamingSource {
-                audioAnalyzer.resumeUpdates()
-
                 // Release background task protection
                 endTrackTransitionBackgroundTask(for: generation)
-
             }
 
             EnsembleLogger.playback("ENGINE: playing '\(track.title)'")
@@ -1438,11 +1424,6 @@ extension PlaybackService {
                 try audioEngine?.seek(to: restoredTime)
                 updatePlaybackTimes(rawTime: restoredTime)
             }
-
-            if let plan = visualizerPlan(for: .restoredPrebuffer) {
-                enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            }
-            audioAnalyzer.activateTimeline(for: track.playbackIdentity)
 
             EnsembleLogger.debug("[preBuffer] Complete for \(track.title)")
         } catch {

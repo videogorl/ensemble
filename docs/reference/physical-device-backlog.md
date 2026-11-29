@@ -1382,3 +1382,22 @@ Still owed on the iPhone:
 - Mac: the same row under the queue list.
 - With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
   with N above 0 once the Plex copy has been analysed.
+
+## Aurora reads live audio (2026-11-25, `fix/aurora-first-track-repro`)
+
+Run on the iPhone SE (Release build 202611251220.4217 lineage): first play after relaunch, a seek and a track change all
+showed Aurora at the same strength as the old pre-analysis build (rows 1148-1166 mean saturation 24 / 24 / 28 against 24 / 26 / 30);
+the SE's tracks all resolved to downloads or the stream cache, so a transcoded HTTP first play was not exercised.
+
+Mac (Minibar, Release build 202611261513.2294, 2026-11-26): after relaunch, a first play of an uncached Plex transcoded HTTP
+track (`kind=transcodedHTTP seekable=false`), a seek 0.5 s in that restarted the stream (still transcoded HTTP), and a track
+change all showed the full Aurora. Keep the display awake when checking the Mac: with the display asleep the `MTKView` display
+link never fires, so Aurora freezes on its last paused frame and looks like the thin band.
+
+Still owed on the iPhone 16 Pro / iPad:
+
+- A first play of a track with no local or cached file (Plex transcoded HTTP, `seekable=false`) after relaunch shows the full
+  Aurora, not the thin band; a seek that restarts the stream keeps it; the next track keeps it.
+- Aurora strength on a loud and a quiet track against the earlier build (the live gain was tuned on the SE only).
+- Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
+- Mac: the visualizer and Aurora on together.

@@ -870,7 +870,6 @@ final class PlaybackServiceFlowTests: XCTestCase {
             syncCoordinator: syncCoordinator,
             networkMonitor: networkMonitor,
             artworkLoader: ArtworkLoader(syncCoordinator: syncCoordinator, artworkDownloadManager: EmptyArtworkDownloadManager()),
-            audioAnalyzer: FrequencyAnalysisService(),
             downloadManager: DownloadManager(coreDataStack: stack),
             queueStore: queueStore,
             trackRatingLocalStore: TrackRatingLocalStore(coreDataStack: stack),

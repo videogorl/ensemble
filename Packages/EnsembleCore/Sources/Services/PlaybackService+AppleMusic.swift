@@ -198,7 +198,6 @@ extension PlaybackService {
             // The controller's phase marks need a journey; it ends when the start returns, whatever the outcome.
             PlaybackJourneyLogger.start(trackId: track.playbackIdentity, title: track.title, caller: "appleMusic")
             defer { PlaybackJourneyLogger.finish("appleMusicStartReturned", trackId: track.playbackIdentity) }
-            audioAnalyzer.pauseUpdates()
             currentTrack = track
             updatePlaybackTimes(rawTime: startTime ?? 0)
             waveformHeights = []

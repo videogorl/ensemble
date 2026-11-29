@@ -24,73 +24,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         }
     }
 
-    func testVisualizerPlanUsesBackgroundWhenInstrumentalModeActive() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: true,
-            processorCount: 8
-        )
-
-        XCTAssertEqual(plan, .init(priority: .background, throttled: true))
-    }
-
-    func testVisualizerPlanUsesUtilityOnLowCoreDevices() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: false,
-            processorCount: 2
-        )
-
-        XCTAssertEqual(plan, .init(priority: .utility, throttled: true))
-    }
-
-    func testVisualizerPlanUsesUtilityForScheduledPrefetch() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: false,
-            processorCount: 8,
-            context: .scheduledPrefetch
-        )
-
-        XCTAssertEqual(plan, .init(priority: .utility, throttled: false))
-    }
-
-    func testVisualizerPlanDelaysThrottledScheduledPrefetch() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: false,
-            processorCount: 2,
-            context: .scheduledPrefetch
-        )
-
-        XCTAssertEqual(
-            plan,
-            .init(priority: .background, throttled: true, startDelayNanoseconds: 10_000_000_000)
-        )
-    }
-
-    func testVisualizerPlanUsesBackgroundForRestoredPrebufferOnLowCoreDevices() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: false,
-            processorCount: 2,
-            context: .restoredPrebuffer
-        )
-
-        XCTAssertEqual(plan, .init(priority: .background, throttled: true))
-    }
-
-    func testVisualizerPlanKeepsToggleImmediateOnLowCoreDevices() {
-        let plan = PlaybackLaunchCoordinator.visualizerPlan(
-            isVisualizerEnabled: true,
-            isInstrumentalModeActive: false,
-            processorCount: 2,
-            context: .userVisibleToggle
-        )
-
-        XCTAssertEqual(plan, .init(priority: .utility, throttled: true))
-    }
-
     func testCompleteLaunchLoadsTrackSeeksAndPrefetches() async throws {
         let track = Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200)
         let url = URL(fileURLWithPath: "/tmp/test.mp3")
@@ -99,17 +32,10 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         let loadedURL = LockedBox<URL?>(nil)
         let soughtTime = LockedBox<TimeInterval?>(nil)
         let prefetchCount = LockedBox(0)
-        let visualizerTrackID = LockedBox<String?>(nil)
         let loadedGeneration = LockedBox<UInt64?>(nil)
 
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
-                processorCount: { 8 },
-                isVisualizerEnabled: { true },
-                isInstrumentalModeActive: { false },
-                enqueueVisualizerLoad: { track, _, _ in
-                    visualizerTrackID.set(track.id)
-                },
                 loadAndPlay: { source, track, generation, _ in
                     loadedURL.set(source.fileURL)
                     loadedTrackID.set(track.id)
@@ -135,7 +61,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         // Prefetch runs in a detached task, so wait for the call rather than yielding once.
         await waitUntil(timeout: 5) { prefetchCount.withValue { $0 } == 1 }
 
-        XCTAssertEqual(visualizerTrackID.withValue { $0 }, "1")
         XCTAssertEqual(loadedTrackID.withValue { $0 }, "1")
         XCTAssertEqual(loadedURL.withValue { $0 }, url)
         XCTAssertEqual(loadedGeneration.withValue { $0 }, 7)
@@ -163,10 +88,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
 
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
-                processorCount: { 8 },
-                isVisualizerEnabled: { true },
-                isInstrumentalModeActive: { false },
-                enqueueVisualizerLoad: { _, _, _ in },
                 loadAndPlay: { _, track, _, _ in
                     loadedTrackID.set(track.id)
                     return true
@@ -200,10 +121,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         let prefetchCount = LockedBox(0)
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
-                processorCount: { 8 },
-                isVisualizerEnabled: { false },
-                isInstrumentalModeActive: { false },
-                enqueueVisualizerLoad: { _, _, _ in },
                 loadAndPlay: { _, _, _, _ in false },
                 seek: { time, _ in
                     soughtTime.set(time)
@@ -249,10 +166,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
                 var loadedIntent: Bool?
                 var soughtTime: TimeInterval?
                 let coordinator = PlaybackLaunchCoordinator(dependencies: .init(
-                    processorCount: { 2 },
-                    isVisualizerEnabled: { false },
-                    isInstrumentalModeActive: { false },
-                    enqueueVisualizerLoad: { _, _, _ in },
                     loadAndPlay: { _, _, _, intent in
                         loadedIntent = intent
                         return true
@@ -281,10 +194,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         let prefetchCount = LockedBox(0)
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
-                processorCount: { 8 },
-                isVisualizerEnabled: { false },
-                isInstrumentalModeActive: { false },
-                enqueueVisualizerLoad: { _, _, _ in },
                 loadAndPlay: { _, _, _, _ in true },
                 seek: { _, generation in
                     seekGeneration.set(generation)

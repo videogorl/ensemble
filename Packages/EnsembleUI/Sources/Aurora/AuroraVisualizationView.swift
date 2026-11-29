@@ -30,7 +30,7 @@ public struct AuroraVisualizationView: View {
 
     // MARK: - Configuration
 
-    /// Number of frequency bands (matches AudioAnalyzer)
+    /// Number of frequency bands (matches LiveFrequencyBands)
     private let bandCount = 24
     private var displaySampleCount: Int { isLowPowerMode || isLowCoreDevice ? 24 : 48 }
 

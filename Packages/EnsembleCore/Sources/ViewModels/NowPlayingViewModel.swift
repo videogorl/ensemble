@@ -1113,12 +1113,6 @@ public final class NowPlayingViewModel {
         seek(to: time)
     }
 
-    /// Update the visualizer position during scrubber drag for instant aurora feedback
-    public func updateVisualizerPosition(_ progress: Double) {
-        let time = progress * scrubberDuration
-        playbackService.updateVisualizerPosition(time)
-    }
-
     // MARK: - Queue Management
 
     public func playNext(_ track: Track) {
