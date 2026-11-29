@@ -247,7 +247,6 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
             syncCoordinator: syncCoordinator,
             networkMonitor: networkMonitor,
             artworkLoader: artworkLoader,
-            audioAnalyzer: FrequencyAnalysisService(),
             downloadManager: DownloadManager(coreDataStack: stack),
             queueStore: queueStore,
             trackRatingLocalStore: ratingStore,
