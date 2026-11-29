@@ -5,6 +5,25 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
+
+- Evidence: `QueueCard.swift` passes only `upcomingQueue.prefix(queueDisplayLimit)` (50) to the list; the
+  "N more songs" row is static (`QueueTableView.swift`, `.more` section returns early in `didSelectRowAt`).
+- Impact: with more than 50 upcoming songs, the later ones play in turn but cannot be tapped, moved or removed.
+  Save Queue as Playlist is not affected; it reads the whole queue.
+- Next step: decide whether the limit is intentional. If not, show the whole queue and check scrolling on a
+  long one.
+
+## Open: most queue features have no UI test (2026-11-28)
+
+- Evidence: only Clear Queue and relaunch restore are driven through the UI (`PlaybackDeviceAcceptanceUITests`,
+  `PhonePlaybackAcceptanceUITests`). Play Next/Last, reorder, remove, tapping a queue or history row, Repeat All,
+  the Replace Queue alert and a mixed Plex + Apple Music handoff have unit tests of the logic only. Save Queue
+  as Playlist has no UI test of the picker sheet, whose per-source logic lives in `PlaylistActionSheets.swift`.
+- Impact: a broken menu wiring or row gesture would not be caught.
+- Next step: add accessibility identifiers to queue rows and their action buttons (only
+  `nowPlaying.queue.table` and `nowPlaying.queue.clear` exist), then add one XCUITest per journey.
+
 ## Confirmed: the EnsembleCore tests do not build in release (2026-11-19)
 
 - Evidence: `swift build -c release --build-tests -Xswiftc -enable-testing` in `Packages/EnsembleCore` fails at

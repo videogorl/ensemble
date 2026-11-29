@@ -1401,3 +1401,31 @@ Still owed on the iPhone 16 Pro / iPad:
 - Aurora strength on a loud and a quiet track against the earlier build (the live gain was tuned on the SE only).
 - Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
 - Mac: the visualizer and Aurora on together.
+
+## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
+
+Run on the iPhone SE on 2026-11-28 through Device MCP (Debug build 202611281019.0476, commit 0de4e7a6; two Plex
+servers plus Apple Music): a 17-song playlist with a Play Next and a Play Last song saved 19 songs in queue order
+with no duplicates; after Next into an autoplay song the save held the heard autoplay song and left the waiting
+ones out; a queue across both Plex servers saved one playlist per server (4 and 25 songs), and with an Apple
+Music catalog song added it saved three playlists (1, 4 and 25); saving under a name that existed on one server
+only asked "Create missing playlist?", created it on the other server and appended to the existing one.
+
+Found on that run:
+
+- Start Track Radio queues its station songs as Autoplay rows, so saving right after starting a radio saved only
+  the seed song. Changed in c4404eba so waiting autoplay songs are saved too, and re-run on the iPhone SE (build
+  202611281616.4404): a save right after Start Track Radio held the seed and all 4 waiting songs in queue order;
+  after one Next it held history, current and all 5 waiting songs, 7 in all, no duplicates.
+- The app cannot delete an Apple Music playlist, so a mixed-source save leaves its Apple Music copy behind.
+- Get Info on the Apple Music copy showed "Tracks 0" while the merged playlist counted its one song (suspected).
+- In the save sheet, "Favorite Songs" was subtitled "Create on Minibar…" (suspected wrong label).
+
+Still owed on the iPhone:
+
+- The full per-source order of a mixed-source save (only the first rows were compared).
+- A source that fails mid-save (offline server): the others are created and the toast offers a retry.
+
+Still owed on the Mac and Apple TV:
+
+- Queue > History lists the most recent song first, and tapping a row plays that song.
