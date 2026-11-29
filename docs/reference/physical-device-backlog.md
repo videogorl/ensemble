@@ -82,6 +82,19 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Siri play next, play later and repeat, `feat/siri-queue-location-repeat`
+
+Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` route (build `202611291206.7794`):
+`location=next`, `later` and `now`, plus `repeat=one` and `all`. Still owed, since a voice request cannot be automated:
+
+- Real Siri voice (needs Felicity): with a song playing, "Play <song> next in Ensemble" and "Add <song> to the queue
+  in Ensemble" keep the current song and add the requested one to Up Next / the end of the queue; the session log
+  shows `SIRI_EXT: handle ENTRY ... location=next` (or `later`) and `SIRI_APP ... location=next`. Repeat the first
+  one in CarPlay (the original report).
+- "Play <album> on repeat in Ensemble" starts it with Repeat set; the log shows `repeat=all` (or `one`).
+- Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
+  is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three

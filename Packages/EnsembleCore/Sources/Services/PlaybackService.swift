@@ -154,6 +154,7 @@ public protocol PlaybackServiceProtocol: AnyObject {
     func moveQueueItem(byId itemId: String, from sourceIndex: Int, to destinationIndex: Int, destinationSource: QueueItemSource?)
     func toggleShuffle()
     func cycleRepeatMode()
+    func setRepeatMode(_ mode: RepeatMode)
     func toggleAutoplay()
     func toggleSmartMix()
     func enableRadio(tracks: [Track]) async

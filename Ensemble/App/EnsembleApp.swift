@@ -219,6 +219,9 @@ struct EnsembleApp: App {
     }
 
     private func handleIncomingURL(_ url: URL) {
+        #if DEBUG && os(iOS)
+        if SiriPlayMediaDebugRoute.handle(url) { return }
+        #endif
         guard let permalink = EnsemblePermalink(url: url) else {
             _ = NavigationCoordinator.handleDeepLinkInActiveScene(
                 url,
@@ -566,7 +569,7 @@ struct EnsembleApp: App {
         if let interaction = userActivity.interaction,
            let playMediaIntent = interaction.intent as? INPlayMediaIntent {
             AppLogger.info("SIRI_APP: Found INPlayMediaIntent in interaction")
-            if let payload = extractPayload(from: playMediaIntent) {
+            if let payload = forwardedSiriPlaybackPayload(playMediaIntent) {
                 executeSiriPlaybackInBackground(payload: payload, origin: "genericActivityInteraction")
                 return
             }
@@ -581,42 +584,6 @@ struct EnsembleApp: App {
             _ = SystemMediaSpotlightRouter.route(userActivity)
         }
     }
-
-    #if os(iOS)
-    private func extractPayload(from intent: INPlayMediaIntent) -> SiriPlaybackRequestPayload? {
-        let fields = intent.ensembleSiriPlaybackFields
-        let shuffle = fields.playShuffled
-
-        // Try to decode from identifier first
-        if let identifier = fields.normalizedIdentifier,
-           let data = Data(base64Encoded: identifier),
-           var payload = try? SiriPlaybackActivityCodec.decode(from: data) {
-            // Prefer the live forwarded intent when iOS preserves an explicit shuffle value.
-            if let shuffle, payload.shuffle != shuffle {
-                payload = payload.updatingShuffle(shuffle)
-            }
-            return payload
-        }
-
-        // Fallback to query
-        guard let query = fields.queryText else {
-            return nil
-        }
-
-        let sanitizedQuery = SiriPhraseNormalizer.normalized(query)
-        guard !sanitizedQuery.isEmpty else {
-            return nil
-        }
-
-        return SiriPlaybackRequestPayload(
-            kind: fields.primaryKind(fallbackQuery: query),
-            entityID: sanitizedQuery,
-            displayName: sanitizedQuery,
-            artistHint: fields.artistHint,
-            shuffle: shuffle
-        )
-    }
-    #endif
 
     private func handleSiriPlaybackActivity(_ userActivity: NSUserActivity) {
         AppLogger.info("SIRI_APP: EnsembleApp.handleSiriPlaybackActivity ENTRY - type=\(userActivity.activityType)")
@@ -633,7 +600,7 @@ struct EnsembleApp: App {
             return
         }
 
-        AppLogger.info("SIRI_APP: EnsembleApp forwarding payload kind=\(payload.kind.rawValue) entity=\(payload.entityID)")
+        AppLogger.info("SIRI_APP: EnsembleApp forwarding payload kind=\(payload.kind.rawValue) \(payload.playbackOptionsLogDescription)")
         #if os(iOS)
         executeSiriPlaybackInBackground(payload: payload, origin: "swiftUIContinue")
         #else
