@@ -246,20 +246,6 @@ struct WatchRootView: View {
 
     private var homeView: some View {
         List {
-            if experience.isCatalogSyncing {
-                Section {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Syncing Libraries")
-                            Text(experience.statusMessage)
-                                .font(.caption2)
-                                .foregroundStyle(EnsembleDesign.Color.secondaryText)
-                        }
-                    }
-                }
-            }
-
             if let snapshot = experience.catalogSnapshot, !snapshot.pins.isEmpty {
                 Section("Pins") {
                     LazyVGrid(columns: WatchPinsGrid.columns, spacing: WatchPinsGrid.spacing) {
@@ -437,7 +423,7 @@ private struct WatchSourceAccountView: View {
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(library.title)
-                                Text(library.isEnabled ? "Synced" : "Not synced")
+                                Text(library.isEnabled ? "Shown on Watch" : "Not shown")
                                     .font(.caption2)
                                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
                             }
@@ -448,13 +434,13 @@ private struct WatchSourceAccountView: View {
 
             Section {
                 Button {
-                    experience.syncSelectedLibraries()
+                    experience.refreshSelectedLibraries()
                 } label: {
-                    Label("Sync Libraries", systemImage: EnsembleDesign.Icon.retry)
+                    Label("Refresh Library", systemImage: EnsembleDesign.Icon.retry)
                 }
-                .disabled(experience.libraries.isEmpty || experience.isCatalogSyncing)
+                .disabled(experience.libraries.isEmpty || experience.isCatalogRefreshing)
             } footer: {
-                Text(experience.isCatalogSyncing ? experience.statusMessage : account.title)
+                Text(experience.isCatalogRefreshing ? experience.statusMessage : account.title)
             }
         }
         .navigationTitle("Plex")
@@ -716,8 +702,8 @@ private struct WatchCategoryView: View {
 
     @ViewBuilder
     private var emptyCategoryRow: some View {
-        if experience.isCatalogSyncing { ProgressView() }
-        Text(experience.isCatalogSyncing ? "Syncing Libraries" : "No \(category.title)")
+        if experience.isCatalogRefreshing { ProgressView() }
+        Text(experience.isCatalogRefreshing ? "Loading Library" : "No \(category.title)")
             .foregroundStyle(EnsembleDesign.Color.secondaryText)
     }
 
