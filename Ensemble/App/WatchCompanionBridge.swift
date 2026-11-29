@@ -338,7 +338,10 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             let tracks = payloads.map(Self.track(from:))
             switch command.kind {
             case .play:
-                await playbackService.play(tracks: tracks, startingAt: 0)
+                await playbackService.play(
+                    tracks: tracks,
+                    startingAt: EnsembleCompanionQueuePolicy.startIndex(command.startIndex, trackCount: tracks.count)
+                )
             case .shuffle:
                 await playbackService.shufflePlay(tracks: tracks)
             case .radio:

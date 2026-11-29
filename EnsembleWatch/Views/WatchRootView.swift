@@ -600,11 +600,7 @@ private struct WatchCategoryView: View {
                         ForEach(section.tracks, id: \.watchListID) { track in
                             Button {
                                 if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                                    // Remote mode is deliberately queue-only: the iPhone owns playback.
-                                    remoteSession.requestQueueReplacement(
-                                        .play,
-                                        tracks: [track.companionPayload]
-                                    )
+                                    remoteSession.requestPlay(track, in: tracks)
                                 } else {
                                     experience.play(track, in: tracks)
                                 }
@@ -976,10 +972,7 @@ private struct WatchTrackCollectionDetailView: View {
     ) -> some View {
         Button {
             if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                remoteSession.requestQueueReplacement(
-                    .play,
-                    tracks: [track.companionPayload]
-                )
+                remoteSession.requestPlay(track, in: tracks)
             } else {
                 experience.play(track, in: tracks)
             }
@@ -2252,6 +2245,24 @@ private extension WatchExperienceModel {
         let target = newPlaybackTarget(phone: phone)
         playbackTarget = target
         return target
+    }
+}
+
+private extension WatchSessionModel {
+    /// Queues the list on the iPhone from the tapped track, as Watch playback does.
+    func requestPlay(_ track: EnsembleTrack, in tracks: [EnsembleTrack]) {
+        guard let index = tracks.firstIndex(where: {
+            $0.id == track.id && $0.sourceKey == track.sourceKey && $0.playlistItemID == track.playlistItemID
+        }) else {
+            requestQueueReplacement(.play, tracks: [track.companionPayload])
+            return
+        }
+        let window = EnsembleCompanionQueuePolicy.playWindow(count: tracks.count, startIndex: index)
+        requestQueueReplacement(
+            .play,
+            tracks: tracks[window.range].map(\.companionPayload),
+            startIndex: window.startIndex
+        )
     }
 }
 

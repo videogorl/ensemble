@@ -186,13 +186,15 @@ public struct EnsembleCompanionCommand: Codable, Sendable {
     public let itemPlaylistItemID: String?
     public let queueRevision: Int?
     public let tracks: [EnsembleCompanionTrackPayload]?
+    /// Index in `tracks` where `.play` starts. Older Watch builds omit it and send one track.
+    public let startIndex: Int?
     public let booleanValue: Bool?
     public let repeatMode: EnsembleCompanionRepeatMode?
     public let targetID: String?
     public let targetSourceKey: String?
     public let targetTitle: String?
 
-    public init(id: UUID = UUID(), kind: EnsembleCompanionCommandKind, time: TimeInterval? = nil, itemID: String? = nil, itemSourceKey: String? = nil, itemPlaylistItemID: String? = nil, queueRevision: Int? = nil, tracks: [EnsembleCompanionTrackPayload]? = nil, booleanValue: Bool? = nil, repeatMode: EnsembleCompanionRepeatMode? = nil, targetID: String? = nil, targetSourceKey: String? = nil, targetTitle: String? = nil) {
+    public init(id: UUID = UUID(), kind: EnsembleCompanionCommandKind, time: TimeInterval? = nil, itemID: String? = nil, itemSourceKey: String? = nil, itemPlaylistItemID: String? = nil, queueRevision: Int? = nil, tracks: [EnsembleCompanionTrackPayload]? = nil, startIndex: Int? = nil, booleanValue: Bool? = nil, repeatMode: EnsembleCompanionRepeatMode? = nil, targetID: String? = nil, targetSourceKey: String? = nil, targetTitle: String? = nil) {
         self.id = id
         self.kind = kind
         self.time = time
@@ -201,6 +203,7 @@ public struct EnsembleCompanionCommand: Codable, Sendable {
         self.itemPlaylistItemID = itemPlaylistItemID
         self.queueRevision = queueRevision
         self.tracks = tracks
+        self.startIndex = startIndex
         self.booleanValue = booleanValue
         self.repeatMode = repeatMode
         self.targetID = targetID
@@ -236,6 +239,24 @@ public enum EnsembleCompanionPayloadKey {
 public enum EnsembleCompanionQueuePolicy {
     public static func acceptsReplacement(commandRevision: Int?, currentRevision: Int, isProtected: Bool, isConfirmed: Bool) -> Bool {
         commandRevision == currentRevision && (!isProtected || isConfirmed)
+    }
+
+    /// Most tracks one play command carries; a whole library does not fit in a Watch Connectivity message.
+    public static let playWindowLimit = 100
+
+    /// The slice of a list to send so the iPhone queues the tracks around the tapped one, and where
+    /// the tapped track sits in that slice. A quarter of the window precedes it, for Previous.
+    public static func playWindow(count: Int, startIndex: Int, limit: Int = playWindowLimit) -> (range: Range<Int>, startIndex: Int) {
+        guard count > 0, limit > 0 else { return (0..<0, 0) }
+        let index = min(max(0, startIndex), count - 1)
+        let lower = max(0, min(index - limit / 4, count - limit))
+        return (lower..<min(count, lower + limit), index - lower)
+    }
+
+    /// Where a received `.play` starts; a missing or out-of-range index starts at the first track.
+    public static func startIndex(_ requested: Int?, trackCount: Int) -> Int {
+        guard let requested, (0..<trackCount).contains(requested) else { return 0 }
+        return requested
     }
 
     public static func matchingIndex(itemID: String, sourceKey: String?, stableItemID: String?, in items: [EnsembleCompanionQueueIdentity]) -> Int? {
