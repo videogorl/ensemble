@@ -186,7 +186,9 @@ final class CloudSyncCoordinator {
     /// Writes a local setting to CloudKit and keeps the key-value copy current
     /// for one release. `seed` dates it in the past so an existing record wins.
     private func pushSetting(_ payload: String, for key: String, seed: Bool = false) {
-        if key == EnsembleKVSKey.accentColor {
+        if !PlatformCapabilities.syncsViaICloudKeychainAndKVS {
+            // No key-value store on this platform.
+        } else if key == EnsembleKVSKey.accentColor {
             kvsSyncService.pushString(payload, forKey: key)
         } else {
             kvsSyncService.pushData(Data(payload.utf8), forKey: key)
@@ -207,6 +209,9 @@ final class CloudSyncCoordinator {
     }
 
     func wireKVSSyncCallbacks() {
+        // tvOS has no key-value store but still syncs settings through CloudKit,
+        // whose apply and upload paths are these callbacks.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS || cloudSyncService.isCloudKitEnabled else { return }
         kvsSyncService.deliversRemoteChanges = !cloudSyncService.isCloudKitEnabled
         let settings = settingsManager
         let syncToggles = syncSettingsManager
@@ -662,6 +667,7 @@ final class CloudSyncCoordinator {
         }
 
         let waitingForSources =
+            PlatformCapabilities.syncsViaICloudKeychainAndKVS &&
             Self.shouldRetryFirstConnectForSources(
                 sourcesFeatureEnabled: syncSettingsManager.isFeatureEnabled(.sources),
                 hasAnySources: accountManager.hasAnySources,
@@ -789,6 +795,13 @@ final class CloudSyncCoordinator {
 
     private func bootstrapSources(reason: String) -> Bool {
         guard syncSettingsManager.isFeatureEnabled(.sources) else {
+            syncSettingsManager.setFeatureState(.idle, for: .sources)
+            return true
+        }
+
+        // No keychain sync reaches this platform, so there is nothing to wait for.
+        guard PlatformCapabilities.syncsViaICloudKeychainAndKVS else {
+            accountManager.setAwaitingCloudSources(false)
             syncSettingsManager.setFeatureState(.idle, for: .sources)
             return true
         }

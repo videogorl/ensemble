@@ -80,7 +80,7 @@ public extension EnsembleDesign {
             public static let shadowY = EnsembleDesign.Effect.shadowY
             public static let shadowColor = EnsembleDesign.Effect.shadowColor
 
-            #if canImport(UIKit)
+            #if canImport(UIKit) && !os(tvOS)
             public static let chromeBlurStyle = UIBlurEffect.Style.systemUltraThinMaterial
             public static let chromeBackgroundAlpha: CGFloat = 0.85
             #endif
@@ -166,7 +166,7 @@ public extension EnsembleDesign {
                 }
             }
 
-            #if canImport(UIKit)
+            #if canImport(UIKit) && !os(tvOS)
             var chromeBlurStyle: UIBlurEffect.Style {
                 switch self {
                 case .miniPlayer, .toolbarPill, .floatingControl, .popover:
@@ -200,7 +200,10 @@ public extension EnsembleDesign {
 
 public extension EnsembleDesign.Color {
     static var groupedSurface: SwiftUI.Color {
-        #if os(iOS)
+        #if os(tvOS)
+        // tvOS has no system background colors and is dark only.
+        SwiftUI.Color(white: 0.11)
+        #elseif os(iOS)
         SwiftUI.Color(UIColor.secondarySystemGroupedBackground)
         #else
         SwiftUI.Color(NSColor.controlBackgroundColor)
@@ -208,7 +211,9 @@ public extension EnsembleDesign.Color {
     }
 
     static var windowSurface: SwiftUI.Color {
-        #if os(iOS)
+        #if os(tvOS)
+        SwiftUI.Color.black
+        #elseif os(iOS)
         SwiftUI.Color(uiColor: .systemBackground)
         #else
         SwiftUI.Color(nsColor: .windowBackgroundColor)

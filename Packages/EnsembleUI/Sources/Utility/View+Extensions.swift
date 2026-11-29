@@ -75,9 +75,14 @@ private struct AuroraBackgroundSupportModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        content
+            .background(Color.clear)
+        #else
         content
             .scrollContentBackground(colorScheme == .dark ? .hidden : .visible)
             .background(Color.clear)
+        #endif
     }
 }
 

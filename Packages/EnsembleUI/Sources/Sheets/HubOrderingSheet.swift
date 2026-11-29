@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -323,3 +324,4 @@ private extension View {
         }
     }
 }
+#endif

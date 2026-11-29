@@ -54,14 +54,14 @@ struct NowPlayingPanelCard: View {
 }
 
 /// Shared Queue/Lyrics/Info renderer for Now Playing surfaces that show one detail panel at a time.
-struct NowPlayingDetailPanel: View {
+public struct NowPlayingDetailPanel: View {
     private let viewModel: NowPlayingViewModel
     @Binding private var currentPage: Int
     private let isLowPowerMode: Bool
     private let showsLyricsTransportControls: Bool
     private let keepsQueueAlwaysVisible: Bool
 
-    init(
+    public init(
         viewModel: NowPlayingViewModel,
         currentPage: Binding<Int>,
         isLowPowerMode: Bool,
@@ -75,7 +75,7 @@ struct NowPlayingDetailPanel: View {
         self.keepsQueueAlwaysVisible = keepsQueueAlwaysVisible
     }
 
-    var body: some View {
+    public var body: some View {
         let page = NowPlayingPanelPage.detailPage(for: currentPage)
         NowPlayingPanelCard(
             page: page,

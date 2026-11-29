@@ -60,7 +60,7 @@ public struct TrackSwipeActionsSettingsView: View {
         }
         #if os(iOS)
         .listStyle(.insetGrouped)
-        #else
+        #elseif os(macOS)
         .listStyle(.inset)
         #endif
         .navigationTitle("Track Swipe Actions")

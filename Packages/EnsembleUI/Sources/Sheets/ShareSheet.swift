@@ -24,6 +24,8 @@ public enum ShareSheetPresenter {
         presentIOS(items: items, completion: completion)
         #elseif os(macOS)
         presentMacOS(items: items, completion: completion)
+        #else
+        completion?() // tvOS has no share sheet.
         #endif
     }
 

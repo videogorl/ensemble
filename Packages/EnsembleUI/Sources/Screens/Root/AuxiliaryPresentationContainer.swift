@@ -47,6 +47,7 @@ public struct ProfilePresentationContainer: View {
     }
 }
 
+#if !os(tvOS)
 public struct DownloadsPresentationContainer: View {
     @Environment(DependencyContainer.self) private var dependencies
     @StateObject private var holder: NowPlayingHolder
@@ -106,6 +107,8 @@ public struct DownloadsPresentationContainer: View {
         )
     }
 }
+
+#endif
 
 private struct AuxiliaryPresentationSheetsModifier: ViewModifier {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator

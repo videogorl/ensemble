@@ -133,7 +133,7 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         scheduler.clearLaunchState()
         scheduler.setForegroundActive(false)
 
-        let allowed = await scheduler.waitUntilAllowed(.sidecarAnalysis, policy: .playbackSafe)
+        let allowed = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
 
         XCTAssertFalse(allowed)
     }
@@ -151,7 +151,7 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
 
         var didRun = false
         let task = Task { @MainActor in
-            didRun = await scheduler.waitUntilAllowed(.sidecarAnalysis, policy: .playbackSafe)
+            didRun = await scheduler.waitUntilAllowed(.logExport, policy: .playbackSafe)
         }
 
         try? await Task.sleep(nanoseconds: 30_000_000)

@@ -1215,6 +1215,152 @@ Owed: with Settings → Playback → "Now Playing on Mirrored Display" off, AirP
 the iPhone 16 Pro (iOS 27 scene accessory removed) and toggling it live swaps the view. On iOS 17–26 the legacy scene
 delegate skips creating a window when off; confirm the display keeps mirroring rather than going black.
 
+## Apple TV profiles: per-profile data (design, 2026-11-17)
+
+Living Room TV, Apple TV 4K (2nd gen), tvOS 27.2.1. Two profiles, each with
+its own Apple Account. Applies to the future `EnsembleTV` target; see
+[`apple-tv-design.md`](apple-tv-design.md) section 10.
+
+| Check | Result |
+|---|---|
+| A second profile sees fresh UserDefaults, keychain, data container and its own CloudKit user | Failed for the spike and for Apple's "Mapping Apple TV users to app profiles" sample, on a development install and on TestFlight. Suspected tvOS bug |
+
+Owed: rerun with the first `EnsembleTV` build and after each tvOS update.
+Separation passes when the second profile's first launch starts empty and
+CloudKit returns that profile's user.
+
+## EnsembleTV first launch (step 3, 2026-11-18)
+
+Build `202611181223.7066` (Debug, development signing) on the Living Room TV,
+Felicity's profile:
+
+| Check | Result |
+|---|---|
+| Launches without a crash | Passed; no crash logs |
+| Store and app files under `Library/Caches` | Passed: `Ensemble.sqlite`, `Ensemble/Profile`, `Ensemble/Logs`, `ArtworkCache` all in Caches |
+| Status screen | "Not signed in", 0 tracks/albums/artists, "Per-profile data is on" |
+| CloudKit profile | Felicity's profile and avatar downloaded into Caches |
+
+Owed: the profile-separation check above with this build (Felicity deferred
+it on 2026-11-18), and a relaunch after tvOS purges Caches.
+
+## EnsembleTV Plex sign-in (step 4, 2026-11-18)
+
+Owed on the Living Room TV: sign in with a real PIN (approve at plex.tv/link from a phone), pick a library, confirm
+the keychain item persists across a relaunch and is separate per tvOS profile, sign out, and let an unapproved code
+expire to see the replacement code appear.
+
+## EnsembleTV on the Living Room TV, Device Hub run (steps 4-6, 2026-11-19)
+
+Build `202611191347.5139` (before step 7), Felicity's profile, driven through Device Hub's remote.
+
+| Check | Result |
+|---|---|
+| Sign in with a real PIN approved at plex.tv/link | Passed |
+| Sync one library ("Christian Music") | Passed: 439 tracks, 69 albums, 56 artists, then Idle |
+| Play Something | Passed, but about 10-15 s on "Loading" before Now Playing opened |
+| Default focus on play/pause; Select pauses and resumes | Passed |
+| Queue, Lyrics and Info panels; queue rows take focus | Passed |
+| Visualizer submenu switches Aurora, Spectrum, Off | Passed (Aurora not seen drawing; playback was paused) |
+| Start Ambient Mode from the menu | Passed |
+| Left and right on the scrubber seek 10 s | Failed: time never moved |
+| Back wakes the controls from ambient mode | Failed on the first presses; came back after Select then Back |
+| Back out of Now Playing | Failed (replaced in step 7) |
+| Crash logs | None |
+
+The three failures may be Device Hub's remote rather than the app: recheck seek and ambient Back with the
+physical Siri Remote before changing code. Still owed: the per-profile keychain check and an expired PIN
+renewing on the TV.
+
+## EnsembleTV Now Playing (step 6, 2026-11-19)
+
+Verified in the tvOS simulator with scripted Siri Remote walkthroughs only. Owed on the Living Room TV:
+
+- Aurora, the classic spectrum and ambient mode running for several minutes at 4K: frame time, GPU load and thermals on
+  the A12 (the spike measured 2.8 ms of GPU time per frame at half scale for simple bars, not the real shaders).
+- Touch-surface scrubbing on the Siri Remote: the GameController path with `reportsAbsoluteDpadValues` off, the
+  speed-based rates, and whether a swipe also moves focus off the scrubber. The simulator has no touch surface.
+- The second-generation remote's jog ring: does it only act as a clickpad here?
+- The screen-saver hold: `isIdleTimerDisabled` while ambient mode plays, and the system screen saver after a pause.
+- Focus feel: default focus on play/pause, the glass transport buttons, queue rows (click jumps, long press opens
+  Play Next, Move Up, Move Down), and Back from ambient mode waking the controls first.
+- Visualizer audio sync over HDMI or eARC, with the larger tap buffers.
+
+
+## EnsembleTV Top Shelf, Pin to Home and remote checks, Device Hub keyboard run (2026-11-24)
+
+Build `202611241125.4051`, Felicity's profile, Ensemble in the Home Screen top row. Device Hub keyboard navigation,
+holding Enter for long-press.
+
+| Check | Result |
+|---|---|
+| Top Shelf shows Recently Played and Pinned with real artwork | Passed |
+| Selecting a Top Shelf item opens Ensemble to it | Passed (the Play/Pause action on an item not tried) |
+| Long-press Pin to Home; Home's Pinned shelf; Top Shelf's Pinned row | Passed; unpinned afterwards |
+| Back from ambient mode wakes the controls at once | Passed |
+| Search typing | Passed ("bra" listed albums and songs) |
+| Scrubber left/right seek 10 s | Unclear: time moved, but not attributable to presses; seeks aren't logged |
+| Back on Now Playing goes to the tab bar | Unclear: stayed in the app; tab bar focus not captured |
+| Crash logs | None |
+
+Owed by hand: seek on the scrubber and Back on Now Playing with the Siri Remote, and the Play/Pause action on a
+Top Shelf item.
+
+## EnsembleTV Apple Music and Top Shelf on the Living Room TV, Device Hub run (2026-11-24)
+
+Build `202611240910.5427`, Felicity's profile, approved for this run: Allow on the MusicKit prompt, connect then
+disconnect Apple Music.
+
+| Check | Result |
+|---|---|
+| Connect Apple Music (system prompt, sync) | Passed: 4,621 tracks, 1,522 albums, 1,009 artists with Apple Music |
+| Apple Music albums in Library, with artwork and tracks | Passed |
+| Play an Apple Music song; artwork backdrop, "Visualizer Unavailable" | Passed, but up to about 30 s before playback started |
+| Search with the Apple Music scope | Scope shown; not run, as Device Hub can't type |
+| Disconnect | Passed: Connect shows again, counts back to the Plex library |
+| Top Shelf | Not run: Ensemble isn't on the Home Screen top level (likely in a folder) and Device Hub can't long-press to move it |
+| Crash logs | None |
+
+Owed by hand: Top Shelf (put Ensemble in the top row; check Recently Played, Pinned, artwork, opening an item),
+Search on Apple Music, and the 10-30 s wait before playback starts (also seen with Plex on 2026-11-19).
+
+## EnsembleTV browse shell on the Living Room TV, Device Hub run (2026-11-20)
+
+Build `202611201327.2674`, Felicity's profile, signed in with only Minibar's "Christian Music" enabled.
+
+| Check | Result |
+|---|---|
+| Five tabs; Down into Library lands on the category list | Passed |
+| Albums with real artwork, poster lift, Play switches to Now Playing and plays | Passed |
+| Accent Color changes the tint (set back to Blue) | Passed |
+| Sources lists Hiigel-Server, MattPlex and Minibar | Passed |
+| Playlists show their songs | Failed: "No Songs" when songs sit in a disabled library. Fixed in `ab5d263d`; recheck |
+| Diagnostics counts reachable | Failed: rows not focusable. Fixed in `7213b642`; recheck |
+| Replace Queue dialog after Play Next | Not reached (playlists were empty) |
+| Pin to Home | Not run: Device Hub has no long-press |
+| Search typing | Not run: Device Hub keyboard input never reached the field |
+| Scrubber seek, Back from Now Playing, Back from ambient | Unclear through Device Hub's 2-4 s lag; one Back may have left the app |
+| Crash logs | None |
+
+Owed by hand with the Siri Remote (Felicity, later): seek on the scrubber, Back on Now Playing, Back from
+ambient mode, long-press Pin to Home, and Search by typing or dictation.
+
+## EnsembleTV browse shell (step 7, 2026-11-19)
+
+Verified in the tvOS simulator with scripted Siri Remote walkthroughs on seeded data (generated artwork, no server).
+Owed on the Living Room TV:
+
+- Poster focus lift with real artwork: the shell uses its own scale and shadow style rather than the system lockup,
+  because `.borderless` showed no lift on generated artwork. Compare the two with real covers and decide.
+- Focus feel across the five tabs: Down from the tab bar lands on the selected Library category and on Now Playing's
+  play/pause; Back from Now Playing, a detail screen and a Library grid reaches the previous screen, then the tab bar.
+- Search: the system keyboard, dictation on the remote, and recent searches. The simulator keyboard is not the TV's.
+- Add to Playlist from a long-pressed track, album or playlist: the picker sheet on the TV, and the new playlist flow.
+- Settings sign-in with a real Plex PIN at plex.tv/link, and Sign Out with a real account: the library and downloads
+  are removed and Home returns to its welcome state.
+- Home shelves, the Library grids and Songs list with a real library: scroll cost, artwork loading, and the focus
+  section behaviour between shelves.
+- Long press on a poster or row on the Siri Remote's clickpad opens the context menu.
 ## Smart Shuffle (2026-11-19, `feat/smart-shuffle-mix`)
 
 Run on the iPhone SE on 2026-11-19 (Debug build 202611191303.2048, `testG3j_SmartShuffleRefinesWithoutInterruptingPlayback`,
@@ -1256,3 +1402,50 @@ Needs the iPhone 16 Pro (signed in to Felicity's iCloud; the SE's account differ
 - Conflict: with both devices offline, switch different libraries on each, reconnect: both end with both changes.
 - Watch: launch shows the last accent color, pins and hidden items at once; after a change on the phone and
   bringing the watch app forward, the watch shows it. Pinning on the watch reaches the phone.
+
+## Aurora reads live audio (2026-11-25, `fix/aurora-first-track-repro`)
+
+Run on the iPhone SE (Release build 202611251220.4217 lineage): first play after relaunch, a seek and a track change all
+showed Aurora at the same strength as the old pre-analysis build (rows 1148-1166 mean saturation 24 / 24 / 28 against 24 / 26 / 30);
+the SE's tracks all resolved to downloads or the stream cache, so a transcoded HTTP first play was not exercised.
+
+Mac (Minibar, Release build 202611261513.2294, 2026-11-26): after relaunch, a first play of an uncached Plex transcoded HTTP
+track (`kind=transcodedHTTP seekable=false`), a seek 0.5 s in that restarted the stream (still transcoded HTTP), and a track
+change all showed the full Aurora. Keep the display awake when checking the Mac: with the display asleep the `MTKView` display
+link never fires, so Aurora freezes on its last paused frame and looks like the thin band.
+
+Still owed on the iPhone 16 Pro / iPad:
+
+- A first play of a track with no local or cached file (Plex transcoded HTTP, `seekable=false`) after relaunch shows the full
+  Aurora, not the thin band; a seek that restarts the stream keeps it; the next track keeps it.
+- Aurora strength on a loud and a quiet track against the earlier build (the live gain was tuned on the SE only).
+- Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
+- Mac: the visualizer and Aurora on together.
+
+## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
+
+Run on the iPhone SE on 2026-11-28 through Device MCP (Debug build 202611281019.0476, commit 0de4e7a6; two Plex
+servers plus Apple Music): a 17-song playlist with a Play Next and a Play Last song saved 19 songs in queue order
+with no duplicates; after Next into an autoplay song the save held the heard autoplay song and left the waiting
+ones out; a queue across both Plex servers saved one playlist per server (4 and 25 songs), and with an Apple
+Music catalog song added it saved three playlists (1, 4 and 25); saving under a name that existed on one server
+only asked "Create missing playlist?", created it on the other server and appended to the existing one.
+
+Found on that run:
+
+- Start Track Radio queues its station songs as Autoplay rows, so saving right after starting a radio saved only
+  the seed song. Changed in c4404eba so waiting autoplay songs are saved too, and re-run on the iPhone SE (build
+  202611281616.4404): a save right after Start Track Radio held the seed and all 4 waiting songs in queue order;
+  after one Next it held history, current and all 5 waiting songs, 7 in all, no duplicates.
+- The app cannot delete an Apple Music playlist, so a mixed-source save leaves its Apple Music copy behind.
+- Get Info on the Apple Music copy showed "Tracks 0" while the merged playlist counted its one song (suspected).
+- In the save sheet, "Favorite Songs" was subtitled "Create on Minibar…" (suspected wrong label).
+
+Still owed on the iPhone:
+
+- The full per-source order of a mixed-source save (only the first rows were compared).
+- A source that fails mid-save (offline server): the others are created and the toast offers a retry.
+
+Still owed on the Mac and Apple TV:
+
+- Queue > History lists the most recent song first, and tapping a row plays that song.

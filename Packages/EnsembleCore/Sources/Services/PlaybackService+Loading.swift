@@ -145,7 +145,7 @@ extension PlaybackService {
         caller: String = #function,
         recoverySlotRelease: (@MainActor () -> Void)? = nil
     ) async {
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             appleMusicQueueMutationGeneration &+= 1
         #endif
 
@@ -185,7 +185,7 @@ extension PlaybackService {
         // lookup below; a load cancelled during it must still end the previous item's markers.
         reconcileItemFailureMarkers()
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), queue[currentQueueIndex].track.isAppleMusic {
                 audioEngine?.stop()
                 guard ensureAudioSessionConfigured(mixWithOthers: true) else {
@@ -239,6 +239,11 @@ extension PlaybackService {
             return
         }
 
+        // The engine hop above can let a source prune empty the queue and reset the index.
+        guard requestGeneration == sessionGeneration, queue.indices.contains(currentQueueIndex) else {
+            endTrackTransitionBackgroundTask(for: requestGeneration)
+            return
+        }
         let queuedTrack = queue[currentQueueIndex].track
         let track = await resolveTrackForPlaybackIfNeeded(queuedTrack)
         guard Self.shouldContinuePlaybackRequest(
@@ -273,7 +278,6 @@ extension PlaybackService {
             self.bufferedProgress = 0
             self.waveformHeights = []
             audioEngine?.pause()
-            audioAnalyzer.pauseUpdates()
             playbackState = .loading
             self.updateNowPlayingInfo()
         }
@@ -1167,12 +1171,6 @@ extension PlaybackService {
                     return
                 }
             }
-
-            if let plan = await MainActor.run(body: { [weak self] in
-                self?.visualizerPlan(for: .scheduledPrefetch)
-            }) {
-                self.enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            }
         } catch is DirectDownloadBusy {
             EnsembleLogger.debug("[prefetch] Deferred '\(track.title)': a direct download from its server is in flight")
         } catch {
@@ -1237,7 +1235,7 @@ extension PlaybackService {
                 endTrackTransitionBackgroundTask(for: generation)
                 return false
             }
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *),
                    !ensureAudioSessionConfigured(mixWithOthers: false) {
                     await Task.yield()
@@ -1265,10 +1263,6 @@ extension PlaybackService {
 
         // Clear any scheduled gapless files from the previous track
         engine.clearScheduledFiles()
-
-        if source.fileURL != nil {
-            audioAnalyzer.activateTimeline(for: trackIdentity)
-        }
 
         bufferedProgress = source.initialBufferedProgress
 
@@ -1354,11 +1348,8 @@ extension PlaybackService {
             playbackState = isStreamingSource ? .buffering : .playing
             updateNowPlayingInfo()
             if !isStreamingSource {
-                audioAnalyzer.resumeUpdates()
-
                 // Release background task protection
                 endTrackTransitionBackgroundTask(for: generation)
-
             }
 
             EnsembleLogger.playback("ENGINE: playing '\(track.title)'")
@@ -1433,11 +1424,6 @@ extension PlaybackService {
                 try audioEngine?.seek(to: restoredTime)
                 updatePlaybackTimes(rawTime: restoredTime)
             }
-
-            if let plan = visualizerPlan(for: .restoredPrebuffer) {
-                enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            }
-            audioAnalyzer.activateTimeline(for: track.playbackIdentity)
 
             EnsembleLogger.debug("[preBuffer] Complete for \(track.title)")
         } catch {

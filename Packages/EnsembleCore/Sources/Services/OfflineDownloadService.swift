@@ -176,7 +176,6 @@ public final class OfflineDownloadService {
     }
     @ObservationIgnored private let snapshotBroadcast = Broadcast<Snapshot>()
     @ObservationIgnored private var publishedSnapshot: Snapshot?
-    @ObservationIgnored private var lastPrioritizedLocalPath: String?
     @ObservationIgnored private var lastPlaybackSensitivity: Bool?
 
     /// The current snapshot, then each change.
@@ -220,7 +219,6 @@ public final class OfflineDownloadService {
 
     /// Serializes post-download frequency analysis so only one FFT runs at a time.
     /// Supports suspend/resume for app lifecycle and priority bumping for the playing track.
-    private let sidecarAnalysisQueue: SidecarAnalysisQueue
     private let artifactQueue = DownloadArtifactQueue()
     private var isUserPaused = false
     private var isLowPowerSuspended = false
@@ -449,7 +447,6 @@ public final class OfflineDownloadService {
         self.lyricsService = lyricsService
         self.foregroundWorkScheduler = foregroundWorkScheduler
         self.launchRecoveryStartedAt = launchRecoveryStartedAt
-        self.sidecarAnalysisQueue = SidecarAnalysisQueue(foregroundWorkScheduler: foregroundWorkScheduler)
 
         // Clean up legacy keys from the old transcode blacklist approach.
         UserDefaults.standard.removeObject(forKey: "offlineTranscodeUnsupportedServerKeys")
@@ -483,6 +480,8 @@ public final class OfflineDownloadService {
             }
         }
 
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
+
         observeNetworkState()
         if let powerStateMonitor {
             subscriptions.append(powerStateMonitor.snapshots().map(\.isLowPowerMode).removeDuplicates().dropFirst().observe(self) { service, isLowPower in
@@ -501,6 +500,7 @@ public final class OfflineDownloadService {
     /// Called when PMS download queue completes an item (via WebSocket activity event).
     /// Restarts the download queue if it's idle, ensuring prepared downloads are picked up.
     public func handleDownloadQueueCompleted() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !queueCoordinator.hasActiveTask else { return }
         EnsembleLogger.debug("⬇️ WebSocket: download queue completed — restarting idle queue")
         startQueueIfNeeded()
@@ -582,6 +582,7 @@ public final class OfflineDownloadService {
     }
 
     public func setFavoritesDownloadEnabled(isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.favoritesTargetKey
         if isEnabled {
             await enableTarget(
@@ -599,6 +600,7 @@ public final class OfflineDownloadService {
     /// Reconciles the favorites download target if it exists.
     /// Called after rating changes and source syncs to keep downloaded favorites in sync.
     public func reconcileFavoritesTargetIfEnabled() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard isFavoritesDownloadEnabled() else { return }
         do {
             try await reconcileTarget(key: Self.favoritesTargetKey)
@@ -616,6 +618,7 @@ public final class OfflineDownloadService {
         displayName: String,
         isEnabled: Bool
     ) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         let key = Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
             await enableTarget(
@@ -631,6 +634,7 @@ public final class OfflineDownloadService {
     }
 
     public func setAlbumDownloadEnabled(_ album: Album, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = album.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .album, ratingKey: album.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -654,6 +658,7 @@ public final class OfflineDownloadService {
     }
 
     public func setArtistDownloadEnabled(_ artist: Artist, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = artist.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .artist, ratingKey: artist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -677,6 +682,7 @@ public final class OfflineDownloadService {
     }
 
     public func setPlaylistDownloadEnabled(_ playlist: Playlist, isEnabled: Bool) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey = playlist.sourceCompositeKey else { return }
         let key = Self.targetKey(kind: .playlist, ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
@@ -736,6 +742,7 @@ public final class OfflineDownloadService {
     /// Re-download completed tracks in a target whose stored quality differs from
     /// the current download quality setting. Failed tracks remain owned by retry.
     public func redownloadTargetAtCurrentQuality(key: String) async -> OfflineDownloadQualityRefreshResult {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return OfflineDownloadQualityRefreshResult(requeuedCount: 0, skippedUnsupportedCount: 0) }
         do {
             try await reconcileTarget(key: key)
 
@@ -808,6 +815,7 @@ public final class OfflineDownloadService {
     }
 
     public func handlePlaylistRefreshCompleted(serverSourceKey: String) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         _ = await reconcileAfterRefresh(
             librarySourceKeys: [],
             playlistServerSourceKeys: [serverSourceKey]
@@ -820,6 +828,7 @@ public final class OfflineDownloadService {
         librarySourceKeys: Set<String>,
         playlistServerSourceKeys: Set<String>
     ) async -> Bool {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return true }
         guard !Task.isCancelled else { return false }
         guard !librarySourceKeys.isEmpty || !playlistServerSourceKeys.isEmpty else { return true }
 
@@ -882,6 +891,7 @@ public final class OfflineDownloadService {
 
     /// Requeue a failed/offline download for a specific track and wake the queue immediately.
     public func retryDownload(trackRatingKey: String, sourceCompositeKey: String?) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard let sourceCompositeKey,
               MediaSourceIdentity.parse(sourceCompositeKey) != nil else {
             EnsembleLogger.debug("❌ Retry download failed: invalid music source")
@@ -1043,6 +1053,7 @@ public final class OfflineDownloadService {
 
     /// Resumes the download queue, temporarily overriding connected network restrictions when needed.
     public func resumeQueue() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isUserPaused = false
         if temporaryNetworkPolicyReason != nil {
             startNetworkPolicyOverride()
@@ -1089,36 +1100,25 @@ public final class OfflineDownloadService {
         }
     }
 
-    // MARK: - Sidecar Analysis Lifecycle
+    // MARK: - Derived Artifact Lifecycle
 
-    /// Suspend sidecar analysis when the app backgrounds to prevent background CPU abuse.
-    /// Any in-progress FFT stops at the next cancellation checkpoint (~0.1s); the
-    /// interrupted item is re-queued at the front and retries when the app foregrounds.
-    public func suspendSidecarAnalysis() async {
+    /// Suspend derived-artifact work when the app backgrounds to prevent background CPU abuse.
+    public func suspendDerivedArtifacts() async {
         await artifactQueue.suspend()
-        await sidecarAnalysisQueue.suspend()
         EnsembleLogger.info("Derived download artifacts suspended — app backgrounded")
     }
 
-    /// Resume sidecar analysis when the app foregrounds.
-    public func resumeSidecarAnalysis() async {
+    /// Resume derived-artifact work when the app foregrounds.
+    public func resumeDerivedArtifacts() async {
         await artifactQueue.resume()
-        await sidecarAnalysisQueue.resume()
         EnsembleLogger.info("Derived download artifacts resumed — app foregrounded")
     }
 
-    /// Follows playback so download work protects active listening: the playing
-    /// track's sidecar is generated first, and playback switches the queue into a
-    /// lower-impact mode.
+    /// Follows playback so download work protects active listening: playback
+    /// switches the queue into a lower-impact mode.
     public func observePlayback(_ snapshots: AsyncStream<PlaybackSnapshot>) {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         subscriptions.append(snapshots.observe(self) { service, snapshot in
-            if let localPath = snapshot.currentTrack?.localFilePath,
-               localPath != service.lastPrioritizedLocalPath {
-                service.lastPrioritizedLocalPath = localPath
-                let sourceURL = URL(fileURLWithPath: localPath)
-                let sidecarURL = sourceURL.appendingPathExtension("freq")
-                Task { await service.sidecarAnalysisQueue.prioritize(sourceURL: sourceURL, sidecarURL: sidecarURL) }
-            }
             let isSensitive = Self.isPlaybackSensitiveState(snapshot.playbackState)
             if isSensitive != service.lastPlaybackSensitivity {
                 service.lastPlaybackSensitivity = isSensitive
@@ -1163,6 +1163,7 @@ public final class OfflineDownloadService {
     /// Called when the app backgrounds. Suspends discretionary queue work unless
     /// the OS explicitly grants a continued-processing window later.
     public func handleAppDidEnterBackground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = true
         allowsBackgroundContinuation = true
         try? await applyNetworkPolicy()
@@ -1201,6 +1202,7 @@ public final class OfflineDownloadService {
 
     /// Called when the app foregrounds so the queue can resume under the current policy.
     public func handleAppWillEnterForeground() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         isAppInBackground = false
         allowsBackgroundContinuation = false
         await recoverInterruptedDownloads(reason: .foreground, resumeEligibleWork: true)
@@ -1439,10 +1441,6 @@ public final class OfflineDownloadService {
         ctx: DownloadTransferContext,
         fileURL: URL
     ) async {
-        await sidecarAnalysisQueue.enqueue(
-            sourceURL: fileURL,
-            sidecarURL: fileURL.appendingPathExtension("freq")
-        )
         await artifactQueue.enqueueMeasured(
             key: "\(ctx.sourceCompositeKey)|\(ctx.trackRatingKey)"
         ) { @MainActor [weak self] in
@@ -1860,6 +1858,7 @@ public final class OfflineDownloadService {
     /// Re-evaluates network policy and restarts the queue if conditions now allow downloads.
     /// Called when the user toggles the cellular download setting.
     public func reevaluateQueuePolicy() async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         try? await applyNetworkPolicy()
         refreshQueueStatusReason()
         if canExecuteDownloads {
@@ -2079,6 +2078,7 @@ public final class OfflineDownloadService {
 
     /// CoreData remains authoritative; a failed read must never discard retained bytes.
     func reconcileNativeTransfers(installCompleted: Bool = false) async {
+        guard PlatformCapabilities.supportsOfflineDownloads else { return }
         guard !(await backgroundDownloads.identities()).isEmpty else { return }
         guard let downloads = try? await downloadManager.fetchDownloads() else { return }
         var allowed: Set<String> = []
@@ -2522,156 +2522,5 @@ actor DownloadArtifactQueue {
         )
         workerTask = nil
         startWorkerIfNeeded()
-    }
-}
-
-// MARK: - Sidecar Analysis Queue
-
-/// Serializes post-download frequency analysis so only one FFT runs at a time.
-/// Supports suspend/resume for app lifecycle and priority bumping so the currently-
-/// playing track's sidecar is generated first.
-///
-/// Design notes:
-/// - Pending items are stored in an explicit array (not chained Task references) so they
-///   can be reordered and inspected.
-/// - On suspend(), the worker Task is cancelled. FrequencyAnalysisService.analyzeForSidecar
-///   calls analyzeFile() directly (no inner Task.detached), so Task.isCancelled inside the
-///   FFT loop (~every 0.1s at 10fps) responds to our cancellation.
-/// - The interrupted item is re-queued at the front so it retries on resume().
-private actor SidecarAnalysisQueue {
-    private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
-    private var pending: [(sourceURL: URL, sidecarURL: URL)] = []
-    /// The item currently being analyzed (popped from pending, held here for re-queuing on suspend).
-    private var currentItem: (sourceURL: URL, sidecarURL: URL)?
-    /// Active worker task. Cancelled on suspend().
-    private var workerTask: Task<Void, Never>?
-    private var isSuspended = false
-
-    init(foregroundWorkScheduler: ForegroundWorkScheduling? = nil) {
-        self.foregroundWorkScheduler = foregroundWorkScheduler
-    }
-
-    // MARK: - Public Interface
-
-    /// Add an item to the end of the queue. Skips duplicates (same sourceURL already pending).
-    func enqueue(sourceURL: URL, sidecarURL: URL) {
-        guard Self.sourceFileExists(sourceURL, sidecarURL: sidecarURL) else { return }
-        guard !FileManager.default.fileExists(atPath: sidecarURL.path) else { return }
-        guard !pending.contains(where: { $0.sourceURL == sourceURL }) else { return }
-        pending.append((sourceURL: sourceURL, sidecarURL: sidecarURL))
-        startWorkerIfNeeded()
-    }
-
-    /// Move an item to the front so it runs next. If not already queued, inserts it.
-    /// No-op if the sidecar file already exists.
-    func prioritize(sourceURL: URL, sidecarURL: URL) {
-        guard Self.sourceFileExists(sourceURL, sidecarURL: sidecarURL) else { return }
-        guard !FileManager.default.fileExists(atPath: sidecarURL.path) else { return }
-        pending.removeAll { $0.sourceURL == sourceURL }
-        pending.insert((sourceURL: sourceURL, sidecarURL: sidecarURL), at: 0)
-        startWorkerIfNeeded()
-    }
-
-    /// Suspend the queue. Cancels the worker task — the FFT loop checks Task.isCancelled
-    /// every ~0.1s, so it stops quickly. The interrupted item is re-queued at the front.
-    func suspend() {
-        isSuspended = true
-        workerTask?.cancel()
-        workerTask = nil
-        if let item = currentItem {
-            pending.insert(item, at: 0)
-            currentItem = nil
-        }
-    }
-
-    /// Resume processing the queue.
-    func resume() {
-        isSuspended = false
-        startWorkerIfNeeded()
-    }
-
-    // MARK: - Worker
-
-    private func startWorkerIfNeeded() {
-        guard !isSuspended, workerTask == nil, !pending.isEmpty else { return }
-        let task = Task.detached(priority: .background) { [self] in
-            while let item = await self.popNextItem() {
-                guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                // Skip if sidecar was already generated (e.g. by the playback path)
-                if FileManager.default.fileExists(atPath: item.sidecarURL.path) {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                // Brief delay so download workers can start the next transfer first.
-                // Task.sleep is cancellation-aware — exits immediately on cancel.
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                guard !Task.isCancelled else {
-                    await self.requeueCurrentItem()
-                    break
-                }
-                guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                    await self.clearCurrentItem()
-                    continue
-                }
-                if let scheduler = await self.scheduler() {
-                    guard await scheduler.waitUntilAllowed(.sidecarAnalysis, policy: .playbackSafe) else {
-                        await self.requeueCurrentItem()
-                        break
-                    }
-                }
-                if let timeline = await FrequencyAnalysisService.analyzeForSidecar(fileURL: item.sourceURL) {
-                    guard Self.sourceFileExists(item.sourceURL, sidecarURL: item.sidecarURL) else {
-                        await self.clearCurrentItem()
-                        continue
-                    }
-                    try? FrequencyTimelinePersistence.save(timeline, to: item.sidecarURL)
-                }
-                await self.clearCurrentItem()
-            }
-            await self.markWorkerFinished()
-        }
-        workerTask = task
-    }
-
-    /// Pop the next item. Returns nil if suspended or empty (stops the worker loop).
-    private func popNextItem() -> (sourceURL: URL, sidecarURL: URL)? {
-        guard !isSuspended, !pending.isEmpty else { return nil }
-        let item = pending.removeFirst()
-        currentItem = item
-        return item
-    }
-
-    private func clearCurrentItem() {
-        currentItem = nil
-    }
-
-    /// Re-insert the current item at the front so it retries after resume().
-    private func requeueCurrentItem() {
-        if let item = currentItem {
-            pending.insert(item, at: 0)
-            currentItem = nil
-        }
-    }
-
-    /// Called when the worker loop exits naturally. Clears task reference and
-    /// restarts if items arrived while the last worker was finishing.
-    private func markWorkerFinished() {
-        workerTask = nil
-        startWorkerIfNeeded()
-    }
-
-    private func scheduler() -> ForegroundWorkScheduling? {
-        foregroundWorkScheduler
-    }
-
-    private static func sourceFileExists(_ sourceURL: URL, sidecarURL: URL) -> Bool {
-        let exists = FileManager.default.fileExists(atPath: sourceURL.path)
-        if !exists {
-            try? FileManager.default.removeItem(at: sidecarURL)
-        }
-        return exists
     }
 }

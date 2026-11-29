@@ -342,7 +342,6 @@ extension PlaybackService {
         guard playbackState == .loading || playbackState == .buffering else { return }
         playbackState = .playing
         updateNowPlayingInfo()
-        audioAnalyzer.resumeUpdates()
         endTrackTransitionBackgroundTask(for: session.rawValue)
     }
 
@@ -377,7 +376,6 @@ extension PlaybackService {
             isFinalEntryReset: isFinalEntryReset
         ))
         persistPlaybackSnapshotIfNeeded(forObservedTime: position)
-        audioAnalyzer.updatePlaybackPosition(presentationTime)
         reportingController.observePlayingProgress(
             track: currentTrack,
             time: position,
@@ -393,7 +391,7 @@ extension PlaybackService {
             guard let audioEngine else { return false }
             return !audioEngine.scheduledTrackIdsInOrder.isEmpty || audioEngine.isSmartMixTransitionActive
         case .appleMusic:
-            #if os(iOS)
+            #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *) {
                     return appleMusicEngineAdapter?.hasContinuousSuccessor == true
                 }
@@ -500,15 +498,13 @@ extension PlaybackService {
         waveformHeights = []
         reportingController.resetForTrack()
         guard let track = currentTrack else { return }
-        audioAnalyzer.activateTimeline(for: track.playbackIdentity, at: position)
-        audioAnalyzer.resumeUpdates()
         generateWaveform(for: track.playbackIdentity)
     }
 
     /// An item finished with nothing scheduled after it.
     @MainActor
     func handleEngineEnded(session: PlaybackSessionID) {
-        #if canImport(UIKit)
+        #if os(iOS)
             endTransitionLeaseGeneration = nil
         #endif
         failureSkipItemID = nil
@@ -719,7 +715,7 @@ extension PlaybackService {
     /// Without this, iOS may suspend the app between tracks (when no audio is
     /// actively playing), preventing the next track from loading and starting.
     func beginTrackTransitionBackgroundTask(for generation: UInt64) {
-        #if canImport(UIKit)
+        #if os(iOS)
             if endTransitionLeaseGeneration != generation {
                 endTransitionLeaseGeneration = nil
             }
@@ -746,7 +742,7 @@ extension PlaybackService {
     /// Holds a finite task only while playback is close enough to an
     /// unscheduled provider boundary to need one.
     func updateEndTransitionLease(shouldHold: Bool) {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard shouldHold else {
                 releaseEndTransitionLease()
                 return
@@ -764,7 +760,7 @@ extension PlaybackService {
     }
 
     func releaseEndTransitionLease() {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard let generation = endTransitionLeaseGeneration else { return }
             endTransitionLeaseGeneration = nil
             endTrackTransitionBackgroundTask(for: generation)
@@ -773,7 +769,7 @@ extension PlaybackService {
 
     /// Ends the background task only for the request that currently owns it.
     func endTrackTransitionBackgroundTask(for generation: UInt64) {
-        #if canImport(UIKit)
+        #if os(iOS)
             if endTransitionLeaseGeneration == generation {
                 endTransitionLeaseGeneration = nil
             }
@@ -784,7 +780,7 @@ extension PlaybackService {
 
     /// Ends whichever transition owns the task during stop, pause, or expiration.
     func endTrackTransitionBackgroundTask() {
-        #if canImport(UIKit)
+        #if os(iOS)
             endTransitionLeaseGeneration = nil
             guard trackTransitionBackgroundTaskOwnership.forceEnd() else { return }
             endTrackTransitionBackgroundTaskToken()
@@ -794,7 +790,7 @@ extension PlaybackService {
     /// Prevents an expired near-end lease from immediately chaining another
     /// UIKit task for the same playback generation.
     func expireTrackTransitionBackgroundTask() {
-        #if canImport(UIKit)
+        #if os(iOS)
             let endGeneration = endTransitionLeaseGeneration
             endTrackTransitionBackgroundTask()
             endTransitionLeaseGeneration = endGeneration
@@ -802,7 +798,7 @@ extension PlaybackService {
     }
 
     func endTrackTransitionBackgroundTaskToken() {
-        #if canImport(UIKit)
+        #if os(iOS)
             guard trackTransitionBackgroundTask != .invalid else { return }
             EnsembleLogger.debug("🔓 Background task ended for track transition")
             UIApplication.shared.endBackgroundTask(trackTransitionBackgroundTask)
@@ -1333,7 +1329,7 @@ extension PlaybackService {
     func resumeCore() {
         guard playbackState == .paused || playbackState == .buffering else { return }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
                 let shouldRebuildQueue = isPreBufferPending
                     || appleMusicPlaybackController?.activeQueueGeneration == nil
@@ -1394,7 +1390,6 @@ extension PlaybackService {
                             self.refreshPresentationLatencyEstimate()
                             self.playbackState = .playing
                             self.updateNowPlayingInfo()
-                            self.audioAnalyzer.resumeUpdates()
                             Task { await self.prefetchNextItem() }
                             Task { await self.checkAndRefreshAutoplayQueue() }
                             if let track = self.currentTrack {
@@ -1459,7 +1454,6 @@ extension PlaybackService {
             return
         }
         endTrackTransitionBackgroundTask()
-        audioAnalyzer.resumeUpdates()
         refreshPresentationLatencyEstimate()
         playbackState = .playing
         updateNowPlayingInfo()
@@ -1494,7 +1488,7 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *) {
                 appleMusicPlaybackController?.stop()
             }
@@ -1555,7 +1549,7 @@ extension PlaybackService {
         audioEngine?.cancelSmartMixTransition(continueIncoming: audioEngine?.hasPromotedSmartMixTransition == true)
         let effectiveDur = duration
         let clampedTime = effectiveDur > 0 ? max(0, min(time, effectiveDur)) : max(0, time)
-        #if os(iOS)
+        #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
                 appleMusicEngineAdapter?.noteSeek(to: clampedTime)
                 appleMusicPlaybackController?.seek(to: clampedTime)

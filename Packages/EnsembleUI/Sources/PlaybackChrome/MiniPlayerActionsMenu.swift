@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -310,4 +311,5 @@ struct MiniPlayerActionsMenuButton: View {
             }
         }
     }
+#endif
 #endif

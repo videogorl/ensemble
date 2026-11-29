@@ -32,7 +32,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
     public let networkMonitor: NetworkMonitor
     public let serverHealthChecker: ServerHealthChecker
-    public let audioAnalyzer: AudioAnalyzerProtocol
     public let playbackService: PlaybackService
     public let artworkLoader: ArtworkLoaderProtocol
     public let settingsManager: SettingsManager
@@ -143,7 +142,6 @@ public final class DependencyContainer: @unchecked Sendable {
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
         let artworkLoader: ArtworkLoaderProtocol
-        let audioAnalyzer: AudioAnalyzerProtocol
         let playbackService: PlaybackService
         let cacheManager: CacheManager
         let songLinkService: SongLinkService
@@ -250,7 +248,6 @@ public final class DependencyContainer: @unchecked Sendable {
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
-        audioAnalyzer = playback.audioAnalyzer
         playbackService = playback.playbackService
         cacheManager = playback.cacheManager
         songLinkService = playback.songLinkService
@@ -511,16 +508,12 @@ public final class DependencyContainer: @unchecked Sendable {
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
-        let audioAnalyzer = MainActor.assumeIsolated {
-            FrequencyAnalysisService()
-        }
         let trackRatingLocalStore = TrackRatingLocalStore(coreDataStack: core.coreDataStack)
         let playbackService = MainActor.assumeIsolated {
             PlaybackService(
                 syncCoordinator: sync.syncCoordinator,
                 networkMonitor: network.networkMonitor,
                 artworkLoader: artworkLoader,
-                audioAnalyzer: audioAnalyzer,
                 downloadManager: core.downloadManager,
                 trackRatingLocalStore: trackRatingLocalStore,
                 foregroundWorkScheduler: foregroundWorkScheduler,
@@ -557,7 +550,6 @@ public final class DependencyContainer: @unchecked Sendable {
         return PlaybackBootstrap(
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
-            audioAnalyzer: audioAnalyzer,
             playbackService: playbackService,
             cacheManager: cacheManager,
             songLinkService: songLinkService,
@@ -877,8 +869,14 @@ public final class DependencyContainer: @unchecked Sendable {
         }
     }
 
+    /// The download service, or nil where the platform runs no downloads.
+    private var activeOfflineDownloadService: OfflineDownloadService? {
+        PlatformCapabilities.supportsOfflineDownloads ? offlineDownloadService : nil
+    }
+
     @MainActor
     private func wireWebSocketCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         webSocketCoordinator.onLibraryUpdate = { [weak syncCoordinator] sectionKey, serverKey, changes in
             await syncCoordinator?.syncSectionIncremental(
                 sectionKey: sectionKey,
@@ -923,6 +921,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
     @MainActor
     private func wireOfflineCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         syncCoordinator.onRefreshRecoveryStarted = { [weak systemMediaIntegrationService] in
             await systemMediaIntegrationService?.refreshSiriCatalog() ?? false
         }
@@ -952,7 +951,7 @@ public final class DependencyContainer: @unchecked Sendable {
         syncCoordinator.onFavoritesRatingChanged = { [weak offlineDownloadService] in
             await offlineDownloadService?.reconcileFavoritesTargetIfEnabled()
         }
-        offlineDownloadService.observePlayback(playbackService.snapshots())
+        offlineDownloadService?.observePlayback(playbackService.snapshots())
         syncCoordinator.shouldDeferForegroundHealthRefresh = { [weak offlineDownloadService] in
             offlineDownloadService?.shouldDeferForegroundHealthRefresh ?? false
         }
@@ -960,6 +959,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
     @MainActor
     private func wirePlaybackCallbacks() {
+        let offlineDownloadService = activeOfflineDownloadService
         playbackService.setMutationCoordinator(mutationCoordinator)
         playbackService.onNetworkWorkPressureChanged = { [weak syncCoordinator, weak offlineDownloadService] low in
             syncCoordinator?.isPlaybackBufferLow = low
@@ -986,12 +986,6 @@ public final class DependencyContainer: @unchecked Sendable {
                 }
             }
             return MergingProjection.trackTwins(of: tracks, among: copies, preferences: preferences)
-        }
-        if let audioAnalyzer = audioAnalyzer as? FrequencyAnalysisService {
-            audioAnalyzer.visualizationEnabled = PlaybackSettingsObserver.visualizerEnabled(in: .standard)
-            audioAnalyzer.isTrackRelevant = { [weak playbackService] in
-                playbackService?.isVisualizerTrackRelevant($0) ?? false
-            }
         }
     }
 

@@ -51,7 +51,9 @@ public struct FavoritesView: View {
             EnsembleBrowseToolbar(isVisible: !viewModel.tracks.isEmpty) {
                 sortMenu
                 favoritesFilterButton
+                #if !os(tvOS) // The only action is download, which the TV app does not have.
                 moreMenu
+                #endif
             }
         }
         .ensembleBrowseToolbarMinimization()

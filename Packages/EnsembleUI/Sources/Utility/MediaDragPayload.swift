@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import Foundation
 import UniformTypeIdentifiers
@@ -476,4 +477,5 @@ private final class MediaDragFilePromiseDelegate: NSObject, NSFilePromiseProvide
         }
     }
 }
+#endif
 #endif

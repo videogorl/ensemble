@@ -163,9 +163,6 @@ public protocol PlaybackServiceProtocol: AnyObject {
     /// Used by SiriAffinityCoordinator after the server-side rating succeeds.
     func applyRatingLocally(track: Track, rating: Int) async
 
-    /// Update the visualizer's playback position (for scrubber drag sync)
-    @MainActor func updateVisualizerPosition(_ time: TimeInterval)
-
     /// Register whether an aurora surface is currently onscreen.
     @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool)
 
@@ -321,7 +318,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     @Published public internal(set) var waveformHeights: [Double] = []
     /// Decoupled from @Published to avoid firing objectWillChange at 30Hz.
     /// Views that need frequency data subscribe via frequencyBandsPublisher instead.
-    let frequencyBandsSubject = CurrentValueSubject<[Double], Never>([])
+    lazy var liveBands = LiveFrequencyBands(feed: liveAudioFeed)
+    var frequencyBandsSubject: CurrentValueSubject<[Double], Never> { liveBands.subject }
     public var frequencyBands: [Double] {
         get { frequencyBandsSubject.value }
         set { frequencyBandsSubject.send(newValue) }
@@ -509,7 +507,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var handoffSettleTask: Task<Void, Never>?
     // Background task identifier used to keep the app alive during track transitions.
     // Without this, iOS may suspend the app between tracks when no audio is playing.
-    #if canImport(UIKit)
+    #if os(iOS)
         var trackTransitionBackgroundTask: UIBackgroundTaskIdentifier = .invalid
         var trackTransitionBackgroundTaskOwnership = PlaybackBackgroundTaskOwnership()
         var endTransitionLeaseGeneration: UInt64?
@@ -533,7 +531,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     let syncCoordinator: SyncCoordinator
     let networkMonitor: NetworkMonitor
     let artworkLoader: ArtworkLoaderProtocol
-    let audioAnalyzer: AudioAnalyzerProtocol
     let downloadManager: DownloadManagerProtocol
     let trackRatingLocalStore: TrackRatingLocalStoring
     let queueStore: PlaybackQueueStore
@@ -547,29 +544,17 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     let resolvedFileCache: PlaybackResolvedFileCache
     let settingsObserver: PlaybackSettingsObserver
     let reportingController: PlaybackReportingController
-    let processorCount = ProcessInfo.processInfo.processorCount
     var systemMediaIntegrationService: SystemMediaIntegrationService?
     weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     var startupRestoreStatus: PlaybackStartupRestoreStatus = .notAttempted
 
-    /// Thread-safe check for aurora visualizer setting (reads UserDefaults directly
-    /// to avoid @MainActor isolation issues with SettingsManager).
-    /// Treats an unset value as enabled so startup analysis does not wait for
-    /// SettingsManager to register defaults.
-    var isVisualizerEnabled: Bool {
-        let enabled = PlaybackSettingsObserver.visualizerEnabled(in: .standard)
-        EnsembleLogger.debug("[FrequencyAnalysis] isVisualizerEnabled check: \(enabled)")
-        return enabled
-    }
-
     var mutationCoordinator: MutationCoordinator?
     var originalQueue: [QueueItem] = [] // For shuffle restore
     var lastPlaybackSnapshotTime: TimeInterval = 0
-    var audioAnalyzerCancellable: AnyCancellable?
 
     /// Queue limiting: keep small lookahead of auto-generated next suggestions (5 tracks)
     let maxQueueLookahead = 5 // Max number of future tracks to keep queued
-    #if os(iOS)
+    #if os(iOS) || os(tvOS)
         var appleMusicPlaybackController: AppleMusicPlaybackControlling?
         var appleMusicEngineAdapter: AppleMusicEngineEventAdapter?
     #endif
@@ -577,12 +562,12 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         var systemSleepObservers: [NSObjectProtocol] = []
     #endif
     var nativeEngineAdapter: NativePlaybackEngineAdapter?
-    // Playback history for "previous" navigation (not persisted across app restarts)
+    // Playback history for "previous" navigation and Save Queue as Playlist
     public internal(set) var playbackHistory: [QueueItem] {
         get { snapshot.history }
         set { snapshot.history = newValue }
     }
-    static let maxHistorySize = 100 // Cap for 2GB RAM devices
+    static let maxHistorySize = 1000 // Bounds history when autoplay or a radio runs without end
 
     var lastRemoteSkipTime: CFTimeInterval = 0 // Debounce for remote command center skip events
     var trackStartWallTime: CFTimeInterval = 0 // Wall-clock time when the current track started playing (for stale seek rejection)
@@ -660,13 +645,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     )
     lazy var launchCoordinator = PlaybackLaunchCoordinator(
         dependencies: .init(
-            processorCount: { [processorCount] in processorCount },
-            isVisualizerEnabled: { [weak self] in self?.isVisualizerEnabled ?? false },
-            isInstrumentalModeActive: { [weak self] in self?.isInstrumentalModeActive ?? false },
-            enqueueVisualizerLoad: { [weak self] track, fileURL, plan in
-                guard let self else { return }
-                self.enqueueVisualizerTimelineLoad(track: track, fileURL: fileURL, plan: plan)
-            },
             loadAndPlay: { [weak self] source, track, generation, shouldStartPlayback in
                 try await self?.loadAndPlaySource(
                     source,
@@ -692,7 +670,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         syncCoordinator: SyncCoordinator,
         networkMonitor: NetworkMonitor,
         artworkLoader: ArtworkLoaderProtocol,
-        audioAnalyzer: AudioAnalyzerProtocol,
         downloadManager: DownloadManagerProtocol,
         trackRatingLocalStore: TrackRatingLocalStoring = TrackRatingLocalStore(coreDataStack: .shared),
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
@@ -703,7 +680,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             syncCoordinator: syncCoordinator,
             networkMonitor: networkMonitor,
             artworkLoader: artworkLoader,
-            audioAnalyzer: audioAnalyzer,
             downloadManager: downloadManager,
             queueStore: PlaybackQueueStore(),
             trackRatingLocalStore: trackRatingLocalStore,
@@ -717,7 +693,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         syncCoordinator: SyncCoordinator,
         networkMonitor: NetworkMonitor,
         artworkLoader: ArtworkLoaderProtocol,
-        audioAnalyzer: AudioAnalyzerProtocol,
         downloadManager: DownloadManagerProtocol,
         queueStore: PlaybackQueueStore,
         trackRatingLocalStore: TrackRatingLocalStoring = TrackRatingLocalStore(coreDataStack: .shared),
@@ -730,7 +705,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         self.syncCoordinator = syncCoordinator
         self.networkMonitor = networkMonitor
         self.artworkLoader = artworkLoader
-        self.audioAnalyzer = audioAnalyzer
         self.downloadManager = downloadManager
         self.trackRatingLocalStore = trackRatingLocalStore
         self.queueStore = queueStore
@@ -753,7 +727,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         setupSystemSleepObservation()
         setupHealthCheckObservation()
         setupAccountSourcesObservation()
-        setupAudioAnalyzer()
         setupPlaybackSettingsObservation()
         setupDownloadChangeObservation()
         setupArtworkCacheResetObservation()
@@ -946,9 +919,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     /// UserDefaults writes do not schedule unnecessary playback work.
     func setupPlaybackSettingsObservation() {
         settingsObserver.start(
-            visualizerChanged: { [weak self] isEnabled in
-                self?.handleVisualizerSettingChanged(isEnabled)
-            },
             streamingQualityChanged: { [weak self] newQuality in
                 self?.handleStreamingQualityChanged(newQuality)
             }
@@ -977,11 +947,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     func cleanup() {
         handoffSettleTask?.cancel()
         handoffSettleTask = nil
-
-        // Stop audio analysis
-        Task { @MainActor in
-            self.audioAnalyzer.stopAnalysis()
-        }
 
         // Stop and release engine
         audioEngine?.stop()

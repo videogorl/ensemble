@@ -163,7 +163,7 @@ enum AppleMusicLibraryAddPolicy {
     }
 }
 
-#if os(iOS)
+#if os(iOS) || os(tvOS)
 import EnsemblePersistence
 import MusicKit
 

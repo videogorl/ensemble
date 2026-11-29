@@ -3,7 +3,6 @@ import Foundation
 import Observation
 
 public enum ForegroundWorkKind: String, CaseIterable, Sendable {
-    case sidecarAnalysis
     case offlineHealing
     case systemMediaIndexing
     case artworkRetry
@@ -223,14 +222,14 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
     }
 
     private var nonessentialKinds: Set<ForegroundWorkKind> {
-        [.sidecarAnalysis, .offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .logExport, .downloadProgressRecompute]
+        [.offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .logExport, .downloadProgressRecompute]
     }
 
     private func requiresIdle(kind: ForegroundWorkKind) -> Bool {
         switch kind {
         case .offlineHealing, .systemMediaIndexing, .artworkRetry, .startupSync, .downloadProgressRecompute:
             return true
-        case .sidecarAnalysis, .visibleArtworkRetry, .logExport:
+        case .visibleArtworkRetry, .logExport:
             return false
         }
     }

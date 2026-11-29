@@ -1,7 +1,7 @@
 import Foundation
 import EnsemblePersistence
 
-#if !os(macOS)
+#if !os(macOS) && !os(tvOS)
 import Intents
 
 @MainActor
@@ -65,7 +65,7 @@ public final class SiriMediaUserContextManager {
 
 #else
 
-// Stub implementation for macOS (Intents not available)
+// Stub implementation for macOS and tvOS (no media user context)
 @MainActor
 public final class SiriMediaUserContextManager {
     public init(
@@ -75,7 +75,7 @@ public final class SiriMediaUserContextManager {
     ) {}
     
     public func updateMediaUserContext() async {
-        // No-op on macOS
+        // No-op on macOS and tvOS
     }
 }
 

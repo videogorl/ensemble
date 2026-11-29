@@ -160,6 +160,21 @@ toasts, action/tap feedback, and a sheet. Run
 swipe dismissal, action taps, and outside touch pass-through without a timeout
 or provider mutation.
 
+## Apple TV (EnsembleTV)
+
+`EnsembleTV` has its own DEBUG launch options and UI test target, so a tvOS simulator run needs no Plex sign-in:
+
+- `-EnsembleTVSeedQueue YES` waits for the launch sequence and plays three generated 3-minute tone files as a local
+  queue (Plex source key, so they carry Plex capabilities). A later account reload prunes them, because the source is
+  not real, so do not return to the status screen while they play.
+- `-EnsembleTVOpenNowPlaying YES` opens Now Playing at launch, whatever is playing (the empty state when nothing is).
+- `-ambientDelay <seconds>` overrides Ambient Mode After for that launch (it is the `@AppStorage` key).
+
+`EnsembleTVUITests` drives the Siri Remote with `XCUIRemote`: build with `build-for-testing` on the `EnsembleTV`
+scheme and a tvOS simulator UUID, then `test-without-building -only-testing:EnsembleTVUITests/TVWalkthroughUITests/<method>`.
+Build and run with code signing on: the CloudKit container crashes the app without its entitlements. Record a clip
+with `xcrun simctl io <udid> recordVideo` around one method. XCUITest cannot send touch-surface swipes.
+
 ## Extend The Debug Framework
 
 When repeated testing requires the same fragile setup, improve Ensemble instead
@@ -228,6 +243,7 @@ booted simulator and is not safe for concurrent runners.
 |---|---|---|
 | UUID-pinned simulator tool | Device coordinates or current element references | Preferred for concurrent lanes; verify every action on that UUID. |
 | Device Hub canvas | Mac pointer and trackpad events translated into remote device touch | Reacquire the canvas after any resize, zoom, rotation, sidebar, or window change. The device UI isn't exposed as Mac accessibility elements. |
+| Device Hub, Apple TV | Keyboard navigation with Capture Keyboard on: arrow keys, Enter for Select, Escape for Back | Hold Enter to long-press (context menus, Home Screen edit). The on-screen remote buttons have no long-press. The view lags 2-4 s, so confirm each press with a screenshot. |
 | Simulator.app through Computer Use | Mac window interaction | Treat focus as shared global state and reacquire the window before every action. |
 | iPhone Mirroring | Regular Mac pointer and trackpad interaction, including scrolling | Use its current window geometry and Mac interaction semantics, not coordinates copied from Device Hub. It remains useful while the physical phone is locked or Device Hub's input channel is stale. |
 

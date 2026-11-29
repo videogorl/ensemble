@@ -519,6 +519,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                         artistName: headerData.subtitle,
                         sourceCompositeKey: sourceKey
                     )
+                    #if !os(tvOS) // The TV app has no share sheet.
                     Button {
                         ShareActions.shareEnsembleLink(album, deps: deps)
                     } label: {
@@ -530,6 +531,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .shareLink)
                     }
+                    #endif
 
                     Button {
                         libraryItemInfoRequest = .album(album)
@@ -553,6 +555,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                         MediaActionLabel(kind: .pin(isPinned: isPinned))
                     }
 
+                    #if !os(tvOS)
                     Button {
                         albumMenuActions.onToggleDownload()
                     } label: {
@@ -560,6 +563,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     }
                     .disabled(!albumMenuActions.downloadAvailability.isAvailable)
                     .accessibilityHint(albumMenuActions.downloadAvailability.reason ?? "")
+                    #endif
 
                     Button {
                         albumMenuActions.onEditMetadata()
@@ -618,6 +622,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     MediaActionLabel(kind: .pin(isPinned: isPinned))
                 }
 
+                #if !os(tvOS) // The TV app has no downloads.
                 switch mediaType {
                 case .album:
                     let album = Album(
@@ -702,6 +707,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     .disabled(!availability.isAvailable)
                     .accessibilityHint(availability.reason ?? "")
                 }
+                #endif
             }
 
             if let playlistMenuActions {

@@ -21,6 +21,9 @@ private struct DetailSearchModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.searchable(text: $text, prompt: prompt)
+        #else
         if isBesideBrowseList {
             let field = InlineFindField(text: $text, prompt: prompt)
             if #available(iOS 26.0, macOS 26.0, *) {
@@ -31,6 +34,7 @@ private struct DetailSearchModifier: ViewModifier {
         } else {
             content.searchable(text: $text, prompt: prompt)
         }
+        #endif
     }
 }
 

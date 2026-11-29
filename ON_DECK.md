@@ -5,13 +5,24 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: Release builds fail to compile in ProfileView (2026-11-24)
+## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 
-- Evidence: `Packages/EnsembleUI/Sources/Screens/AccountSettings/ProfileView.swift:440` binds
-  `$externalDisplayNowPlayingEnabled`, but its `@AppStorage` (line 30) sits inside `#if DEBUG`; added in 5abafb3b.
-  A macOS Release build of 46540650 and of the Mac split rebuild both fail there.
-- Impact: no Release or archive build is possible until fixed; Debug is unaffected.
-- Next step: move `#endif` up so only `debugSimulateOffline` stays Debug-only, then build Release once.
+- Evidence: `QueueCard.swift` passes only `upcomingQueue.prefix(queueDisplayLimit)` (50) to the list; the
+  "N more songs" row is static (`QueueTableView.swift`, `.more` section returns early in `didSelectRowAt`).
+- Impact: with more than 50 upcoming songs, the later ones play in turn but cannot be tapped, moved or removed.
+  Save Queue as Playlist is not affected; it reads the whole queue.
+- Next step: decide whether the limit is intentional. If not, show the whole queue and check scrolling on a
+  long one.
+
+## Open: most queue features have no UI test (2026-11-28)
+
+- Evidence: only Clear Queue and relaunch restore are driven through the UI (`PlaybackDeviceAcceptanceUITests`,
+  `PhonePlaybackAcceptanceUITests`). Play Next/Last, reorder, remove, tapping a queue or history row, Repeat All,
+  the Replace Queue alert and a mixed Plex + Apple Music handoff have unit tests of the logic only. Save Queue
+  as Playlist has no UI test of the picker sheet, whose per-source logic lives in `PlaylistActionSheets.swift`.
+- Impact: a broken menu wiring or row gesture would not be caught.
+- Next step: add accessibility identifiers to queue rows and their action buttons (only
+  `nowPlaying.queue.table` and `nowPlaying.queue.clear` exist), then add one XCUITest per journey.
 
 ## Confirmed: the EnsembleCore tests do not build in release (2026-11-19)
 
@@ -866,41 +877,6 @@ five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no inva
 - Impact: a leftover result for a playlist deleted before the upgrade; unmeasured.
 - Next step: delete the app's Spotlight domains once for the projection version, then reindex in full.
 
-## Suspected: audio frequency analysis is Ensemble's largest CPU cost during playback (2026-11-11)
-
-- Evidence (iPhone 16 Pro, Debug build `202611111703.9499`, Time Profiler attached for 3 minutes while the
-  phone was in thermal state Serious): `FrequencyAnalysisService.analyzeFile` (`AudioAnalyzer.swift:628`) took
-  2.9 s of Ensemble's 10.2 s of CPU, in four bursts of 1 to 1.8 s about 20 s apart, on a worker thread.
-  Ensemble as a whole was 5.6% of one core (idle floor 2 to 3%); a cold launch cost 14.9 s of CPU in 23.6 s.
-  Debug builds inflate this (unspecialised generics). No disk writes and negligible GPU were seen.
-  Report: `$TMPDIR/ensemble-16pro/warm-phone-profile.md` (temporary file).
-- Impact: not the cause of the warm phone in that recording (test tooling, screen-on time and Siri AI were
-  larger), but it is recurring work during playback.
-- On-device power trace, same day, unplugged, Debug build (analysis: `$TMPDIR/ensemble-16pro/power-trace-analysis.md`,
-  temporary file): 7 minutes of locked background playback against 6 minutes paused. Whole-phone drain was about
-  7.9 %/hr playing (busy stretch excluded) against 4.2 %/hr paused. Ensemble used about 2.8% of one core while
-  playing, no GPU, almost no network after the first 20 s, and nothing at all once paused (suspended 7 s after
-  the pause). One burst (34 G instructions, 1.5 s on core) had FLAC-scanning stacks consistent with this
-  analysis. SwiftUI/AttributeGraph frames were in 34 of 96 steady samples while the screen was locked, and
-  WatchConnectivity frames appeared every 20 to 60 s.
-- Code findings (2026-11-11, branch `perf/playback-background-cpu`): the analysis feeds only the Aurora
-  visualizer (SmartMix, loudness and the Plex waveform use other data). It ran for every track change and every
-  scheduled prefetch whenever the visualizer setting was on, regardless of scene phase or visible surface. The
-  four bursts were four different tracks (a tester skipping), not re-analysis: results are cached per track in
-  memory (cleared only by `stopAnalysis`, never evicted) and persisted as a `.freq` sidecar only for files under
-  `Downloads`, so streamed/cache files are re-analysed every launch.
-- Fixed on the branch: analysis is deferred while the app is backgrounded or no visualization surface is visible
-  and replayed (current track first) when one appears; the in-memory cache is bounded to 8; the Mini Player
-  waveform and Now Playing scrubber ignore progress ticks while the scene is backgrounded and resync on return;
-  the watch position tick is sent only while the watch is reachable.
-- Remaining, not built: persist sidecars for cache files too (disk and invalidation policy); stop an in-flight
-  analysis when the app backgrounds; remaining SwiftUI work while locked is unidentified (needs a trace);
-  `WatchCompanionSessionSnapshot.updatedAt` makes the publisher's equality check never match.
-- Phone confirmation: Release or Debug build, same 7-minute locked playback power trace as before, visualizer on,
-  Now Playing closed. Compare Ensemble CPU time per minute, the count of `analyzeFile` bursts (expect none while
-  locked or with Now Playing closed), SwiftUI/AttributeGraph samples while locked (was 34 of 96) and
-  WatchConnectivity samples (expect none with the watch app closed).
-
 ## Siri AI (iOS 27) resolves audio requests before our SiriKit extension (suspected, evidence in console log 2026-11-11)
 - Evidence: for the 18:49 to 18:58 typed "Add this song to playlist ZZ Test Voice" attempts the iPhone log has no
   `EnsembleSiriIntentsExtension` process at all, while `AudioAppIntentsExtension` ran an
@@ -1063,6 +1039,51 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exports its id as plain text, so any text drop target accepts it. Impact: cosmetic, a stray id string in the field.
   Next step: export a private content type instead of a string from `PinnedReorderTransfer`.
 
+
+## Suspected: StreamingAudioPipelineTests.testPathChangeRestartsOnlyAStalledDownload is load-sensitive (2026-11-18)
+
+- Evidence: failed once in a full `swift test` of EnsembleCore on macOS (stalled count 88200 vs 85994), passed twice
+  in isolation straight afterwards.
+- Impact: a flaky failure in the full EnsembleCore run.
+- Next step: rerun the full suite; if it recurs, check the test's timing assumptions.
+
+## Confirmed: the sync started after adding a Plex account can be cancelled and is never retried (2026-11-18)
+
+- Evidence: tvOS simulator, step 5 runs. After sign-in, `Full library fetch starting ...` was followed within seconds
+  by `SyncCoordinator: Cancelled sync ... without surfacing an error` while the account-inventory health refresh
+  finished; counts stayed 0 and the sync row showed Idle for 90 s. About half the runs hit it. Pressing the status
+  screen's Sync Library button (`syncAll`) then synced 3,756 tracks in 30 s. `AddPlexAccountViewModel.confirmLibraries`
+  starts the sync in an unstructured `Task` right after `refreshProviders()`.
+- Impact: iOS and macOS likely share it (the Task and `refreshProviders` are shared); the user sees an empty library
+  until the next foreground or manual sync. On the TV there is no pull to refresh, so the status screen carries a
+  Sync Library button for now.
+- Next step: find what cancels the per-source task during `refreshProviders()` (look at `cancelSourceSync` callers)
+  and have the add-account sync start after providers settle, or retry once on cancellation. Suspected cause, not yet traced.
+
+## Suspected: Aurora is a thin band on a 10-foot screen (2026-11-18)
+
+- Evidence: tvOS simulator, `AuroraVisualizationView` is 900 x 247 pt with `maxHeight` 102 (the iPad value) and band
+  levels of 0.06 to 0.1 on a quiet intro track; the screenshot shows a faint glow at the bottom edge.
+- Impact: step 6 needs TV-sized Aurora geometry and gain; the consumer and half-scale rendering are already right.
+- Next step: add a tvOS branch for `maxHeight`, surface width and opacity when building the Now Playing layout.
+
+## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
+
+- Evidence: `AccountManager.saveAccounts` and `saveAccountsFromSync` use `try? keychain.save(...)` and report nothing.
+  `removePlexAccount` already dropped the account from memory, so a failed write restores it on the next launch.
+- Impact: sign-out (TV and iOS) can appear to work and the account returns after a relaunch. The TV cannot detect it
+  because the API returns no result.
+- Next step: have `saveAccounts` return or throw the keychain error and surface it from account removal.
+
+## Suspected: removing an account while its sync runs may still commit a batch (2026-11-19)
+
+- Evidence: `AccountManager.removePlexAccount` only edits the list; cancellation happens in the caller's later
+  `SyncCoordinator.cleanupRemovedSource`, so a batch can commit between the two. iOS callers
+  (`MusicSourceAccountDetailViewModel`, `ProfileView`) use the same order. The TV now follows it and calls
+  `cleanupRemovedSource` for every source.
+- Impact: unconfirmed; `cleanupRemovedSource` fences persistence and deletes the source's data, which should clear
+  any late batch.
+- Next step: confirm with a sign-out during a long sync, then decide whether removal should cancel first.
 - **Ensemble uses about three quarters of a processor core while playing in the foreground on the iPhone SE
   (suspected, debug build 202611181730, 2026-11-19).** Evidence: two 240 s Time Profiler traces show Ensemble at
   about 3.8 s of CPU per 5 s whenever the screen was on and nothing was being analysed, falling to about 0.8 s
@@ -1070,3 +1091,69 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `AuroraMetalRenderer.draw(in:)` is in the samples. On the 16 Pro with the screen off the app used under 2% of
   a core. Impact: likely the larger share of the warmth during playback with Now Playing open. Next step:
   profile a release build on Now Playing with the visualizer on and off.
+
+## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
+
+- Evidence: step 7 UI tests. The other four tabs select from the launch option; Search, the one declared with
+  `role: .search`, stays on Home. The tests reach Search with three Right presses instead.
+- Impact: none in the app; scripted runs cannot open Search at launch.
+- Next step: check whether a `TabView` selection of a `.search`-role tab at first render is ignored on tvOS 27 and
+  whether a real TV does the same.
+
+## Confirmed: Pin to Home is not on the tvOS shell (2026-11-19)
+
+- Evidence: `TVHomeView` shows hub shelves only, and the album and playlist detail menus have no Pin item.
+- Impact: pinned items from iOS do not show on the TV; the plan places pinning after the browse shell.
+- Next step: a later step; reuse the existing pin store.
+- **`NowPlayingViewModelFavoriteTests` fails under load (suspected flaky, 2026-11-20).** Evidence: during the
+  EnsembleTV step 7 runs, one to three of its tests failed in three of four full EnsembleCore runs while a tvOS
+  simulator ran UI tests on the same Mac; the suite passed 30 of 30 three times alone on both this branch and
+  develop. Impact: noise in full-suite runs. Next step: find the timing assumption (a fixed sleep or an unawaited
+  task) and wait on the condition instead.
+- **`StreamingAudioPipelineTests.testDroppedDownloadResumesOrFailsAfterTheReserve` fails under load (suspected flaky,
+  2026-11-21).** Evidence: failed in a full EnsembleCore run (73706 not greater than 80000, then a waveform
+  comparison); passes alone, three of three. Impact: noise in full-suite runs. Next step: replace the byte-count
+  timing assumption with a wait on the pipeline state.
+- **Apple Music on tvOS has no slow artwork pan on Now Playing (confirmed, 2026-11-21).** Evidence: the UI spec asks
+  for a slow pan over the artwork for Apple Music tracks; the shared backdrop shows still artwork. Impact: cosmetic.
+  Next step: add the pan to the TV Now Playing backdrop when the track's `supportsWaveform` is false.
+- **tvOS Top Shelf has no deep-link walkthrough and its artwork path is untested (2026-11-23).** Evidence:
+  `XCUIApplication` cannot open a URL on tvOS, and `simctl openurl` raises a system "Open in Ensemble?" alert that
+  only a remote Select dismisses; the seeded library has no `thumbPath`, so the shelf showed placeholder tiles.
+  Impact: link routing and the JPEG copy into the group Caches are checked by hand only. Next step: verify
+  with a real Plex library on the TV; see whether tvOS shows a title-only tile when an item has no image.
+- **Shared playback entry does not check that a track's source is still enabled (suspected, 2026-11-24).** Evidence:
+  `PlaybackService+Loading.swift` plays an Apple Music track whenever `isAppleMusic` and the MusicKit controller
+  exist; nothing checks `accountManager.isAppleMusicEnabled`. On iOS, `ProfileView` disconnect leaves any retained
+  detail screen able to play. The TV got a guard in `TVShell.play` and `shuffle` only. Impact: a screen opened
+  before a disconnect can restart Apple Music. Next step: decide whether the guard belongs in `PlaybackService`.
+- **Apple Music songs without a catalog ID fail at once on the Apple TV (confirmed, Living Room TV, 2026-11-24).**
+  Evidence: playing "Metamorphosis" (tracks keyed `apple-library:`, 249 of 4,182 synced songs) found each song in the
+  library, then `prepareToPlay` threw `MPMusicPlayerControllerErrorDomain error 1` within 0.25 s; two items failed and
+  the queue halted (session log 2026-11-24 11:35:39). Catalog-backed songs played. Impact: library-only (uploaded or
+  unmatched) songs cannot play on the TV. Next step: check whether iOS plays the same songs, then decide between
+  filtering them on tvOS or another MusicKit route.
+- **Slow playback start on the Apple TV did not reproduce (resolved for now, 2026-11-24).** Plex: 0.5-1.4 s from
+  queue to first render. Apple Music (new journey marks): 1.8 s cold and 1.8 s warm to MusicKit's playing state, the
+  playback clock running about 0.4 s later; `prepareToPlay` is about 1.1 s of that. The earlier 10-30 s readings came
+  through Device Hub on older builds; a play right after connecting, during the first Apple Music sync, was not timed.
+- **Library-only Apple Music songs can't be found in Library search on the iPhone (suspected, iPhone 16 Pro,
+  2026-11-24).** Evidence: Ensemble's database on Felicity's 16 Pro holds about 57 `apple-library:i.…` tracks with no
+  Plex duplicate (for example "Volcano", "Christmas Party 2013"); Library search for them returned No Results.
+  Where a Plex duplicate exists ("Metamorphosis" by Kardia), the Plex copy is preferred and plays. Not checked by
+  album or artist browsing. Impact: library-only songs may be unreachable on iOS. Next step: browse to one by album,
+  then check the search index for `apple-library` rows. Evidence:
+  `$TMPDIR/../claude-501/.../scratchpad/evidence/` (16 Pro and SE session logs).
+- **Playback stops at an unplayable song instead of skipping it (suspected, 2026-11-25).** Evidence: on the Apple TV a
+  library-only Apple Music song fails MusicKit prepare (`MPMusicPlayerControllerErrorDomain` error 1) and the queue
+  stops after two failures (`ed06bcb7` timing marks). The TV now leaves such songs out of every queue, but any other
+  song that fails at runtime on any platform still stops the queue. Impact: one bad song ends a long queue. Next
+  step: decide whether `PlaybackService` should skip past a failed song and keep playing.
+- **The first full tvOS walkthrough run on a freshly booted simulator fails on focus (confirmed, 2026-11-24 and
+  2026-11-25).** Evidence: twice, the first `EnsembleTVUITests` run after boot and reinstall failed 13-14 tests on
+  focus; a second full run passed every test. Impact: false failures for any agent running the suite once. Next
+  step: add a warm-up wait in the test setup (wait for the tab bar to be focused) instead of fixed delays.
+- **The Apple Music `firstPlayingState` timing mark logs `elapsedMs=-1` (confirmed, 2026-11-25).** Evidence: the
+  Apple Music diagnostic journey now finishes when the start returns (to stop unbounded records), so the later
+  first-playing mark has no journey to measure from. Impact: that one timing line loses its value. Next step: log
+  the first-playing time against the start's own timestamp instead of the journey.

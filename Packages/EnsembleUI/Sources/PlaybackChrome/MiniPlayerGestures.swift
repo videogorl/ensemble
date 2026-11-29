@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleCore
 import SwiftUI
 
@@ -98,3 +99,4 @@ private func endNowPlayingInteractionAfterGesture(_ scheduler: ForegroundWorkSch
         scheduler.endInteraction(.nowPlayingInteractive)
     }
 }
+#endif

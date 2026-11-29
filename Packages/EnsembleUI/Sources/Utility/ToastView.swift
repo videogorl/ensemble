@@ -549,6 +549,7 @@ public struct ToastBannerView: View {
         }
         #endif
         .contentShape(Capsule())
+        #if !os(tvOS)
         .simultaneousGesture(
             DragGesture(minimumDistance: 20)
                 .onEnded { value in
@@ -556,6 +557,7 @@ public struct ToastBannerView: View {
                     toastCenter.dismiss(id: toast.id)
                 }
         )
+        #endif
         .onTapGesture {
             toastCenter.dismiss(id: toast.id)
         }

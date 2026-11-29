@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -487,3 +488,4 @@ private struct MiniPlayerControls: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 }
+#endif

@@ -2423,6 +2423,60 @@ extension PlaylistDetailViewModelTests {
         XCTAssertEqual(retries, ["plex:b:s"])
     }
 
+    /// Save Queue as Playlist creates one playlist per source through the real create path: each source receives
+    /// only its own tracks in queue order, a failing source does not stop the others, and a source with nothing
+    /// compatible is rejected before its provider is asked to create anything.
+    func testMixedSourceCreateSendsEachSourceItsOwnTracksAndRetriesOnlyFailures() async throws {
+        let sourceOne = "plex:account-1:server-1"
+        let sourceTwo = "plex:account-2:server-2"
+        let queue = [
+            makeTrack(id: "a1", sourceCompositeKey: "\(sourceOne):lib-1"),
+            makeTrack(id: "b1", sourceCompositeKey: "\(sourceTwo):lib-2"),
+            makeTrack(id: "a2", sourceCompositeKey: "\(sourceOne):lib-1"),
+            makeTrack(id: "apple", sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey),
+            makeTrack(id: "b2", sourceCompositeKey: "\(sourceTwo):lib-2"),
+        ]
+
+        enum Scenario { case allSucceed, secondSourceFails, secondSourceHasNoCompatibleTracks }
+        for scenario in [Scenario.allSucceed, .secondSourceFails, .secondSourceHasNoCompatibleTracks] {
+            let first = makeRecordingPlaylistProvider(libraryID: "lib-1")
+            let second = makeRecordingPlaylistProvider(accountID: "account-2", serverID: "server-2", libraryID: "lib-2")
+            let sync = makeSyncCoordinator(providers: [first, second])
+            sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+            let coordinator = makeMutationCoordinator(syncCoordinator: sync)
+            var retries: [String] = []
+            if scenario == .secondSourceFails { await second.setMutationError(PlaylistMutationError.invalidSource) }
+            let tracks = scenario == .secondSourceHasNoCompatibleTracks
+                ? queue.filter { $0.sourceCompositeKey?.hasPrefix(sourceTwo) != true }
+                : queue
+
+            let result = await coordinator.createPlaylists(
+                title: "Saved Queue",
+                tracks: tracks,
+                serverSourceKeys: [sourceOne, sourceTwo],
+                retryHandler: { retries = $0 }
+            )
+            result.resultToast.action?.handler()
+
+            let firstEvents = await first.eventsSnapshot()
+            let secondEvents = await second.eventsSnapshot()
+            XCTAssertEqual(firstEvents, [.create(title: "Saved Queue", trackIDs: ["a1", "a2"])], "\(scenario)")
+            XCTAssertEqual(result.totalCount, 2, "\(scenario)")
+            switch scenario {
+            case .allSucceed:
+                XCTAssertEqual(secondEvents, [.create(title: "Saved Queue", trackIDs: ["b1", "b2"])])
+                XCTAssertEqual(result.succeededCount, 2)
+                XCTAssertTrue(result.failedSourceKeys.isEmpty)
+                XCTAssertTrue(retries.isEmpty)
+            case .secondSourceFails, .secondSourceHasNoCompatibleTracks:
+                XCTAssertTrue(secondEvents.isEmpty, "\(scenario)")
+                XCTAssertEqual(result.succeededCount, 1, "\(scenario)")
+                XCTAssertEqual(result.failedSourceKeys, [sourceTwo], "\(scenario)")
+                XCTAssertEqual(retries, [sourceTwo], "\(scenario)")
+            }
+        }
+    }
+
     func testCreateFeedbackPreservesAccountIdentityAndEachBatchRetry() async throws {
         let providers = [
             makeRecordingPlaylistProvider(libraryID: "lib-1"),

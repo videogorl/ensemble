@@ -308,6 +308,7 @@ public struct ArtistDetailView: View {
                 MediaActionLabel(kind: .pin(isPinned: isPinned))
             }
 
+            #if !os(tvOS) // The TV app has no downloads.
             if displayArtist.isMerged, !downloadableMergedArtists.isEmpty {
                 Button {
                     Task {
@@ -330,6 +331,7 @@ public struct ArtistDetailView: View {
                     MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
                 }
             }
+            #endif
 
             HiddenMediaDetailMenuButton(
                 candidates: displayArtist.artists.compactMap { $0.hiddenCandidate(deps: dependencies) },
@@ -492,7 +494,7 @@ public struct ArtistDetailView: View {
     }
 
     private static func artistHeroImage(from image: PlatformImage) async -> PlatformImage {
-        #if os(iOS)
+        #if canImport(UIKit)
         let sendableImage = SendableArtistPlatformImage(image)
         return await Task.detached(priority: .utility) {
             Self.trimmedArtistHeroImage(from: sendableImage.value)
@@ -503,7 +505,7 @@ public struct ArtistDetailView: View {
     }
 
     nonisolated private static func trimmedArtistHeroImage(from image: PlatformImage) -> PlatformImage {
-        #if os(iOS)
+        #if canImport(UIKit)
         guard let cgImage = image.cgImage else {
             return image
         }

@@ -3,6 +3,7 @@ import XCTest
 import EnsembleCore
 
 final class NavigationRootHelperTests: XCTestCase {
+    #if !os(tvOS) // PhoneBrowseNavigation is not part of the TV app.
     @MainActor
     func testPhoneBrowseRoundTripPreservesRoutesAndHonorsCompactBackNavigation() {
         for (size, expanded) in [
@@ -65,6 +66,7 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertEqual(handoff.enterSidebar(coordinator: coordinator).selection, pin)
         XCTAssertTrue(coordinator.artistsPath.isEmpty)
     }
+    #endif
 
     func testStageFlowOnlyActivatesForEligibleCompactLandscapeWindows() {
         let cases: [(CGSize, Bool, Bool, Bool)] = [

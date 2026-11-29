@@ -130,7 +130,8 @@ final class PlaybackAudioSessionCoordinator {
     }
 
     func prepareRouteSelectionForPlayback() async -> Bool {
-        #if !os(macOS)
+        // Route-selection preparation is an iOS API; tvOS and macOS activate directly.
+        #if os(iOS)
         let session = sessionProvider()
         return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             session.prepareRouteSelectionForPlayback { shouldActivate, routeSelection in
