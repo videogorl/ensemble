@@ -1345,8 +1345,8 @@ public final class NowPlayingViewModel {
     }
 
     /// Queue snapshot used by "Save current queue":
-    /// history + current + upcoming, each track once. Autoplay tracks are saved once heard (history and the
-    /// current track); the ones still waiting in the queue are left out.
+    /// history + current + upcoming, each track once. Autoplay tracks are saved too: the queue holds only a short
+    /// lookahead of them, and a Track Radio's station songs are autoplay rows.
     public func queueSnapshotForPlaylistSave() -> [Track] {
         var combined: [Track] = queueProjection.playbackHistory.map(\.track)
         if let currentTrack {
@@ -1355,9 +1355,7 @@ public final class NowPlayingViewModel {
 
         let upcomingStart = max(0, queueProjection.currentQueueIndex + 1)
         if upcomingStart < queueProjection.queue.count {
-            combined.append(contentsOf: queueProjection.queue[upcomingStart...].lazy
-                .filter { $0.source != .autoplay }
-                .map(\.track))
+            combined.append(contentsOf: queueProjection.queue[upcomingStart...].map(\.track))
         }
 
         var seen = Set<String>()

@@ -4,7 +4,7 @@ import Foundation
 import XCTest
 
 /// "Save Queue as Playlist" takes `NowPlayingViewModel.queueSnapshotForPlaylistSave()`: history, then the current
-/// track, then upcoming without the autoplay tracks still waiting, each track once. These drive the real view model over a real
+/// track, then upcoming (autoplay tracks included), each track once. These drive the real view model over a real
 /// PlaybackService holding in-memory state; nothing is played.
 @MainActor
 final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
@@ -53,16 +53,24 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
         XCTAssertEqual(harness.snapshotIDs(), ["current", "next", "q1", "q2", "last"])
     }
 
-    func testUpcomingAutoplayTracksAreExcluded() async {
+    /// The queue holds only a short lookahead of autoplay tracks, and a Track Radio's station songs are autoplay
+    /// rows, so the waiting ones are saved with the rest.
+    func testWaitingAutoplayTracksAreSaved() async {
+        // "apple-catalog" keys give a playbackIdentity equal to the scoped id; library-backed keys that carry a
+        // catalog id give a different one.
+        let catalogOnly = Track(id: "cat-1", key: "apple-catalog", title: "cat-1", sourceCompositeKey: Self.appleMusic)
+        let libraryWithCatalog = Track(id: "lib-2", key: "apple-library:cat-2", title: "lib-2", sourceCompositeKey: Self.appleMusic)
+        XCTAssertNotEqual(libraryWithCatalog.playbackIdentity, libraryWithCatalog.sourceScopedID)
+
         let harness = await makeHarness()
         await harness.load(
             queue: [plex("current"), plex("q1")],
-            autoplay: [plex("auto1"), plex("auto2")],
+            autoplay: [plex("auto1"), catalogOnly, libraryWithCatalog],
             index: 0
         )
-        XCTAssertEqual(harness.service.queue.map(\.source), [.continuePlaying, .continuePlaying, .autoplay, .autoplay])
+        XCTAssertEqual(harness.service.queue.map(\.source), [.continuePlaying, .continuePlaying, .autoplay, .autoplay, .autoplay])
 
-        XCTAssertEqual(harness.snapshotIDs(), ["current", "q1"])
+        XCTAssertEqual(harness.snapshotIDs(), ["current", "q1", "auto1", "cat-1", "lib-2"])
     }
 
     /// An autoplay track the user has heard is saved, whether the queue still holds it or autoplay was switched off
@@ -90,20 +98,6 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
         }
     }
 
-    func testAppleMusicAutoplayTracksAreExcludedWhateverTheirCatalogKey() async {
-        // "apple-catalog" keys give a playbackIdentity equal to the scoped id; library-backed keys that carry a
-        // catalog id give a different one.
-        let catalogOnly = Track(id: "cat-1", key: "apple-catalog", title: "cat-1", sourceCompositeKey: Self.appleMusic)
-        let libraryWithCatalog = Track(id: "lib-2", key: "apple-library:cat-2", title: "lib-2", sourceCompositeKey: Self.appleMusic)
-        XCTAssertNotEqual(libraryWithCatalog.playbackIdentity, libraryWithCatalog.sourceScopedID)
-
-        for autoplayTrack in [catalogOnly, libraryWithCatalog] {
-            let harness = await makeHarness()
-            await harness.load(queue: [plex("current")], autoplay: [autoplayTrack], index: 0)
-            XCTAssertEqual(harness.snapshotIDs(), ["current"], "autoplay Apple Music track \(autoplayTrack.key) was saved")
-        }
-    }
-
     /// A station's tracks are the user's listening queue, so saving it keeps them, even though starting a radio
     /// marks every queued track auto-generated (`enableRadio`, PlaybackService+Queue.swift).
     func testRadioQueueSavesItsTracks() async {
@@ -119,7 +113,7 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
         XCTAssertEqual(harness.snapshotIDs(), ["radio1", "radio2", "radio3", "radio4"])
     }
 
-    func testDuplicatesAreSavedOnceAndAUserAddedCopyOfAnAutoplayTrackIsKept() async {
+    func testDuplicatesAreSavedOnce() async {
         let harness = await makeHarness()
         let repeated = plex("repeated")
         await harness.load(queue: [plex("current"), repeated, plex("q2"), repeated], index: 0)
@@ -135,7 +129,7 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
             ],
             index: 0
         )
-        XCTAssertEqual(harness.snapshotIDs(), ["current", "both"], "the user-added copy must survive its autoplay twin")
+        XCTAssertEqual(harness.snapshotIDs(), ["current", "both"])
     }
 
     func testMixedSourceQueueKeepsQueueOrderAndLaterQueueEditsDoNotChangeTheSnapshot() async {
