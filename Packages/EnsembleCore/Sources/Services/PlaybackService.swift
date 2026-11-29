@@ -577,12 +577,12 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         var systemSleepObservers: [NSObjectProtocol] = []
     #endif
     var nativeEngineAdapter: NativePlaybackEngineAdapter?
-    // Playback history for "previous" navigation (not persisted across app restarts)
+    // Playback history for "previous" navigation and Save Queue as Playlist
     public internal(set) var playbackHistory: [QueueItem] {
         get { snapshot.history }
         set { snapshot.history = newValue }
     }
-    static let maxHistorySize = 100 // Cap for 2GB RAM devices
+    static let maxHistorySize = 1000 // Bounds history when autoplay or a radio runs without end
 
     var lastRemoteSkipTime: CFTimeInterval = 0 // Debounce for remote command center skip events
     var trackStartWallTime: CFTimeInterval = 0 // Wall-clock time when the current track started playing (for stale seek rejection)

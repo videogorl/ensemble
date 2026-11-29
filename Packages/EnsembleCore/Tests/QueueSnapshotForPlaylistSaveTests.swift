@@ -41,6 +41,14 @@ final class QueueSnapshotForPlaylistSaveTests: XCTestCase {
         XCTAssertEqual(harness.snapshotIDs(), ["h1", "h2", "current", "u1", "u2"])
     }
 
+    func testQueueLongerThanOneHundredSongsSavesInFull() async {
+        let harness = await makeHarness()
+        let tracks = (0 ..< 150).map { plex("t\($0)") }
+        await harness.load(queue: tracks, index: 120, history: Array(tracks[..<120]))
+
+        XCTAssertEqual(harness.snapshotIDs(), tracks.map(\.id))
+    }
+
     func testPlayNextAndPlayLastAppearAtTheirQueuePositions() async {
         let harness = await makeHarness()
         await harness.load(queue: [plex("current"), plex("q1"), plex("q2")], index: 0)
