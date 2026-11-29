@@ -2686,11 +2686,21 @@ private struct WatchNowPlayingView: View {
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
 
-                            Text(presentation.artist)
-                                .font(.subheadline)
-                                .foregroundStyle(EnsembleDesign.Color.secondaryText)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Image(
+                                    systemName: experience.playbackTarget == .remote
+                                        ? EnsembleDesign.Icon.devicePhone
+                                        : EnsembleDesign.Icon.deviceWatch
+                                )
+                                .font(.caption2)
+                                .foregroundStyle(EnsembleDesign.Color.accent)
+                                .accessibilityLabel(experience.playbackTarget == .remote ? "Playing on iPhone" : "Playing on Watch")
+
+                                Text(presentation.artist)
+                                    .font(.subheadline)
+                                    .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
                         .padding(.horizontal, 12)
 
@@ -2714,7 +2724,7 @@ private struct WatchNowPlayingView: View {
                 .padding()
             }
         }
-        .navigationTitle(experience.playbackTarget == .remote ? "iPhone" : "Watch")
+        .navigationTitle("")
         .navigationBarBackButtonHidden(true)
         .digitalCrownAccessory {
             WatchSystemVolumeControl(origin: volumeControlOrigin)
