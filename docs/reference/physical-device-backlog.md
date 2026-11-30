@@ -1476,3 +1476,32 @@ Still owed on the iPhone:
 Still owed on the Mac and Apple TV:
 
 - Queue > History lists the most recent song first, and tapping a row plays that song.
+
+## Watch navigation and controls (branch feature/watch-nav-controls, 2026-11-29)
+
+Checked on the Apple Watch SE 3 (40 mm, watchOS 26.5) simulator with a cached library, through DEBUG launch
+routes only (no taps, no iPhone pairing, network discovery off): Home has no "Syncing Libraries" row; the Now
+Playing toolbar button shows a waveform with a device badge; Songs, Albums and album tracks open on their rows
+with sort in a bottom-bar button; the artist page is titled with the artist's name; Now Playing shows the device
+glyph before the artist; More is one list (Queue, Control iPhone, track actions) without Output; Queue has no Done.
+
+Checked on the physical Series 10 (42 mm, watchOS 27.2) and iPhone 16 Pro on 2026-11-29, Watch on its charger:
+Home has no "Syncing" text anywhere and its footer reads "Updating library"; Settings > Plex reads "Shown on Watch"
+and "Refresh Library"; a track tap with the iPhone idle started Watch playback (Now Playing "Playing on Watch");
+"Control iPhone" closes More and switches Now Playing; with the iPhone playing and the Watch set to Control Watch,
+a playlist's Play went to the iPhone; tapping album track 1 in iPhone mode played it on the iPhone with Next
+enabled and "Stay the Night" next in the Queue; a song tapped deep in Songs queued the following songs; Next from
+the Watch advanced the iPhone; Go to Album closed Now Playing and opened the album; Queue has one Back and no
+Done; More is one level of rounded-rectangle rows; the toolbar badge shows a phone or a Watch; the artist page
+is titled with the artist; Play on an unloaded 3,460-track playlist showed a spinner, then reached the iPhone
+(after capping replacements at 100 tracks).
+
+Still owed:
+
+- Watch audio and Crown volume, and opening Ensemble from the system Now Playing app while the Watch plays: the
+  Watch was on its charger, where watchOS refuses the speaker.
+- More rows that change data (Favorite, Add to Playlist, Delete) and Share were not tapped (no test-owned items).
+- On 42 mm the bottom-right sort button covers the end of a long row title ("¡Viva la Cobra!"), and long artist
+  names truncate in the title; judge whether that's OK.
+- In "Control iPhone" mode with the iPhone paused, a new tap plays on the Watch (the rule is: Watch unless the
+  iPhone is playing); decide whether an explicit Control iPhone choice should win.

@@ -76,9 +76,22 @@ struct WatchRootView: View {
             #if DEBUG
             guard isReady, !hasAppliedAutomationRoute else { return }
             hasAppliedAutomationRoute = true
-            if let route = UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface"),
-               EnsembleLibraryCategory(rawValue: route) != nil || route == "queue" {
+            guard let route = UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface") else { return }
+            switch route {
+            case "queue":
                 navigationPath.append(route)
+            case "album", "artist":
+                // Opens the first cached album or artist; add -EnsembleAutomationDetailPage items for its list page.
+                let items = route == "album" ? experience.libraryAlbums : experience.libraryArtists
+                if let item = items.first {
+                    navigationPath.append(WatchMediaActionDestination(item: item))
+                }
+            case "nowPlaying", "nowPlaying.more":
+                showsNowPlaying = true
+            default:
+                if EnsembleLibraryCategory(rawValue: route) != nil {
+                    navigationPath.append(route)
+                }
             }
             #endif
         }
@@ -118,16 +131,22 @@ struct WatchRootView: View {
               !hasHandledRemotePresentationForActivePhase else { return }
 
         hasHandledRemotePresentationForActivePhase = true
-        experience.playbackTarget = .remote
-        remoteSession.setSystemNowPlayingProxyEnabled(true)
+        selectNowPlayingSource()
         showsNowPlaying = true
     }
 
+    /// Points Now Playing at the device that is playing; a manual choice stands while neither plays.
     private func selectNowPlayingSource() {
-        if experience.playback.currentTrack == nil,
-           remoteSession.snapshot?.currentTrack != nil {
+        let watchHasTrack = experience.playback.currentTrack != nil
+        let phoneHasTrack = remoteSession.snapshot?.currentTrack != nil
+        switch experience.playbackTarget {
+        case .local where !experience.playback.isPlaying
+            && (remoteSession.isPlayingOnPhone || (!watchHasTrack && phoneHasTrack)):
             experience.playbackTarget = .remote
-            remoteSession.setSystemNowPlayingProxyEnabled(true)
+        case .remote where experience.playback.isPlaying || (!phoneHasTrack && watchHasTrack):
+            experience.playbackTarget = .local
+        default:
+            break
         }
     }
 
@@ -240,20 +259,6 @@ struct WatchRootView: View {
 
     private var homeView: some View {
         List {
-            if experience.isCatalogSyncing {
-                Section {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Syncing Libraries")
-                            Text(experience.statusMessage)
-                                .font(.caption2)
-                                .foregroundStyle(EnsembleDesign.Color.secondaryText)
-                        }
-                    }
-                }
-            }
-
             if let snapshot = experience.catalogSnapshot, !snapshot.pins.isEmpty {
                 Section("Pins") {
                     LazyVGrid(columns: WatchPinsGrid.columns, spacing: WatchPinsGrid.spacing) {
@@ -431,7 +436,7 @@ private struct WatchSourceAccountView: View {
                         )) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(library.title)
-                                Text(library.isEnabled ? "Synced" : "Not synced")
+                                Text(library.isEnabled ? "Shown on Watch" : "Not shown")
                                     .font(.caption2)
                                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
                             }
@@ -442,13 +447,13 @@ private struct WatchSourceAccountView: View {
 
             Section {
                 Button {
-                    experience.syncSelectedLibraries()
+                    experience.refreshSelectedLibraries()
                 } label: {
-                    Label("Sync Libraries", systemImage: EnsembleDesign.Icon.retry)
+                    Label("Refresh Library", systemImage: EnsembleDesign.Icon.retry)
                 }
-                .disabled(experience.libraries.isEmpty || experience.isCatalogSyncing)
+                .disabled(experience.libraries.isEmpty || experience.isCatalogRefreshing)
             } footer: {
-                Text(experience.isCatalogSyncing ? experience.statusMessage : account.title)
+                Text(experience.isCatalogRefreshing ? experience.statusMessage : account.title)
             }
         }
         .navigationTitle("Plex")
@@ -553,13 +558,15 @@ private struct WatchCategoryView: View {
         .navigationTitle(category.title)
         .searchable(text: $searchText, prompt: "Filter \(category.title)")
         .watchNowPlayingToolbar()
+        .watchViewOptions {
+            orderPicker
+        }
     }
 
     @ViewBuilder
     private var mediaList: some View {
         if #available(watchOS 26.0, *) {
             List {
-                viewOptions
                 if sections.isEmpty { emptyCategoryRow }
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) {
@@ -571,7 +578,6 @@ private struct WatchCategoryView: View {
             .listSectionIndexVisibility(.visible)
         } else {
             List {
-                viewOptions
                 if sections.isEmpty { emptyCategoryRow }
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) { rows(for: section.items) }
@@ -582,7 +588,6 @@ private struct WatchCategoryView: View {
 
     private var genreList: some View {
         List {
-            viewOptions
             if sortedGenres.isEmpty { emptyCategoryRow }
             ForEach(sortedGenres) { genre in
                 NavigationLink(destination: WatchTrackCollectionDetailView(
@@ -600,7 +605,6 @@ private struct WatchCategoryView: View {
         let tracks = songTracks
         let sections = songSections(for: tracks)
         return List {
-            viewOptions
             if tracks.isEmpty {
                 emptyCategoryRow
             } else {
@@ -608,12 +612,8 @@ private struct WatchCategoryView: View {
                     Section(section.letter) {
                         ForEach(section.tracks, id: \.watchListID) { track in
                             Button {
-                                if experience.playbackTarget == .remote {
-                                    // Remote mode is deliberately queue-only: the iPhone owns playback.
-                                    remoteSession.requestQueueReplacement(
-                                        .play,
-                                        tracks: [track.companionPayload]
-                                    )
+                                if experience.routeNewPlayback(phone: remoteSession) == .remote {
+                                    remoteSession.requestPlay(track, in: tracks)
                                 } else {
                                     experience.play(track, in: tracks)
                                 }
@@ -634,7 +634,6 @@ private struct WatchCategoryView: View {
     private var playlistList: some View {
         if #available(watchOS 26.0, *) {
             List {
-                viewOptions
                 if playlistSections.isEmpty { emptyCategoryRow }
                 ForEach(playlistSections, id: \.letter) { section in
                     Section(section.letter) {
@@ -646,7 +645,6 @@ private struct WatchCategoryView: View {
             .listSectionIndexVisibility(.visible)
         } else {
             List {
-                viewOptions
                 if playlistSections.isEmpty { emptyCategoryRow }
                 ForEach(playlistSections, id: \.letter) { section in
                     Section(section.letter) {
@@ -710,8 +708,8 @@ private struct WatchCategoryView: View {
 
     @ViewBuilder
     private var emptyCategoryRow: some View {
-        if experience.isCatalogSyncing { ProgressView() }
-        Text(experience.isCatalogSyncing ? "Syncing Libraries" : "No \(category.title)")
+        if experience.isCatalogRefreshing { ProgressView() }
+        Text(experience.isCatalogRefreshing ? "Loading Library" : "No \(category.title)")
             .foregroundStyle(EnsembleDesign.Color.secondaryText)
     }
 
@@ -755,12 +753,10 @@ private struct WatchCategoryView: View {
         }
     }
 
-    private var viewOptions: some View {
-        Section("View") {
-            Picker("Order", selection: $sortDirection) {
-                ForEach(SortDirection.allCases, id: \.self) { direction in
-                    Text(direction.label).tag(direction)
-                }
+    private var orderPicker: some View {
+        Picker("Order", selection: $sortDirection) {
+            ForEach(SortDirection.allCases, id: \.self) { direction in
+                Text(direction.label).tag(direction)
             }
         }
     }
@@ -819,9 +815,10 @@ private struct WatchArtistAlbumsView: View {
     let item: EnsembleMediaSummary
     @State private var searchText = ""
     @State private var sortDirection = SortDirection.ascending
+    @State private var page = WatchDetailPage.initial
 
     var body: some View {
-        TabView {
+        TabView(selection: $page) {
             VStack(spacing: 4) {
                 WatchCollectionHero(
                     title: item.title,
@@ -834,15 +831,9 @@ private struct WatchArtistAlbumsView: View {
                     tracks: experience.detailTracks
                 )
             }
+            .tag(WatchDetailPage.hero)
 
             List {
-                Section("View") {
-                    Picker("Order", selection: $sortDirection) {
-                        ForEach(SortDirection.allCases, id: \.self) { direction in
-                            Text(direction.label).tag(direction)
-                        }
-                    }
-                }
                 if artistAlbums.isEmpty {
                     Text(experience.detailStatusMessage)
                         .font(.caption)
@@ -863,11 +854,19 @@ private struct WatchArtistAlbumsView: View {
                     }
                 }
             }
+            .tag(WatchDetailPage.items)
         }
         .tabViewStyle(.verticalPage)
-        .navigationTitle("Artist")
+        .navigationTitle(item.title)
         .searchable(text: $searchText, prompt: "Filter Albums")
         .watchNowPlayingToolbar()
+        .watchViewOptions(isAvailable: page == .items) {
+            Picker("Order", selection: $sortDirection) {
+                ForEach(SortDirection.allCases, id: \.self) { direction in
+                    Text(direction.label).tag(direction)
+                }
+            }
+        }
         .onAppear {
             experience.tracks(for: item)
         }
@@ -895,9 +894,10 @@ private struct WatchTrackCollectionDetailView: View {
     let source: WatchTrackCollectionSource
     @State private var sortOrder = WatchTrackSortOrder.collection
     @State private var favoritesOnly = false
+    @State private var page = WatchDetailPage.initial
 
     var body: some View {
-        TabView {
+        TabView(selection: $page) {
             VStack(spacing: 4) {
                 collectionHero
                 if let headerActionTarget {
@@ -908,10 +908,22 @@ private struct WatchTrackCollectionDetailView: View {
                     )
                 }
             }
-            trackList
+            .tag(WatchDetailPage.hero)
+            List {
+                trackSections
+            }
+            .tag(WatchDetailPage.items)
         }
         .tabViewStyle(.verticalPage)
         .watchNowPlayingToolbar()
+        .watchViewOptions(isAvailable: page == .items) {
+            Picker("Sort", selection: $sortOrder) {
+                ForEach(WatchTrackSortOrder.allCases) { order in
+                    Text(order.title).tag(order)
+                }
+            }
+            Toggle("Favorites Only", isOn: $favoritesOnly)
+        }
         .onAppear {
             switch source {
             case .media(let item):
@@ -932,20 +944,6 @@ private struct WatchTrackCollectionDetailView: View {
             artworkItem: artworkItem,
             fallbackArtworkTrack: tracks.first
         )
-    }
-
-    private var trackList: some View {
-        List {
-            Section("View") {
-                Picker("Sort", selection: $sortOrder) {
-                    ForEach(WatchTrackSortOrder.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                Toggle("Favorites Only", isOn: $favoritesOnly)
-            }
-            trackSections
-        }
     }
 
     @ViewBuilder
@@ -986,11 +984,8 @@ private struct WatchTrackCollectionDetailView: View {
         @ViewBuilder row: () -> Row
     ) -> some View {
         Button {
-            if experience.playbackTarget == .remote {
-                remoteSession.requestQueueReplacement(
-                    .play,
-                    tracks: [track.companionPayload]
-                )
+            if experience.routeNewPlayback(phone: remoteSession) == .remote {
+                remoteSession.requestPlay(track, in: tracks)
             } else {
                 experience.play(track, in: tracks)
             }
@@ -1077,6 +1072,58 @@ private struct WatchTrackCollectionDetailView: View {
         case .artistAlbum(let album):
             return album.mediaSummary
         }
+    }
+}
+
+private enum WatchDetailPage: Hashable {
+    case hero
+    case items
+
+    static var initial: WatchDetailPage {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "EnsembleAutomationDetailPage") == "items" { return .items }
+        #endif
+        return .hero
+    }
+}
+
+/// Sort and filter controls live behind a toolbar button so lists open on their content.
+/// watchOS has no `Menu`, so the button opens a small sheet.
+private struct WatchViewOptionsModifier<Options: View>: ViewModifier {
+    let isAvailable: Bool
+    @ViewBuilder let options: () -> Options
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    if isAvailable {
+                        Spacer()
+                        Button {
+                            isPresented = true
+                        } label: {
+                            Image(systemName: EnsembleDesign.Icon.sort)
+                        }
+                        .accessibilityLabel("Sort and Filter")
+                    }
+                }
+            }
+            .sheet(isPresented: $isPresented) {
+                NavigationStack {
+                    List { options() }
+                        .navigationTitle("View")
+                }
+            }
+    }
+}
+
+private extension View {
+    func watchViewOptions<Options: View>(
+        isAvailable: Bool = true,
+        @ViewBuilder _ options: @escaping () -> Options
+    ) -> some View {
+        modifier(WatchViewOptionsModifier(isAvailable: isAvailable, options: options))
     }
 }
 
@@ -1522,17 +1569,21 @@ private struct WatchMediaActionButtons: View {
     let actions: [EnsembleMediaAction]
     let openPlaylistPicker: ([EnsembleTrack]) -> Void
     let requestDelete: () -> Void
+    /// Called after an action that finishes on tap, so a list-based menu can close itself.
+    let didPerform: () -> Void
 
     init(
         target: WatchMediaActionTarget,
         actions: [EnsembleMediaAction] = EnsembleMediaActionCatalog.ordered.map(\.action),
         openPlaylistPicker: @escaping ([EnsembleTrack]) -> Void,
-        requestDelete: @escaping () -> Void
+        requestDelete: @escaping () -> Void,
+        didPerform: @escaping () -> Void = {}
     ) {
         self.target = target
         self.actions = actions
         self.openPlaylistPicker = openPlaylistPicker
         self.requestDelete = requestDelete
+        self.didPerform = didPerform
     }
 
     var body: some View {
@@ -1602,6 +1653,7 @@ private struct WatchMediaActionButtons: View {
                             targetSourceKey: recent.sourceKey
                         )
                     }
+                    didPerform()
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
@@ -1614,6 +1666,7 @@ private struct WatchMediaActionButtons: View {
                         let compatibleTracks = tracks.filter { isCompatible($0, with: recent) }
                         _ = await experience.addToPlaylist(compatibleTracks, target: recent)
                     }
+                    didPerform()
                 } label: {
                     Label("Add to \(recent.title)", systemImage: descriptor.systemImage)
                 }
@@ -1630,6 +1683,7 @@ private struct WatchMediaActionButtons: View {
                     } else {
                         experience.toggleFavorite(track)
                     }
+                    didPerform()
                 } label: {
                     Label(
                         track.isFavorite == true ? "Unfavorite" : descriptor.title,
@@ -1641,7 +1695,10 @@ private struct WatchMediaActionButtons: View {
             }
         case .pin:
             if target.canPin(in: experience) {
-                Button { target.togglePin(in: experience) } label: {
+                Button {
+                    target.togglePin(in: experience)
+                    didPerform()
+                } label: {
                     Label(
                         target.isPinned(in: experience) ? "Unpin" : descriptor.title,
                         systemImage: target.isPinned(in: experience)
@@ -1684,7 +1741,7 @@ private struct WatchMediaActionButtons: View {
         Button {
             Task {
                 let tracks = await target.loadTracks(in: experience)
-                if experience.playbackTarget == .remote {
+                if experience.routeNewPlayback(phone: remoteSession) == .remote {
                     if kind == .playNext || kind == .playLast {
                         remoteSession.send(kind, tracks: tracks.map(\.companionPayload))
                     } else {
@@ -1714,9 +1771,10 @@ private struct WatchMediaActionButtons: View {
     }
 
     private func actionAvailability(for action: EnsembleMediaAction) -> MusicItemActionAvailability {
-        guard experience.playbackTarget == .remote,
-              [.play, .shuffle, .radio, .playNext, .playLast, .addToPlaylist,
-               .addToRecentPlaylist, .favorite].contains(action) else {
+        let isPlaybackAction = [.play, .shuffle, .radio, .playNext, .playLast].contains(action)
+        let device = isPlaybackAction ? experience.newPlaybackTarget(phone: remoteSession) : experience.playbackTarget
+        guard device == .remote,
+              isPlaybackAction || [.addToPlaylist, .addToRecentPlaylist, .favorite].contains(action) else {
             return .available
         }
         guard remoteSession.isReachable else {
@@ -2032,6 +2090,7 @@ private struct WatchCollectionPlaybackControls: View {
     let title: String
     let target: WatchMediaActionTarget
     let tracks: [EnsembleTrack]
+    @State private var loadingKind: WatchCompanionCommandKind?
 
     var body: some View {
         VStack(spacing: 2) {
@@ -2059,32 +2118,55 @@ private struct WatchCollectionPlaybackControls: View {
         kind: WatchCompanionCommandKind
     ) -> some View {
         Button {
-            if experience.playbackTarget == .remote {
-                remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
+            if tracks.isEmpty {
+                // Tracks are still loading: show progress on this button and play once they arrive.
+                loadingKind = kind
+                Task {
+                    let loaded = await target.loadTracks(in: experience)
+                    guard loadingKind == kind else { return }
+                    loadingKind = nil
+                    play(kind, tracks: loaded)
+                }
             } else {
-                switch kind {
-                case .shuffle:
-                    target.play(tracks, in: experience, shuffled: true)
-                case .radio:
-                    experience.playRadio(tracks)
-                default:
-                    target.play(tracks, in: experience)
+                play(kind, tracks: tracks)
+            }
+        } label: {
+            ZStack {
+                if loadingKind == kind {
+                    ProgressView()
+                } else {
+                    Image(systemName: systemImage)
                 }
             }
-            openNowPlaying()
-        } label: {
-            Image(systemName: systemImage)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(EnsembleDesign.Color.secondaryControlFill))
+            .frame(width: 34, height: 34)
+            .background(Circle().fill(EnsembleDesign.Color.secondaryControlFill))
         }
         .buttonStyle(.plain)
         .tint(EnsembleDesign.Color.primaryText)
         .accessibilityLabel("\(label) \(title)")
-        .disabled(tracks.isEmpty || remotePlaybackDisabled)
+        .accessibilityValue(loadingKind == kind ? "Loading" : "")
+        .disabled(loadingKind != nil || remotePlaybackDisabled)
+    }
+
+    private func play(_ kind: WatchCompanionCommandKind, tracks: [EnsembleTrack]) {
+        guard !tracks.isEmpty else { return }
+        if experience.routeNewPlayback(phone: remoteSession) == .remote {
+            remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
+        } else {
+            switch kind {
+            case .shuffle:
+                target.play(tracks, in: experience, shuffled: true)
+            case .radio:
+                experience.playRadio(tracks)
+            default:
+                target.play(tracks, in: experience)
+            }
+        }
+        openNowPlaying()
     }
 
     private var remotePlaybackDisabled: Bool {
-        experience.playbackTarget == .remote
+        experience.newPlaybackTarget(phone: remoteSession) == .remote
             && !remoteSession.canControl(sourceKeys: target.sourceKeys)
     }
 }
@@ -2170,6 +2252,38 @@ private struct WatchNavigateToMediaKey: EnvironmentKey {
 
 private struct WatchOpenNowPlayingKey: EnvironmentKey {
     static let defaultValue: () -> Void = {}
+}
+
+private extension WatchExperienceModel {
+    /// Playback started on the Watch plays here, unless the iPhone is already playing.
+    func newPlaybackTarget(phone: WatchSessionModel) -> EnsemblePlaybackTarget {
+        !playback.isPlaying && phone.isPlayingOnPhone ? .remote : .local
+    }
+
+    /// Points controls at the device new playback goes to and returns it.
+    func routeNewPlayback(phone: WatchSessionModel) -> EnsemblePlaybackTarget {
+        let target = newPlaybackTarget(phone: phone)
+        playbackTarget = target
+        return target
+    }
+}
+
+private extension WatchSessionModel {
+    /// Queues the list on the iPhone from the tapped track, as Watch playback does.
+    func requestPlay(_ track: EnsembleTrack, in tracks: [EnsembleTrack]) {
+        guard let index = tracks.firstIndex(where: {
+            $0.id == track.id && $0.sourceKey == track.sourceKey && $0.playlistItemID == track.playlistItemID
+        }) else {
+            requestQueueReplacement(.play, tracks: [track.companionPayload])
+            return
+        }
+        let window = EnsembleCompanionQueuePolicy.playWindow(count: tracks.count, startIndex: index)
+        requestQueueReplacement(
+            .play,
+            tracks: tracks[window.range].map(\.companionPayload),
+            startIndex: window.startIndex
+        )
+    }
 }
 
 private extension EnvironmentValues {
@@ -2304,7 +2418,6 @@ private enum WatchQueueSection: String, CaseIterable, Identifiable {
 private struct WatchQueueView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
     @EnvironmentObject private var remoteSession: WatchSessionModel
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -2315,11 +2428,6 @@ private struct WatchQueueView: View {
             }
         }
         .navigationTitle("Queue")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { dismiss() }
-            }
-        }
         .task(id: "\(experience.playbackTarget)-\(remoteSession.isReachable)") {
             if experience.playbackTarget == .remote, remoteSession.isReachable {
                 remoteSession.requestQueue()
@@ -2549,15 +2657,12 @@ private struct WatchNowPlayingView: View {
     @EnvironmentObject private var playback: WatchPlaybackController
     @EnvironmentObject private var remoteSession: WatchSessionModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.watchNavigateToMedia) private var navigateToMedia
     @State private var artwork: UIImage?
     @State private var blurredArtwork: UIImage?
     @State private var showsMoreActions = false
-    @State private var showsQueue = false
-    @State private var showsPlaybackTargets = false
-    @State private var showsSystemNowPlaying = false
     @State private var currentPlaylistTracks: [EnsembleTrack] = []
     @State private var showsCurrentPlaylistPicker = false
-    @State private var showsCurrentItemActions = false
     @State private var showsCurrentDeleteConfirmation = false
 
     var body: some View {
@@ -2581,11 +2686,21 @@ private struct WatchNowPlayingView: View {
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
 
-                            Text(presentation.artist)
-                                .font(.subheadline)
-                                .foregroundStyle(EnsembleDesign.Color.secondaryText)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(1)
+                            HStack(spacing: 4) {
+                                Image(
+                                    systemName: experience.playbackTarget == .remote
+                                        ? EnsembleDesign.Icon.devicePhone
+                                        : EnsembleDesign.Icon.deviceWatch
+                                )
+                                .font(.caption2)
+                                .foregroundStyle(EnsembleDesign.Color.accent)
+                                .accessibilityLabel(experience.playbackTarget == .remote ? "Playing on iPhone" : "Playing on Watch")
+
+                                Text(presentation.artist)
+                                    .font(.subheadline)
+                                    .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
                         .padding(.horizontal, 12)
 
@@ -2641,83 +2756,15 @@ private struct WatchNowPlayingView: View {
                 nextButton
             }
         }
-        .confirmationDialog("More Actions", isPresented: $showsMoreActions, titleVisibility: .visible) {
-            Button {
-                showsQueue = true
-            } label: {
-                Label("Queue", systemImage: EnsembleDesign.Icon.queue)
-            }
-
-            Button {
-                showsPlaybackTargets = true
-            } label: {
-                Label(
-                    "Playback Target",
-                    systemImage: experience.playbackTarget == .local
-                        ? EnsembleDesign.Icon.deviceWatch
-                        : EnsembleDesign.Icon.devicePhone
-                )
-            }
-
-            Button {
-                showsSystemNowPlaying = true
-            } label: {
-                Label("Output", systemImage: EnsembleDesign.Icon.airPlayAudio)
-            }
-
-            Button {
-                showsCurrentItemActions = true
-            } label: {
-                Label("Current Item Actions", systemImage: EnsembleDesign.Icon.trackActionsCircle)
-            }
+        .sheet(isPresented: $showsMoreActions) {
+            moreActions
         }
-        .confirmationDialog("Playback Target", isPresented: $showsPlaybackTargets, titleVisibility: .visible) {
-            playbackTargetButtons
-        }
-        .confirmationDialog(
-            "Current Item Actions",
-            isPresented: $showsCurrentItemActions,
-            titleVisibility: .visible
-        ) {
-            currentItemActionButtons
-        }
-        .sheet(isPresented: $showsQueue) {
-            NavigationStack {
-                WatchQueueView()
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.string(forKey: "EnsembleAutomationStartSurface") == "nowPlaying.more" {
+                showsMoreActions = true
             }
-        }
-        .sheet(isPresented: $showsSystemNowPlaying) {
-            NowPlayingView()
-        }
-        .sheet(isPresented: $showsCurrentPlaylistPicker) {
-            NavigationStack {
-                if experience.playbackTarget == .remote {
-                    WatchRemotePlaylistPicker(tracks: currentPlaylistTracks)
-                } else {
-                    WatchPlaylistPicker(tracks: currentPlaylistTracks)
-                }
-            }
-        }
-        .alert(
-            "Delete \(currentActionTrack?.title ?? "Track")?",
-            isPresented: $showsCurrentDeleteConfirmation
-        ) {
-            if let track = currentActionTrack {
-                Button("Delete", role: .destructive) {
-                    if experience.playbackTarget == .remote {
-                        remoteSession.send(
-                            .deleteCurrentItem,
-                            itemID: track.id,
-                            itemSourceKey: track.sourceKey
-                        )
-                    } else {
-                        Task { _ = await experience.delete(track.summary) }
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This removes it from your Plex library.")
+            #endif
         }
         .task(id: artworkIdentity) {
             await loadArtwork()
@@ -2760,28 +2807,78 @@ private struct WatchNowPlayingView: View {
         }
     }
 
-    @ViewBuilder
-    private var playbackTargetButtons: some View {
-        Button {
-            experience.playbackTarget = .local
-        } label: {
-            Label(
-                "This Watch",
-                systemImage: experience.playbackTarget == .local
-                    ? EnsembleDesign.Icon.selectionCheckmark
-                    : EnsembleDesign.Icon.deviceWatch
-            )
-        }
+    /// One flat list of full-width rows, laid out like Apple Music's Now Playing More menu.
+    private var moreActions: some View {
+        NavigationStack {
+            List {
+                NavigationLink {
+                    WatchQueueView()
+                } label: {
+                    Label("Queue", systemImage: EnsembleDesign.Icon.queue)
+                }
 
-        Button {
-            experience.playbackTarget = .remote
-        } label: {
-            Label(
-                "iPhone",
-                systemImage: experience.playbackTarget == .remote
-                    ? EnsembleDesign.Icon.selectionCheckmark
-                    : EnsembleDesign.Icon.devicePhone
-            )
+                Button {
+                    experience.playbackTarget = experience.playbackTarget == .local ? .remote : .local
+                    showsMoreActions = false
+                } label: {
+                    if experience.playbackTarget == .local {
+                        Label("Control iPhone", systemImage: EnsembleDesign.Icon.devicePhone)
+                    } else {
+                        Label("Control Watch", systemImage: EnsembleDesign.Icon.deviceWatch)
+                    }
+                }
+
+                if let currentTrack = currentActionTrack {
+                    WatchMediaActionButtons(
+                        target: .track(currentTrack, queue: experience.libraryTracks),
+                        actions: [.addToPlaylist, .addToRecentPlaylist, .favorite,
+                                  .goToAlbum, .goToArtist, .share, .delete],
+                        openPlaylistPicker: { tracks in
+                            currentPlaylistTracks = tracks
+                            showsCurrentPlaylistPicker = true
+                        },
+                        requestDelete: { showsCurrentDeleteConfirmation = true },
+                        didPerform: { showsMoreActions = false }
+                    )
+                }
+            }
+            .navigationTitle("More")
+        }
+        .environment(\.watchNavigateToMedia) { destination in
+            showsMoreActions = false
+            dismiss()
+            navigateToMedia(destination)
+        }
+        .sheet(isPresented: $showsCurrentPlaylistPicker) {
+            NavigationStack {
+                if experience.playbackTarget == .remote {
+                    WatchRemotePlaylistPicker(tracks: currentPlaylistTracks)
+                } else {
+                    WatchPlaylistPicker(tracks: currentPlaylistTracks)
+                }
+            }
+        }
+        .alert(
+            "Delete \(currentActionTrack?.title ?? "Track")?",
+            isPresented: $showsCurrentDeleteConfirmation
+        ) {
+            if let track = currentActionTrack {
+                Button("Delete", role: .destructive) {
+                    if experience.playbackTarget == .remote {
+                        remoteSession.send(
+                            .deleteCurrentItem,
+                            itemID: track.id,
+                            itemSourceKey: track.sourceKey
+                        )
+                    } else {
+                        Task { _ = await experience.delete(track.summary) }
+                    }
+                    showsMoreActions = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This removes it from your Plex library.")
         }
     }
 
@@ -2902,42 +2999,6 @@ private struct WatchNowPlayingView: View {
         experience.playbackTarget == .local ? experience.playbackStatusMessage : remoteSession.statusMessage
     }
 
-    private var remoteRepeatTitle: String {
-        switch remoteSession.snapshot?.repeatMode {
-        case .all:
-            return "Repeat All"
-        case .one:
-            return "Repeat One"
-        case .off, nil:
-            return "Repeat Off"
-        }
-    }
-
-    private var localRepeatTitle: String {
-        switch experience.repeatMode {
-        case .all: return "Repeat All"
-        case .one: return "Repeat One"
-        case .off: return "Repeat Off"
-        }
-    }
-
-    @ViewBuilder
-    private var currentItemActionButtons: some View {
-        if let currentTrack = currentActionTrack {
-            WatchMediaActionButtons(
-                target: .track(currentTrack, queue: experience.libraryTracks),
-                actions: [.addToPlaylist, .addToRecentPlaylist, .favorite,
-                          .goToAlbum, .goToArtist, .share, .delete],
-                openPlaylistPicker: { tracks in
-                    currentPlaylistTracks = tracks
-                    showsCurrentPlaylistPicker = true
-                }
-            ) {
-                showsCurrentDeleteConfirmation = true
-            }
-        }
-    }
-
     private var currentActionTrack: EnsembleTrack? {
         if experience.playbackTarget == .local {
             return experience.currentQueueItem?.track
@@ -3039,6 +3100,7 @@ private extension View {
 
 private struct WatchNowPlayingToolbarLink: View {
     @EnvironmentObject private var experience: WatchExperienceModel
+    @EnvironmentObject private var playback: WatchPlaybackController
     @EnvironmentObject private var remoteSession: WatchSessionModel
     @Environment(\.watchOpenNowPlaying) private var openNowPlaying
 
@@ -3049,26 +3111,47 @@ private struct WatchNowPlayingToolbarLink: View {
             ZStack {
                 Circle()
                     .fill(EnsembleDesign.Color.secondaryControlFill)
-                Image(
-                    systemName: experience.playbackTarget == .local
-                        ? EnsembleDesign.Icon.deviceWatch
-                        : EnsembleDesign.Icon.devicePhone
-                )
+                Image(systemName: EnsembleDesign.Icon.waveform)
+                    .font(.system(size: 15, weight: .semibold))
+                    .symbolEffect(.variableColor.iterative, isActive: isPlaying)
                 Circle()
                     .trim(from: 0, to: progress)
                     .stroke(EnsembleDesign.Color.primaryText, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 34, height: 34)
+            .overlay(alignment: .bottomTrailing) {
+                if hasTrack {
+                    Image(systemName: isOnPhone ? EnsembleDesign.Icon.devicePhone : EnsembleDesign.Icon.deviceWatch)
+                        .font(.system(size: 8, weight: .bold))
+                        .frame(width: 15, height: 15)
+                        .background(Circle().fill(EnsembleDesign.Color.accent))
+                        .foregroundStyle(.white)
+                        .offset(x: 3, y: 3)
+                }
+            }
         }
         .buttonStyle(.plain)
         .tint(EnsembleDesign.Color.primaryText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Now Playing")
+        .accessibilityValue(hasTrack ? (isOnPhone ? "On iPhone" : "On Watch") : "Nothing playing")
+    }
+
+    private var isOnPhone: Bool {
+        experience.playbackTarget == .remote
+    }
+
+    private var hasTrack: Bool {
+        isOnPhone ? remoteSession.snapshot?.currentTrack != nil : playback.currentTrack != nil
+    }
+
+    private var isPlaying: Bool {
+        isOnPhone ? remoteSession.isPlaying : playback.isPlaying
     }
 
     private var progress: Double {
-        experience.playbackTarget == .local ? experience.playback.progress : remoteSession.progress
+        isOnPhone ? remoteSession.progress : playback.progress
     }
 }
 

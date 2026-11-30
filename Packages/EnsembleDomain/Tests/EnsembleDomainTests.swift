@@ -327,4 +327,40 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(decoded.booleanValue, true)
         XCTAssertEqual(decoded.repeatMode, .one)
     }
+
+    func testCompanionPlaySendsAWindowAroundTheTappedTrack() {
+        let cases: [(count: Int, tapped: Int, limit: Int, range: Range<Int>, start: Int)] = [
+            (12, 4, 100, 0..<12, 4),        // a whole album fits
+            (1_000, 0, 100, 0..<100, 0),    // first song of a long list
+            (1_000, 500, 100, 475..<575, 25), // middle keeps a quarter before it
+            (1_000, 999, 100, 900..<1_000, 99), // last song keeps the window full
+            (0, 0, 100, 0..<0, 0)
+        ]
+        for testCase in cases {
+            let window = EnsembleCompanionQueuePolicy.playWindow(
+                count: testCase.count,
+                startIndex: testCase.tapped,
+                limit: testCase.limit
+            )
+            XCTAssertEqual(window.range, testCase.range, "count \(testCase.count), tapped \(testCase.tapped)")
+            XCTAssertEqual(window.startIndex, testCase.start, "count \(testCase.count), tapped \(testCase.tapped)")
+        }
+    }
+
+    func testCompanionPlayStartIndexIsOptionalAndClamped() throws {
+        // An older Watch build sends one track and no start index.
+        let legacy = Data(#"{"id":"\#(UUID().uuidString)","kind":"play"}"#.utf8)
+        let decoded = try JSONDecoder().decode(EnsembleCompanionCommand.self, from: legacy)
+        XCTAssertNil(decoded.startIndex)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(decoded.startIndex, trackCount: 1), 0)
+
+        let roundTrip = try JSONDecoder().decode(
+            EnsembleCompanionCommand.self,
+            from: JSONEncoder().encode(EnsembleCompanionCommand(kind: .play, startIndex: 3))
+        )
+        XCTAssertEqual(roundTrip.startIndex, 3)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(3, trackCount: 5), 3)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(5, trackCount: 5), 0)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(-1, trackCount: 5), 0)
+    }
 }

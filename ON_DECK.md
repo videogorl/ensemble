@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Watch playback skips through the whole queue when watchOS refuses the audio route (2026-11-29)
+
+- Evidence (physical Series 10 on its charger, build of `feature/watch-nav-controls`): tapping track 1 of a 12-track
+  album started Watch playback; watchOS showed "Choose where to play audio" with the speaker disabled while
+  charging. After closing it (it reappeared once), Now Playing had moved to track 8, then to track 12 with Next
+  disabled and an empty queue. Nothing in this branch touches the Watch player; `WatchPlaybackController.start`
+  sets `.failed` when `activate` fails, and something then advances the queue.
+- Impact: with no audio route (charging, no headphones), one tap burns through the album and leaves the queue at
+  its end instead of on the tapped track.
+- Next step: find what advances after a failed activation (item-failure observers or the auto-advance path in
+  `WatchExperienceModel`) and stop on the first failure, keeping the tapped track current.
+
+## Suspected: Watch Play Next, Play Last and Add to Playlist send whole lists to the iPhone (2026-11-29)
+
+- Evidence: Watch-to-iPhone queue replacements are now capped at 100 tracks because a 3,460-track playlist's Play
+  never reached the iPhone (Watch Connectivity's message limit is about 64 KB). `WatchMediaActionButtons` still
+  sends every loaded track for `.playNext`, `.playLast` and `.addItemsToPlaylist`. Not reproduced.
+- Impact (suspected): those actions on a large playlist fail silently in iPhone mode.
+- Next step: try Play Next on "All Music" in iPhone mode; if it fails, send in chunks (playlist adds must not be
+  truncated) or let the iPhone resolve the collection by ID.
+
 ## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 
 - Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the entitlement

@@ -8,6 +8,7 @@ import WatchConnectivity
 struct WatchRemoteQueueReplacementRequest {
     let kind: WatchCompanionCommandKind
     let tracks: [WatchCompanionTrackPayload]
+    var startIndex: Int?
 }
 
 @MainActor
@@ -40,6 +41,11 @@ final class WatchSessionModel: NSObject, ObservableObject {
 
     var isPlaying: Bool {
         snapshot?.playbackState.isPlaying ?? false
+    }
+
+    /// The iPhone is reachable and playing, so playback started on the Watch should go there.
+    var isPlayingOnPhone: Bool {
+        isReachable && isPlaying
     }
 
     var currentTrackTitle: String {
@@ -82,18 +88,25 @@ final class WatchSessionModel: NSObject, ObservableObject {
     @discardableResult
     func requestQueueReplacement(
         _ kind: WatchCompanionCommandKind,
-        tracks: [WatchCompanionTrackPayload]
+        tracks: [WatchCompanionTrackPayload],
+        startIndex: Int? = nil
     ) -> Bool {
         guard !tracks.isEmpty else { return false }
         guard kind == .play || kind == .shuffle || kind == .radio else {
             send(kind, tracks: tracks)
             return true
         }
+        // A large playlist does not fit in one Watch Connectivity message, so send at most the play window:
+        // the first tracks for Play, a random sample for Shuffle and Radio.
+        let limit = EnsembleCompanionQueuePolicy.playWindowLimit
+        let tracks = startIndex != nil || tracks.count <= limit
+            ? tracks
+            : Array(kind == .play ? tracks.prefix(limit) : tracks.shuffled().prefix(limit))
         if shouldConfirmQueueReplacement {
-            pendingQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks)
+            pendingQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks, startIndex: startIndex)
             return false
         }
-        send(kind, queueRevision: snapshot?.queueRevision, tracks: tracks)
+        send(kind, queueRevision: snapshot?.queueRevision, tracks: tracks, startIndex: startIndex)
         return true
     }
 
@@ -104,6 +117,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
             request.kind,
             queueRevision: snapshot?.queueRevision,
             tracks: request.tracks,
+            startIndex: request.startIndex,
             booleanValue: true
         )
     }
@@ -143,6 +157,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
         itemPlaylistItemID: String? = nil,
         queueRevision: Int? = nil,
         tracks: [WatchCompanionTrackPayload]? = nil,
+        startIndex: Int? = nil,
         booleanValue: Bool? = nil,
         repeatMode: WatchCompanionRepeatMode? = nil,
         targetID: String? = nil,
@@ -178,6 +193,7 @@ final class WatchSessionModel: NSObject, ObservableObject {
             itemPlaylistItemID: itemPlaylistItemID,
             queueRevision: queueRevision,
             tracks: tracks,
+            startIndex: startIndex,
             booleanValue: booleanValue,
             repeatMode: repeatMode,
             targetID: targetID,
@@ -187,7 +203,11 @@ final class WatchSessionModel: NSObject, ObservableObject {
         inFlightCommandID = command.id
         inFlightCompletion = completion
         if kind == .play || kind == .shuffle || kind == .radio {
-            inFlightQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks ?? [])
+            inFlightQueueReplacement = WatchRemoteQueueReplacementRequest(
+                kind: kind,
+                tracks: tracks ?? [],
+                startIndex: startIndex
+            )
         }
         isCommandInFlight = true
 

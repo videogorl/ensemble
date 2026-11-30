@@ -1292,7 +1292,7 @@ public final class WatchExperienceModel: ObservableObject {
     @Published public private(set) var detailTracks: [EnsembleTrack] = []
     @Published public private(set) var pinnedItemIDs: Set<String> = []
     @Published public private(set) var statusMessage = "Loading Ensemble"
-    @Published public private(set) var isCatalogSyncing = false
+    @Published public private(set) var isCatalogRefreshing = false
     @Published public private(set) var detailStatusMessage = "Loading"
     @Published public private(set) var playbackStatusMessage = "Ready"
     @Published public private(set) var playlistTargets: [EnsemblePlexPlaylistTarget] = []
@@ -2259,11 +2259,11 @@ public final class WatchExperienceModel: ObservableObject {
         sourceAccounts = Self.buildSourceAccounts(from: discoveredServers)
         libraries = (try? catalog.selectedLibraries(from: discoveredServers, fallbackToAllDiscovered: false)) ?? []
         pruneMediaToSelectedLibraries()
-        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Sync selected libraries to refresh."
+        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Refresh to update the library."
     }
 
-    public func syncSelectedLibraries() {
-        guard !isCatalogSyncing else { return }
+    public func refreshSelectedLibraries() {
+        guard !isCatalogRefreshing else { return }
         refresh()
     }
 
@@ -2481,13 +2481,13 @@ public final class WatchExperienceModel: ObservableObject {
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogSyncing = false
+            isCatalogRefreshing = false
             statusMessage = "Using cached library (offline simulation)"
             return
         }
         #endif
-        isCatalogSyncing = true
-        defer { if !Task.isCancelled { isCatalogSyncing = false } }
+        isCatalogRefreshing = true
+        defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()
         statusMessage = "Checking iCloud credentials"
 
@@ -2573,7 +2573,7 @@ public final class WatchExperienceModel: ObservableObject {
             return
         }
 
-        statusMessage = "Syncing selected libraries"
+        statusMessage = "Updating library"
         let cachedPins = (allCatalogSnapshot ?? catalogSnapshot)?.pins ?? []
         let pinnedReferences = await cloudPreferences.pinnedReferences()
         let snapshot = try await catalog.refreshSnapshot(
