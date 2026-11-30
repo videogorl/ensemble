@@ -416,9 +416,22 @@ final class EnsembleDomainTests: XCTestCase {
         for (order, favoritesOnly, expected) in cases {
             let arranged = EnsembleCompanionCollection.arranged(
                 rows, order: order, favoritesOnly: favoritesOnly,
-                title: \.title, artist: { $0.artist }, isFavorite: \.favorite
+                id: \.title, title: \.title, artist: { $0.artist }, isFavorite: \.favorite
             )
             XCTAssertEqual(arranged.map(\.title), expected, "\(order) favoritesOnly \(favoritesOnly)")
+        }
+
+        // Same-titled songs land in the same order whatever order each device read them in.
+        typealias Song = (id: String, title: String, artist: String)
+        let ties: [Song] = [("9", "Cheap Thrills", "Sia"), ("4", "Cheap Thrills", "Sia feat. Sean Paul"), ("2", "Cheap Thrills", "Sia")]
+        for order in [EnsembleCompanionCollection.Order.title, .indexedTitleAscending, .indexedTitleDescending] {
+            let arrange = { (songs: [Song]) in
+                EnsembleCompanionCollection.arranged(
+                    songs, order: order, favoritesOnly: false, id: \.id, title: \.title, artist: { $0.artist }, isFavorite: { _ in false }
+                ).map(\.id)
+            }
+            XCTAssertEqual(arrange(ties), arrange(ties.reversed()), "\(order)")
+            XCTAssertEqual(arrange(ties), order == .indexedTitleDescending ? ["4", "9", "2"] : ["2", "9", "4"], "\(order)")
         }
     }
 }

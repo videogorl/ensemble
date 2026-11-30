@@ -28,16 +28,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step, if a huge add from the picker matters: send the collection with the target server and let the iPhone
   filter to it.
 
-## Suspected: the Watch Songs list stalls while the iPhone plays (2026-11-29)
+## Suspected: the Watch app aborted inside the accessibility runtime while a tool read its screen (2026-11-29)
 
-- Evidence (physical Series 10, Control iPhone, iPhone playing): with Songs open (about 21k rows), its accessibility
-  tree never loaded within a minute and Device MCP fell back to OCR. Closing Queue over it left the app frozen
-  mid-transition for more than 20 s, and the app had to be relaunched. `WatchCategoryView` observes `WatchSessionModel`
-  (and did before this branch), so each iPhone snapshot (about once a second while playing) re-renders and re-sorts
-  every song.
-- Impact: Songs is sluggish or stuck whenever the Watch controls a playing iPhone.
-- Next step: keep the sorted sections out of `body` (cache them keyed by the catalog, order and filter) and read
-  the session from the row buttons only; then repeat the Queue-over-Songs check.
+- Evidence: on the physical Series 10 (build 202611291824.6820), during repeated Queue open/close over Songs with
+  Device MCP polling the accessibility tree, the app crashed as Now Playing closed back to Songs: EXC_CRASH SIGABRT,
+  OBJC termination code 1, main thread libobjc abort inside UIAccessibility → AXRuntime from the run loop, no
+  Ensemble frames and no exception reason. Report: `~/Library/Caches/com.proxyman.devicemcp/DeviceFiles/
+  00008310-00004D890C62601E/Reports/Ensemble Watch-2026-11-29-183004.ips`. It happened once in about 15 open/close
+  cycles; the rest of the run and a later check had no crash.
+- Impact: unknown for people without an accessibility client; likely tied to an external accessibility query
+  hitting a view being torn down.
+- Next step: symbolicate the report against the watchOS 27.2 shared cache, and try the same loop with VoiceOver on
+  (no Device MCP) to see whether a real accessibility client reproduces it.
 
 ## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 

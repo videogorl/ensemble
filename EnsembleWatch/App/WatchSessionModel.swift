@@ -45,7 +45,38 @@ final class WatchSessionModel: NSObject, ObservableObject {
     override init() {
         super.init()
         activate()
+        #if DEBUG
+        startAutomationPhoneTicks()
+        #endif
     }
+
+    #if DEBUG
+    private var automationTickTimer: Timer?
+
+    /// `-EnsembleAutomationPhoneTicks YES`: applies a playing iPhone snapshot every second, as a paired iPhone
+    /// does while it plays, so a simulator can show what those updates cost.
+    private func startAutomationPhoneTicks() {
+        guard UserDefaults.standard.bool(forKey: "EnsembleAutomationPhoneTicks") else { return }
+        var tick = 0.0
+        automationTickTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                tick += 1
+                self.apply(WatchCompanionSessionSnapshot(
+                    currentTrack: WatchCompanionTrackSnapshot(
+                        id: "automation", sourceKey: nil, title: "Automation Tick", artistName: "Probe",
+                        albumTitle: nil, artworkData: nil
+                    ),
+                    playbackState: .playing, playbackError: nil, currentTime: tick, duration: 600,
+                    currentQueueIndex: 0, queueCount: 1, isShuffleEnabled: false, repeatMode: .off,
+                    updatedAt: Date(), supportsCollections: true
+                ))
+                self.updateSystemNowPlayingProxy()
+                self.statusMessage = "Connected to iPhone"
+            }
+        }
+    }
+    #endif
 
     var isPlaying: Bool {
         snapshot?.playbackState.isPlaying ?? false

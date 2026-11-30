@@ -77,6 +77,30 @@ public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The songs under one index letter of the Songs list.
+public struct WatchSongSection: Equatable, Sendable {
+    public let letter: String
+    public var tracks: [EnsembleTrack]
+
+    /// `tracks` arranged in `order` and split into runs of the same index letter.
+    public static func sections(_ tracks: [EnsembleTrack], order: EnsembleCompanionCollection.Order) -> [WatchSongSection] {
+        var sections: [WatchSongSection] = []
+        let arranged = EnsembleCompanionCollection.arranged(
+            tracks, order: order, favoritesOnly: false,
+            id: \.id, title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
+        )
+        for track in arranged {
+            let letter = track.title.ensembleIndexingLetter
+            if sections.last?.letter == letter {
+                sections[sections.count - 1].tracks.append(track)
+            } else {
+                sections.append(WatchSongSection(letter: letter, tracks: [track]))
+            }
+        }
+        return sections
+    }
+}
+
 /// A Watch presentation group for same-named regular or smart playlists.
 public struct WatchPlaylistGroup: Identifiable, Equatable, Sendable {
     public let playlists: [EnsembleMediaSummary]
@@ -1329,6 +1353,7 @@ public final class WatchExperienceModel: ObservableObject {
     private var hiddenIdentities: Set<HiddenMediaIdentity> = []
     private var allCatalogSnapshot: EnsemblePlexCatalogSnapshot?
     private var libraryTrackCache: [EnsembleTrack]?
+    private var songSectionCache: [String: [WatchSongSection]] = [:]
     private var albumGroupCache: [WatchMediaGroup]?
     private var artistGroupCache: [WatchMediaGroup]?
     private var playlistGroupCache: [WatchPlaylistGroup]?
@@ -1451,6 +1476,7 @@ public final class WatchExperienceModel: ObservableObject {
 
     private func invalidateBrowseProjections() {
         libraryTrackCache = nil
+        songSectionCache = [:]
         albumGroupCache = nil
         artistGroupCache = nil
         playlistGroupCache = nil
@@ -1461,6 +1487,22 @@ public final class WatchExperienceModel: ObservableObject {
         let groups = WatchPlaylistGroup.grouped(catalogSnapshot?.playlists ?? [], preferences: mergingPreferences)
         playlistGroupCache = groups
         return groups
+    }
+
+    /// Songs or Favorites by index letter, in the Watch's list order. Sorting every song takes a noticeable
+    /// fraction of a second, so it runs once per catalog, order and filter, not on every redraw.
+    public func librarySongSections(
+        favoritesOnly: Bool,
+        order: EnsembleCompanionCollection.Order
+    ) -> [WatchSongSection] {
+        let key = "\(favoritesOnly)-\(order.rawValue)"
+        if let cached = songSectionCache[key] { return cached }
+        let sections = WatchSongSection.sections(
+            favoritesOnly ? libraryTracks.filter { $0.isFavorite == true } : libraryTracks,
+            order: order
+        )
+        songSectionCache[key] = sections
+        return sections
     }
 
     public var libraryTracks: [EnsembleTrack] {

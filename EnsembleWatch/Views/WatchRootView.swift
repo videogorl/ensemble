@@ -3,6 +3,7 @@ import EnsembleDesignTokens
 import EnsemblePlex
 import EnsembleWatchCore
 import Foundation
+import OSLog
 import SwiftUI
 import WatchKit
 #if canImport(UIKit)
@@ -19,6 +20,7 @@ struct WatchRootView: View {
     @State private var selectedPin: EnsembleMediaSummary?
     @State private var hasHandledRemotePresentationForActivePhase = false
     @State private var hasAppliedAutomationRoute = false
+    @State private var openNowPlayingHandler = WatchOpenNowPlayingAction.Handler()
 
     var body: some View {
         NavigationStack(path: $navigationPath) {
@@ -62,14 +64,16 @@ struct WatchRootView: View {
         .environmentObject(experience)
         .environmentObject(experience.playback)
         .environmentObject(remoteSession)
+        .environment(\.watchSession, remoteSession)
         .environment(\.watchNavigateToMedia) { destination in
             navigationPath.append(destination)
         }
-        .environment(\.watchOpenNowPlaying) {
-            selectNowPlayingSource()
-            showsNowPlaying = true
-        }
+        .environment(\.watchOpenNowPlaying, WatchOpenNowPlayingAction(handler: openNowPlayingHandler))
         .onAppear {
+            openNowPlayingHandler.action = {
+                selectNowPlayingSource()
+                showsNowPlaying = true
+            }
             experience.start()
         }
         .onChange(of: experience.isReady) { _, isReady in
@@ -536,9 +540,17 @@ private struct WatchPersonalizationView: View {
     }
 }
 
+#if DEBUG
+/// Simulator measurements (`log stream --predicate 'category == "probe"'`).
+enum WatchProbe {
+    static let logger = Logger(subsystem: "com.videogorl.ensemble.watchkitapp", category: "probe")
+}
+#endif
+
 private struct WatchCategoryView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
-    @EnvironmentObject private var remoteSession: WatchSessionModel
+    /// Read on tap only: observing it would redraw every song on each iPhone update (about once a second).
+    @Environment(\.watchSession) private var remoteSession
     @Environment(\.watchOpenNowPlaying) private var openNowPlaying
     let category: EnsembleLibraryCategory
     @State private var searchText = ""
@@ -607,19 +619,25 @@ private struct WatchCategoryView: View {
     }
 
     private var songList: some View {
-        let sections = songSections(for: songTracks)
-        // The order the rows show, so a tapped song is followed by the ones below it.
-        let tracks = sections.flatMap(\.tracks)
+        #if DEBUG
+        let probeStart = Date()
+        #endif
+        let sections = songSections
+        #if DEBUG
+        WatchProbe.logger.debug("songs rebuild count=\(sections.reduce(0) { $0 + $1.tracks.count }, privacy: .public) ms=\(Int(Date().timeIntervalSince(probeStart) * 1000), privacy: .public)")
+        #endif
         let collection = songCollection
         return List {
-            if tracks.isEmpty {
+            if sections.isEmpty {
                 emptyCategoryRow
             } else {
                 ForEach(sections, id: \.letter) { section in
                     Section(section.letter) {
                         ForEach(section.tracks, id: \.watchListID) { track in
                             Button {
-                                if experience.routeNewPlayback(phone: remoteSession) == .remote {
+                                // The order the rows show, so a tapped song is followed by the ones below it.
+                                let tracks = sections.flatMap(\.tracks)
+                                if let remoteSession, experience.routeNewPlayback(phone: remoteSession) == .remote {
                                     remoteSession.requestPlay(track, in: tracks, collection: collection)
                                 } else {
                                     experience.play(track, in: tracks)
@@ -629,7 +647,7 @@ private struct WatchCategoryView: View {
                                 WatchTrackRow(track: track)
                             }
                             .buttonStyle(.plain)
-                            .watchMediaSwipeActions(.track(track, queue: tracks))
+                            .watchMediaSwipeActions(.track(track))
                         }
                     }
                 }
@@ -720,32 +738,17 @@ private struct WatchCategoryView: View {
             .foregroundStyle(EnsembleDesign.Color.secondaryText)
     }
 
-    private var songTracks: [EnsembleTrack] {
-        switch category {
-        case .favorites:
-            return experience.libraryTracks.filter { $0.isFavorite == true }.filter(matchesSearch)
-        case .songs:
-            return experience.libraryTracks.filter(matchesSearch)
-        default:
-            return []
+    /// Songs or Favorites as the list shows them, sorted once per catalog and order by the model; a search filters
+    /// that.
+    private var songSections: [WatchSongSection] {
+        guard category == .songs || category == .favorites else { return [] }
+        let sections = experience.librarySongSections(favoritesOnly: category == .favorites, order: songOrder)
+        guard !searchText.isEmpty else { return sections }
+        return sections.compactMap { section in
+            var section = section
+            section.tracks = section.tracks.filter(matchesSearch)
+            return section.tracks.isEmpty ? nil : section
         }
-    }
-
-    private func songSections(for tracks: [EnsembleTrack]) -> [(letter: String, tracks: [EnsembleTrack])] {
-        var sections: [(letter: String, tracks: [EnsembleTrack])] = []
-        let ordered = EnsembleCompanionCollection.arranged(
-            tracks, order: songOrder, favoritesOnly: false,
-            title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
-        )
-        for track in ordered {
-            let letter = track.title.ensembleIndexingLetter
-            if sections.last?.letter == letter {
-                sections[sections.count - 1].tracks.append(track)
-            } else {
-                sections.append((letter: letter, tracks: [track]))
-            }
-        }
-        return sections
     }
 
     private var songOrder: EnsembleCompanionCollection.Order {
@@ -1028,7 +1031,7 @@ private struct WatchTrackCollectionDetailView: View {
             row()
         }
         .buttonStyle(.plain)
-        .watchMediaSwipeActions(.track(track, queue: tracks))
+        .watchMediaSwipeActions(.track(track))
     }
 
     private var albumDiscs: [(number: Int, tracks: [EnsembleTrack])] {
@@ -1064,7 +1067,7 @@ private struct WatchTrackCollectionDetailView: View {
             sourceTracks,
             order: sortOrder.companionOrder,
             favoritesOnly: favoritesOnly,
-            title: \.title,
+            id: \.id, title: \.title,
             artist: \.artistName,
             isFavorite: { $0.isFavorite == true }
         )
@@ -1203,7 +1206,7 @@ private enum WatchMediaActionTarget: Identifiable {
     case playlistGroup(WatchPlaylistGroup)
     case genre(EnsembleGenreSummary)
     case artistAlbum(WatchArtistAlbumSummary)
-    case track(EnsembleTrack, queue: [EnsembleTrack])
+    case track(EnsembleTrack)
 
     var id: String {
         switch self {
@@ -1215,7 +1218,7 @@ private enum WatchMediaActionTarget: Identifiable {
             return "genre:\(genre.sourceKey):\(genre.id)"
         case .artistAlbum(let album):
             return "artistAlbum:\(album.id)"
-        case .track(let track, _):
+        case .track(let track):
             return "track:\(track.id)"
         }
     }
@@ -1230,7 +1233,7 @@ private enum WatchMediaActionTarget: Identifiable {
             return genre.title
         case .artistAlbum(let album):
             return album.title
-        case .track(let track, _):
+        case .track(let track):
             return track.title
         }
     }
@@ -1245,13 +1248,13 @@ private enum WatchMediaActionTarget: Identifiable {
             return [genre.sourceKey]
         case .artistAlbum(let album):
             return album.tracks.map(\.sourceKey)
-        case .track(let track, _):
+        case .track(let track):
             return [track.sourceKey]
         }
     }
 
     var albumDestination: WatchMediaActionDestination? {
-        guard case .track(let track, _) = self,
+        guard case .track(let track) = self,
               let albumID = track.albumID, !albumID.isEmpty,
               let albumTitle = track.albumTitle, !albumTitle.isEmpty else {
             return nil
@@ -1288,7 +1291,7 @@ private enum WatchMediaActionTarget: Identifiable {
                     sourceKey: item.sourceKey
                 )
             )
-        case .track(let track, _):
+        case .track(let track):
             guard let artistID = track.artistID,
                   let artistTitle = track.artistName,
                   !artistID.isEmpty,
@@ -1335,7 +1338,7 @@ private enum WatchMediaActionTarget: Identifiable {
             return group.primaryPlaylist
         case .artistAlbum(let album):
             return album.mediaSummary
-        case .track(let track, _):
+        case .track(let track):
             return track.summary
         case .genre:
             return nil
@@ -1419,7 +1422,7 @@ private enum WatchMediaActionTarget: Identifiable {
     }
 
     var trackForFavorite: EnsembleTrack? {
-        if case .track(let track, _) = self { return track }
+        if case .track(let track) = self { return track }
         return nil
     }
 
@@ -1447,7 +1450,7 @@ private enum WatchMediaActionTarget: Identifiable {
                     artistName: $0.subtitle
                 )
             }
-        case .track(let track, _):
+        case .track(let track):
             return Self.makeShareURL(
                 kind: .track,
                 title: track.title,
@@ -1531,31 +1534,15 @@ private enum WatchMediaActionTarget: Identifiable {
             return await experience.loadTracks(for: genre)
         case .artistAlbum(let album):
             return album.tracks
-        case .track(let track, _):
+        case .track(let track):
             return [track]
-        }
-    }
-
-    @MainActor
-    func play(in experience: WatchExperienceModel, shuffled: Bool = false) {
-        switch self {
-        case .media(let item):
-            experience.play(item, shuffled: shuffled)
-        case .playlistGroup(let group):
-            experience.play(group, shuffled: shuffled)
-        case .artistAlbum(let album):
-            experience.play(album.tracks, shuffled: shuffled)
-        case .genre:
-            break
-        case .track(let track, let queue):
-            experience.play(track, in: queue)
         }
     }
 
     @MainActor
     func play(_ tracks: [EnsembleTrack], in experience: WatchExperienceModel, shuffled: Bool = false) {
         guard !tracks.isEmpty else { return }
-        if case .track(let track, _) = self, !shuffled {
+        if case .track(let track) = self, !shuffled {
             experience.play(track, in: tracks)
         } else {
             experience.play(tracks, shuffled: shuffled)
@@ -2361,8 +2348,32 @@ private struct WatchNavigateToMediaKey: EnvironmentKey {
     static let defaultValue: (WatchMediaActionDestination) -> Void = { _ in }
 }
 
+private struct WatchSessionKey: EnvironmentKey {
+    static let defaultValue: WatchSessionModel? = nil
+}
+
 private struct WatchOpenNowPlayingKey: EnvironmentKey {
-    static let defaultValue: () -> Void = {}
+    static let defaultValue = WatchOpenNowPlayingAction()
+}
+
+/// Opens Now Playing. It keeps one identity for the app's life, so a view reading it is not redrawn each time the
+/// root redraws (a fresh closure would count as a change on every iPhone update).
+struct WatchOpenNowPlayingAction: Sendable {
+    /// Set once by the root view and only used on the main actor.
+    final class Handler: @unchecked Sendable {
+        @MainActor var action: () -> Void = {}
+    }
+
+    let handler: Handler
+
+    init(handler: Handler = Handler()) {
+        self.handler = handler
+    }
+
+    @MainActor
+    func callAsFunction() {
+        handler.action()
+    }
 }
 
 private extension WatchExperienceModel {
@@ -2399,7 +2410,14 @@ private extension EnvironmentValues {
         set { self[WatchNavigateToMediaKey.self] = newValue }
     }
 
-    var watchOpenNowPlaying: () -> Void {
+    /// The iPhone session for views that only act on it. Unlike `@EnvironmentObject`, reading it does not redraw
+    /// the view on every iPhone update.
+    var watchSession: WatchSessionModel? {
+        get { self[WatchSessionKey.self] }
+        set { self[WatchSessionKey.self] = newValue }
+    }
+
+    var watchOpenNowPlaying: WatchOpenNowPlayingAction {
         get { self[WatchOpenNowPlayingKey.self] }
         set { self[WatchOpenNowPlayingKey.self] = newValue }
     }
@@ -2938,7 +2956,7 @@ private struct WatchNowPlayingView: View {
 
                 if let currentTrack = currentActionTrack {
                     WatchMediaActionButtons(
-                        target: .track(currentTrack, queue: experience.libraryTracks),
+                        target: .track(currentTrack),
                         actions: [.addToPlaylist, .addToRecentPlaylist, .favorite,
                                   .goToAlbum, .goToArtist, .share, .delete],
                         openPlaylistPicker: { tracks in

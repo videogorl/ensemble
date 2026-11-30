@@ -332,7 +332,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         let songs = try await fixture.coordinator.companionTracks(for: .init(kind: .songs, members: [], order: .indexedTitleAscending))
         XCTAssertFalse(songs.contains { $0.id == "ghost-1" })
         XCTAssertEqual(songs.map(\.title), EnsembleCompanionCollection.arranged(
-            songs, order: .indexedTitleAscending, favoritesOnly: false, title: \.title, artist: \.artistName, isFavorite: \.isFavorite
+            songs, order: .indexedTitleAscending, favoritesOnly: false, id: \.id, title: \.title, artist: \.artistName, isFavorite: \.isFavorite
         ).map(\.title))
         XCTAssertGreaterThan(songs.count, 40)
     }

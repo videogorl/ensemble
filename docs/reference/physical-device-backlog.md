@@ -1503,6 +1503,13 @@ charger, iPhone locked and driven only from the Watch): with Control iPhone pinn
 on "12 - There's a Good Reason…" queued the songs listed after it; Shuffle ¡UNO! played the album shuffled with
 Shuffle On; Control Watch switched Now Playing back to the Watch.
 
+Songs freeze fix (build 202611291824.6820 and a 18:37 rebuild, iPhone playing): Songs returned its accessibility tree
+on every read and after 60 s idle, scrolled promptly, and Queue opened and closed over it in about 1-3 s per step
+with no freeze; a deep song tap queued the songs after it, and same-titled songs ("Angel" by Gavin Friday, then
+Massive Attack) queue in the list's order. One accessibility-runtime crash during the loop is in `ON_DECK.md`.
+Simulator probe (`-EnsembleAutomationPhoneTicks YES`, Songs open, 40 s): 62 list rebuilds at about 266 ms each
+before, 1 after.
+
 Still owed:
 
 - Watch audio and Crown volume, and opening Ensemble from the system Now Playing app while the Watch plays: the
