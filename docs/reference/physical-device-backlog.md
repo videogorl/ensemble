@@ -1496,6 +1496,13 @@ Done; More is one level of rounded-rectangle rows; the toolbar badge shows a pho
 is titled with the artist; Play on an unloaded 3,460-track playlist showed a spinner, then reached the iPhone
 (after capping replacements at 100 tracks).
 
+Rechecked the same day after the Watch began naming lists for the iPhone (build 202611291750.4666, Watch on its
+charger, iPhone locked and driven only from the Watch): with Control iPhone pinned and the iPhone paused, tapping
+¡UNO! track 1 played it on the iPhone with Next enabled and the rest of the album queued; Next advanced the iPhone;
+"All Music" (3,460 tracks) played on the iPhone with 3,459 upcoming (rows shown plus "3,370 more songs"); a Songs tap
+on "12 - There's a Good Reason…" queued the songs listed after it; Shuffle ¡UNO! played the album shuffled with
+Shuffle On; Control Watch switched Now Playing back to the Watch.
+
 Still owed:
 
 - Watch audio and Crown volume, and opening Ensemble from the system Now Playing app while the Watch plays: the
