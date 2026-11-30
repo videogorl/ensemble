@@ -132,15 +132,40 @@ Also seen: after leaving Playlists and returning through
 than the earlier selection (hypothesis: the debug route resets the selection; not
 compared with a sidebar click).
 
-## iPhone 16 Pro: blocked
+## iPhone 16 Pro (iOS 27.3), steps 6, 6b and 6d
 
-The phone was locked; Device MCP's unlock request to Felicity timed out after 300 s,
-so no iPhone row was run. The build is installed. Unblock: Felicity unlocks the phone
-and the iPhone rows in the backlog are run.
+Driven with Device MCP after Felicity unlocked the phone. A newer build from another
+thread (`202611291823.6820`) had been installed meanwhile; it was replaced with this
+run's `202611291215.1620`, proven with `devicectl device info apps`.
+
+| Check | Result |
+| --- | --- |
+| Detail: album (The Maybe Man, Phantom Thread), artist (a-ha), merged artist (AJR), single playlist (Lyrics), merged playlist ("music to get high to", 2 sources), genre (Blues), Favorites, Mood (Airy) open with sections and artwork and play | PASS (Play showed Pause each time, then paused) |
+| Artist: hero artwork on push and back, collapsing title, sort and More menus | PASS: no flash or re-trim in push or back frames; title appears on scroll; both menus open and close |
+| Browse: Artists, Albums, Playlists, Genres sort, filter, search, open and play | PASS (Genres has no sort or filter in its list; its detail does) |
+| Albums StageFlow in landscape | PASS: the current album stays centred, nav bar hidden; rotating back restores both |
+| Songs: filter, search, open, play, pull to refresh | PASS |
+| Songs sort | FAIL (suspected): each choice applied one selection late (Duration left Title order; Date Added then showed Duration order); a relaunch applied the saved order. Other screens sorted at once. Recorded in `ON_DECK.md` |
+| Track lists: Songs, album (track numbers), playlist, artist favourited tracks, Mood, Search songs, Favorites, Stage Flow track panel: leading and trailing swipe revealed, long-press menu, tap to play with indicator | PASS (actions revealed and dismissed, not run) |
+| Disc headers on a multi-disc album | NOT RUN |
+| Scroll index on Songs | PASS by scrubbing; single taps on a letter after scrolling played the row underneath twice (suspected, synthesized input) |
+| Row model: fast scroll away and back keeps titles and artwork; indicator moves to the tapped row and leaves the old one; pull to refresh while playing keeps artwork and the indicator | PASS (the scroll returned to the top after refresh) |
+| Download redraw | NOT RUN: iPhone track rows offer no per-track Download (albums and artists do) |
+| Playing row accessibility label | Read from the tree (VoiceOver not enabled): the playing row drops its duration but says nothing about playing ("À quai, Yann Tiersen · Amélie"). Added to `known-issues` |
+| Queue: rows in Continue Playing, Autoplay and History show title, artist and artwork; a track queued twice shows two rows; tapping a row and Next update the list | PASS. No Up Next section appeared, because Play Last appends to Continue Playing |
+| Queue drag reorder by Device MCP | Suspected FAIL: a one-row drag moved the row about five rows up (synthesized; matches the existing `ON_DECK.md` entry) |
+| Remove from Queue | PASS from the row's ⋯ menu (the right copy removed, neighbour kept). In the long-press menu the system "Ask Siri" item draws over Remove from Queue (suspected; `ON_DECK.md`) |
+| Rating redraw; artwork after the server returns from offline | NOT RUN (Felicity's decision; network not changed) |
+
+Also seen: a blue visualizer graphic draws over the queue's Autoplay header, and
+Search's pinned tiles carry the same id four times in their accessibility identifiers.
 
 ## Left behind
 
 Mac: app quit, no playback started, download removed, drag-out folder emptied. iPad:
 the "abba" search is probably in Recent Searches; a "downs" Songs filter that was set
-before the run was cleared; playback untouched. iPhone: new build installed, not
-launched, still locked.
+before the run was cleared; playback untouched. iPhone: this run's build installed in
+place of another thread's newer one; queue changed (Alma queued twice, one removed,
+one reordered, playback moved on); sorts and filters restored; "metric" may remain in
+Search; no downloads, ratings, favourites or playlist edits; volume untouched; paused
+and locked.

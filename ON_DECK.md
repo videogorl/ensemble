@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the iPhone Songs sort applies one choice late (2026-11-29)
+
+- Evidence: iPhone 16 Pro, build `202611291215.1620` (`16b2c076`), Device MCP. Choosing Duration from Songs' sort
+  menu left the rows in Title order; choosing Date Added then showed Duration order while the menu read "Date
+  Added ↓". A relaunch applied the saved Date Added order. Albums, Artists and Playlists sorted at once.
+- Code read, no cause found: `EnsembleBrowseSortMenu` sets `trackSortOption`, whose `didSet` updates
+  `tracksFilterOptions` and `scheduleTracks()` with the new option; `SongsView` rebuilds sections on the new
+  snapshot, and `TrackListChange` reloads when the order changes.
+- Impact: Songs shows the wrong order after a sort change until the next change or relaunch.
+- Next step: reproduce on the simulator (`PhoneBrowseAcceptanceUITests` already opens the sort menu) with the
+  journey log; log the committed snapshot's first rows and the table decision per sort change.
+
+## Suspected: small iPhone UI findings from the step 6 close-out (2026-11-29)
+
+- Queue long-press menu: the system "Ask Siri" item draws over "Remove from Queue", so it cannot be tapped there;
+  the row's ⋯ menu works. Next step: check the menu by hand on iOS 27.3.
+- Songs scroll index: after scrolling, a single tap on a letter played the row underneath (twice). Scrubbing
+  works. May be the synthesized tap. Next step: tap a letter by hand.
+- Queue: a blue visualizer graphic draws over the Autoplay header.
+- Search: pinned tiles' accessibility identifiers repeat the same id four times.
+
 ## Confirmed: an older installed build down-migrates the Mac store (2026-11-29)
 
 - Evidence: during the step 6 Mac checks a bare `open "ensemble://…"` launched `/Applications/Ensemble.app`
@@ -615,6 +636,8 @@ identical probes, the health cache lifetimes, and the five-minute sync fallback.
 
 - Evidence: Device MCP drags from row 2's handle to row 4 swapped rows 1 and 2 (three times, 0.2 s and 0.6 s
   holds). May be the tool's synthesized path rather than the app.
+- 2026-11-29, iPhone 16 Pro: a one-row Device MCP drag (1.2 s hold, about 87 pt up) moved the row about five rows
+  up; an earlier drag scrolled the list instead. Still synthesized input.
 - Next step: repeat with a finger; if it reproduces, look at `moveRowAt` and the drag delegate both being
   enabled in `QueueTableView.swift`.
 

@@ -435,43 +435,15 @@ Not run or only partly run on the simulator:
 
 Every other iPhone row passed on the simulator and still needs one physical
 pass before step 0 is called verified.
-- Step 6 rows below: build `202611291215.1620` (`16b2c076`) was installed on
-  the 16 Pro on 2026-11-29 but not run; the phone stayed locked (unlock
-  request unanswered). Rating redraws are skipped by Felicity's decision.
-- Step 6 shared detail screen: album, artist (including a merged artist),
-  playlist (single and merged), genre, Favorites and Mood each open, show
-  their sections and artwork, and play. On Artist, check the hero artwork
-  does not flash or re-trim on push or back, the collapsing title appears on
-  scroll, and the sort and More menus work. Passed on the iPhone 17 Pro
-  simulator for album, artist, playlist, genre and Favorites only.
-- Step 6b shared browse screen: Artists, Albums, Playlists, Songs and Genres
-  each open, sort, filter, search, open a detail and play a track; Albums
-  StageFlow rotation keeps the album in view and hides the nav bar; pull to
-  refresh on Songs (not exercised in the simulator).
-- Step 6d part 1, one track-list host, at `ea5b1f2c` or later: on Songs,
-  album detail (track numbers, disc headers), playlist detail (artwork),
-  artist favourited tracks, Mood, Search songs and Favorites, a leading and a
-  trailing swipe action, a long-press context menu, tap to play with the
-  play-state indicator, and a 1,000+ row Songs scroll with the scroll index.
-  Also Stage Flow's track panel in landscape and pull to refresh on Songs,
-  which the simulator run did not exercise. Simulator results:
-  [step 6d note](../investigations/2026-11-10-step-6d-track-list-host.md).
-- Step 6d part 2, one row model, at `d27961ee` or later: on Songs, a fast
-  scroll away and back keeps titles and artwork; the play-state indicator
-  moves to the tapped row; pull to refresh or a sync that changes tracks
-  does not flicker artwork, lose the indicator or jump the scroll; a rating
-  or download change shows on visible rows without scrolling (not exercised
-  on the simulator: it would change data). With VoiceOver, the playing row
-  announces the indicator rather than the duration (see `known-issues`).
-- Step 6d part 3, the queue on the row model, at `6dc28d59` or later: on
-  the Now Playing queue, rows show title, artist and artwork in Up Next,
-  Continue Playing, Autoplay and History; a track queued twice shows two
-  rows; a drag reorder within Up Next keeps titles and artwork on the right
-  rows and plays in the new order; Remove from Queue (long-press menu)
-  removes that row; skipping or tapping a row updates the list; artwork
-  appears after the server comes back from offline (retry path, not
-  exercised in the simulator). Drag reorder by finger, not the synthesized
-  drag the simulator run used.
+- Step 6 iPhone rows: run on the 16 Pro on 2026-11-29
+  ([close-out note](../investigations/2026-11-29-step-6-close-out.md)); detail,
+  browse, StageFlow, track-list swipes and menus, the row model and the queue
+  passed there. Still owed: disc headers on a multi-disc album; a per-row
+  download redraw (iPhone rows offer no per-track Download, so it needs an album
+  download with its rows visible); rating redraw (skipped by Felicity's
+  decision); VoiceOver on the playing row; a finger drag reorder in Up Next;
+  artwork after the server returns from offline; and the Songs sort, which
+  applied one choice late (see `ON_DECK.md`).
 
 ## Mac
 
