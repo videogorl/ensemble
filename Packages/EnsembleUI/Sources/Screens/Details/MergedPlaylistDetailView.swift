@@ -15,7 +15,6 @@ public struct MergedPlaylistDetailView: View {
     @State private var renameTargets: [Playlist] = []
     @State private var deleteTarget: Playlist?
     @State private var editTarget: Playlist?
-    @State private var favoriteOverrides: [String: Bool] = [:]
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
 
@@ -46,6 +45,12 @@ public struct MergedPlaylistDetailView: View {
                 mediaType: .playlist,
                 menu: .playlist(
                     PlaylistDetailMenuActions(
+                        rating: MediaRatingControl(
+                            playlist: viewModel.displayPlaylist.primaryPlaylist,
+                            copies: playlists,
+                            presenter: sourceActionPresenter,
+                            deps: deps
+                        ),
                         favoriteAvailability: .combined(
                             playlists.map { $0.actionAvailability(for: .favorite) }
                         ),
@@ -201,18 +206,12 @@ public struct MergedPlaylistDetailView: View {
     // MARK: - Header
 
     private func isFavorite(_ playlist: Playlist) -> Bool {
-        favoriteOverrides[playlist.sourceScopedID] ?? playlist.isFavorite
+        deps.mutationCoordinator.rating(for: playlist) == .favorite
     }
 
     private func setFavorite(_ isFavorite: Bool, for playlist: Playlist) {
-        let previous = self.isFavorite(playlist)
-        favoriteOverrides[playlist.sourceScopedID] = isFavorite
         Task {
-            do {
-                try await deps.mutationCoordinator.setFavorite(isFavorite, for: playlist)
-            } catch {
-                favoriteOverrides[playlist.sourceScopedID] = previous
-            }
+            _ = try? await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlist)
         }
     }
 

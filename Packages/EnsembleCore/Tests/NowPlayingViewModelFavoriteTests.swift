@@ -915,6 +915,61 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertEqual(playback.appliedRatings.map(\.rating), [10, 0])
     }
 
+    func testQuickRatingChangesSaveOnlyTheLastChoiceAndRestoreTheLastSavedRating() async throws {
+        struct TestError: Error {}
+        // Each row: the sends that fail, what is sent, and what is shown at the end.
+        let rows: [(failing: [Int?], sent: [Int?], shown: MediaRating)] = [
+            ([], [10, nil], .unrated),
+            ([nil], [10, nil], .favorite),
+            ([10], [10, nil], .unrated),
+            ([10, nil], [10, nil], .disliked)
+        ]
+        for row in rows {
+            let harness = makeViewModel()
+            let viewModel = harness.viewModel
+            let track = Track(id: "1", key: "/library/metadata/1", title: "Test", rating: 2)
+            var sent: [Int?] = []
+            var stored: [Int] = []
+            var firstSend: CheckedContinuation<Void, Never>?
+            viewModel.trackRatingStoreHandlerForTesting = { _, rating in stored.append(rating) }
+            viewModel.trackRatingMutationHandlerForTesting = { _, rating in
+                sent.append(rating)
+                if sent.count == 1 { await withCheckedContinuation { firstSend = $0 } }
+                if row.failing.contains(rating) { throw TestError() }
+            }
+
+            let first = Task { await viewModel.setTrackRating(.favorite, for: track) }
+            while firstSend == nil { await Task.yield() }
+            let skipped = Task { await viewModel.setTrackRating(.disliked, for: track) }
+            while viewModel.trackRating(track) != .disliked { await Task.yield() }
+            let last = Task { await viewModel.setTrackRating(.unrated, for: track) }
+            while viewModel.trackRating(track) != .unrated { await Task.yield() }
+            firstSend?.resume()
+
+            let accepted = await [first.value, skipped.value, last.value]
+            XCTAssertEqual(accepted, [!row.failing.contains(10), false, !row.failing.contains(nil)], "\(row)")
+            XCTAssertEqual(sent, row.sent, "\(row)")
+            XCTAssertEqual(viewModel.trackRating(track), row.shown, "\(row)")
+            XCTAssertEqual(stored.last, row.shown.storedRating, "\(row)")
+        }
+    }
+
+    func testLockScreenRatingReplacesAnEarlierChoice() async {
+        let track = Track(id: "1", key: "/library/metadata/1", title: "Test", rating: 10)
+        let harness = makeViewModel(initialTrack: track)
+        let viewModel = harness.viewModel
+        viewModel.trackRatingMutationHandlerForTesting = { _, _ in }
+        viewModel.trackRatingStoreHandlerForTesting = { _, _ in }
+        await waitForProjectionPropagation()
+        await viewModel.setTrackRating(.favorite, for: track)
+
+        harness.playbackService.setCurrentTrack(track.withRating(2))
+        await waitForProjectionPropagation()
+
+        XCTAssertEqual(viewModel.trackRating(track), .disliked)
+        XCTAssertEqual(viewModel.currentRating, .disliked)
+    }
+
     func testPlayUsesOptimisticFavoriteRating() async {
         let viewModelTuple = makeViewModel()
         let viewModel = viewModelTuple.viewModel
@@ -1106,7 +1161,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         playback.setCurrentTrack(track)
         await waitForProjectionPropagation()
         await viewModel.setTrackFavorite(true, for: track)
-        viewModel.currentRating = .loved
+        viewModel.currentRating = .favorite
 
         await viewModel.toggleRatingForTesting()
         viewModel.play(track: track)
@@ -1146,7 +1201,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
 
         playback.setCurrentTrack(freeAccountTrack)
         await waitForProjectionPropagation()
-        viewModel.currentRating = .loved
+        viewModel.currentRating = .favorite
 
         await viewModel.toggleRatingForTesting()
 

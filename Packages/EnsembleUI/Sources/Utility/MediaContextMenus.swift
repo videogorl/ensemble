@@ -103,6 +103,13 @@ struct TrackActionsContextMenu: View {
         )
 
         SwiftUIMediaMenuRenderer(
+            rating: MediaRatingControl(
+                track: track,
+                copies: mutationTracks,
+                nowPlayingVM: nowPlayingVM,
+                presenter: sourceActionPresenter,
+                deps: deps
+            ),
             sections: MediaMenuCatalog.sections(
                 for: .track,
                 context: context,
@@ -329,6 +336,12 @@ struct AlbumActionsContextMenu: View {
         }
 
         SwiftUIMediaMenuRenderer(
+            rating: MediaRatingControl(
+                album: album,
+                copies: backingAlbums,
+                presenter: sourceActionPresenter,
+                deps: deps
+            ),
             sections: MediaMenuCatalog.sections(
                 for: .album,
                 context: .library,
@@ -933,6 +946,12 @@ struct PlaylistActionsContextMenu: View {
         let isPinned = pinManager.isPinned(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
 
         SwiftUIMediaMenuRenderer(
+            rating: MediaRatingControl(
+                playlist: playlist,
+                copies: mutationPlaylists,
+                presenter: sourceActionPresenter,
+                deps: deps
+            ),
             sections: MediaMenuCatalog.sections(
                 for: .playlist(isSmart: playlist.isSmart),
                 context: .library,
@@ -1139,6 +1158,12 @@ struct MergedPlaylistActionsContextMenu: View {
         }
 
         SwiftUIMediaMenuRenderer(
+            rating: MediaRatingControl(
+                playlist: displayPlaylist.primaryPlaylist,
+                copies: displayPlaylist.playlists,
+                presenter: sourceActionPresenter,
+                deps: deps
+            ),
             sections: MediaMenuCatalog.sections(
                 for: .mergedPlaylist(isSmart: displayPlaylist.isSmart),
                 context: context,

@@ -940,7 +940,7 @@ extension PlexTrack {
             artworkPath: thumb ?? parentThumb ?? grandparentThumb ?? art,
             streamKey: streamURL,
             sourceKey: sourceKey,
-            isFavorite: (userRating ?? 0) > 0
+            isFavorite: MediaRating(rating: Int(userRating ?? 0)) == .favorite
         )
     }
 }

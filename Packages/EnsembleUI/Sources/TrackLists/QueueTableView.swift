@@ -108,7 +108,7 @@ final class QueueItemCell: UITableViewCell {
         with item: QueueItem,
         content: TrackRowContent,
         artworkLoader: ArtworkLoaderProtocol,
-        contextMenu: @escaping () -> UIMenu?
+        contextMenu: @escaping (@escaping () -> UIContextMenuInteraction?) -> UIMenu?
     ) {
         titleLabel.text = content.title
         subtitleLabel.text = content.subtitle
@@ -121,9 +121,11 @@ final class QueueItemCell: UITableViewCell {
 
         // Resolved when the menu opens: a drag reorder moves cells without reconfiguring them.
         contextMenuButton.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { completion in completion(contextMenu()?.children ?? []) }
+            UIDeferredMenuElement.uncached { [weak contextMenuButton] completion in
+                completion(contextMenu { contextMenuButton?.contextMenuInteraction }?.children ?? [])
+            }
         ])
-        contextMenuButton.isHidden = contextMenu() == nil
+        contextMenuButton.isHidden = contextMenu { nil } == nil
 
         artwork.show(item.track, artworkLoader: artworkLoader) { [weak artworkImageView] image in
             artworkImageView?.image = image
@@ -239,9 +241,8 @@ public struct QueueTableView: UIViewRepresentable {
     }
     
     public func updateUIView(_ tableView: UITableView, context: Context) {
-        // Rows are queue items, so duplicates of one track stay distinct. Any
-        // change to the shown items or sections reloads. A row shows only its
-        // item's track and source, so there is no in-place redraw.
+        // Rows are queue items, so duplicates of one track stay distinct. Added,
+        // removed or moved rows reload the table.
         let dataChanged: Bool
         if context.coordinator.showHistory != showHistory {
             dataChanged = true
@@ -269,8 +270,17 @@ public struct QueueTableView: UIViewRepresentable {
         }
 
         if dataChanged {
+            let shownSections = context.coordinator.sections
             context.coordinator.rebuildSections()
-            tableView.reloadData()
+            let hasSameRows = shownSections.elementsEqual(context.coordinator.sections) {
+                $0.type == $1.type && $0.items.map(\.id) == $1.items.map(\.id)
+            }
+            if hasSameRows {
+                // Only song details changed, such as a rating. A reload would close a row's open menu.
+                context.coordinator.reconfigureVisibleRows(in: tableView)
+            } else {
+                tableView.reloadData()
+            }
         }
     }
     
@@ -317,7 +327,7 @@ public struct QueueTableView: UIViewRepresentable {
             let type: SectionType
             let items: [QueueItem]
 
-            enum SectionType {
+            enum SectionType: Equatable {
                 case history
                 case upNext
                 case continuePlaying
@@ -450,14 +460,25 @@ public struct QueueTableView: UIViewRepresentable {
             }
 
             let cell = tableView.dequeueReusableCell(withIdentifier: "QueueItemCell", for: indexPath) as! QueueItemCell
-            guard let item = item(at: indexPath) else { return cell }
+            configure(cell, at: indexPath)
+            return cell
+        }
+
+        func reconfigureVisibleRows(in tableView: UITableView) {
+            for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+                guard let cell = tableView.cellForRow(at: indexPath) as? QueueItemCell else { continue }
+                configure(cell, at: indexPath)
+            }
+        }
+
+        private func configure(_ cell: QueueItemCell, at indexPath: IndexPath) {
+            guard let item = item(at: indexPath) else { return }
             cell.configure(
                 with: item,
                 content: TrackRowContent(queueTrack: item.track),
                 artworkLoader: artworkLoader,
-                contextMenu: { [weak self] in self?.contextMenu(forItemId: item.id) }
+                contextMenu: { [weak self] in self?.contextMenu(forItemId: item.id, interaction: $0) }
             )
-            return cell
         }
         
         public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -562,13 +583,16 @@ public struct QueueTableView: UIViewRepresentable {
                 return nil
             }
             
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                self?.contextMenu(forItemId: item.id)
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak tableView] _ in
+                self?.contextMenu(forItemId: item.id) { tableView?.contextMenuInteraction }
             }
         }
 
         /// Builds the menu for a row from the current queue, so it stays correct after local reorders.
-        func contextMenu(forItemId itemId: String) -> UIMenu? {
+        func contextMenu(
+            forItemId itemId: String,
+            interaction: @escaping () -> UIContextMenuInteraction?
+        ) -> UIMenu? {
             let queueIndex = showHistory ? nil : queueItems.firstIndex(where: { $0.id == itemId })
             guard let track = (sections.lazy.flatMap(\.items).first { $0.id == itemId })?.track else { return nil }
             let resolvedActions = interactionModel.resolve(for: track)
@@ -577,6 +601,7 @@ public struct QueueTableView: UIViewRepresentable {
                 for: track,
                 resolvedActions: resolvedActions,
                 context: queueIndex == nil ? .history : .queue(canRemove: true),
+                interaction: interaction,
                 onRemoveFromQueue: queueIndex.map { index in
                     { [weak self] in
                         self?.onRemoveFromQueue(index)

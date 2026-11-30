@@ -429,7 +429,7 @@ public struct ControlsCard: View {
     private func isAvailable(_ action: NowPlayingSecondaryAction) -> Bool {
         action.isAvailable(
             for: playbackProjection.currentTrack,
-            isFavorited: ratingProjection.currentRating != .none,
+            isFavorited: ratingProjection.currentRating != .unrated,
             canAddToLibrary: playbackProjection.currentTrack.map(viewModel.canAddTrackToLibrary) ?? false,
             hasRecentPlaylist: recentPlaylistTitle != nil
         )
@@ -484,7 +484,7 @@ public struct ControlsCard: View {
                         : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .accessibilityLabel(action == .favorite && ratingProjection.currentRating != .none ? "Unfavorite" : action.title)
+            .accessibilityLabel(action == .favorite && ratingProjection.currentRating != .unrated ? "Unfavorite" : action.title)
             .accessibilityValue(action == .visualizer ? (settingsManager.visualizerEnabled ? "On" : "Off") : "")
             .accessibilityIdentifier("nowPlaying.secondary.\(action.rawValue)")
             .disabled(!isAvailable(action))
@@ -494,7 +494,7 @@ public struct ControlsCard: View {
 
     private func secondaryActionIcon(_ action: NowPlayingSecondaryAction) -> String {
         switch action {
-        case .favorite: return ratingProjection.currentRating.icon
+        case .favorite: return ratingProjection.currentRating.nowPlayingIcon
         case .visualizer where settingsManager.visualizerEnabled: return action.systemImage + ".fill"
         default: return action.systemImage
         }
@@ -502,17 +502,31 @@ public struct ControlsCard: View {
 
     private func isSecondaryActionActive(_ action: NowPlayingSecondaryAction) -> Bool {
         switch action {
-        case .favorite: return ratingProjection.currentRating != .none
+        case .favorite: return ratingProjection.currentRating != .unrated
         case .visualizer: return settingsManager.visualizerEnabled
         default: return false
         }
     }
 
+    private func isInOverflowMenu(_ action: NowPlayingSecondaryAction) -> Bool {
+        #if os(iOS)
+        // The rating row covers Favorite.
+        if action == .favorite { return false }
+        #endif
+        return isAvailable(action)
+    }
+
     private var secondaryOverflowMenu: some View {
         Menu {
+            #if os(iOS)
+            if let track = playbackProjection.currentTrack,
+               let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel) {
+                MediaRatingMenuRow(control: rating)
+            }
+            #endif
             ForEach(Array(NowPlayingSecondaryMenu.sections.enumerated()), id: \.offset) { _, actions in
                 Section {
-                    ForEach(actions.filter(isAvailable)) { action in
+                    ForEach(actions.filter(isInOverflowMenu)) { action in
                         if action == .visualizer {
                             Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
                                 secondaryActionLabel(action)
@@ -540,7 +554,7 @@ public struct ControlsCard: View {
     private func secondaryActionLabel(_ action: NowPlayingSecondaryAction) -> some View {
         switch action {
         case .airPlay: Label("AirPlay…", systemImage: action.systemImage)
-        case .favorite: MediaActionLabel(kind: .favorite(isFavorited: ratingProjection.currentRating != .none, usesFilledIcon: false))
+        case .favorite: MediaActionLabel(kind: .favorite(isFavorited: ratingProjection.currentRating != .unrated, usesFilledIcon: false))
         case .addToPlaylist: MediaActionLabel(kind: .addToPlaylist)
         case .addToRecentPlaylist: MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle ?? "Recent Playlist"))
         case .addToLibrary: MediaActionLabel(kind: .addToLibrary)

@@ -246,6 +246,7 @@ extension LibraryRepository {
         return try result.get()
     }
 
+    // Matches `MediaRating`, which this package can't import.
     private static var favoriteTrackPredicate: NSPredicate {
         NSPredicate(format: "isFavorite == YES OR (isFavorite == nil AND rating >= 8)")
     }

@@ -1485,3 +1485,20 @@ Still owed:
 - More rows that change data (Favorite, Add to Playlist, Delete) and Share were not tapped (no test-owned items).
 - On 42 mm the bottom-right sort button covers the end of a long row title ("¡Viva la Cobra!"), and long artist
   names truncate in the title; judge whether that's OK.
+
+## Rating row in iPhone and iPad menus, 2026-11-30
+
+Applies to the rating row commit on `feat/context-menu-tristate-favorites`. Only simulators have run it, with saves
+held on the device (`ENSEMBLE_AUTOMATION_RATING_SAVES`), so no rating has reached a real source.
+
+Still owed (changing real ratings needs Felicity's go-ahead):
+
+- iPhone: in a song, album and playlist menu, the highlight and filled icon follow a tap, and quick taps feel right.
+- iPhone: VoiceOver reads the selected choice.
+- iPad with a pinned album or playlist: the sidebar pin menu closes after a choice and shows it when reopened. The
+  simulator library had no pins, so this has not been checked.
+- A real Plex rating saves, and shows in another Plex client.
+- Apple Music song (iPhone SE; adding a favorite needs Felicity's go-ahead): Dislike is off, and No Rating is off
+  for a favorite.
+- Lock screen or Siri: rating the playing song updates an open app's row.
+- Apple Watch: a Plex song rated 1-7 no longer shows as a favorite.

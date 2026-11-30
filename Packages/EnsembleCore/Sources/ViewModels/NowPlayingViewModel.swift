@@ -4,38 +4,6 @@ import EnsembleSupport
 import Foundation
 import SwiftUI
 
-/// Rating states for the three-state heart button
-public enum TrackRating: Equatable {
-    case none // No rating (empty heart)
-    case disliked // 1 star (broken heart)
-    case loved // 5 stars (filled heart)
-
-    public var icon: String {
-        switch self {
-        case .none: return "heart"
-        case .disliked: return "heart.slash"
-        case .loved: return "heart.fill"
-        }
-    }
-
-    var plexRating: Int? {
-        switch self {
-        case .none: return nil // 0 removes rating
-        case .disliked: return 2 // 1 star = 2
-        case .loved: return 10 // 5 stars = 10
-        }
-    }
-
-    static func from(rating: Int) -> TrackRating {
-        switch rating {
-        case 0: return .none
-        case 1 ... 4: return .disliked
-        case 5 ... 10: return .loved
-        default: return .none
-        }
-    }
-}
-
 public struct PlaylistServerOption: Identifiable, Equatable {
     public let id: String // playlist-scope source key, such as plex:account:server or appleMusic:device
     public let name: String
@@ -94,7 +62,7 @@ public final class NowPlayingViewModel {
         playbackProjection.progressPublisher
     }
 
-    public var currentRating: TrackRating = .none {
+    public var currentRating: MediaRating = .unrated {
         didSet { ratingProjection.updateCurrentRating(currentRating) }
     }
     public private(set) var isAutoplayEnabled = false {
@@ -238,8 +206,8 @@ public final class NowPlayingViewModel {
     private var currentLoadTrackIdentity: String?
 
     // Track if we're currently updating the rating to prevent overwriting
-    private var isUpdatingRating = false
-    private var favoriteUpdatesInFlight = Set<String>()
+    @ObservationIgnored private let trackRatingChanges = LatestChangeQueue<Int>()
+    @ObservationIgnored private var lastPlaybackTrack: Track?
     private var pendingQueueReplacement: QueueReplacementAction?
     var isArtworkLoadingEnabledForTesting = true
     var trackRatingMutationHandlerForTesting: ((Track, Int?) async throws -> Void)?
@@ -292,6 +260,7 @@ public final class NowPlayingViewModel {
         // One subscription to the playback snapshot; each field updates only when it changes.
         subscriptions.append(playbackService.snapshots().observe(self) { model, snapshot in
                 model.setIfChanged(\.currentTrack, snapshot.currentTrack)
+                model.showPlaybackRatingIfChanged(snapshot.currentTrack)
                 model.setIfChanged(\.playbackState, snapshot.playbackState)
                 // Queue changes also reset chord presentation after the active queue is replaced.
                 // The queue projection independently owns the UI-facing values.
@@ -425,9 +394,7 @@ public final class NowPlayingViewModel {
     private func handleCurrentTrackSet() {
         guard isStarted else { return }
         let track = currentTrack
-        if !isUpdatingRating {
-            currentRating = track.map { TrackRating.from(rating: trackDisplayRating(for: $0)) } ?? .none
-        }
+        currentRating = track.map(trackRating) ?? .unrated
         DispatchQueue.main.async { [weak self] in
             self?.applyCurrentTrack(track)
         }
@@ -1427,87 +1394,126 @@ public final class NowPlayingViewModel {
 
     // MARK: - Rating Management
 
-    public func isTrackFavorited(_ track: Track) -> Bool {
+    /// The rating to show, including a change that is still saving.
+    public func trackRating(_ track: Track) -> MediaRating {
         let trackIdentity = track.playbackIdentity
-        if track.isAppleMusic || track.favoriteState != nil {
-            return optimisticTrackFavoritesByIdentity[trackIdentity] ?? track.isFavorite
-        }
-        return (optimisticTrackRatingsByIdentity[trackIdentity] ?? track.rating) >= 8
+        let rating = optimisticTrackRatingsByIdentity[trackIdentity] ?? track.rating
+        guard track.isAppleMusic || track.favoriteState != nil else { return MediaRating(rating: rating) }
+        return MediaRating(
+            rating: rating,
+            isFavorite: optimisticTrackFavoritesByIdentity[trackIdentity] ?? track.isFavorite
+        )
+    }
+
+    public func isTrackFavorited(_ track: Track) -> Bool {
+        trackRating(track) == .favorite
     }
 
     /// Returns whether the change was accepted: completed, or queued to sync later.
     @discardableResult
     public func setTrackFavorite(_ isFavorite: Bool, for track: Track) async -> Bool {
-        if track.isAppleMusic, !isFavorite {
+        await setTrackRating(isFavorite ? .favorite : .unrated, for: track)
+    }
+
+    /// Shows the new rating right away, then saves it. If the rating changes
+    /// again before this one starts saving, only the newer choice is saved.
+    /// - Parameter showsConfirmation: Whether to show progress and success messages.
+    ///   Messages about syncing later or a failure always appear.
+    /// - Returns: Whether the change was accepted: completed, or queued to sync later.
+    @discardableResult
+    public func setTrackRating(
+        _ rating: MediaRating,
+        for track: Track,
+        showsConfirmation: Bool = true
+    ) async -> Bool {
+        if track.isAppleMusic, rating != .favorite {
             toastCenter.show(ToastPayload(
                 style: .info,
                 iconSystemName: "heart.fill",
                 title: "Managed by Apple Music",
-                message: "Removing Apple Music favorites is unavailable until Apple provides a supported action."
+                message: rating == .disliked
+                    ? "Apple Music songs cannot be disliked in Ensemble."
+                    : "Removing Apple Music favorites is unavailable until Apple provides a supported action."
             ))
             return false
         }
         let trackIdentity = track.playbackIdentity
-        guard !favoriteUpdatesInFlight.contains(trackIdentity) else { return false }
-        favoriteUpdatesInFlight.insert(trackIdentity)
-        defer { favoriteUpdatesInFlight.remove(trackIdentity) }
+        let itemID = track.sourceScopedID
+        let current = trackRating(track)
+        let currentValue = trackDisplayRating(for: track)
+        let newValue = rating.storedRating
+        let progressToast = showsConfirmation
+            ? mutationCoordinator.ratingProgressToast(itemID: itemID, from: current, to: rating)
+            : nil
+        if let progressToast { toastCenter.show(progressToast) }
+        defer { if let progressToast { toastCenter.dismiss(id: progressToast.id) } }
 
-        let plexRating: Int? = isFavorite ? 10 : nil
-        let optimisticRating = isFavorite ? 10 : 0
-        let previousRating = trackDisplayRating(for: track)
-        let previousFavorite = isTrackFavorited(track)
-        let loadingToast = mutationCoordinator.beginFavoriteUpdate(track: track, isFavorite: isFavorite)
-        toastCenter.show(loadingToast)
-        defer { toastCenter.dismiss(id: loadingToast.id) }
-
+        showTrackRating(newValue, for: track)
         do {
-            // Optimistically update local state so UI reflects the change immediately.
-            optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
-            optimisticTrackFavoritesByIdentity[trackIdentity] = isFavorite
-            applyCurrentTrackRatingIfNeeded(track: track, rating: optimisticRating)
-            await playbackService.applyRatingLocally(track: track, rating: optimisticRating)
-            try await storeTrackRating(track: track, rating: optimisticRating)
-
-            let outcome = try await performTrackRatingMutation(track, rating: plexRating)
-            let resultToast = mutationCoordinator.finishFavoriteUpdate(
-                track: track,
-                isFavorite: isFavorite,
-                outcome: outcome
-            )
-            if outcome == .queued {
-                toastCenter.show(resultToast)
-                return true
+            let outcome = try await trackRatingChanges.run(trackIdentity, from: currentValue, to: newValue) {
+                await self.playbackService.applyRatingLocally(track: track, rating: newValue)
+                try await self.storeTrackRating(track: track, rating: newValue)
+                let outcome = try await self.performTrackRatingMutation(track, rating: rating.sourceRating)
+                if track.isAppleMusic, outcome == .completed {
+                    try await self.storeTrackRating(track: track, rating: newValue)
+                }
+                return outcome
+            } restore: { savedValue in
+                self.showTrackRating(savedValue, for: track)
+                await self.playbackService.applyRatingLocally(track: track, rating: savedValue)
+                try? await self.storeTrackRating(track: track, rating: savedValue)
             }
-
-            if track.isAppleMusic {
-                try await storeTrackRating(track: track, rating: optimisticRating)
-                optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
-            } else if let updatedTrack = try? await libraryRepository.fetchTrack(
-                ratingKey: track.id,
-                sourceCompositeKey: track.sourceCompositeKey
-            ) {
-                let refreshedTrack = Track(from: updatedTrack)
-                optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
-                optimisticTrackFavoritesByIdentity[trackIdentity] = refreshedTrack.isFavorite
-                updateCurrentTrackIfNeeded(refreshedTrack)
-            } else {
-                optimisticTrackRatingsByIdentity[trackIdentity] = optimisticRating
+            if outcome == .completed, !track.isAppleMusic {
+                await refreshTrackAfterRatingChange(track)
             }
-
-            toastCenter.show(resultToast)
+            if showsConfirmation || outcome == .queued, !trackRatingChanges.hasChanges(for: trackIdentity) {
+                toastCenter.show(mutationCoordinator.ratingResultToast(
+                    itemTitle: track.title,
+                    itemID: itemID,
+                    from: current,
+                    to: rating,
+                    outcome: outcome
+                ))
+            }
             return true
+        } catch is LatestChangeQueue<Int>.Superseded {
+            return false
         } catch {
-            // Roll back optimistic state if server mutation fails.
-            optimisticTrackRatingsByIdentity[trackIdentity] = previousRating
-            optimisticTrackFavoritesByIdentity[trackIdentity] = previousFavorite
-            applyCurrentTrackRatingIfNeeded(track: track, rating: previousRating)
-            await playbackService.applyRatingLocally(track: track, rating: previousRating)
-            try? await storeTrackRating(track: track, rating: previousRating)
-
-            toastCenter.show(mutationCoordinator.favoriteFailureToast(track: track, error: error))
-            EnsembleLogger.debug("Failed to set favorite state: \(error)")
+            if !trackRatingChanges.hasChanges(for: trackIdentity) {
+                toastCenter.show(mutationCoordinator.ratingFailureToast(itemID: itemID, error: error))
+            }
+            EnsembleLogger.debug("Failed to update rating: \(error)")
             return false
         }
+    }
+
+    private func refreshTrackAfterRatingChange(_ track: Track) async {
+        let trackIdentity = track.playbackIdentity
+        guard let stored = try? await libraryRepository.fetchTrack(
+            ratingKey: track.id,
+            sourceCompositeKey: track.sourceCompositeKey
+        ), !trackRatingChanges.hasChanges(for: trackIdentity) else { return }
+        let refreshedTrack = Track(from: stored)
+        optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
+        optimisticTrackFavoritesByIdentity[trackIdentity] = refreshedTrack.isFavorite
+        updateCurrentTrackIfNeeded(refreshedTrack)
+    }
+
+    /// Lock-screen and Siri ratings arrive through playback, so show them over an earlier choice made here.
+    private func showPlaybackRatingIfChanged(_ track: Track?) {
+        defer { lastPlaybackTrack = track }
+        guard let track, let lastPlaybackTrack,
+              lastPlaybackTrack.playbackIdentity == track.playbackIdentity,
+              lastPlaybackTrack.rating != track.rating,
+              !trackRatingChanges.hasChanges(for: track.playbackIdentity) else { return }
+        showTrackRating(track.rating, for: track)
+    }
+
+    private func showTrackRating(_ rating: Int, for track: Track) {
+        let trackIdentity = track.playbackIdentity
+        optimisticTrackRatingsByIdentity[trackIdentity] = rating
+        optimisticTrackFavoritesByIdentity[trackIdentity] = MediaRating(rating: rating) == .favorite
+        applyCurrentTrackRatingIfNeeded(track: track, rating: rating)
     }
 
     public func toggleTrackFavorite(_ track: Track) async {
@@ -1557,7 +1563,7 @@ public final class NowPlayingViewModel {
         }
     }
 
-    /// Toggle rating through three states: none → loved → disliked → none
+    /// Cycles through the ratings: none → favorite → disliked → none
     public func toggleRating() {
         Task { @MainActor [weak self] in
             await self?.toggleRatingOnMainActor()
@@ -1571,74 +1577,19 @@ public final class NowPlayingViewModel {
 
     @MainActor
     private func toggleRatingOnMainActor() async {
-        guard !isUpdatingRating, let track = currentTrack else { return }
+        guard let track = currentTrack else { return }
 
         if track.isAppleMusic {
             if !isTrackFavorited(track) { await setTrackFavorite(true, for: track) }
             return
         }
 
-        let newRating: TrackRating
-        switch currentRating {
-        case .none:
-            newRating = .loved
-        case .loved:
-            newRating = .disliked
-        case .disliked:
-            newRating = .none
+        let newRating: MediaRating = switch currentRating {
+        case .unrated: .favorite
+        case .favorite: .disliked
+        case .disliked: .unrated
         }
-
-        let previousRating = trackDisplayRating(for: track)
-        let nextPlexRating = newRating.plexRating
-        let nextDisplayRating = nextPlexRating ?? 0
-
-        isUpdatingRating = true
-        currentRating = newRating
-        let trackIdentity = track.playbackIdentity
-        optimisticTrackRatingsByIdentity[trackIdentity] = nextDisplayRating
-
-        do {
-            applyCurrentTrackRatingIfNeeded(track: track, rating: nextDisplayRating)
-            await playbackService.applyRatingLocally(track: track, rating: nextDisplayRating)
-            try await storeTrackRating(track: track, rating: nextDisplayRating)
-
-            let outcome = try await performTrackRatingMutation(track, rating: nextPlexRating)
-            let resultToast = mutationCoordinator.finishRatingUpdate(
-                track: track,
-                outcome: outcome
-            )
-            if outcome == .queued {
-                if let resultToast {
-                    toastCenter.show(resultToast)
-                }
-                isUpdatingRating = false
-                return
-            }
-
-            if let updatedTrack = try? await libraryRepository.fetchTrack(
-                ratingKey: track.id,
-                sourceCompositeKey: track.sourceCompositeKey
-            ) {
-                let refreshedTrack = Track(from: updatedTrack)
-                optimisticTrackRatingsByIdentity[trackIdentity] = refreshedTrack.rating
-                if currentTrack?.playbackIdentity == trackIdentity {
-                    currentTrack = refreshedTrack
-                }
-            } else {
-                optimisticTrackRatingsByIdentity[trackIdentity] = nextDisplayRating
-            }
-
-            isUpdatingRating = false
-        } catch {
-            EnsembleLogger.debug("Failed to update rating: \(error)")
-            optimisticTrackRatingsByIdentity[trackIdentity] = previousRating
-            isUpdatingRating = false
-            currentRating = TrackRating.from(rating: previousRating)
-            applyCurrentTrackRatingIfNeeded(track: track, rating: previousRating)
-            await playbackService.applyRatingLocally(track: track, rating: previousRating)
-            try? await storeTrackRating(track: track, rating: previousRating)
-            toastCenter.show(mutationCoordinator.ratingFailureToast(track: track, error: error))
-        }
+        await setTrackRating(newRating, for: track, showsConfirmation: false)
     }
 
     private func storeTrackRating(track: Track, rating: Int) async throws {
@@ -1652,13 +1603,13 @@ public final class NowPlayingViewModel {
     private func applyCurrentTrackRatingIfNeeded(track: Track, rating: Int) {
         guard let currentTrack, currentTrack.playbackIdentity == track.playbackIdentity else { return }
         self.currentTrack = currentTrack.withRating(rating)
-        currentRating = TrackRating.from(rating: rating)
+        currentRating = MediaRating(rating: rating)
     }
 
     private func updateCurrentTrackIfNeeded(_ track: Track) {
         guard currentTrack?.playbackIdentity == track.playbackIdentity else { return }
         currentTrack = track
-        currentRating = TrackRating.from(rating: trackDisplayRating(for: track))
+        currentRating = trackRating(track)
     }
 
     private func trackDisplayRating(for track: Track) -> Int {

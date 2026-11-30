@@ -80,6 +80,7 @@ func mediaDetailTrackSourceLabels(
 }
 
 public struct PlaylistDetailMenuActions {
+    let rating: MediaRatingControl?
     let favoriteAvailability: MusicItemActionAvailability
     let isFavorite: Bool
     let downloadAvailability: MusicItemActionAvailability
@@ -98,6 +99,7 @@ public struct PlaylistDetailMenuActions {
 }
 
 public struct AlbumDetailMenuActions {
+    let rating: MediaRatingControl?
     let favoriteAvailability: MusicItemActionAvailability
     let isFavorite: Bool
     let downloadAvailability: MusicItemActionAvailability
@@ -443,6 +445,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         let isPinned = isPinnedForHeader
         let sourceKey = headerData.sourceKey
         return Menu {
+            #if os(iOS)
+            if let headerRating {
+                MediaRatingMenuRow(control: headerRating)
+            }
+            #endif
+
             if showFilter {
                 Button {
                     showFilterSheet = true
@@ -501,16 +509,18 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
                     Divider()
 
-                    Button {
-                        albumMenuActions.onToggleFavorite()
-                    } label: {
-                        MediaActionLabel(kind: .favorite(
-                            isFavorited: albumMenuActions.isFavorite,
-                            usesFilledIcon: false
-                        ))
+                    if !showsRatingRow {
+                        Button {
+                            albumMenuActions.onToggleFavorite()
+                        } label: {
+                            MediaActionLabel(kind: .favorite(
+                                isFavorited: albumMenuActions.isFavorite,
+                                usesFilledIcon: false
+                            ))
+                        }
+                        .disabled(!albumMenuActions.favoriteAvailability.isAvailable)
+                        .accessibilityHint(albumMenuActions.favoriteAvailability.reason ?? "")
                     }
-                    .disabled(!albumMenuActions.favoriteAvailability.isAvailable)
-                    .accessibilityHint(albumMenuActions.favoriteAvailability.reason ?? "")
 
                     let album = Album(
                         id: ratingKey,
@@ -727,16 +737,18 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
                 Divider()
 
-                Button {
-                    playlistMenuActions.onToggleFavorite()
-                } label: {
-                    MediaActionLabel(kind: .favorite(
-                        isFavorited: playlistMenuActions.isFavorite,
-                        usesFilledIcon: false
-                    ))
+                if !showsRatingRow {
+                    Button {
+                        playlistMenuActions.onToggleFavorite()
+                    } label: {
+                        MediaActionLabel(kind: .favorite(
+                            isFavorited: playlistMenuActions.isFavorite,
+                            usesFilledIcon: false
+                        ))
+                    }
+                    .disabled(!playlistMenuActions.favoriteAvailability.isAvailable)
+                    .accessibilityHint(playlistMenuActions.favoriteAvailability.reason ?? "")
                 }
-                .disabled(!playlistMenuActions.favoriteAvailability.isAvailable)
-                .accessibilityHint(playlistMenuActions.favoriteAvailability.reason ?? "")
 
                 let playlist = Playlist(
                     id: ratingKey,
@@ -1239,6 +1251,19 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         return false
     }
 
+    private var headerRating: MediaRatingControl? {
+        albumMenuActions?.rating ?? playlistMenuActions?.rating
+    }
+
+    /// Whether the menu has the rating row instead of a Favorite item.
+    private var showsRatingRow: Bool {
+        #if os(iOS)
+        headerRating != nil
+        #else
+        false
+        #endif
+    }
+
     private func favoriteHeaderArtwork() {
         if let albumMenuActions {
             albumMenuActions.onFavorite()
@@ -1411,11 +1436,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             onAddToRecentPlaylist: { track in
                 PlaylistActionPresentationHost.addToRecentPlaylist([track], nowPlayingVM: nowPlayingVM)
             },
-            onToggleFavorite: { track in
-                Task {
-                    await nowPlayingVM.toggleTrackFavorite(track)
-                }
-            },
+            onSetRating: { await nowPlayingVM.setTrackRating($1, for: $0) },
             onGoToAlbum: isAlbum ? nil : { track in
                 if let destination = NavigationCoordinator.Destination.album(for: track) {
                     navigationCoordinator.routeFromMenu(
@@ -1460,8 +1481,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             onToggleHidden: { track in
                 track.hiddenToggleAction(deps: deps)?()
             },
-            isTrackFavorited: { track in
-                nowPlayingVM.isTrackFavorited(track)
+            trackRating: { track in
+                nowPlayingVM.trackRating(track)
             },
             isTrackHidden: { track in
                 track.hiddenIdentity(deps: deps) != nil

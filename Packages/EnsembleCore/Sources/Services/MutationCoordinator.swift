@@ -131,6 +131,10 @@ public final class MutationCoordinator {
         pendingCountBroadcast.stream(startingWith: pendingCount)
     }
 
+    /// Album and playlist ratings chosen in this session. See `rating(for:)`.
+    var chosenCollectionRatings: [String: ChosenCollectionRating] = [:]
+    @ObservationIgnored let collectionRatingChanges = LatestChangeQueue<CollectionRating>()
+
     private static let maxRetries: Int16 = 3
 
     private let repository: PendingMutationRepositoryProtocol
@@ -191,6 +195,9 @@ public final class MutationCoordinator {
     /// Rate a track (or unrate with nil). Queues when offline or server unreachable.
     @discardableResult
     public func rateTrack(_ track: Track, rating: Int?) async throws -> MutationOutcome {
+        #if DEBUG
+        if try await RatingAutomation.holdsSave(itemID: track.id) { return .completed }
+        #endif
         guard let sourceKey = track.sourceCompositeKey,
               MusicSourceIdentifier(compositeKey: sourceKey) != nil else {
             throw MusicSourceRoutingError.invalidSourceKey(track.sourceCompositeKey)
@@ -214,7 +221,9 @@ public final class MutationCoordinator {
 
         // Try the server; queue on connection failure so the mutation isn't lost
         do {
+            let older = await queuedRatings(for: track.id, sourceCompositeKey: sourceKey, kind: nil)
             try await syncCoordinator.rateTrack(track: track, rating: rating)
+            await discardQueuedRatings(older)
             return .completed
         } catch where isConnectionFailure(error) && supportsQueuedMutations {
             let payload = TrackRatingMutationPayload(
@@ -253,6 +262,9 @@ public final class MutationCoordinator {
         kind: CollectionRatingKind,
         rating: Int?
     ) async throws -> MutationOutcome {
+        #if DEBUG
+        if try await RatingAutomation.holdsSave(itemID: ratingKey) { return .completed }
+        #endif
         guard let sourceCompositeKey,
               let sourceIdentity = MediaSourceIdentity.parse(sourceCompositeKey) else {
             throw MusicSourceRoutingError.invalidSourceKey(sourceCompositeKey)
@@ -282,11 +294,13 @@ public final class MutationCoordinator {
         }
 
         do {
+            let older = await queuedRatings(for: ratingKey, sourceCompositeKey: sourceCompositeKey, kind: kind)
             try await syncCoordinator.rateCollection(
                 ratingKey: ratingKey,
                 sourceCompositeKey: sourceCompositeKey,
                 rating: rating
             )
+            await discardQueuedRatings(older)
             return .completed
         } catch where isConnectionFailure(error) {
             guard await enqueueMutation(
@@ -770,6 +784,42 @@ public final class MutationCoordinator {
             EnsembleLogger.debug("❌ MutationCoordinator: Failed to enqueue \(type.rawValue): \(error)")
             return false
         }
+    }
+
+    /// Finds ratings already waiting to sync for one item.
+    /// - Parameter kind: The collection kind, or `nil` for a song.
+    private func queuedRatings(
+        for ratingKey: String,
+        sourceCompositeKey: String,
+        kind: CollectionRatingKind?
+    ) async -> [String] {
+        let pending = (try? await repository.fetchPendingMutationRecords()) ?? []
+        return pending.filter { mutation in
+            guard mutation.sourceCompositeKey == sourceCompositeKey else { return false }
+            switch mutation.mutationType {
+            case .trackRating where kind == nil:
+                let payload = try? JSONDecoder().decode(TrackRatingMutationPayload.self, from: mutation.payload)
+                return payload?.trackRatingKey == ratingKey
+            case .collectionRating:
+                let payload = try? JSONDecoder().decode(CollectionRatingMutationPayload.self, from: mutation.payload)
+                return payload?.ratingKey == ratingKey && payload?.kind == kind
+            default:
+                return false
+            }
+        }.map(\.id)
+    }
+
+    /// Removes older queued ratings once a newer one is saved, so replay can't undo it.
+    private func discardQueuedRatings(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            do {
+                try await repository.deleteMutation(id: id)
+            } catch {
+                EnsembleLogger.error("MutationCoordinator: Failed to discard a replaced rating: \(error)")
+            }
+        }
+        await refreshCount()
     }
 
     /// Remove queued mutations targeting a playlist being deleted.

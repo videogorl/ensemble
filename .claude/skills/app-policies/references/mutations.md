@@ -53,6 +53,11 @@
 - Ratings/favorites and scrobbles remain source-exact. Apple favorites use the
   provider's binary truth; unsupported removal/dislike operations stay visibly
   unavailable rather than simulated.
+- One rule turns a stored rating into a choice on every client: 8+ is Favorite,
+  1–4 is Dislike, and 0 or 5–7 is No Rating. A provider's own favorite state
+  wins. Choosing the current category again never rewrites the stored value.
+- Quick rating changes to one item save in order and the last choice wins. If
+  its save fails, the last saved rating returns.
 - Artwork double-tap is an idempotent favorite shortcut: it may add or replay
   feedback, but removal remains an explicit menu action.
 - Pins and source-visibility preferences are local reversible mutations.

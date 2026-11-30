@@ -386,7 +386,11 @@ public actor AppleMusicConnector:
         _ track: Track,
         rating: Int?
     ) async throws -> MusicSourceRatingMutationEffects {
-        guard let rating, rating > 0 else { throw AppleMusicSourceError.favoriteRemovalUnsupported }
+        switch MediaRating(rating: rating ?? 0) {
+        case .favorite: break
+        case .unrated: throw AppleMusicSourceError.favoriteRemovalUnsupported
+        case .disliked: throw AppleMusicSourceError.dislikeUnsupported
+        }
         guard let catalogID = try await catalogID(for: track) else {
             throw MusicSourceRoutingError.capabilityUnavailable(
                 sourceKey: track.sourceCompositeKey ?? sourceIdentifier.compositeKey,
@@ -1301,6 +1305,7 @@ struct LibraryPlaylist: Decodable {
 public enum AppleMusicSourceError: LocalizedError {
     case musicKitPlaybackRequired
     case favoriteRemovalUnsupported
+    case dislikeUnsupported
     case playlistDeletionUnsupported
     case playlistNotFound
     case catalogSongNotFound
@@ -1311,6 +1316,7 @@ public enum AppleMusicSourceError: LocalizedError {
         switch self {
         case .musicKitPlaybackRequired: "Apple Music tracks must be played by MusicKit."
         case .favoriteRemovalUnsupported: "Removing Apple Music favorites is unavailable on this device."
+        case .dislikeUnsupported: "Apple Music songs cannot be disliked in Ensemble."
         case .playlistDeletionUnsupported: "Delete this Apple Music playlist in the Music app."
         case .playlistNotFound: "The Apple Music playlist could not be found."
         case .catalogSongNotFound: "The Apple Music song could not be found."

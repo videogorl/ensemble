@@ -1,61 +1,54 @@
+import EnsembleDomain
 import Foundation
 
+/// Rating messages shared by songs, albums, and playlists.
 extension MutationCoordinator {
-    public func beginFavoriteUpdate(track: Track, isFavorite: Bool) -> ToastPayload {
-        ToastPayload(
+    func ratingProgressToast(itemID: String, from current: MediaRating, to rating: MediaRating) -> ToastPayload {
+        let title = switch (current, rating) {
+        case (_, .favorite): "Adding to Favorites..."
+        case (.favorite, .unrated): "Removing from Favorites..."
+        default: "Updating Rating..."
+        }
+        return ToastPayload(
             style: .info,
-            iconSystemName: "heart.fill",
-            title: isFavorite ? "Adding to Favorites..." : "Removing from Favorites...",
+            iconSystemName: rating.systemImage(isSelected: true),
+            title: title,
             isPersistent: true,
-            dedupeKey: "favorite-toggle-loading-\(track.sourceScopedID)",
+            dedupeKey: "rating-progress-\(itemID)",
             showsActivityIndicator: true
         )
     }
 
-    public func finishFavoriteUpdate(
-        track: Track,
-        isFavorite: Bool,
+    func ratingResultToast(
+        itemTitle: String,
+        itemID: String,
+        from current: MediaRating,
+        to rating: MediaRating,
         outcome: MutationOutcome
     ) -> ToastPayload {
-        ToastPayload(
-            style: outcome == .queued ? .info : .success,
-            iconSystemName: isFavorite ? "heart.fill" : "heart.slash.fill",
-            title: outcome == .queued
-                ? (isFavorite ? "Saved — will sync when online" : "Removed — will sync when online")
-                : (isFavorite ? "Added to Favorites" : "Removed from Favorites"),
-            message: track.title,
-            dedupeKey: "favorite-toggle-\(outcome == .queued ? "queued" : "success")-\(track.sourceScopedID)-\(isFavorite ? 1 : 0)"
-        )
-    }
-
-    public func favoriteFailureToast(track: Track, error: Error) -> ToastPayload {
-        ToastPayload(
-            style: .error,
-            iconSystemName: "xmark.octagon.fill",
-            title: "Could not update favorite",
-            message: error.localizedDescription,
-            dedupeKey: "favorite-toggle-error-\(track.sourceScopedID)"
-        )
-    }
-
-    public func finishRatingUpdate(track: Track, outcome: MutationOutcome) -> ToastPayload? {
-        guard outcome == .queued else { return nil }
+        let isQueued = outcome == .queued
+        let title = switch (current, rating) {
+        case (_, .favorite): isQueued ? "Saved — will sync when online" : "Added to Favorites"
+        case (.favorite, .unrated): isQueued ? "Removed — will sync when online" : "Removed from Favorites"
+        case (_, .unrated): isQueued ? "Rating removed — will sync when online" : "Rating Removed"
+        case (_, .disliked): isQueued ? "Disliked — will sync when online" : "Disliked"
+        }
         return ToastPayload(
-            style: .info,
-            iconSystemName: "clock.arrow.circlepath",
-            title: "Rating saved — will sync when online",
-            message: track.title,
-            dedupeKey: "rating-toggle-queued-\(track.sourceScopedID)"
+            style: isQueued ? .info : .success,
+            iconSystemName: rating.systemImage(isSelected: true),
+            title: title,
+            message: itemTitle,
+            dedupeKey: "rating-\(isQueued ? "queued" : "success")-\(itemID)-\(rating.rawValue)"
         )
     }
 
-    public func ratingFailureToast(track: Track, error: Error) -> ToastPayload {
+    func ratingFailureToast(itemID: String, error: Error) -> ToastPayload {
         ToastPayload(
             style: .error,
             iconSystemName: "xmark.octagon.fill",
             title: "Could not update rating",
             message: error.localizedDescription,
-            dedupeKey: "rating-toggle-error-\(track.sourceScopedID)"
+            dedupeKey: "rating-error-\(itemID)"
         )
     }
 }

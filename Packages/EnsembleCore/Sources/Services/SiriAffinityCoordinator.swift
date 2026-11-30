@@ -59,11 +59,11 @@ public final class SiriAffinityCoordinator {
 
         switch payload.affinityType {
         case .love:
-            rating = 10
+            rating = MediaRating.favorite.sourceRating
             toastTitle = "Loved \(currentTrack.title)"
             toastIcon = "heart.fill"
         case .dislike:
-            rating = 2
+            rating = MediaRating.disliked.sourceRating
             toastTitle = "Hated \(currentTrack.title)"
             toastIcon = "heart.slash"
         case .remove:

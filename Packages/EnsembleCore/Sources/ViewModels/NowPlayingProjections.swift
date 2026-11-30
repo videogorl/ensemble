@@ -375,14 +375,14 @@ public final class NowPlayingLyricsProjection {
 @Observable
 public final class NowPlayingRatingProjection {
     public private(set) var currentTrack: Track?
-    public private(set) var currentRating: TrackRating = .none
+    public private(set) var currentRating: MediaRating = .unrated
     public private(set) var displayRatingsRevision: UInt64 = 0
 
     private var displayRatingsByTrackIdentity: [String: Int] = [:]
 
     public func isTrackFavorited(_ track: Track) -> Bool {
         if let displayRating = displayRatingsByTrackIdentity[track.playbackIdentity] {
-            return displayRating >= 8
+            return MediaRating(rating: displayRating) == .favorite
         }
         return track.isFavorite
     }
@@ -391,13 +391,13 @@ public final class NowPlayingRatingProjection {
         guard currentTrack != track else { return }
         currentTrack = track
         if let track {
-            currentRating = TrackRating.from(rating: displayRating ?? track.rating)
+            currentRating = MediaRating(rating: displayRating ?? track.rating)
         } else {
-            currentRating = .none
+            currentRating = .unrated
         }
     }
 
-    func updateCurrentRating(_ rating: TrackRating) {
+    func updateCurrentRating(_ rating: MediaRating) {
         guard currentRating != rating else { return }
         currentRating = rating
     }

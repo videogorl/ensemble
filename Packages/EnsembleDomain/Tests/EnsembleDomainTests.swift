@@ -434,4 +434,23 @@ final class EnsembleDomainTests: XCTestCase {
             XCTAssertEqual(arrange(ties), order == .indexedTitleDescending ? ["4", "9", "2"] : ["2", "9", "4"], "\(order)")
         }
     }
+
+    func testMediaRatingReadsEveryRatingByOneRule() {
+        for rating in 0 ... 10 {
+            let expected: MediaRating = switch rating {
+            case 8...: .favorite
+            case 1 ... 4: .disliked
+            default: .unrated
+            }
+            XCTAssertEqual(MediaRating(rating: rating), expected, "rating \(rating)")
+        }
+        // The source's own favorite state wins over the number.
+        XCTAssertEqual(MediaRating(rating: 0, isFavorite: true), .favorite)
+        XCTAssertEqual(MediaRating(rating: 10, isFavorite: false), .unrated)
+        XCTAssertEqual(MediaRating(rating: 2, isFavorite: false), .disliked)
+        for choice in MediaRating.allCases {
+            XCTAssertEqual(MediaRating(rating: choice.storedRating), choice)
+        }
+        XCTAssertEqual(MediaRating.allCases.map(\.sourceRating), [10, nil, 2])
+    }
 }

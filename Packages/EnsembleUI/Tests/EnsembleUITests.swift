@@ -1185,8 +1185,8 @@ final class EnsembleUITests: XCTestCase {
         let model = TrackRowInteractionModel(
             onPlayNext: { _ in },
             onAddToRecentPlaylist: { _ in },
-            onToggleFavorite: { _ in },
-            isTrackFavorited: { $0.id == "track-1" },
+            onSetRating: { _, _ in },
+            trackRating: { $0.id == "track-1" ? .favorite : .unrated },
             canAddToRecentPlaylist: { $0.id == "track-1" },
             recentPlaylistTitle: "Global Road Trip",
             recentPlaylistTitleForTrack: { _ in "Source Road Trip" }
@@ -1214,7 +1214,7 @@ final class EnsembleUITests: XCTestCase {
         let model = TrackRowInteractionModel(
             onPlayNext: { _ in },
             onAddToRecentPlaylist: { _ in },
-            isTrackFavorited: { $0.id == "track-1" },
+            trackRating: { $0.id == "track-1" ? .favorite : .unrated },
             canAddToRecentPlaylist: { $0.id == "track-1" },
             recentPlaylistTitle: "Road Trip"
         )
@@ -1251,7 +1251,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertFalse(resolved.isFavorited)
     }
 
-    func testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack() {
+    func testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack() async {
         let subscriberTrack = Track(
             id: "7551",
             key: "/tracks/7551",
@@ -1265,18 +1265,22 @@ final class EnsembleUITests: XCTestCase {
             sourceCompositeKey: "plex:free:server:music"
         )
         var toggledIdentities: [String] = []
+        let toggled = expectation(description: "Both ratings change")
+        toggled.expectedFulfillmentCount = 2
 
         let model = TrackRowInteractionModel(
-            onToggleFavorite: { track in
+            onSetRating: { track, _ in
                 toggledIdentities.append(track.sourceScopedID)
+                toggled.fulfill()
             },
-            isTrackFavorited: { $0.sourceScopedID == freeAccountTrack.sourceScopedID }
+            trackRating: { $0.sourceScopedID == freeAccountTrack.sourceScopedID ? .favorite : .unrated }
         )
 
         let subscriberActions = model.resolve(for: subscriberTrack)
         let freeAccountActions = model.resolve(for: freeAccountTrack)
         subscriberActions.onToggleFavorite?()
         freeAccountActions.onToggleFavorite?()
+        await fulfillment(of: [toggled], timeout: 5)
 
         XCTAssertFalse(subscriberActions.isFavorited)
         XCTAssertTrue(freeAccountActions.isFavorited)
@@ -1445,10 +1449,10 @@ final class EnsembleUITests: XCTestCase {
             sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
         )
         let model = TrackRowInteractionModel(
-            onToggleFavorite: { _ in },
+            onSetRating: { _, _ in },
             onEditMetadata: { _ in },
             onDeleteTrack: { _ in },
-            isTrackFavorited: { _ in true }
+            trackRating: { _ in .favorite }
         )
 
         let resolved = model.resolve(for: track)
@@ -1460,6 +1464,59 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertFalse(resolved.editMetadataAvailability.isAvailable)
         XCTAssertFalse(resolved.deleteAvailability.isAvailable)
         XCTAssertTrue(model.hasContextMenu(for: track))
+    }
+
+    func testRatingControlFollowsSourceSupportAndOnlyRewritesOnAChange() async throws {
+        let plex = Track(id: "1", key: "/tracks/1", title: "Song", rating: 9, sourceCompositeKey: "plex:account:server:lib")
+        let apple = Track(
+            id: "2",
+            key: "apple-library:2",
+            title: "Song",
+            favoriteState: false,
+            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
+        )
+        var changes: [String] = []
+        var offeredCopies: [String] = []
+        func control(_ track: Track, copies: [Track]) throws -> MediaRatingControl {
+            let model = TrackRowInteractionModel(
+                onSetRating: { changes.append("\($0.id) \($1.rawValue)") },
+                mutationCandidates: { _ in copies },
+                onSelectMutationSource: { _, copies, _, _ in offeredCopies = copies.map(\.id) }
+            )
+            return try XCTUnwrap(model.resolve(for: track).rating)
+        }
+        func available(_ control: MediaRatingControl) -> [MediaRating] {
+            MediaRating.allCases.filter { control.availability(for: $0).isAvailable }
+        }
+
+        let plexControl = try control(plex, copies: [plex])
+        XCTAssertEqual(available(plexControl), MediaRating.allCases)
+        XCTAssertTrue(plexControl.keepsMenuOpen)
+        await plexControl.select(.favorite)?.value
+        XCTAssertEqual(changes, [], "A 9 stays a 9 when Favorite is already selected")
+        await plexControl.select(.disliked)?.value
+        XCTAssertEqual(changes, ["1 disliked"])
+        XCTAssertEqual(
+            plexControl.selecting(.disliked).refreshed().selection,
+            .favorite,
+            "A save that leaves the rating alone goes back to it"
+        )
+
+        // An open menu stops offering No Rating once an Apple Music song is a favorite.
+        let appleControl = try control(apple, copies: [apple])
+        XCTAssertEqual(available(appleControl), [.favorite, .unrated])
+        XCTAssertEqual(available(appleControl.selecting(.favorite)), [.favorite])
+
+        // A merged song closes its menu to ask for a source, unless only one copy can change.
+        let mergedControl = try control(plex, copies: [plex, apple])
+        XCTAssertFalse(mergedControl.keepsMenuOpen)
+        mergedControl.select(.favorite)
+        XCTAssertEqual(offeredCopies, ["1", "2"])
+        mergedControl.select(.unrated)
+        XCTAssertEqual(offeredCopies, ["1", "2"])
+        changes = []
+        await mergedControl.select(.disliked)?.value
+        XCTAssertEqual(changes, ["1 disliked"])
     }
 
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {
@@ -1766,8 +1823,8 @@ final class EnsembleUITests: XCTestCase {
         )
         let resolved = TrackRowInteractionModel(
             onPlayNext: { _ in },
-            onToggleFavorite: { _ in },
-            isTrackFavorited: { _ in true }
+            onSetRating: { _, _ in },
+            trackRating: { _ in .favorite }
         )
         .resolve(for: track)
 
@@ -1811,8 +1868,8 @@ final class EnsembleUITests: XCTestCase {
             sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
         )
         let resolved = TrackRowInteractionModel(
-            onToggleFavorite: { _ in },
-            isTrackFavorited: { _ in true }
+            onSetRating: { _, _ in },
+            trackRating: { _ in .favorite }
         )
         .resolve(for: track)
 
@@ -1839,7 +1896,7 @@ final class EnsembleUITests: XCTestCase {
             onPlayLast: { _ in },
             onAddToPlaylist: { _ in },
             onAddToRecentPlaylist: { _ in },
-            onToggleFavorite: { _ in },
+            onSetRating: { _, _ in },
             onGoToAlbum: { _ in },
             onGoToArtist: { _ in },
             onGetInfo: { _ in },
@@ -1849,7 +1906,7 @@ final class EnsembleUITests: XCTestCase {
             onShareFile: { _ in },
             onDeleteTrack: { _ in },
             onToggleHidden: { _ in },
-            isTrackFavorited: { _ in false },
+            trackRating: { _ in .unrated },
             recentPlaylistTitle: "Road Trip"
         )
         .resolve(for: track)
