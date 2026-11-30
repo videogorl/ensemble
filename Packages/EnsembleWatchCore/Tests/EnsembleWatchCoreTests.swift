@@ -8,6 +8,24 @@ import MediaPlayer
 @testable import EnsembleWatchCore
 
 final class EnsembleWatchCoreTests: XCTestCase {
+    /// The Songs list's sections are the shared Watch order split into runs of one index letter, so the list, its
+    /// letters and the queue a tapped song starts all agree.
+    func testSongSectionsSplitTheSharedOrderByIndexLetter() {
+        let titles = ["beta", "The Alpha", "12 Bars", "Ångström", "alpha two", "Bravo"]
+        let tracks = titles.enumerated().map { EnsembleTrack(id: "\($0.offset)", title: $0.element, sourceKey: "plex:a:s:l") }
+        for order in [EnsembleCompanionCollection.Order.indexedTitleAscending, .indexedTitleDescending] {
+            let sections = WatchSongSection.sections(tracks, order: order)
+            let arranged = EnsembleCompanionCollection.arranged(
+                tracks, order: order, favoritesOnly: false, title: \.title, artist: \.artistName, isFavorite: { _ in false }
+            )
+            XCTAssertEqual(sections.flatMap(\.tracks).map(\.title), arranged.map(\.title), "\(order)")
+            XCTAssertEqual(Set(sections.map(\.letter)).count, sections.count, "each letter is one section (\(order))")
+            XCTAssertTrue(sections.allSatisfy { section in
+                section.tracks.allSatisfy { $0.title.ensembleIndexingLetter == section.letter }
+            })
+        }
+    }
+
     func testLibraryFlagEntryDecodesFromAppKVSShape() throws {
         let data = """
         [{"key":"account:server:3","isEnabled":true,"updatedAt":42}]
