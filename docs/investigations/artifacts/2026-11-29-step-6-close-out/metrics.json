@@ -1,0 +1,416 @@
+{
+ "protocol": {
+  "template": "Time Profiler + Activity Monitor (xctrace --attach, 45 s limit)",
+  "window_pixels": [
+   2304,
+   1766
+  ],
+  "state": "No playback started, no track loaded (Nothing Playing); unfiltered lists; no artist selected at launch",
+  "cold_definition": "Fresh process, first visit to the non-launch destination; disk/artwork cache retained",
+  "transitions_per_launch": 4,
+  "observer": "screencapture -l <window> before each click",
+  "observer_dwell_s": 2.2,
+  "click": "CGEvent HID left mouse down/up at sidebar row (tools/clickpt), not an AX press",
+  "main_cpu_window_relative_to_tabChanged_s": [
+   -0.15,
+   1.0
+  ],
+  "potential_hang_match": "Interval overlaps tabChanged or starts within 100 ms afterwards"
+ },
+ "summary": {
+  "per_set": {
+   "set1": {
+    "warm_sorted": [
+     164.0,
+     190.0,
+     202.0,
+     202.0,
+     218.0,
+     238.0
+    ],
+    "warm_median": 202.0,
+    "cold": {
+     "Artists->Songs": 252.0,
+     "Songs->Artists": 185.0
+    }
+   },
+   "set2": {
+    "warm_sorted": [
+     156.0,
+     156.0,
+     180.0,
+     200.0,
+     202.0,
+     227.0
+    ],
+    "warm_median": 190.0,
+    "cold": {
+     "Artists->Songs": 247.0,
+     "Songs->Artists": 178.0
+    }
+   },
+   "set3": {
+    "warm_sorted": [
+     158.0,
+     163.0,
+     179.0,
+     204.0,
+     210.0,
+     232.0
+    ],
+    "warm_median": 191.5,
+    "cold": {
+     "Artists->Songs": 246.0,
+     "Songs->Artists": 182.0
+    }
+   }
+  },
+  "pooled_warm": {
+   "n": 18,
+   "median": 201.0,
+   "min": 156.0,
+   "max": 238.0,
+   "sorted": [
+    156.0,
+    156.0,
+    158.0,
+    163.0,
+    164.0,
+    179.0,
+    180.0,
+    190.0,
+    200.0,
+    202.0,
+    202.0,
+    202.0,
+    204.0,
+    210.0,
+    218.0,
+    227.0,
+    232.0,
+    238.0
+   ]
+  },
+  "cold_by_direction": {
+   "Artists->Songs": {
+    "values": [
+     252.0,
+     247.0,
+     246.0
+    ],
+    "median": 247.0
+   },
+   "Songs->Artists": {
+    "values": [
+     185.0,
+     178.0,
+     182.0
+    ],
+    "median": 182.0
+   }
+  },
+  "selection_overlapping_hangs": [
+   [
+    "set1-artists",
+    "Artists->Songs",
+    "cold",
+    [
+     260
+    ]
+   ]
+  ],
+  "comparison_2026_10_01": {
+   "warm_median_ms": 299,
+   "warm_range_ms": [
+    251,
+    351
+   ],
+   "cold_songs_to_artists_ms": 310,
+   "cold_artists_to_songs_ms": 344
+  }
+ },
+ "captures": [
+  {
+   "trace_start": "2026-11-29T12:41:33.624000-08:00",
+   "main_thread_samples": 1086,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:41:36.960524-08:00",
+     "offset_s": 3.337,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "cold",
+     "sampled_main_ms": 252.0,
+     "selection_overlapping_potential_hangs": [
+      {
+       "start_s": 3.315022291,
+       "duration_ms": 260.124084,
+       "type": "Microhang"
+      }
+     ]
+    },
+    {
+     "time": "2026-11-29T12:41:39.522657-08:00",
+     "offset_s": 5.899,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 202.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:41:42.070051-08:00",
+     "offset_s": 8.446,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 238.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:41:44.634485-08:00",
+     "offset_s": 11.01,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 190.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [
+    {
+     "start_s": 3.315022291,
+     "duration_ms": 260.124084,
+     "type": "Microhang"
+    }
+   ],
+   "label": "set1-artists",
+   "env": "label=set1-artists start=artists quiet=yes busy_build_procs=0\n2026-11-29T12:41:19-0800\n12:41  up 12 days, 11:11, 1 user, load averages: 3.35 4.52 5.74\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 45.7 41972 T3 Code (Beta) Helper (Renderer)\n 31.8   184 WindowServer\n 30.3 36022 com.apple.Virtualization.VirtualMachine\n 25.4 50281 Device MCP\n 12.4   689 remotepairingd\npid=60390 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  },
+  {
+   "trace_start": "2026-11-29T12:39:37.398000-08:00",
+   "main_thread_samples": 859,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:39:40.508419-08:00",
+     "offset_s": 3.11,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "cold",
+     "sampled_main_ms": 185.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:39:43.013708-08:00",
+     "offset_s": 5.616,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 202.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:39:45.507216-08:00",
+     "offset_s": 8.109,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 164.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:39:48.018225-08:00",
+     "offset_s": 10.62,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 218.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [],
+   "label": "set1-songs",
+   "env": "label=set1-songs start=songs quiet=yes busy_build_procs=0\n2026-11-29T12:39:22-0800\n12:39  up 12 days, 11:09, 1 user, load averages: 4.18 5.19 6.13\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 38.1   184 WindowServer\n 25.9 50281 Device MCP\n 14.7 36022 com.apple.Virtualization.VirtualMachine\n 13.6   689 remotepairingd\n 13.3 50291 VTDecoderXPCService\npid=58777 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  },
+  {
+   "trace_start": "2026-11-29T12:44:14.230000-08:00",
+   "main_thread_samples": 844,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:44:17.614454-08:00",
+     "offset_s": 3.384,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "cold",
+     "sampled_main_ms": 247.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:44:20.100872-08:00",
+     "offset_s": 5.871,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 156.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:44:22.611740-08:00",
+     "offset_s": 8.382,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 227.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:44:25.104997-08:00",
+     "offset_s": 10.875,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 156.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [],
+   "label": "set2-artists",
+   "env": "label=set2-artists start=artists quiet=yes busy_build_procs=0\n2026-11-29T12:44:00-0800\n12:44  up 12 days, 11:13, 1 user, load averages: 3.29 4.08 5.35\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 79.3 70660 BiomeAgent\n 39.5   184 WindowServer\n 24.3 50281 Device MCP\n 21.2   246 airportd\n 19.5 72638 coresymbolicationd\npid=62961 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  },
+  {
+   "trace_start": "2026-11-29T12:43:09.196000-08:00",
+   "main_thread_samples": 863,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:43:12.576598-08:00",
+     "offset_s": 3.381,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "cold",
+     "sampled_main_ms": 178.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:43:15.069766-08:00",
+     "offset_s": 5.874,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 200.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:43:17.562480-08:00",
+     "offset_s": 8.366,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 180.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:43:20.054990-08:00",
+     "offset_s": 10.859,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 202.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [],
+   "label": "set2-songs",
+   "env": "label=set2-songs start=songs quiet=yes busy_build_procs=0\n2026-11-29T12:42:55-0800\n12:42  up 12 days, 11:12, 1 user, load averages: 3.12 4.20 5.49\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 70.7 61913 sse\n 32.8   184 WindowServer\n 20.3 61907 Python\n 13.7 50281 Device MCP\n 13.0 36022 com.apple.Virtualization.VirtualMachine\npid=61948 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  },
+  {
+   "trace_start": "2026-11-29T12:46:24.625000-08:00",
+   "main_thread_samples": 883,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:46:27.992836-08:00",
+     "offset_s": 3.368,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "cold",
+     "sampled_main_ms": 246.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:46:30.480295-08:00",
+     "offset_s": 5.855,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 158.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:46:32.988002-08:00",
+     "offset_s": 8.363,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 232.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:46:35.499030-08:00",
+     "offset_s": 10.874,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 163.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [],
+   "label": "set3-artists",
+   "env": "label=set3-artists start=artists quiet=yes busy_build_procs=0\n2026-11-29T12:46:10-0800\n12:46  up 12 days, 11:16, 1 user, load averages: 3.96 4.07 5.16\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 97.9   348 searchpartyd\n 73.1 70660 BiomeAgent\n 43.9 64766 Python\n 36.5   184 WindowServer\n 35.3 36022 com.apple.Virtualization.VirtualMachine\npid=64788 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  },
+  {
+   "trace_start": "2026-11-29T12:45:19.856000-08:00",
+   "main_thread_samples": 885,
+   "transitions": [
+    {
+     "time": "2026-11-29T12:45:23.214120-08:00",
+     "offset_s": 3.358,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "cold",
+     "sampled_main_ms": 182.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:45:25.700378-08:00",
+     "offset_s": 5.844,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 210.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:45:28.210038-08:00",
+     "offset_s": 8.354,
+     "from": "Songs",
+     "to": "Artists",
+     "phase": "warm",
+     "sampled_main_ms": 179.0,
+     "selection_overlapping_potential_hangs": []
+    },
+    {
+     "time": "2026-11-29T12:45:30.698252-08:00",
+     "offset_s": 10.842,
+     "from": "Artists",
+     "to": "Songs",
+     "phase": "warm",
+     "sampled_main_ms": 204.0,
+     "selection_overlapping_potential_hangs": []
+    }
+   ],
+   "all_potential_hangs": [],
+   "label": "set3-songs",
+   "env": "label=set3-songs start=songs quiet=yes busy_build_procs=0\n2026-11-29T12:45:05-0800\n12:45  up 12 days, 11:14, 1 user, load averages: 3.81 4.05 5.24\nNote: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\ntop5 cpu:\n %CPU   PID COMM\n 57.8   348 searchpartyd\n 35.6 70660 BiomeAgent\n 31.5   184 WindowServer\n 22.6 36022 com.apple.Virtualization.VirtualMachine\n 18.0 72638 coresymbolicationd\npid=63819 exe=/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-25e75f6f-19d3d4d12dc927b6-ensemble/56f8937f-732c-46da-bd10-e7edb94b296f/scratchpad/dd-mac-head/Build/Products/Release/Ensemble.app/Contents/MacOS/Ensemble\nfrontmost=Ensemble\nxctrace exit=0\nquit ok\n"
+  }
+ ]
+}

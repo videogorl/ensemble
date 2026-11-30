@@ -124,6 +124,11 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
                     NavigationDestinationFactory.destinationContent(
                         for: destination, nowPlayingVM: nowPlayingVM, viewModels: viewModels
                     )
+                    #if os(macOS)
+                    // Pushed pages miss the stack's environment; a second toolbar
+                    // search here crashes the window's NSToolbar.
+                    .environment(\.isBesideBrowseList, true)
+                    #endif
                 }
         }
     }

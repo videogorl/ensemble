@@ -165,7 +165,8 @@ No unresolved critical issues are currently documented.
 
 - **Area:** `TrackTableViewCell` in `MediaTrackList`, iOS/iPadOS.
 - **Status:** On 2026-11-09 the iOS 27.0 simulator (iPhone 17 Pro Max and iPad Pro 11) showed the play-state indicator move to the tapped row in screenshots, but the row's accessibility children still exposed its duration ("28:56") instead of the indicator. Same result on the `a5c23da7` baseline, so it predates the step 6d part 2 row model. Seen only through XCUITest. Hypothesis: UIKit keeps the cell's cached accessibility elements when a visible cell is redrawn in place. VoiceOver may announce the old state.
-- **Next step:** Check with VoiceOver on a device whether the playing row announces the indicator. If confirmed, post an accessibility layout change or rebuild the cell's accessibility label on redraw.
+- **Device, 2026-11-29:** on the iPhone 16 Pro (iOS 27.3) the playing row's accessibility label dropped its duration but did not mention playing ("À quai, Yann Tiersen · Amélie"), read from the accessibility tree, not VoiceOver.
+- **Next step:** Check with VoiceOver on a device whether the playing row announces anything for the indicator. If confirmed, post an accessibility layout change or rebuild the cell's accessibility label on redraw.
 
 ### iPad Search Artist Result Can Open An Empty Artists Pane
 

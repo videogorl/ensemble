@@ -448,40 +448,16 @@ Not run or only partly run on the simulator:
 
 Every other iPhone row passed on the simulator and still needs one physical
 pass before step 0 is called verified.
-- Step 6 shared detail screen: album, artist (including a merged artist),
-  playlist (single and merged), genre, Favorites and Mood each open, show
-  their sections and artwork, and play. On Artist, check the hero artwork
-  does not flash or re-trim on push or back, the collapsing title appears on
-  scroll, and the sort and More menus work. Passed on the iPhone 17 Pro
-  simulator for album, artist, playlist, genre and Favorites only.
-- Step 6b shared browse screen: Artists, Albums, Playlists, Songs and Genres
-  each open, sort, filter, search, open a detail and play a track; Albums
-  StageFlow rotation keeps the album in view and hides the nav bar; pull to
-  refresh on Songs (not exercised in the simulator).
-- Step 6d part 1, one track-list host, at `ea5b1f2c` or later: on Songs,
-  album detail (track numbers, disc headers), playlist detail (artwork),
-  artist favourited tracks, Mood, Search songs and Favorites, a leading and a
-  trailing swipe action, a long-press context menu, tap to play with the
-  play-state indicator, and a 1,000+ row Songs scroll with the scroll index.
-  Also Stage Flow's track panel in landscape and pull to refresh on Songs,
-  which the simulator run did not exercise. Simulator results:
-  [step 6d note](../investigations/2026-11-10-step-6d-track-list-host.md).
-- Step 6d part 2, one row model, at `d27961ee` or later: on Songs, a fast
-  scroll away and back keeps titles and artwork; the play-state indicator
-  moves to the tapped row; pull to refresh or a sync that changes tracks
-  does not flicker artwork, lose the indicator or jump the scroll; a rating
-  or download change shows on visible rows without scrolling (not exercised
-  on the simulator: it would change data). With VoiceOver, the playing row
-  announces the indicator rather than the duration (see `known-issues`).
-- Step 6d part 3, the queue on the row model, at `6dc28d59` or later: on
-  the Now Playing queue, rows show title, artist and artwork in Up Next,
-  Continue Playing, Autoplay and History; a track queued twice shows two
-  rows; a drag reorder within Up Next keeps titles and artwork on the right
-  rows and plays in the new order; Remove from Queue (long-press menu)
-  removes that row; skipping or tapping a row updates the list; artwork
-  appears after the server comes back from offline (retry path, not
-  exercised in the simulator). Drag reorder by finger, not the synthesized
-  drag the simulator run used.
+- Step 6 iPhone rows: run on the 16 Pro on 2026-11-29
+  ([close-out note](../investigations/2026-11-29-step-6-close-out.md)); detail,
+  browse, StageFlow, track-list swipes and menus, the row model and the queue
+  passed there. Still owed: disc headers on a multi-disc album; a per-row
+  download redraw (iPhone rows offer no per-track Download, so it needs an album
+  download with its rows visible); rating redraw (skipped by Felicity's
+  decision); VoiceOver on the playing row; a finger drag reorder in Up Next;
+  artwork after the server returns from offline; and the Songs sort after
+  its fix at `0538ab26` (each sort choice should apply at once; it applied one
+  choice late before, also on the Mac and iPad flat list, untested).
 
 ## Mac
 
@@ -495,23 +471,14 @@ pass before step 0 is called verified.
 - Step 1d at `2544a52a`: sleep the Mac while playing; after wake it stays
   paused (G22). Play and pause from the keyboard shortcut still work after
   the main-actor change.
-- Step 6 shared detail screen in the built Mac app (not run: no GUI driver
-  was available): the same detail kinds as the iPhone row, with artist detail
-  inside the Mac split.
-- Step 6b shared browse screen in the built Mac app (not run; the Mac launch
-  check comes with 6c): the same five browse kinds and the picker columns for
-  Artists, Genres and Playlists.
-- Step 6d part 1 in the built Mac app, at `ea5b1f2c` or later: Songs and
-  one album detail rendered, double-click played and context menus opened in
-  the Debug build; Mac swipe (trackpad row actions), drag-out, Search,
-  Favorites, Mood, artist and playlist track lists were not driven.
-- Step 6d part 2 in the built Mac app, at `d27961ee` or later: a rating or
-  download change redraws visible rows without a reload, and Mac swipe and
-  drag-out still work on the shared row model (not driven).
-- Step 6d part 3 in the built Mac app, at `6dc28d59` or later: the queue
-  list renders with artwork, follows a track change, and reorder and remove
-  work. Its code is unchanged by part 3; not driven
-  because the Mac's session was locked during the run.
+- Step 6d in the built Mac app, at `d27961ee` or later, by hand: trackpad
+  swipe on a track row reveals its row actions, and dragging a track row into
+  a Finder folder writes an audio file (synthesized input could do neither on
+  2026-11-29). A rating change redraws the visible row (skipped by Felicity's
+  decision: it changes the Plex library). Detail, browse, the queue, the
+  download redraw and the Search, Favorites, Mood, artist and playlist tables
+  passed on 2026-11-10 and 2026-11-29
+  ([close-out note](../investigations/2026-11-29-step-6-close-out.md)).
 - Mac smoke, 2026-11-10, build 202611101933.9772 (Debug, `develop` at `f97addb7`,
   driven with Cua Driver; the Mac was heavily loaded):
   - Launch after the account-polling cleanup at `82b1928e`: Passed with a caveat. The
@@ -536,19 +503,17 @@ pass before step 0 is called verified.
   - Favorites header gap: Confirmed, see ON_DECK.md (about 97 px extra above).
   - Window without `-ApplePersistenceIgnoreState YES`: a window appeared within 20 s,
     so the ON_DECK item did not reproduce.
-- Step 6c panes on a physical iPad (not run): native `NavigationSplitView`
-  now serves every iPad, including iPadOS 17; Artists, Genres and Playlists
-  show detail in the next column, rotation and Split View resizing keep the
-  selection, and full-width kinds push. Also the iPhone tab flow after the
-  shell removal, and the built Mac app (launch, ten sidebar switches, switch
-  time against the 299 ms baseline).
+- Step 6c panes: Split View or Slide Over resizing on the iPad Pro keeps the
+  selection (no tool could drive it on 2026-11-29; the column, rotation, push
+  and back checks passed there), and the iPhone tab flow after the shell
+  removal.
 
 ## iPad Pro and Apple Watch
 
-- iPad, step 6d part 2 at `d27961ee` or later: in landscape at full width,
-  Songs shows the artist and album columns; album detail shows no album
-  column; a playlist's "Library not synced" rows show artist and album in the
-  columns, stay dimmed, and a tap shows the "Library not synced" toast.
+- iPad, step 6d part 2 at `d27961ee` or later: a playlist's "Library not
+  synced" rows show artist and album in the columns, stay dimmed, and a tap
+  shows the "Library not synced" toast. The iPad Pro had no such rows on
+  2026-11-29; the Songs and album-detail column checks passed.
 
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
