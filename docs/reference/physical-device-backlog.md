@@ -1358,6 +1358,9 @@ Still owed on the iPhone:
 - Toggling shuffle during an Apple Music item or a SmartMix overlap defers as before, and the refinement waits.
 - Shuffle off restores the original order after a refinement has run.
 - Mac: the same row under the queue list.
+- Disliked songs (2026-11-30, `feat/smart-shuffle-skip-disliked`): Shuffle on a playlist holding a few disliked
+  Plex songs leaves them out of the queue; shuffle off brings them back in the original order; shuffling the
+  "Disliked Only" filter still plays them.
 - With Songs merging on and an Apple Music song that is also on Plex in the queue: the log line ends `borrowed=N`
   with N above 0 once the Plex copy has been analysed.
 

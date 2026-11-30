@@ -269,7 +269,8 @@ struct SmartMixSettingsView: View {
     }
 
     private static let smartShuffleFooter =
-        "Shuffle puts songs with a similar sound, tempo and key next to each other, and keeps an album or an artist apart."
+        "Shuffle puts songs with a similar sound, tempo and key next to each other, keeps an album or an artist "
+            + "apart, and leaves out songs you dislike."
 
     private var smartShuffleToggle: some View {
         Toggle(isOn: Binding(

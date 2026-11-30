@@ -62,6 +62,12 @@ final class SmartShuffleTests: XCTestCase {
         XCTAssertNotEqual(ordered.map(\.id), SmartShuffle.order(songs, song: { $0 }, using: &generator).map(\.id))
     }
 
+    func testDislikedSongsAreLeftOutUnlessTheyAreAllThereIs() {
+        let isDisliked = { (rating: Int) in PlaybackService.feedbackFlags(for: rating).isDisliked }
+        XCTAssertEqual(SmartShuffle.kept([0, 2, 10, 4, 6], isDisliked: isDisliked), [0, 10, 6])
+        XCTAssertEqual(SmartShuffle.kept([2, 4], isDisliked: isDisliked), [2, 4])
+    }
+
     func testProfilesKeepOnlyTrustedAnalysisAndSurviveRelaunch() throws {
         func analysis(beatConfidence: Double, keyConfidence: Double) -> SmartMixAnalysis {
             let key = SmartMixKey(tonic: 2, mode: .minor, confidence: keyConfidence)
