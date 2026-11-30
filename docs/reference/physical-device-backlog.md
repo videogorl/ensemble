@@ -1485,15 +1485,23 @@ Playing toolbar button shows a waveform with a device badge; Songs, Albums and a
 with sort in a bottom-bar button; the artist page is titled with the artist's name; Now Playing shows the device
 glyph before the artist; More is one list (Queue, Control iPhone, track actions) without Output; Queue has no Done.
 
-Still owed on the physical Watch and iPhone:
+Checked on the physical Series 10 (42 mm, watchOS 27.2) and iPhone 16 Pro on 2026-11-29, Watch on its charger:
+Home has no "Syncing" text anywhere and its footer reads "Updating library"; Settings > Plex reads "Shown on Watch"
+and "Refresh Library"; a track tap with the iPhone idle started Watch playback (Now Playing "Playing on Watch");
+"Control iPhone" closes More and switches Now Playing; with the iPhone playing and the Watch set to Control Watch,
+a playlist's Play went to the iPhone; tapping album track 1 in iPhone mode played it on the iPhone with Next
+enabled and "Stay the Night" next in the Queue; a song tapped deep in Songs queued the following songs; Next from
+the Watch advanced the iPhone; Go to Album closed Now Playing and opened the album; Queue has one Back and no
+Done; More is one level of rounded-rectangle rows; the toolbar badge shows a phone or a Watch; the artist page
+is titled with the artist; Play on an unloaded 3,460-track playlist showed a spinner, then reached the iPhone
+(after capping replacements at 100 tracks).
 
-- With the iPhone idle, a Watch Play or track tap plays on the Watch; with the iPhone playing, it goes to the
-  iPhone and the toolbar badge shows a phone.
-- Opening Ensemble from the system Now Playing app while the Watch plays keeps Now Playing on the Watch.
-- In iPhone mode, tapping album track 3 queues the album from track 3 with Next enabled; tapping a song deep in
-  Songs queues up to 100 songs around it.
-- More: each row works (Add to Playlist picker, Favorite closes the menu, Go to Album/Artist closes Now Playing
-  and opens the page, Share, Delete confirmation); Control iPhone/Watch switches Now Playing.
-- Play on a detail page tapped before tracks load shows a spinner and then plays.
-- The startup refresh no longer shows on Home; the footer reports it, and Settings > Plex reads "Shown on Watch".
-- The sort button floats over the second row on 40 mm lists (standard watchOS bottom toolbar); judge if that's OK.
+Still owed:
+
+- Watch audio and Crown volume, and opening Ensemble from the system Now Playing app while the Watch plays: the
+  Watch was on its charger, where watchOS refuses the speaker.
+- More rows that change data (Favorite, Add to Playlist, Delete) and Share were not tapped (no test-owned items).
+- On 42 mm the bottom-right sort button covers the end of a long row title ("¡Viva la Cobra!"), and long artist
+  names truncate in the title; judge whether that's OK.
+- In "Control iPhone" mode with the iPhone paused, a new tap plays on the Watch (the rule is: Watch unless the
+  iPhone is playing); decide whether an explicit Control iPhone choice should win.
