@@ -301,6 +301,42 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertTrue(fixture.playbackService.lastQueuedTracks.allSatisfy { $0.sourceCompositeKey?.hasPrefix("plex:account-1:server-") == true })
     }
 
+    /// The Watch names a list and the iPhone reads all of it from its own library, as the Watch lists it.
+    func testCompanionCollectionsResolveFromTheLibraryInWatchOrder() async throws {
+        let fixture = try await makeFixture()
+        let library = fixture.librarySourceKey, server = fixture.serverSourceKey
+        let otherServer = "plex:account-1:server-2"
+        typealias Member = EnsembleCompanionCollection.Member
+        let cases: [(name: String, collection: EnsembleCompanionCollection, expected: [String]?)] = [
+            ("album in album order", .init(kind: .album, members: [Member(id: "album-1", sourceKey: library)]),
+             ["track-1", "track-2"]),
+            ("playlist in its saved order", .init(kind: .playlist, members: [Member(id: "playlist-1", sourceKey: server)]),
+             ["track-2", "track-1"]),
+            ("playlist sorted by title on the Watch",
+             .init(kind: .playlist, members: [Member(id: "playlist-1", sourceKey: server)], order: .title),
+             ["track-1", "track-2"]),
+            ("merged playlist interleaves its members",
+             .init(kind: .playlist, members: [Member(id: "focus-a", sourceKey: server), Member(id: "focus-b", sourceKey: otherServer)]),
+             ["track-1", "other-1"]),
+            ("songs of the libraries the Watch lists",
+             .init(kind: .songs, members: [Member(id: "", sourceKey: fixture.otherLibrarySourceKey)], order: .indexedTitleAscending),
+             ["other-1"]),
+            ("a member this library does not hold", .init(kind: .album, members: [Member(id: "missing", sourceKey: library)]), nil)
+        ]
+        for testCase in cases {
+            let tracks = try? await fixture.coordinator.companionTracks(for: testCase.collection)
+            XCTAssertEqual(tracks?.map(\.id), testCase.expected, testCase.name)
+        }
+
+        // Every song of every library, in the Watch's Songs order, with nothing from a disabled source.
+        let songs = try await fixture.coordinator.companionTracks(for: .init(kind: .songs, members: [], order: .indexedTitleAscending))
+        XCTAssertFalse(songs.contains { $0.id == "ghost-1" })
+        XCTAssertEqual(songs.map(\.title), EnsembleCompanionCollection.arranged(
+            songs, order: .indexedTitleAscending, favoritesOnly: false, title: \.title, artist: \.artistName, isFavorite: \.isFavorite
+        ).map(\.title))
+        XCTAssertGreaterThan(songs.count, 40)
+    }
+
     func testExecutePlayAlbumFallsBackToFuzzyDisplayNameMatch() async throws {
         let fixture = try await makeFixture()
 

@@ -245,6 +245,70 @@ public final class SiriPlaybackCoordinator {
         try await resolveMedia(kind: kind, request: request).tracks
     }
 
+    /// The playable tracks of a list the Watch shows, read from this library, in the order the Watch lists them:
+    /// a merged album in album order, a merged playlist interleaved, Songs and Favorites from the members'
+    /// libraries; then the Watch's filter and sort. Throws when a member is not in this library.
+    public func companionTracks(for collection: EnsembleCompanionCollection) async throws -> [Track] {
+        let preferences = mergingPreferences()
+        let enabledSourceKeys = visibleLibrarySourceKeys()
+        guard !enabledSourceKeys.isEmpty else { throw SiriPlaybackCoordinatorError.noEnabledSources }
+        func memberTracks(_ kind: SiriMediaKind) async throws -> [[Track]] {
+            var sets: [[Track]] = []
+            for member in collection.members {
+                let request = SiriPlaybackRequest(entityID: member.id, sourceCompositeKey: member.sourceKey)
+                sets.append(try await resolveMedia(kind: kind, request: request).tracks)
+            }
+            return sets
+        }
+
+        var tracks: [Track]
+        switch collection.kind {
+        case .album:
+            tracks = EnsembleMergeIdentity.albumOrdered(
+                try await memberTracks(.album).flatMap { $0 },
+                preferences: preferences,
+                discNumber: \.discNumber,
+                trackNumber: \.trackNumber,
+                sourceKey: \.sourceCompositeKey
+            )
+        case .artist:
+            tracks = try await memberTracks(.artist).flatMap { $0 }
+        case .playlist:
+            tracks = PlexPlaylistMergeRules.interleaved(try await memberTracks(.playlist))
+        case .songs, .favorites:
+            // No member means every library; otherwise the libraries the Watch lists.
+            let sourceKeys = collection.members.isEmpty ? enabledSourceKeys : enabledSourceKeys.filter { key in
+                collection.members.contains { EnsembleSourceScope.isCompatible($0.sourceKey, key) }
+            }
+            let rows = collection.kind == .songs
+                ? try await libraryRepository.mapTracks(forSources: sourceKeys, batchSize: 500) { Track(from: $0) }
+                : try await libraryRepository.fetchFavoriteTracks().map(Track.init(from:))
+            tracks = rows.filter { isPlayable(track: $0, enabledSourceKeys: sourceKeys) }
+        }
+
+        if preferences.isEnabled, preferences.mergeTracks {
+            tracks = EnsembleMergeIdentity.collapsed(
+                tracks,
+                preferences: preferences,
+                identity: {
+                    EnsembleMergeIdentity.track(
+                        title: $0.title, artist: $0.artistName, album: $0.albumName,
+                        trackNumber: $0.trackNumber, discNumber: $0.discNumber, duration: $0.duration
+                    )
+                },
+                sourceKey: \.sourceCompositeKey
+            )
+        }
+        return EnsembleCompanionCollection.arranged(
+            tracks,
+            order: collection.order,
+            favoritesOnly: collection.favoritesOnly,
+            title: \.title,
+            artist: \.artistName,
+            isFavorite: \.isFavorite
+        )
+    }
+
     /// Songs, albums and artists (or only `kind`) in enabled, visible sources whose names match `query`, read from the
     /// full store. The Siri index holds a capped slice of each kind, so a Shortcuts picker adds these to the index's
     /// own candidates and ranks them together. Unranked and bounded: a query under two characters finds nothing, and
