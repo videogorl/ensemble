@@ -111,7 +111,7 @@ On iPad and AirPlay external display, the layout switches to a shared **side-by-
 | Repeat button | control | Cycle repeat mode (off/all/one, accent when active) | `repeat`, `repeat.1` |
 | SmartMix button | control | Toggle per-device silence-aware, tempo-assisted DJ-style overlap between adjacent tracks | `circle.dotted.and.circle` (`sparkles` fallback), `isSmartMixEnabled` |
 | SmartMix settings | settings page | Profile playback settings for the shared SmartMix toggle and same-album protection | `SmartMixSettingsView`, `isSmartMixDisabledForAlbums` |
-| Smart Shuffle toggle | control | On the SmartMix settings page: shuffles put songs with a similar sound, tempo and key side by side and keep an album or artist apart | `settings.smartShuffle.toggle`, `isSmartShuffleEnabled` |
+| Smart Shuffle toggle | control | On the SmartMix settings page: shuffles put songs with a similar sound, tempo and key side by side, keep an album or artist apart, and leave out disliked songs | `settings.smartShuffle.toggle`, `isSmartShuffleEnabled` |
 | Mixing indicator | status | Centered Now Playing scrubber status shown while a SmartMix overlap is active; scrubbing temporarily replaces it | `isSmartMixTransitionActive` |
 | SmartMix artwork dissolve | animation | Now Playing album art dissolves from the outgoing track to the incoming track at a SmartMix transition midpoint | `ControlsCard` |
 | Autoplay button | control | Toggle autoplay with cross-through when offline | `play.circle.fill`, `play.circle` |

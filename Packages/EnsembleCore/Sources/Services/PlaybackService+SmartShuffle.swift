@@ -17,13 +17,15 @@ extension PlaybackService {
         EnsembleLogger.playback("SMART_SHUFFLE: \(enabled ? "enabled" : "disabled")")
     }
 
-    /// Shuffles `items`: with Smart Shuffle on, into a chain of songs that go together, starting from `lead`.
+    /// Shuffles `items`: with Smart Shuffle on, into a chain of songs that go together, starting from `lead`,
+    /// with the disliked songs left out.
     /// `learned` is what a refinement has found for these songs, by `playbackIdentity`.
     func shuffle(_ items: inout [QueueItem], after lead: QueueItem? = nil, learned: SmartShuffleLearned = .init()) {
         guard isSmartShuffleEnabled else {
             items.shuffle()
             return
         }
+        items = SmartShuffle.kept(items) { Self.feedbackFlags(for: $0.track.rating).isDisliked }
         let profiles = smartMixAnalysisService.profiles.all()
         func song(_ item: QueueItem) -> SmartShuffle.Song {
             let track = item.track

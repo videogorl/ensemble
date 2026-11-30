@@ -119,6 +119,12 @@ enum SmartShuffle {
         return ordered
     }
 
+    /// The songs a Smart Shuffle plays: all but the disliked ones, unless those are all there is.
+    static func kept<Item>(_ items: [Item], isDisliked: (Item) -> Bool) -> [Item] {
+        let kept = items.filter { !isDisliked($0) }
+        return kept.isEmpty ? items : kept
+    }
+
     static func distance(from first: Song, to second: Song) -> Double {
         var distance = 0.0
         if let album = first.album, album == second.album {
