@@ -835,7 +835,7 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
             if let viewModel = dependencies.activeNowPlayingViewModel {
                 return viewModel.isTrackFavorited(track)
             }
-            return track.rating >= 8
+            return track.isFavorite
         } ?? false
 
         let favoriteItem = NSMenuItem(

@@ -225,7 +225,6 @@ public struct AlbumDetailView: View {
     let nowPlayingVM: NowPlayingViewModel
     @State private var isBioExpanded = false
     @State private var albumPendingDeletion: Album?
-    @State private var favoriteOverrides: [String: Bool] = [:]
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var deps
@@ -297,6 +296,12 @@ public struct AlbumDetailView: View {
                 mediaType: .album,
                 menu: .album(
                     AlbumDetailMenuActions(
+                        rating: MediaRatingControl(
+                            album: album,
+                            copies: displayAlbum.albums,
+                            presenter: sourceActionPresenter,
+                            deps: deps
+                        ),
                         favoriteAvailability: .combined(
                             displayAlbum.albums.map { $0.actionAvailability(for: .favorite) }
                         ),
@@ -461,18 +466,12 @@ public struct AlbumDetailView: View {
     }
 
     private func isFavorite(_ album: Album) -> Bool {
-        favoriteOverrides[album.sourceScopedID] ?? album.isFavorite
+        deps.mutationCoordinator.rating(for: album) == .favorite
     }
 
     private func setFavorite(_ isFavorite: Bool, for album: Album) {
-        let previous = self.isFavorite(album)
-        favoriteOverrides[album.sourceScopedID] = isFavorite
         Task {
-            do {
-                try await deps.mutationCoordinator.setFavorite(isFavorite, for: album)
-            } catch {
-                favoriteOverrides[album.sourceScopedID] = previous
-            }
+            _ = try? await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: album)
         }
     }
 

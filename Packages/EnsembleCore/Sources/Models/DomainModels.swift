@@ -196,14 +196,16 @@ public struct Track: Identifiable, Hashable, Sendable, Codable {
     }
 
     /// Provider-normalized favorite state with legacy Plex rating fallback.
-    public var isFavorite: Bool {
-        favoriteState ?? (rating >= 8)
+    public var isFavorite: Bool { mediaRating == .favorite }
+
+    public var mediaRating: MediaRating {
+        MediaRating(rating: rating, isFavorite: favoriteState)
     }
 
     public func withRating(_ rating: Int) -> Track {
         copy(
             rating: rating,
-            favoriteState: favoriteState == nil ? nil : rating >= 8,
+            favoriteState: favoriteState == nil ? nil : MediaRating(rating: rating) == .favorite,
             useFavoriteStateOverride: favoriteState != nil
         )
     }
@@ -446,7 +448,7 @@ public struct Album: Identifiable, Hashable, Sendable, Codable {
         sourceScopedIdentity(ratingKey: id, sourceCompositeKey: sourceCompositeKey)
     }
 
-    public var isFavorite: Bool { rating >= 8 }
+    public var isFavorite: Bool { MediaRating(rating: rating) == .favorite }
 
     /// Includes browse metadata because equal IDs can move between source-scoped/date-sorted views.
     public static func == (lhs: Album, rhs: Album) -> Bool {
@@ -883,7 +885,7 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
         )
     }
 
-    public var isFavorite: Bool { (rating ?? 0) >= 8 }
+    public var isFavorite: Bool { MediaRating(rating: rating ?? 0) == .favorite }
 
     /// Returns a copy with updated track-derived metadata while preserving source metadata.
     public func withTracks(_ tracks: [Track], dateModified: Date = Date()) -> Playlist {

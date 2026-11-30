@@ -8,9 +8,10 @@ public enum FavoriteFilter: String, Codable, Sendable {
     case disliked = "unfavorited"
 
     func includes(rating: Int, isFavorite: Bool? = nil) -> Bool {
+        let mediaRating = MediaRating(rating: rating, isFavorite: isFavorite)
         switch self {
-        case .favorites: return isFavorite ?? (rating >= 8)
-        case .disliked: return !(isFavorite ?? (rating >= 8)) && rating > 0
+        case .favorites: return mediaRating == .favorite
+        case .disliked: return mediaRating == .disliked
         }
     }
 }

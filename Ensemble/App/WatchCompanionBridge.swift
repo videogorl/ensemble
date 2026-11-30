@@ -118,7 +118,7 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                 trackNumber: $0.trackNumber,
                 discNumber: $0.discNumber,
                 duration: $0.duration,
-                isFavorite: $0.rating >= 8
+                isFavorite: $0.isFavorite
             )
         }
 

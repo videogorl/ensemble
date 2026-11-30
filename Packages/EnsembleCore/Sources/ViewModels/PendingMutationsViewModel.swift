@@ -150,11 +150,10 @@ public final class PendingMutationsViewModel {
         )
 
         if let rating = payload.rating {
-            // rating >= 8 = loved (5-star), 1–7 = disliked (1-star). Matches TrackRating.from(rating:).
-            if rating >= 8 {
-                return "Set \(trackTitle) as Loved"
-            } else {
-                return "Set \(trackTitle) as Disliked"
+            switch MediaRating(rating: rating) {
+            case .favorite: return "Set \(trackTitle) as Loved"
+            case .disliked: return "Set \(trackTitle) as Disliked"
+            case .unrated: return "Update rating for \(trackTitle)"
             }
         } else {
             return "Removed rating from \(trackTitle)"
@@ -168,8 +167,12 @@ public final class PendingMutationsViewModel {
         ) else {
             return "Update favorite"
         }
-        let action = (payload.rating ?? 0) >= 8 ? "Favorite" : "Unfavorite"
-        return "\(action) \(payload.kind.rawValue) \(payload.ratingKey)"
+        let item = "\(payload.kind.rawValue) \(payload.ratingKey)"
+        switch MediaRating(rating: payload.rating ?? 0) {
+        case .favorite: return "Favorite \(item)"
+        case .disliked: return "Dislike \(item)"
+        case .unrated: return "Remove rating from \(item)"
+        }
     }
 
     private func describePlaylistAdd(_ mutation: CDPendingMutation) async -> String {

@@ -271,6 +271,13 @@ private let platformSupportsDownloads = true
 private let platformSupportsSharing = true
 #endif
 
+#if os(iOS)
+// The rating row replaces the Favorite item on iPhone and iPad.
+private let platformShowsFavoriteItem = false
+#else
+private let platformShowsFavoriteItem = true
+#endif
+
 enum MediaMenuCatalog {
     static func sections(
         for itemKind: MediaMenuItemKind,
@@ -333,7 +340,7 @@ enum MediaMenuCatalog {
             playlistActions.append(.addToRecentPlaylist)
         }
         playlistActions.append(.addToPlaylist)
-        if availability.canFavorite {
+        if availability.canFavorite && platformShowsFavoriteItem {
             playlistActions.append(.favorite)
         }
         sections.append(section(.playlist, playlistActions))
@@ -743,11 +750,17 @@ extension MediaMenuActionDescriptor {
 }
 
 struct SwiftUIMediaMenuRenderer: View {
+    var rating: MediaRatingControl?
     let sections: [MediaMenuSection]
     let state: MediaMenuState
     let handlers: MediaMenuHandlers
 
     var body: some View {
+        #if os(iOS)
+        if let rating {
+            MediaRatingMenuRow(control: rating)
+        }
+        #endif
         ForEach(renderableSections, id: \.id) { section in
             Section {
                 ForEach(section.actions, id: \.id) { descriptor in
@@ -774,11 +787,12 @@ struct SwiftUIMediaMenuRenderer: View {
 #if canImport(UIKit)
 enum UIKitMediaMenuRenderer {
     static func contextMenu(
+        ratingRow: UIMenu? = nil,
         sections: [MediaMenuSection],
         state: MediaMenuState,
         handlers: MediaMenuHandlers
     ) -> UIMenu? {
-        let children = MediaMenuCatalog.renderableSections(sections, state: state, handlers: handlers).map { section in
+        let sectionMenus = MediaMenuCatalog.renderableSections(sections, state: state, handlers: handlers).map { section in
             UIMenu(
                 title: "",
                 options: .displayInline,
@@ -801,6 +815,7 @@ enum UIKitMediaMenuRenderer {
             )
         }
 
+        let children = [ratingRow].compactMap { $0 } + sectionMenus
         return children.isEmpty ? nil : UIMenu(children: children)
     }
 }

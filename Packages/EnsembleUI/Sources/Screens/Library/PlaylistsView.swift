@@ -434,6 +434,9 @@ public struct PlaylistsView: View {
             playlistCountFooter(count: displayedPlaylists.count)
         }
         .listStyle(.plain)
+        #if os(iOS)
+        .environment(\.closesMenuAfterRating, true)
+        #endif
         .foregroundScrollActivity()
         .miniPlayerBottomSpacing()
     }
@@ -656,12 +659,12 @@ public struct PlaylistDetailView: View {
     @State private var editedItems: [PlaylistItem] = []
     @State private var isSavingPlaylistEdits = false
     @State private var isDeletingPlaylist = false
-    @State private var favoriteOverride: Bool?
     /// When true, Cancel in edit mode dismisses the sheet instead of just toggling edit off
     private let startedInEditMode: Bool
     private let initialArtworkImage: PlatformImage?
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var deps
+    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
 
     public init(
         playlist: Playlist,
@@ -714,6 +717,11 @@ public struct PlaylistDetailView: View {
                         mediaType: .playlist,
                         menu: .playlist(
                             PlaylistDetailMenuActions(
+                                rating: MediaRatingControl(
+                                    playlist: viewModel.playlist,
+                                    presenter: sourceActionPresenter,
+                                    deps: deps
+                                ),
                                 favoriteAvailability: viewModel.playlist.actionAvailability(for: .favorite),
                                 isFavorite: isFavorite,
                                 downloadAvailability: resolvedDownloadMenuAvailability(
@@ -901,19 +909,13 @@ public struct PlaylistDetailView: View {
     }
 
     private var isFavorite: Bool {
-        favoriteOverride ?? viewModel.playlist.isFavorite
+        deps.mutationCoordinator.rating(for: viewModel.playlist) == .favorite
     }
 
     private func setFavorite(_ isFavorite: Bool) {
         let playlist = viewModel.playlist
-        let previous = self.isFavorite
-        favoriteOverride = isFavorite
         Task {
-            do {
-                try await deps.mutationCoordinator.setFavorite(isFavorite, for: playlist)
-            } catch {
-                favoriteOverride = previous
-            }
+            _ = try? await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlist)
         }
     }
     

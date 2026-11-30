@@ -203,6 +203,7 @@ final class MediaFilterEngineTests: XCTestCase {
         let tracks = [
             makeTrack(id: "favorite", rating: 10),
             makeTrack(id: "disliked", rating: 2),
+            makeTrack(id: "middle", rating: 6),
             makeTrack(id: "unrated")
         ]
         let albums = [

@@ -203,12 +203,19 @@ enum NativeMediaTableActionBuilder {
         for track: Track,
         resolvedActions: TrackRowInteractionModel.ResolvedActions,
         context: MediaMenuContext = .library,
+        interaction: @escaping () -> UIContextMenuInteraction?,
         onRemoveFromPlaylist: (() -> Void)? = nil,
         onRemoveFromQueue: (() -> Void)? = nil
     ) -> UIMenu? {
         guard resolvedActions.hasContextMenu || onRemoveFromPlaylist != nil || onRemoveFromQueue != nil else { return nil }
 
+        #if os(iOS)
+        let ratingRow = resolvedActions.rating.map { UIMenu.mediaRatingRow($0, interaction: interaction) }
+        #else
+        let ratingRow: UIMenu? = nil
+        #endif
         return UIKitMediaMenuRenderer.contextMenu(
+            ratingRow: ratingRow,
             sections: MediaMenuCatalog.sections(
                 for: .track,
                 context: context,

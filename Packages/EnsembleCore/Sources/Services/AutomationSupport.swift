@@ -44,6 +44,24 @@ enum PlaybackAutomationFailure {
         throw URLError(.secureConnectionFailed)
     }
 }
+
+/// Keeps new rating changes off the network and out of the offline queue, so UI checks never change
+/// a real library. Changes already in the queue still send as usual.
+enum RatingAutomation {
+    private struct SaveFailed: LocalizedError {
+        var errorDescription: String? { "Injected rating failure" }
+    }
+
+    /// Returns true when the save must not reach its source. Any value other than `accept` fails the save
+    /// with an error that is never queued for later.
+    static func holdsSave(itemID: String) async throws -> Bool {
+        guard let result = ProcessInfo.processInfo.environment["ENSEMBLE_AUTOMATION_RATING_SAVES"] else { return false }
+        EnsembleLogger.debug("USER_JOURNEY event=heldRatingSave item=\(itemID) result=\(result)")
+        try await Task.sleep(for: .milliseconds(500))
+        guard result == "accept" else { throw SaveFailed() }
+        return true
+    }
+}
 #endif
 
 /// Automation hooks used by simulator/device runners. Keep these names stable:

@@ -622,6 +622,9 @@ public struct SidebarView: View {
             #endif
         }
         .listStyle(.sidebar)
+        #if os(iOS)
+        .environment(\.closesMenuAfterRating, true)
+        #endif
         #if os(macOS)
         // Detail pages hide the window toolbar's background so artwork shows
         // through; a hard edge keeps scrolled rows from running under the

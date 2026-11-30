@@ -98,8 +98,8 @@ public final class PlexRadioProvider: MusicSourceRadioProviding, @unchecked Send
             // Filter for tracks with high play counts or ratings
             let popularTracks = plexTracks.filter { track in
                 let viewCount = track.viewCount ?? 0
-                let rating = track.userRating ?? 0.0
-                return viewCount > 3 || rating >= 8.0  // 4+ stars or 3+ plays
+                let rating = MediaRating(rating: Int(track.userRating ?? 0))
+                return viewCount > 3 || rating == .favorite
             }
 
             // Shuffle and limit

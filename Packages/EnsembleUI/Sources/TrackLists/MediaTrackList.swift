@@ -299,6 +299,9 @@ public class TrackTableViewCell: UITableViewCell {
         downloadIconTrailingConstraint?.isActive = true
     }
     
+    /// The interaction showing the row button's menu.
+    var menuInteraction: UIContextMenuInteraction? { overflowButton.contextMenuInteraction }
+
     func configure(
         with track: Track,
         content: TrackRowContent,
@@ -776,7 +779,11 @@ struct MediaTrackList: UIViewRepresentable {
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
-                menu: makeDeferredContextMenu(for: track, at: indexPath),
+                menu: makeDeferredContextMenu(
+                    for: track,
+                    at: indexPath,
+                    interaction: { [weak cell] in cell?.menuInteraction }
+                ),
                 rowHeight: configuration.rowHeight,
                 artworkLoader: artworkLoader
             )
@@ -948,7 +955,12 @@ struct MediaTrackList: UIViewRepresentable {
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
             guard let track = track(at: indexPath) else { return nil }
             let resolvedActions = configuration.interactionModel.resolve(for: track, in: rows.tracks)
-            guard let menu = makeContextMenu(for: track, at: indexPath, resolvedActions: resolvedActions) else { return nil }
+            guard let menu = makeContextMenu(
+                for: track,
+                at: indexPath,
+                resolvedActions: resolvedActions,
+                interaction: { [weak tableView] in tableView?.contextMenuInteraction }
+            ) else { return nil }
 
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
                 menu
@@ -958,7 +970,8 @@ struct MediaTrackList: UIViewRepresentable {
         func makeContextMenu(
             for track: Track,
             at indexPath: IndexPath,
-            resolvedActions: TrackRowInteractionModel.ResolvedActions
+            resolvedActions: TrackRowInteractionModel.ResolvedActions,
+            interaction: @escaping () -> UIContextMenuInteraction?
         ) -> UIMenu? {
             let indexed = indexedTrack(at: indexPath)
             let canRemove = configuration.interactionModel.allowsRemovalFromPlaylist(track)
@@ -966,6 +979,7 @@ struct MediaTrackList: UIViewRepresentable {
                 for: track,
                 resolvedActions: resolvedActions,
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
+                interaction: interaction,
                 onRemoveFromPlaylist: canRemove ? indexed.flatMap { indexed in
                     onRemoveFromPlaylist.map { callback in
                         { callback(indexed.track, indexed.index) }
@@ -974,7 +988,11 @@ struct MediaTrackList: UIViewRepresentable {
             )
         }
 
-        func makeDeferredContextMenu(for track: Track, at indexPath: IndexPath) -> UIMenu? {
+        func makeDeferredContextMenu(
+            for track: Track,
+            at indexPath: IndexPath,
+            interaction: @escaping () -> UIContextMenuInteraction?
+        ) -> UIMenu? {
             guard configuration.interactionModel.hasContextMenu(for: track) || onRemoveFromPlaylist != nil else { return nil }
 
             return UIMenu(children: [
@@ -985,7 +1003,12 @@ struct MediaTrackList: UIViewRepresentable {
                     }
 
                     let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
-                    let menu = self.makeContextMenu(for: track, at: indexPath, resolvedActions: resolvedActions)
+                    let menu = self.makeContextMenu(
+                        for: track,
+                        at: indexPath,
+                        resolvedActions: resolvedActions,
+                        interaction: interaction
+                    )
                     completion(menu?.children ?? [])
                 }
             ])

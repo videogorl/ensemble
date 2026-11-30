@@ -20,16 +20,13 @@ import Nuke
 // System Now Playing, remote commands, ratings, and playback-start donations.
 extension PlaybackService {
     nonisolated static func feedbackRating(from currentRating: Int, isLike: Bool) -> Int {
-        if isLike {
-            // Toggle between loved (10) and none (0).
-            return (currentRating >= 8) ? 0 : 10
-        }
-        // Toggle between disliked (2) and none (0).
-        return (currentRating > 0 && currentRating <= 4) ? 0 : 2
+        let choice: MediaRating = isLike ? .favorite : .disliked
+        return (MediaRating(rating: currentRating) == choice ? .unrated : choice).storedRating
     }
 
     nonisolated static func feedbackFlags(for rating: Int) -> (isLiked: Bool, isDisliked: Bool) {
-        (rating >= 8, rating > 0 && rating <= 4)
+        let rating = MediaRating(rating: rating)
+        return (rating == .favorite, rating == .disliked)
     }
 
     nonisolated static func systemFeedbackAvailability(
@@ -39,7 +36,7 @@ extension PlaybackService {
         guard let track else { return (false, false) }
         return (
             track.actionAvailability(for: .favorite, isFavorited: isLiked).isAvailable,
-            track.sourceType == .plex
+            track.sourceCapabilities.supportsDislikes
         )
     }
 

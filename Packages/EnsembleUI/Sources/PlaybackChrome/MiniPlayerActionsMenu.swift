@@ -39,8 +39,10 @@ struct MiniPlayerActionsMenuButton: View {
             .buttonStyle(.plain)
             .disabled(playbackProjection.currentTrack == nil)
             .accessibilityLabel("Track Actions")
+            .accessibilityIdentifier("miniPlayer.actions")
             .popover(isPresented: $showingActionsPopover, arrowEdge: .bottom) {
                 MiniPlayerActionsPopoverContent(
+                    rating: ratingControl,
                     sections: menuSections,
                     state: menuState,
                     handlers: menuHandlers,
@@ -61,6 +63,12 @@ struct MiniPlayerActionsMenuButton: View {
             .accessibilityLabel("Track Actions")
         #endif
     }
+
+    #if os(iOS)
+    private var ratingControl: MediaRatingControl? {
+        playbackProjection.currentTrack.flatMap { MediaRatingControl(track: $0, nowPlayingVM: viewModel) }
+    }
+    #endif
 
     private var currentTrackRecentPlaylistTitle: String? {
         guard let track = playbackProjection.currentTrack else { return nil }
@@ -212,6 +220,7 @@ struct MiniPlayerActionsMenuButton: View {
 
 #if os(iOS)
     private struct MiniPlayerActionsPopoverContent: View {
+        let rating: MediaRatingControl?
         let sections: [MediaMenuSection]
         let state: MediaMenuState
         let handlers: MediaMenuHandlers
@@ -219,8 +228,12 @@ struct MiniPlayerActionsMenuButton: View {
 
         var body: some View {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                if let rating {
+                    MediaRatingPopoverRow(control: rating)
+                }
+
                 ForEach(renderableSections.indices, id: \.self) { index in
-                    if index > 0 {
+                    if index > 0 || rating != nil {
                         Divider()
                             .padding(.vertical, EnsembleScaffold.MiniPlayer.popoverDividerVerticalPadding)
                     }

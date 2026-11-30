@@ -2208,11 +2208,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let plexTrack = makeTrack(id: "plex-track")
         let plexOutcome = try await mutationCoordinator.rateTrack(plexTrack, rating: 10)
         XCTAssertEqual(plexOutcome, .queued)
-        let favoriteToast = mutationCoordinator.finishFavoriteUpdate(track: plexTrack, isFavorite: true, outcome: plexOutcome)
+        let favoriteToast = mutationCoordinator.ratingResultToast(
+            itemTitle: plexTrack.title, itemID: plexTrack.sourceScopedID, from: .unrated, to: .favorite, outcome: plexOutcome
+        )
         XCTAssertEqual(favoriteToast.style, .info)
         XCTAssertEqual(favoriteToast.title, "Saved — will sync when online")
-        XCTAssertEqual(mutationCoordinator.finishRatingUpdate(track: plexTrack, outcome: plexOutcome)?.style, .info)
-        XCTAssertNil(mutationCoordinator.finishRatingUpdate(track: plexTrack, outcome: .completed))
         let albumOutcome = try await mutationCoordinator.rateAlbum(
             Album(
                 id: "plex-album",
@@ -2540,13 +2540,14 @@ extension PlaylistDetailViewModelTests {
         }
     }
 
-    func testCollectionFavoritesPreserveExactStoreRollbackAndQueueFailures() async throws {
+    func testCollectionRatingsPreserveExactStoreRollbackAndQueueFailures() async throws {
         for kind in [CollectionRatingKind.album, .playlist] {
             for failure in ["none", "remote", "queue-store"] {
                 let stack = CoreDataStack.inMemory()
                 let source = kind == .album ? "plex:account-1:server-1:lib-1" : "plex:account-1:server-1"
                 let siblingSource = kind == .album ? "plex:account-2:server-1:lib-1" : "plex:account-2:server-1"
-                let previousDate = Date(timeIntervalSince1970: 1234)
+                // The server's clock can be ahead of this device's, or behind it.
+                let previousDate = Date(timeIntervalSinceNow: failure == "none" ? 3600 : -3600)
                 for sourceKey in [source, siblingSource] {
                     let item: NSManagedObject = kind == .album ? CDAlbum(context: stack.viewContext) : CDPlaylist(context: stack.viewContext)
                     item.setValue("shared", forKey: "ratingKey")
@@ -2566,12 +2567,15 @@ extension PlaylistDetailViewModelTests {
                 if failure == "queue-store" { repository.enqueueError = MockError.unimplemented }
                 let center = ToastCenter()
                 let coordinator = MutationCoordinator(repository: repository, coreDataStack: stack, toastCenter: center, networkMonitor: sync.networkMonitor, syncCoordinator: sync)
+                let album = Album(id: "shared", key: "shared", title: "Mix", lastRatedAt: previousDate, rating: 4, sourceCompositeKey: source)
+                let playlist = Playlist(id: "shared", key: "shared", title: "Mix", lastRatedAt: previousDate, rating: 4, sourceCompositeKey: source)
+                let shownRating = { kind == .album ? coordinator.rating(for: album) : coordinator.rating(for: playlist) }
                 do {
                     let outcome: MutationOutcome
                     if kind == .album {
-                        outcome = try await coordinator.setFavorite(true, for: Album(id: "shared", key: "shared", title: "Mix", lastRatedAt: previousDate, rating: 4, sourceCompositeKey: source))
+                        outcome = try await coordinator.setRating(.favorite, for: album)
                     } else {
-                        outcome = try await coordinator.setFavorite(true, for: Playlist(id: "shared", key: "shared", title: "Mix", lastRatedAt: previousDate, rating: 4, sourceCompositeKey: source))
+                        outcome = try await coordinator.setRating(.favorite, for: playlist)
                     }
                     XCTAssertEqual(failure, "none", "Failures cannot become accepted favorites")
                     XCTAssertEqual(outcome, .queued)
@@ -2589,10 +2593,53 @@ extension PlaylistDetailViewModelTests {
                 let target = try XCTUnwrap(values.first { $0.source == source })
                 let sibling = try XCTUnwrap(values.first { $0.source == siblingSource })
                 XCTAssertEqual(target.rating, failure == "none" ? 10 : 4)
+                XCTAssertEqual(shownRating(), failure == "none" ? .favorite : .disliked, "The stale copy shows the saved choice")
+                let ratedElsewhere = Album(id: "shared", key: "shared", title: "Mix", lastRatedAt: Date(timeIntervalSince1970: 5678), rating: 0, sourceCompositeKey: source)
+                XCTAssertEqual(coordinator.rating(for: ratedElsewhere), .unrated, "A rating made elsewhere replaces the choice")
                 if failure != "none" { XCTAssertEqual(target.date, previousDate) }
                 XCTAssertEqual(sibling.rating, 4)
                 XCTAssertEqual(sibling.date, previousDate)
             }
         }
+    }
+
+    func testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly() async throws {
+        let stack = CoreDataStack.inMemory()
+        let source = "plex:account-1:server-1:lib-1"
+        func queued(_ id: String, ratingKey: String, kind: CollectionRatingKind) throws -> CDPendingMutation {
+            let mutation = CDPendingMutation(context: stack.viewContext)
+            mutation.id = id
+            mutation.type = CDPendingMutation.MutationType.collectionRating.rawValue
+            mutation.status = CDPendingMutation.MutationStatus.pending.rawValue
+            mutation.createdAt = Date()
+            mutation.payload = try JSONEncoder().encode(CollectionRatingMutationPayload(
+                ratingKey: ratingKey, sourceCompositeKey: source, kind: kind, rating: 10
+            ))
+            mutation.sourceCompositeKey = source
+            return mutation
+        }
+        let repository = RecordingPendingMutationRepository(pending: [
+            try queued("older", ratingKey: "album-1", kind: .album),
+            try queued("other-album", ratingKey: "album-2", kind: .album),
+            try queued("other-kind", ratingKey: "album-1", kind: .playlist)
+        ])
+        let provider = makeRecordingPlaylistProvider(libraryID: "lib-1")
+        let sync = makeSyncCoordinator(providers: [provider])
+        sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        await sync.handleAppWillEnterForeground()
+        let coordinator = MutationCoordinator(
+            repository: repository, coreDataStack: stack, toastCenter: ToastCenter(),
+            networkMonitor: sync.networkMonitor, syncCoordinator: sync
+        )
+        let album = Album(id: "album-1", key: "album-1", title: "Mix", sourceCompositeKey: source)
+
+        await provider.setMutationError(PlexAPIError.httpError(statusCode: 403))
+        _ = try? await coordinator.rateAlbum(album, rating: 2)
+        XCTAssertEqual(repository.deletedIDs, [], "A failed save keeps the queued rating")
+
+        await provider.setMutationError(nil)
+        let outcome = try await coordinator.rateAlbum(album, rating: 2)
+        XCTAssertEqual(outcome, .completed)
+        XCTAssertEqual(repository.deletedIDs, ["older"])
     }
 }

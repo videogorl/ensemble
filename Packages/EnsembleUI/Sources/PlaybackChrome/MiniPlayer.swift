@@ -332,6 +332,7 @@ private struct MiniPlayerTrackInfo: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Show Now Playing")
+            .accessibilityIdentifier("miniPlayer.open")
     }
 
     private func trackInfoLane(for track: Track) -> some View {

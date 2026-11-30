@@ -14,7 +14,7 @@ struct TVNowPlayingControls: View {
     private var playback: NowPlayingPlaybackProjection { viewModel.playbackProjection }
     private var settings: SettingsManager { container.settingsManager }
     private var accent: Color { settings.accentColor.color }
-    private var isFavorite: Bool { viewModel.ratingProjection.currentRating != .none }
+    private var isFavorite: Bool { viewModel.ratingProjection.currentRating != .unrated }
     private var isLoading: Bool { playback.playbackState == .loading || playback.playbackState == .buffering }
 
     var body: some View {
@@ -48,7 +48,7 @@ struct TVNowPlayingControls: View {
             .frame(maxWidth: .infinity)
 
             HStack(spacing: 40) {
-                secondary(viewModel.ratingProjection.currentRating.icon, .favorite, label: isFavorite ? "Unfavorite" : "Favorite", active: isFavorite) {
+                secondary(viewModel.ratingProjection.currentRating.nowPlayingIcon, .favorite, label: isFavorite ? "Unfavorite" : "Favorite", active: isFavorite) {
                     viewModel.toggleRating()
                 }
                 .disabled(!isFavorite && !track.actionAvailability(for: .favorite, isFavorited: false).isAvailable)
