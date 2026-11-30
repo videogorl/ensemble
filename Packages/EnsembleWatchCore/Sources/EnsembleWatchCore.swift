@@ -1307,6 +1307,12 @@ public final class WatchExperienceModel: ObservableObject {
             UserDefaults.standard.set(playbackTarget.rawValue, forKey: "ensemble.watch.playbackTarget")
         }
     }
+    /// Chosen with Control iPhone: the Watch is a remote, and all new playback goes to the iPhone.
+    @Published public var controlsPhone = UserDefaults.standard.bool(forKey: "ensemble.watch.controlsPhone") {
+        didSet {
+            UserDefaults.standard.set(controlsPhone, forKey: "ensemble.watch.controlsPhone")
+        }
+    }
     @Published public private(set) var queueRevision = 0
 
     public let playback = WatchPlaybackController()
