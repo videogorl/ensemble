@@ -1510,5 +1510,3 @@ Still owed:
 - More rows that change data (Favorite, Add to Playlist, Delete) and Share were not tapped (no test-owned items).
 - On 42 mm the bottom-right sort button covers the end of a long row title ("¡Viva la Cobra!"), and long artist
   names truncate in the title; judge whether that's OK.
-- In "Control iPhone" mode with the iPhone paused, a new tap plays on the Watch (the rule is: Watch unless the
-  iPhone is playing); decide whether an explicit Control iPhone choice should win.
