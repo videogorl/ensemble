@@ -70,8 +70,10 @@ public struct EnsembleCompanionSessionSnapshot: Codable, Equatable, Sendable {
     public var isAutoplayEnabled: Bool?
     public var enabledSourceKeys: [String]?
     public var isQueueProtected: Bool?
+    /// The iPhone resolves `EnsembleCompanionCommand.collection` itself. Older iPhone builds omit it.
+    public var supportsCollections: Bool?
 
-    public init(currentTrack: EnsembleCompanionTrackSnapshot?, playbackState: EnsembleCompanionPlaybackState, playbackError: String?, currentTime: TimeInterval, duration: TimeInterval, currentQueueIndex: Int, queueCount: Int, isShuffleEnabled: Bool, repeatMode: EnsembleCompanionRepeatMode, updatedAt: Date, queueRevision: Int? = nil, isAutoplayEnabled: Bool? = nil, enabledSourceKeys: [String]? = nil, isQueueProtected: Bool? = nil) {
+    public init(currentTrack: EnsembleCompanionTrackSnapshot?, playbackState: EnsembleCompanionPlaybackState, playbackError: String?, currentTime: TimeInterval, duration: TimeInterval, currentQueueIndex: Int, queueCount: Int, isShuffleEnabled: Bool, repeatMode: EnsembleCompanionRepeatMode, updatedAt: Date, queueRevision: Int? = nil, isAutoplayEnabled: Bool? = nil, enabledSourceKeys: [String]? = nil, isQueueProtected: Bool? = nil, supportsCollections: Bool? = nil) {
         self.currentTrack = currentTrack
         self.playbackState = playbackState
         self.playbackError = playbackError
@@ -86,6 +88,7 @@ public struct EnsembleCompanionSessionSnapshot: Codable, Equatable, Sendable {
         self.isAutoplayEnabled = isAutoplayEnabled
         self.enabledSourceKeys = enabledSourceKeys
         self.isQueueProtected = isQueueProtected
+        self.supportsCollections = supportsCollections
     }
 
     public var progress: Double {
@@ -162,6 +165,47 @@ public struct EnsembleCompanionTrackPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// A list the Watch shows, named so the iPhone can read the whole list from its own library instead of
+/// receiving every track: a merged album, artist or playlist is all of its members.
+public struct EnsembleCompanionCollection: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable {
+        case album, artist, playlist
+        /// Every song in `members`' libraries (no member means every library), as the Songs list shows them.
+        case songs
+        case favorites
+    }
+
+    public enum Order: String, Codable, Equatable, Sendable {
+        /// The collection's own order (album order, playlist order).
+        case collection
+        case title, artist
+        /// Songs and Favorites: grouped by index letter, then by title.
+        case indexedTitleAscending, indexedTitleDescending
+    }
+
+    public struct Member: Codable, Equatable, Sendable {
+        public let id: String
+        public let sourceKey: String
+
+        public init(id: String, sourceKey: String) {
+            self.id = id
+            self.sourceKey = sourceKey
+        }
+    }
+
+    public let kind: Kind
+    public let members: [Member]
+    public let order: Order
+    public let favoritesOnly: Bool
+
+    public init(kind: Kind, members: [Member], order: Order = .collection, favoritesOnly: Bool = false) {
+        self.kind = kind
+        self.members = members
+        self.order = order
+        self.favoritesOnly = favoritesOnly
+    }
+}
+
 public enum EnsembleCompanionCommandKind: String, Codable, Equatable, Sendable {
     case togglePlayPause, next, previous, seek
     case play, shuffle, radio, playNext, playLast
@@ -188,13 +232,15 @@ public struct EnsembleCompanionCommand: Codable, Sendable {
     public let tracks: [EnsembleCompanionTrackPayload]?
     /// Index in `tracks` where `.play` starts. Older Watch builds omit it and send one track.
     public let startIndex: Int?
+    /// The list to act on, read by the iPhone in place of `tracks`; `.play` starts at the `item…` track.
+    public let collection: EnsembleCompanionCollection?
     public let booleanValue: Bool?
     public let repeatMode: EnsembleCompanionRepeatMode?
     public let targetID: String?
     public let targetSourceKey: String?
     public let targetTitle: String?
 
-    public init(id: UUID = UUID(), kind: EnsembleCompanionCommandKind, time: TimeInterval? = nil, itemID: String? = nil, itemSourceKey: String? = nil, itemPlaylistItemID: String? = nil, queueRevision: Int? = nil, tracks: [EnsembleCompanionTrackPayload]? = nil, startIndex: Int? = nil, booleanValue: Bool? = nil, repeatMode: EnsembleCompanionRepeatMode? = nil, targetID: String? = nil, targetSourceKey: String? = nil, targetTitle: String? = nil) {
+    public init(id: UUID = UUID(), kind: EnsembleCompanionCommandKind, time: TimeInterval? = nil, itemID: String? = nil, itemSourceKey: String? = nil, itemPlaylistItemID: String? = nil, queueRevision: Int? = nil, tracks: [EnsembleCompanionTrackPayload]? = nil, startIndex: Int? = nil, collection: EnsembleCompanionCollection? = nil, booleanValue: Bool? = nil, repeatMode: EnsembleCompanionRepeatMode? = nil, targetID: String? = nil, targetSourceKey: String? = nil, targetTitle: String? = nil) {
         self.id = id
         self.kind = kind
         self.time = time
@@ -204,6 +250,7 @@ public struct EnsembleCompanionCommand: Codable, Sendable {
         self.queueRevision = queueRevision
         self.tracks = tracks
         self.startIndex = startIndex
+        self.collection = collection
         self.booleanValue = booleanValue
         self.repeatMode = repeatMode
         self.targetID = targetID
@@ -219,14 +266,17 @@ public struct EnsembleCompanionCommandResponse: Codable, Sendable {
     public let snapshot: EnsembleCompanionSessionSnapshot?
     public let queue: EnsembleCompanionQueueSnapshot?
     public let playlistTargets: [EnsembleCompanionPlaylistTargetSnapshot]?
+    /// The iPhone could not read the command's collection; send the tracks instead.
+    public let needsTracks: Bool?
 
-    public init(commandID: UUID? = nil, accepted: Bool, errorMessage: String? = nil, snapshot: EnsembleCompanionSessionSnapshot? = nil, queue: EnsembleCompanionQueueSnapshot? = nil, playlistTargets: [EnsembleCompanionPlaylistTargetSnapshot]? = nil) {
+    public init(commandID: UUID? = nil, accepted: Bool, errorMessage: String? = nil, snapshot: EnsembleCompanionSessionSnapshot? = nil, queue: EnsembleCompanionQueueSnapshot? = nil, playlistTargets: [EnsembleCompanionPlaylistTargetSnapshot]? = nil, needsTracks: Bool? = nil) {
         self.commandID = commandID
         self.accepted = accepted
         self.errorMessage = errorMessage
         self.snapshot = snapshot
         self.queue = queue
         self.playlistTargets = playlistTargets
+        self.needsTracks = needsTracks
     }
 }
 
@@ -241,12 +291,10 @@ public enum EnsembleCompanionQueuePolicy {
         commandRevision == currentRevision && (!isProtected || isConfirmed)
     }
 
-    /// Most tracks one play command carries; a whole library does not fit in a Watch Connectivity message.
-    public static let playWindowLimit = 100
-
-    /// The slice of a list to send so the iPhone queues the tracks around the tapped one, and where
-    /// the tapped track sits in that slice. A quarter of the window precedes it, for Previous.
-    public static func playWindow(count: Int, startIndex: Int, limit: Int = playWindowLimit) -> (range: Range<Int>, startIndex: Int) {
+    /// The slice of a list to send so the iPhone queues the tracks around the tapped one when the whole list does
+    /// not fit in one Watch Connectivity message, and where the tapped track sits in that slice. A quarter of the
+    /// window precedes it, for Previous.
+    public static func playWindow(count: Int, startIndex: Int, limit: Int) -> (range: Range<Int>, startIndex: Int) {
         guard count > 0, limit > 0 else { return (0..<0, 0) }
         let index = min(max(0, startIndex), count - 1)
         let lower = max(0, min(index - limit / 4, count - limit))
@@ -277,5 +325,40 @@ public struct EnsembleCompanionQueueIdentity: Equatable, Sendable {
         self.id = id
         self.sourceKey = sourceKey
         self.playlistItemID = playlistItemID
+    }
+}
+
+public extension EnsembleCompanionCollection {
+    /// Filters and orders a list as the Watch shows it. The Watch and the iPhone both call this, so the iPhone
+    /// queues the same tracks after the tapped one.
+    static func arranged<Value>(
+        _ tracks: [Value],
+        order: Order,
+        favoritesOnly: Bool,
+        title: (Value) -> String,
+        artist: (Value) -> String?,
+        isFavorite: (Value) -> Bool
+    ) -> [Value] {
+        let tracks = favoritesOnly ? tracks.filter(isFavorite) : tracks
+        switch order {
+        case .collection:
+            return tracks
+        case .title:
+            return tracks.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
+        case .artist:
+            return tracks.sorted {
+                (artist($0) ?? "").localizedStandardCompare(artist($1) ?? "") == .orderedAscending
+            }
+        case .indexedTitleAscending, .indexedTitleDescending:
+            let ascending = order == .indexedTitleAscending
+            return tracks
+                .map { (letter: title($0).ensembleIndexingLetter, track: $0) }
+                .sorted { lhs, rhs in
+                    guard lhs.letter == rhs.letter else { return ascending ? lhs.letter < rhs.letter : lhs.letter > rhs.letter }
+                    return title(lhs.track).localizedStandardCompare(title(rhs.track))
+                        == (ascending ? .orderedAscending : .orderedDescending)
+                }
+                .map(\.track)
+        }
     }
 }
