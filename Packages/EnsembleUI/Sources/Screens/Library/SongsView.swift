@@ -191,7 +191,7 @@ public struct SongsView: View {
         Group {
             if libraryVM.trackSortOption == .title {
                 TrackListHost(
-                    sections: largeScreenTrackSections,
+                    sections: trackSections,
                     configuration: songsTrackListConfiguration(
                         width: width,
                         bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing,
@@ -206,7 +206,7 @@ public struct SongsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 TrackListHost(
-                    tracks: trackSnapshot.tracks,
+                    sections: trackSections,
                     configuration: songsTrackListConfiguration(
                         width: width,
                         bottomContentInset: TrackListLayoutMetrics.compactMiniPlayerBottomSpacing
@@ -298,7 +298,7 @@ public struct SongsView: View {
 
     private func largeScreenIndexedSongList(width: CGFloat, tableHeaderContent: AnyView? = nil) -> some View {
         TrackListHost(
-            sections: largeScreenTrackSections,
+            sections: trackSections,
             configuration: songsTrackListConfiguration(
                 width: width,
                 bottomContentInset: largeScreenSongListBottomInset,
@@ -315,7 +315,7 @@ public struct SongsView: View {
 
     private func largeScreenFlatSongList(width: CGFloat, tableHeaderContent: AnyView? = nil) -> some View {
         TrackListHost(
-            tracks: trackSnapshot.tracks,
+            sections: trackSections,
             configuration: songsTrackListConfiguration(
                 width: width,
                 bottomContentInset: largeScreenSongListBottomInset,
@@ -356,7 +356,7 @@ public struct SongsView: View {
         #endif
     }
 
-    private var largeScreenTrackSections: [NativeTrackListSection] {
+    private var trackSections: [NativeTrackListSection] {
         cachedNativeTrackSections.isEmpty && !trackSnapshot.sections.isEmpty
             ? Self.nativeTrackSections(from: trackSnapshot, sortOption: libraryVM.trackSortOption)
             : cachedNativeTrackSections
