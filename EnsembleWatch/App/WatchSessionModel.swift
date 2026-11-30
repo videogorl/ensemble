@@ -96,6 +96,12 @@ final class WatchSessionModel: NSObject, ObservableObject {
             send(kind, tracks: tracks)
             return true
         }
+        // A large playlist does not fit in one Watch Connectivity message, so send at most the play window:
+        // the first tracks for Play, a random sample for Shuffle and Radio.
+        let limit = EnsembleCompanionQueuePolicy.playWindowLimit
+        let tracks = startIndex != nil || tracks.count <= limit
+            ? tracks
+            : Array(kind == .play ? tracks.prefix(limit) : tracks.shuffled().prefix(limit))
         if shouldConfirmQueueReplacement {
             pendingQueueReplacement = WatchRemoteQueueReplacementRequest(kind: kind, tracks: tracks, startIndex: startIndex)
             return false
