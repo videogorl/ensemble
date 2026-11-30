@@ -216,6 +216,19 @@ failures from actual transport errors. These hooks exercise recovery after sourc
 resolution; they do not reproduce a real TLS handshake failure. Use live uncached
 playback separately to establish transport and decoder behavior.
 
+To check rating controls without changing a real library, launch a Debug build
+with `ENSEMBLE_AUTOMATION_RATING_SAVES=accept`, or `fail` to make every save
+fail. New rating changes then skip the network and the offline queue, and each
+one logs `heldRatingSave`. The app's local ratings still change, so use a
+disposable simulator. Changes already queued still send, so check that
+`ZCDPENDINGMUTATION` is empty first. Every launch needs the setting. Debug links
+and other relaunches can drop it, so tap instead. Check the menus with Device
+MCP, and pass the setting in `launch_app`'s `environment`. Don't use XCUITest
+for long-press menus: while one is open, XCTest often waits 60 seconds for
+animations to finish before each step. To check playback menus, mute the Mac first
+and turn scrobbling off for that launch by adding
+`-scrobblingEnabled NO -focusScrobblingOverride 0` to the launch arguments.
+
 ## Drive And Verify Simulator Input
 
 Prefer XcodeBuildMCP:

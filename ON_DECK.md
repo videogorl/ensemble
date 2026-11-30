@@ -806,7 +806,7 @@ Kept in `docs/reference/physical-device-backlog.md`; listed here so they are not
 
 ## Suspected: playlist favourite writes run outside the writer's playlist chain (2026-11-11)
 
-- Evidence: `MutationCoordinator+CollectionFavorites.swift` writes a playlist's rating through
+- Evidence: `MutationCoordinator+CollectionRatings.swift` writes a playlist's rating through
   `storeCollectionRating` (direct `performBackgroundContext`) and enqueues the `.collectionRating`
   pending mutation, neither inside `LibraryWriter.performPlaylistEdit`. Renames, adds, removes and deletes
   now run in the chain. Inherited from before step 3d; found by Codex review #3.
@@ -1239,3 +1239,41 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   Apple Music diagnostic journey now finishes when the start returns (to stop unbounded records), so the later
   first-playing mark has no journey to measure from. Impact: that one timing line loses its value. Next step: log
   the first-playing time against the start's own timestamp instead of the journey.
+- **Albums stayed busy for over 2 minutes after a fresh install (suspected, seen once, 2026-11-30).** Evidence:
+  on an iOS 26.5 iPhone 17 Pro simulator with 2,124 albums, a scripted UI test got no
+  event-loop idle notification and timed out before it opened a menu. The Spindump shows the main thread working,
+  mostly in `MainTabView` and `MoreView`, with many unnamed frames. It shows no rating code, but the same build
+  without the rating row has not been compared. It did not happen in two Albums launches on iOS 27.0. Impact: Albums may
+  be slow to respond just after an install. Next step: repeat a fresh install with symbols, with and without
+  the rating row commit, and compare the main thread. This is not the aurora wait below.
+- **The first launch can wait over a minute for the aurora's Metal shader (seen on one simulator, 2026-11-30).**
+  Evidence: on a newly installed build on an iPadOS 27.0 iPad (A16) simulator, the app did not settle for over two
+  minutes. A 5-second Spindump, 81 seconds after launch, shows the main thread stuck in
+  `AuroraMetalRenderer.canCreatePipeline` (`MetalAuroraSurface.swift:151`). It had not run for 55 seconds. That code
+  builds the shader from source with `makeLibrary(source:)` the first time `AuroraVisualizationView` draws.
+  Impact: the app may not respond at first launch; a physical device has not been checked. Next step: time
+  that call on a device, then consider a prebuilt Metal library or loading it off the main thread.
+- **A long-pressed song overlaps Play and Shuffle on the Songs screen (seen on iPhone simulators, cause unknown, 2026-11-30).**
+  Evidence: in rating menu screenshots on iOS 26.5 and 27.0, the first song shows behind the dimmed Play
+  and Shuffle buttons while its long-press menu is open. It does not when the "…" menu is open.
+  Impact: that part of the screen looks cluttered behind the menu. Next step: compare with the build before
+  the rating row, then check whether the overlapping row is the system's lifted preview.
+- **iPad playlist rows have no long-press menu (confirmed in code, 2026-11-30).** Evidence:
+  `playlistSelectionRow` in `PlaylistsView.swift` has no `contextMenu`, but the iPhone list row does. Impact: on
+  iPad, rating, renaming and deleting a playlist are only in other menus, such as the one on its own page. Next
+  step: decide whether the iPad column should share the iPhone row's menu.
+- **Removing a favorite looks like a dislike outside the iPhone and iPad menus (confirmed in code, 2026-11-30).**
+  Evidence: `MediaActionLabel.swift` and `MediaMenuCatalog.swift` use `heart.slash` for Unfavorite in song swipes
+  and in Mac and tvOS menus, and `heart.slash` now means Dislike in the rating row and on the Now Playing heart. Impact: the icon suggests a dislike
+  where the action only removes a favorite. Next step: choose another icon for Unfavorite.
+- **The Now Playing heart says "Unfavorite" for a disliked song (confirmed in code, 2026-11-30).** Evidence: its
+  accessibility label treats every state except no rating as a favorite (`ControlsCard.swift`). Impact: VoiceOver
+  describes the wrong state. Next step: label all three states, then check them with VoiceOver.
+- **A queued rating that is already sending can still overwrite a newer one (confirmed in code, 2026-11-30).**
+  Evidence: `MutationCoordinator` deletes an item's older queued ratings after a newer one saves, but
+  `replayMutationIfCurrent` may already have sent the old one. Impact: a rare wrong rating on Plex, after a
+  connection failure and a quick change. Next step: save and replay each item's ratings in one ordered chain.
+- **Lock-screen and Siri ratings skip the rating queue (confirmed in code, 2026-11-30).** Evidence:
+  `PlaybackService.toggleLike` and `SiriAffinityCoordinator` call `MutationCoordinator.rateTrack` directly instead of
+  using `LatestChangeQueue`. The app now shows their result. Impact: a change made at the same moment in the app
+  could save out of order. Next step: send both through the same per-song queue.
