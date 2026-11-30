@@ -1067,7 +1067,7 @@ private struct WatchTrackCollectionDetailView: View {
             sourceTracks,
             order: sortOrder.companionOrder,
             favoritesOnly: favoritesOnly,
-            title: \.title,
+            id: \.id, title: \.title,
             artist: \.artistName,
             isFavorite: { $0.isFavorite == true }
         )

@@ -16,7 +16,7 @@ final class EnsembleWatchCoreTests: XCTestCase {
         for order in [EnsembleCompanionCollection.Order.indexedTitleAscending, .indexedTitleDescending] {
             let sections = WatchSongSection.sections(tracks, order: order)
             let arranged = EnsembleCompanionCollection.arranged(
-                tracks, order: order, favoritesOnly: false, title: \.title, artist: \.artistName, isFavorite: { _ in false }
+                tracks, order: order, favoritesOnly: false, id: \.id, title: \.title, artist: \.artistName, isFavorite: { _ in false }
             )
             XCTAssertEqual(sections.flatMap(\.tracks).map(\.title), arranged.map(\.title), "\(order)")
             XCTAssertEqual(Set(sections.map(\.letter)).count, sections.count, "each letter is one section (\(order))")

@@ -303,7 +303,7 @@ public final class SiriPlaybackCoordinator {
             tracks,
             order: collection.order,
             favoritesOnly: collection.favoritesOnly,
-            title: \.title,
+            id: \.id, title: \.title,
             artist: \.artistName,
             isFavorite: \.isFavorite
         )

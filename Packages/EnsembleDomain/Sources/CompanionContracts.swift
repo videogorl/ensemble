@@ -330,35 +330,46 @@ public struct EnsembleCompanionQueueIdentity: Equatable, Sendable {
 
 public extension EnsembleCompanionCollection {
     /// Filters and orders a list as the Watch shows it. The Watch and the iPhone both call this, so the iPhone
-    /// queues the same tracks after the tapped one.
+    /// queues the same tracks after the tapped one. Ties fall back to artist, title, then `id`, so both devices
+    /// order them alike although they read the tracks in different orders.
     static func arranged<Value>(
         _ tracks: [Value],
         order: Order,
         favoritesOnly: Bool,
+        id: (Value) -> String,
         title: (Value) -> String,
         artist: (Value) -> String?,
         isFavorite: (Value) -> Bool
     ) -> [Value] {
         let tracks = favoritesOnly ? tracks.filter(isFavorite) : tracks
-        switch order {
-        case .collection:
-            return tracks
-        case .title:
-            return tracks.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
-        case .artist:
-            return tracks.sorted {
-                (artist($0) ?? "").localizedStandardCompare(artist($1) ?? "") == .orderedAscending
-            }
-        case .indexedTitleAscending, .indexedTitleDescending:
-            let ascending = order == .indexedTitleAscending
-            return tracks
-                .map { (letter: title($0).ensembleIndexingLetter, track: $0) }
-                .sorted { lhs, rhs in
-                    guard lhs.letter == rhs.letter else { return ascending ? lhs.letter < rhs.letter : lhs.letter > rhs.letter }
-                    return title(lhs.track).localizedStandardCompare(title(rhs.track))
-                        == (ascending ? .orderedAscending : .orderedDescending)
+        guard order != .collection else { return tracks }
+        let descending = order == .indexedTitleDescending
+        return tracks
+            .map { track -> (key: (letter: String, first: String, second: String, id: String), track: Value) in
+                switch order {
+                case .artist:
+                    return (("", artist(track) ?? "", title(track), id(track)), track)
+                case .indexedTitleAscending, .indexedTitleDescending:
+                    return ((title(track).ensembleIndexingLetter, title(track), artist(track) ?? "", id(track)), track)
+                case .title, .collection:
+                    return (("", title(track), artist(track) ?? "", id(track)), track)
                 }
-                .map(\.track)
-        }
+            }
+            .sorted { lhs, rhs in
+                let ascending: Bool
+                if lhs.key.letter != rhs.key.letter {
+                    ascending = lhs.key.letter < rhs.key.letter
+                } else if case let first = lhs.key.first.localizedStandardCompare(rhs.key.first), first != .orderedSame {
+                    ascending = first == .orderedAscending
+                } else if case let second = lhs.key.second.localizedStandardCompare(rhs.key.second), second != .orderedSame {
+                    ascending = second == .orderedAscending
+                } else if lhs.key.id != rhs.key.id {
+                    ascending = lhs.key.id < rhs.key.id
+                } else {
+                    return false
+                }
+                return ascending != descending
+            }
+            .map(\.track)
     }
 }

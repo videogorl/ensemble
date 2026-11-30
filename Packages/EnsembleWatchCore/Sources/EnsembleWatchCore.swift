@@ -87,7 +87,7 @@ public struct WatchSongSection: Equatable, Sendable {
         var sections: [WatchSongSection] = []
         let arranged = EnsembleCompanionCollection.arranged(
             tracks, order: order, favoritesOnly: false,
-            title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
+            id: \.id, title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
         )
         for track in arranged {
             let letter = track.title.ensembleIndexingLetter
