@@ -2540,6 +2540,64 @@ extension PlaylistDetailViewModelTests {
         }
     }
 
+    func testMergedPlaylistRatingChangesEveryCopyThatCanBeRated() async throws {
+        let first = makeRecordingPlaylistProvider(libraryID: "lib-1")
+        let second = makeRecordingPlaylistProvider(accountID: "account-2", serverID: "server-2", libraryID: "lib-2")
+        let sync = makeSyncCoordinator(providers: [first, second])
+        sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        await sync.handleAppWillEnterForeground()
+        let center = ToastCenter()
+        let coordinator = MutationCoordinator(
+            repository: RecordingPendingMutationRepository(pending: []),
+            coreDataStack: .inMemory(),
+            toastCenter: center,
+            networkMonitor: sync.networkMonitor,
+            syncCoordinator: sync
+        )
+        func playlist(_ id: String, rating: Int, source: String) -> Playlist {
+            Playlist(id: id, key: id, title: "Mix", rating: rating, sourceCompositeKey: source)
+        }
+        let favorite = playlist("one", rating: 9, source: "plex:account-1:server-1")
+        let unrated = playlist("two", rating: 0, source: "plex:account-2:server-2")
+        let apple = playlist("three", rating: 0, source: MusicSourceIdentifier.appleMusic.compositeKey)
+        let merged = [favorite, unrated, apple]
+
+        XCTAssertEqual(coordinator.rating(for: merged), .unrated, "Copies with different ratings share none")
+        await coordinator.setRating(.favorite, for: merged)
+        XCTAssertEqual(coordinator.rating(for: merged), .favorite, "A copy that can't be rated doesn't count")
+        var firstEvents = await first.eventsSnapshot()
+        var secondEvents = await second.eventsSnapshot()
+        XCTAssertEqual(firstEvents, [], "A 9 stays a 9")
+        XCTAssertEqual(secondEvents, [.rateCollection(ratingKey: "two", rating: 10)])
+
+        center.dismissCurrent()
+        await coordinator.setRating(.unrated, for: merged)
+        XCTAssertEqual(coordinator.rating(for: merged), .unrated)
+        firstEvents = await first.eventsSnapshot()
+        secondEvents = await second.eventsSnapshot()
+        XCTAssertEqual(firstEvents, [.rateCollection(ratingKey: "one", rating: nil)])
+        XCTAssertEqual(secondEvents.last, .rateCollection(ratingKey: "two", rating: nil))
+        XCTAssertEqual(center.currentToast?.style, .success)
+        center.dismissCurrent()
+        XCTAssertNil(center.currentToast, "Every copy shares one message")
+
+        // One copy fails: it goes back, the other keeps its new rating, and the message says so.
+        await second.setMutationError(PlexAPIError.httpError(statusCode: 403))
+        await coordinator.setRating(.favorite, for: merged)
+        XCTAssertEqual(coordinator.rating(for: favorite), .favorite)
+        XCTAssertEqual(coordinator.rating(for: unrated), .unrated)
+        XCTAssertEqual(coordinator.rating(for: merged), .unrated)
+        XCTAssertEqual(center.currentToast?.style, .warning)
+
+        // With merging off, only that playlist changes.
+        await second.setMutationError(nil)
+        let before = await second.eventsSnapshot()
+        await coordinator.setRating(.disliked, for: [favorite])
+        XCTAssertEqual(coordinator.rating(for: favorite), .disliked)
+        secondEvents = await second.eventsSnapshot()
+        XCTAssertEqual(secondEvents, before)
+    }
+
     func testCollectionRatingsPreserveExactStoreRollbackAndQueueFailures() async throws {
         for kind in [CollectionRatingKind.album, .playlist] {
             for failure in ["none", "remote", "queue-store"] {

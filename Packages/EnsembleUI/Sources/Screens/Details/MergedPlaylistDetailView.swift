@@ -45,16 +45,11 @@ public struct MergedPlaylistDetailView: View {
                 mediaType: .playlist,
                 menu: .playlist(
                     PlaylistDetailMenuActions(
-                        rating: MediaRatingControl(
-                            playlist: viewModel.displayPlaylist.primaryPlaylist,
-                            copies: playlists,
-                            presenter: sourceActionPresenter,
-                            deps: deps
-                        ),
+                        rating: MediaRatingControl(playlists: playlists, deps: deps),
                         favoriteAvailability: .combined(
                             playlists.map { $0.actionAvailability(for: .favorite) }
                         ),
-                        isFavorite: isFavorite(viewModel.displayPlaylist.primaryPlaylist),
+                        isFavorite: isFavorite,
                         downloadAvailability: resolvedMergedDownloadMenuAvailability(
                             isAnyDownloaded: downloadState.enabledCount > 0,
                             sourceAvailabilities: downloadAvailabilities
@@ -70,23 +65,11 @@ public struct MergedPlaylistDetailView: View {
                             playlists.map { $0.actionAvailability(for: .delete) }
                         ),
                         onToggleFavorite: {
-                            sourceMutationAction(
-                                title: "Update Playlist Favorite",
-                                items: playlists,
-                                id: \.sourceScopedID,
-                                itemTitle: \.title,
-                                sourceKey: \.sourceCompositeKey,
-                                availability: { $0.actionAvailability(for: .favorite) },
-                                presenter: sourceActionPresenter,
-                                deps: deps
-                            ) { playlist in
-                                setFavorite(!isFavorite(playlist), for: playlist)
-                            }?()
+                            setFavorite(!isFavorite)
                         },
                         onFavorite: {
-                            let playlist = viewModel.displayPlaylist.primaryPlaylist
-                            guard !isFavorite(playlist) else { return }
-                            setFavorite(true, for: playlist)
+                            guard !isFavorite else { return }
+                            setFavorite(true)
                         },
                         onToggleDownload: {
                             Task {
@@ -205,13 +188,14 @@ public struct MergedPlaylistDetailView: View {
 
     // MARK: - Header
 
-    private func isFavorite(_ playlist: Playlist) -> Bool {
-        deps.mutationCoordinator.rating(for: playlist) == .favorite
+    private var isFavorite: Bool {
+        deps.mutationCoordinator.rating(for: viewModel.displayPlaylist.playlists) == .favorite
     }
 
-    private func setFavorite(_ isFavorite: Bool, for playlist: Playlist) {
+    private func setFavorite(_ isFavorite: Bool) {
+        let playlists = viewModel.displayPlaylist.playlists
         Task {
-            _ = try? await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlist)
+            await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlists)
         }
     }
 

@@ -62,8 +62,61 @@ extension MutationCoordinator {
         }
     }
 
+    /// A merged playlist's rating, which every copy that can be rated has to share.
+    public func rating(for playlists: [Playlist]) -> MediaRating {
+        let ratings = Set(playlists.filter(\.canBeRated).map { rating(for: $0) })
+        return ratings.count == 1 ? ratings.first ?? .unrated : .unrated
+    }
+
+    /// Rates every copy of a merged playlist that can be rated, then shows one result.
+    /// A copy that fails goes back to its saved rating, and the others keep the new one.
+    public func setRating(_ newRating: MediaRating, for playlists: [Playlist]) async {
+        let previous = rating(for: playlists)
+        // A copy that already has this rating keeps its exact value, such as 9.
+        let changing = playlists.filter { $0.canBeRated && rating(for: $0) != newRating }
+        let saves = changing.map { playlist in
+            Task { try await self.setRating(newRating, for: playlist, showsResult: false) }
+        }
+        var outcomes: [MutationOutcome] = []
+        var failure: Error?
+        var isSuperseded = false
+        for save in saves {
+            do {
+                outcomes.append(try await save.value)
+            } catch is LatestChangeQueue<CollectionRating>.Superseded {
+                isSuperseded = true
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        guard !isSuperseded, let first = changing.first, !changing.contains(where: {
+            collectionRatingChanges.hasChanges(for: ratingChangeKey(.playlist, id: $0.sourceScopedID))
+        }) else { return }
+
+        let itemID = changing.map(\.sourceScopedID).joined(separator: "|")
+        if let failure {
+            toastCenter.show(ratingFailureToast(itemID: itemID, error: failure, isPartial: !outcomes.isEmpty))
+        } else {
+            toastCenter.show(ratingResultToast(
+                itemTitle: first.title,
+                itemID: itemID,
+                from: previous,
+                to: newRating,
+                outcome: outcomes.contains(.queued) ? .queued : .completed
+            ))
+        }
+    }
+
     @discardableResult
     public func setRating(_ rating: MediaRating, for playlist: Playlist) async throws -> MutationOutcome {
+        try await setRating(rating, for: playlist, showsResult: true)
+    }
+
+    private func setRating(
+        _ rating: MediaRating,
+        for playlist: Playlist,
+        showsResult: Bool
+    ) async throws -> MutationOutcome {
         try await changeRating(
             to: rating,
             kind: .playlist,
@@ -71,7 +124,8 @@ extension MutationCoordinator {
             sourceCompositeKey: playlist.sourceCompositeKey,
             itemID: playlist.sourceScopedID,
             title: playlist.title,
-            stored: CollectionRating(rating: playlist.rating ?? 0, ratedAt: playlist.lastRatedAt)
+            stored: CollectionRating(rating: playlist.rating ?? 0, ratedAt: playlist.lastRatedAt),
+            showsResult: showsResult
         ) {
             try await self.ratePlaylist(playlist, rating: rating.sourceRating)
         }
@@ -93,6 +147,7 @@ extension MutationCoordinator {
         itemID: String,
         title: String,
         stored: CollectionRating,
+        showsResult: Bool = true,
         sendToSource: @escaping @MainActor () async throws -> MutationOutcome
     ) async throws -> MutationOutcome {
         guard let sourceCompositeKey,
@@ -126,7 +181,7 @@ extension MutationCoordinator {
                 try? await save(saved)
             }
             notifyCollectionRatingChange()
-            if !collectionRatingChanges.hasChanges(for: key) {
+            if showsResult, !collectionRatingChanges.hasChanges(for: key) {
                 toastCenter.show(ratingResultToast(
                     itemTitle: title,
                     itemID: itemID,
@@ -140,7 +195,7 @@ extension MutationCoordinator {
             throw error
         } catch {
             notifyCollectionRatingChange()
-            if !collectionRatingChanges.hasChanges(for: key) {
+            if showsResult, !collectionRatingChanges.hasChanges(for: key) {
                 toastCenter.show(ratingFailureToast(itemID: itemID, error: error))
             }
             throw error
@@ -188,4 +243,8 @@ extension MutationCoordinator {
     private func notifyCollectionRatingChange() {
         libraryChanges?.send(.metadataChanged)
     }
+}
+
+private extension Playlist {
+    var canBeRated: Bool { actionAvailability(for: .favorite).isAvailable }
 }

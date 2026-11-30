@@ -6,19 +6,22 @@ import SwiftUI
 import UIKit
 #endif
 
-/// The Favorite, No Rating, and Dislike choices for one song, album, or playlist.
+/// The Favorite and Dislike buttons for one song, album, or playlist.
+/// Tapping the selected button removes the rating.
 struct MediaRatingControl {
+    static let choices: [MediaRating] = [.favorite, .disliked]
+
     private(set) var selection: MediaRating
-    /// A merged item asks which source to rate next, so its menu has to close.
+    /// An item that asks which copy to rate has to close its menu first.
     let keepsMenuOpen: Bool
     private let currentSelection: () -> MediaRating
-    private let change: (MediaRating) -> Task<Void, Never>?
-    private let availabilityForChange: (_ choice: MediaRating, _ current: MediaRating) -> MusicItemActionAvailability
+    private let change: (_ choice: MediaRating, _ selection: MediaRating) -> Task<Void, Never>?
+    private let availabilityForChange: (_ choice: MediaRating, _ selection: MediaRating) -> MusicItemActionAvailability
 
     /// Returns `nil` when none of the item's copies can be rated.
     /// - Parameters:
-    ///   - copies: The item's copy from each source.
-    ///   - chooseCopy: Asks which copy to rate when more than one can take the choice.
+    ///   - copies: The copies to choose from. A tap turns the rating on or off for the chosen copy.
+    ///   - chooseCopy: Asks which copy to rate when more than one can change.
     init?<Item>(
         for item: Item,
         copies: [Item],
@@ -27,47 +30,85 @@ struct MediaRatingControl {
         chooseCopy: @escaping (_ title: String, _ copies: [Item], _ action: @escaping (Item) -> Void) -> Void,
         setRating: @escaping @MainActor (Item, MediaRating) async -> Void
     ) {
+        guard copies.contains(where: { availability($0, .favorite, rating($0)).isAvailable }) else { return nil }
         let isMerged = copies.count > 1
         currentSelection = { rating(item) }
         selection = rating(item)
         keepsMenuOpen = !isMerged
-        availabilityForChange = { choice, current in
-            .combined(copies.map { availability($0, choice, isMerged ? rating($0) : current) })
+
+        // An open menu can be ahead of the saved rating, so one copy follows what its menu shows.
+        func current(_ copy: Item, _ selection: MediaRating) -> MediaRating {
+            isMerged ? rating(copy) : selection
         }
-        change = { choice in
-            let eligible = copies.filter { availability($0, choice, rating($0)).isAvailable }
-            // Picking the current choice again must not rewrite a rating such as 9.
+        func availabilityOfTap(_ choice: MediaRating, on copy: Item, _ selection: MediaRating) -> MusicItemActionAvailability {
+            let current = current(copy, selection)
+            return availability(copy, choice.toggled(from: current), current)
+        }
+        func followsButton(_ choice: MediaRating, _ copy: Item, _ selection: MediaRating) -> Bool {
+            choice.toggled(from: current(copy, selection)) == choice.toggled(from: selection)
+        }
+        func changeableCopies(_ choice: MediaRating, _ selection: MediaRating) -> [Item] {
+            let copies = copies.filter { availabilityOfTap(choice, on: $0, selection).isAvailable }
+            // One copy changes without asking, so it has to do what the button shows.
+            return copies.count > 1 ? copies : copies.filter { followsButton(choice, $0, selection) }
+        }
+
+        availabilityForChange = { choice, selection in
+            guard changeableCopies(choice, selection).isEmpty else { return .available }
+            return .combined(
+                copies.filter { followsButton(choice, $0, selection) }
+                    .map { availabilityOfTap(choice, on: $0, selection) }
+            )
+        }
+        change = { choice, selection in
+            let copies = changeableCopies(choice, selection)
             let rate: (Item) -> Task<Void, Never>? = { copy in
-                guard rating(copy) != choice else { return nil }
-                return Task { await setRating(copy, choice) }
+                let newRating = choice.toggled(from: current(copy, selection))
+                // A menu that's out of date must not rewrite a rating such as 9.
+                guard rating(copy) != newRating else { return nil }
+                return Task { await setRating(copy, newRating) }
             }
-            guard eligible.count > 1 else { return eligible.first.flatMap(rate) }
-            chooseCopy(choice.title, eligible) { _ = rate($0) }
+            guard copies.count > 1 else { return copies.first.flatMap(rate) }
+            let newRatings = Set(copies.map { choice.toggled(from: current($0, selection)) })
+            let title = switch newRatings {
+            case [choice]: choice.title
+            case [.unrated]: "Remove \(choice.title)"
+            default: "Change \(choice.title)"
+            }
+            chooseCopy(title, copies) { _ = rate($0) }
             return nil
         }
-        guard MediaRating.allCases.contains(where: { availabilityForChange($0, selection).isAvailable }) else { return nil }
     }
 
-    /// Returns the save, or `nil` when nothing changed or the item asks for a source first.
+    /// Returns the save, or `nil` when nothing changed or the item asks for a copy first.
     @discardableResult
-    func select(_ choice: MediaRating) -> Task<Void, Never>? {
-        change(choice)
+    func tap(_ choice: MediaRating) -> Task<Void, Never>? {
+        change(choice, selection)
     }
 
     func availability(for choice: MediaRating) -> MusicItemActionAvailability {
         availabilityForChange(choice, selection)
     }
 
-    /// This control after `choice` is picked, for updating a menu that stays open.
-    func selecting(_ choice: MediaRating) -> Self {
+    /// This control after a tap on `choice`, for updating a menu that stays open.
+    func tapped(_ choice: MediaRating) -> Self {
         var control = self
-        control.selection = choice
+        control.selection = choice.toggled(from: selection)
         return control
     }
 
     /// This control with the rating shown now, such as after a failed save.
     func refreshed() -> Self {
-        selecting(currentSelection())
+        var control = self
+        control.selection = currentSelection()
+        return control
+    }
+}
+
+private extension MediaRating {
+    /// The rating after a tap on this choice, which turns off if it's already the current one.
+    func toggled(from current: MediaRating) -> MediaRating {
+        current == self ? .unrated : self
     }
 }
 
@@ -131,31 +172,18 @@ extension MediaRatingControl {
         )
     }
 
-    init?(
-        playlist: Playlist,
-        copies: [Playlist] = [],
-        presenter: MediaSourceActionPresenter,
-        deps: DependencyContainer
-    ) {
+    /// Rates a playlist. A merged playlist is one item, so all its copies change together.
+    init?(playlists: [Playlist], deps: DependencyContainer) {
         let coordinator = deps.mutationCoordinator
         self.init(
-            for: playlist,
-            copies: copies.isEmpty ? [playlist] : copies,
+            for: playlists,
+            copies: [playlists],
             rating: { coordinator.rating(for: $0) },
-            availability: { playlist, _, _ in playlist.actionAvailability(for: .favorite) },
-            chooseCopy: { title, copies, action in
-                sourceMutationAction(
-                    title: title,
-                    items: copies,
-                    id: \.sourceScopedID,
-                    itemTitle: \.title,
-                    sourceKey: \.sourceCompositeKey,
-                    presenter: presenter,
-                    deps: deps,
-                    action: action
-                )?()
+            availability: { playlists, _, _ in
+                .combined(playlists.map { $0.actionAvailability(for: .favorite) })
             },
-            setRating: { _ = try? await coordinator.setRating($1, for: $0) }
+            chooseCopy: { _, _, _ in },
+            setRating: { await coordinator.setRating($1, for: $0) }
         )
     }
 }
@@ -176,10 +204,10 @@ struct MediaRatingMenuRow: View {
 
     var body: some View {
         ControlGroup {
-            ForEach(MediaRating.allCases, id: \.self) { choice in
+            ForEach(MediaRatingControl.choices, id: \.self) { choice in
                 let isSelected = control.selection == choice
                 let availability = control.availability(for: choice)
-                Toggle(isOn: Binding(get: { isSelected }, set: { _ in control.select(choice) })) {
+                Toggle(isOn: Binding(get: { isSelected }, set: { _ in control.tap(choice) })) {
                     Label(choice.title, systemImage: choice.systemImage(isSelected: isSelected))
                 }
                 .disabled(!availability.isAvailable)
@@ -196,10 +224,10 @@ struct MediaRatingPopoverRow: View {
 
     var body: some View {
         HStack(spacing: EnsembleDesign.Spacing.none) {
-            ForEach(MediaRating.allCases, id: \.self) { choice in
+            ForEach(MediaRatingControl.choices, id: \.self) { choice in
                 let isSelected = control.selection == choice
                 let availability = control.availability(for: choice)
-                Button { control.select(choice) } label: {
+                Button { control.tap(choice) } label: {
                     VStack(spacing: EnsembleDesign.Spacing.xs) {
                         Image(systemName: choice.systemImage(isSelected: isSelected))
                         Text(choice.title).font(.caption)
@@ -241,7 +269,7 @@ extension UIMenu {
         let row = UIMenu(
             identifier: identifier,
             options: .displayInline,
-            children: MediaRating.allCases.map { choice in
+            children: MediaRatingControl.choices.map { choice in
                 let isSelected = control.selection == choice
                 var attributes: UIMenuElement.Attributes = control.keepsMenuOpen ? .keepsMenuPresented : []
                 if !control.availability(for: choice).isAvailable { attributes.insert(.disabled) }
@@ -251,9 +279,9 @@ extension UIMenu {
                     attributes: attributes,
                     state: isSelected ? .on : .off
                 ) { _ in
-                    let save = control.select(choice)
+                    let save = control.tap(choice)
                     guard control.keepsMenuOpen else { return }
-                    show(control.selecting(choice))
+                    show(control.tapped(choice))
                     guard let save else { return }
                     Task {
                         await save.value
