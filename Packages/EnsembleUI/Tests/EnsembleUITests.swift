@@ -1466,57 +1466,73 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertTrue(model.hasContextMenu(for: track))
     }
 
-    func testRatingControlFollowsSourceSupportAndOnlyRewritesOnAChange() async throws {
-        let plex = Track(id: "1", key: "/tracks/1", title: "Song", rating: 9, sourceCompositeKey: "plex:account:server:lib")
-        let apple = Track(
-            id: "2",
-            key: "apple-library:2",
-            title: "Song",
-            favoriteState: false,
-            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
-        )
+    func testRatingButtonsToggleAndFollowSourceSupport() async throws {
+        func plex(_ id: String, rating: Int) -> Track {
+            Track(id: id, key: "/tracks/\(id)", title: "Song", rating: rating, sourceCompositeKey: "plex:account:server:lib")
+        }
+        func apple(isFavorite: Bool) -> Track {
+            Track(
+                id: "apple",
+                key: "apple-library:apple",
+                title: "Song",
+                favoriteState: isFavorite,
+                sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
+            )
+        }
         var changes: [String] = []
-        var offeredCopies: [String] = []
-        func control(_ track: Track, copies: [Track]) throws -> MediaRatingControl {
+        var picker: (title: String, copies: [String], choose: (Track) -> Void)?
+        func control(_ copies: [Track]) throws -> MediaRatingControl {
             let model = TrackRowInteractionModel(
                 onSetRating: { changes.append("\($0.id) \($1.rawValue)") },
                 mutationCandidates: { _ in copies },
-                onSelectMutationSource: { _, copies, _, _ in offeredCopies = copies.map(\.id) }
+                onSelectMutationSource: { title, copies, _, choose in picker = (title, copies.map(\.id), choose) }
             )
-            return try XCTUnwrap(model.resolve(for: track).rating)
+            return try XCTUnwrap(model.resolve(for: copies[0]).rating)
         }
         func available(_ control: MediaRatingControl) -> [MediaRating] {
-            MediaRating.allCases.filter { control.availability(for: $0).isAvailable }
+            MediaRatingControl.choices.filter { control.availability(for: $0).isAvailable }
         }
 
-        let plexControl = try control(plex, copies: [plex])
-        XCTAssertEqual(available(plexControl), MediaRating.allCases)
-        XCTAssertTrue(plexControl.keepsMenuOpen)
-        await plexControl.select(.favorite)?.value
-        XCTAssertEqual(changes, [], "A 9 stays a 9 when Favorite is already selected")
-        await plexControl.select(.disliked)?.value
-        XCTAssertEqual(changes, ["1 disliked"])
-        XCTAssertEqual(
-            plexControl.selecting(.disliked).refreshed().selection,
-            .favorite,
-            "A save that leaves the rating alone goes back to it"
-        )
+        // One copy: the selected button removes the rating, and the other one replaces it.
+        let favorite = try control([plex("1", rating: 9)])
+        XCTAssertTrue(favorite.keepsMenuOpen)
+        XCTAssertEqual(available(favorite), [.favorite, .disliked])
+        XCTAssertEqual(favorite.tapped(.favorite).selection, .unrated)
+        XCTAssertEqual(favorite.tapped(.disliked).selection, .disliked)
+        XCTAssertEqual(favorite.tapped(.disliked).refreshed().selection, .favorite, "A failed save goes back")
+        await favorite.tap(.favorite)?.value
+        await favorite.tap(.disliked)?.value
+        XCTAssertEqual(changes, ["1 unrated", "1 disliked"])
+        XCTAssertNil(favorite.tapped(.favorite).tap(.favorite), "A menu that's out of date leaves a 9 alone")
 
-        // An open menu stops offering No Rating once an Apple Music song is a favorite.
-        let appleControl = try control(apple, copies: [apple])
-        XCTAssertEqual(available(appleControl), [.favorite, .unrated])
-        XCTAssertEqual(available(appleControl.selecting(.favorite)), [.favorite])
+        // An Apple Music favorite stays visible but can't be removed.
+        XCTAssertEqual(available(try control([apple(isFavorite: false)])), [.favorite])
+        let appleFavorite = try control([apple(isFavorite: true)])
+        XCTAssertEqual(appleFavorite.selection, .favorite)
+        XCTAssertEqual(available(appleFavorite), [])
 
-        // A merged song closes its menu to ask for a source, unless only one copy can change.
-        let mergedControl = try control(plex, copies: [plex, apple])
-        XCTAssertFalse(mergedControl.keepsMenuOpen)
-        mergedControl.select(.favorite)
-        XCTAssertEqual(offeredCopies, ["1", "2"])
-        mergedControl.select(.unrated)
-        XCTAssertEqual(offeredCopies, ["1", "2"])
+        // Copies with different ratings: the picker says so, and changes only the chosen copy.
+        let mixed = try control([plex("1", rating: 10), plex("2", rating: 0)])
+        XCTAssertFalse(mixed.keepsMenuOpen)
+        XCTAssertNil(mixed.tap(.favorite))
+        XCTAssertEqual(picker?.title, "Change Favorite")
+        XCTAssertEqual(picker?.copies, ["1", "2"])
+        mixed.tap(.disliked)
+        XCTAssertEqual(picker?.title, "Dislike")
+        try control([plex("1", rating: 10), plex("2", rating: 8)]).tap(.favorite)
+        XCTAssertEqual(picker?.title, "Remove Favorite")
+
+        // Without a picker, the one copy that can change must do what the button shows.
         changes = []
-        await mergedControl.select(.disliked)?.value
-        XCTAssertEqual(changes, ["1 disliked"])
+        picker = nil
+        let plexFirst = try control([plex("1", rating: 0), apple(isFavorite: true)])
+        await plexFirst.tap(.favorite)?.value
+        XCTAssertEqual(changes, ["1 favorite"])
+        let appleFirst = try control([apple(isFavorite: true), plex("1", rating: 0)])
+        XCTAssertEqual(available(appleFirst), [.disliked])
+        XCTAssertNotNil(appleFirst.availability(for: .favorite).reason)
+        XCTAssertNil(appleFirst.tap(.favorite))
+        XCTAssertNil(picker)
     }
 
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {

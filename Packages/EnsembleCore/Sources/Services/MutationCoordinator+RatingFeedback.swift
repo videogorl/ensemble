@@ -42,11 +42,12 @@ extension MutationCoordinator {
         )
     }
 
-    func ratingFailureToast(itemID: String, error: Error) -> ToastPayload {
+    /// - Parameter isPartial: Whether other copies of a merged item did change.
+    func ratingFailureToast(itemID: String, error: Error, isPartial: Bool = false) -> ToastPayload {
         ToastPayload(
-            style: .error,
+            style: isPartial ? .warning : .error,
             iconSystemName: "xmark.octagon.fill",
-            title: "Could not update rating",
+            title: isPartial ? "Could not update every source" : "Could not update rating",
             message: error.localizedDescription,
             dedupeKey: "rating-error-\(itemID)"
         )

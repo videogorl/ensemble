@@ -664,7 +664,6 @@ public struct PlaylistDetailView: View {
     private let initialArtworkImage: PlatformImage?
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var deps
-    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
 
     public init(
         playlist: Playlist,
@@ -717,11 +716,7 @@ public struct PlaylistDetailView: View {
                         mediaType: .playlist,
                         menu: .playlist(
                             PlaylistDetailMenuActions(
-                                rating: MediaRatingControl(
-                                    playlist: viewModel.playlist,
-                                    presenter: sourceActionPresenter,
-                                    deps: deps
-                                ),
+                                rating: MediaRatingControl(playlists: [viewModel.playlist], deps: deps),
                                 favoriteAvailability: viewModel.playlist.actionAvailability(for: .favorite),
                                 isFavorite: isFavorite,
                                 downloadAvailability: resolvedDownloadMenuAvailability(
