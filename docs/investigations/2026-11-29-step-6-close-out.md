@@ -1,7 +1,7 @@
 # Step 6 close-out: owed Mac, iPad and iPhone checks
 
-Date: 2026-11-29. Source `16b2c076` (`develop`), branch `chore/step-6-closeout`. No
-app code changed. Sub-steps 6a–6d landed earlier on simulator and Mac evidence; this
+Date: 2026-11-29. Source `16b2c076` (`develop`), branch `chore/step-6-closeout`. The
+only app change is the Mac deep-link crash fix below. Sub-steps 6a–6d landed earlier on simulator and Mac evidence; this
 run works through what the
 [6c note](2026-11-09-step-6c-panes.md), the
 [6d note](2026-11-10-step-6d-track-list-host.md) and the
@@ -82,9 +82,21 @@ this measurement.
 | Search ("Chvrches"), Favorites, Mood ("Acerbic"), artist favourited tracks, playlist detail via the picker | PASS: each table rendered with artwork; context menus opened and closed with Escape |
 | Rating redraw | NOT RUN (Felicity's decision) |
 
-Found: opening a playlist by deep link crashes the Mac app (2 of 2,
-`NSToolbar` insertion assertion during window layout); picking the playlist by click
-does not. Recorded in `ON_DECK.md`. On playlist detail the "Search tracks" field draws
+Found and fixed: opening a playlist by deep link crashed the Mac app. Under lldb the
+assertion read "NSToolbar … already contains an item with the identifier
+com.apple.SwiftUI.search". The Playlists list owns the window's toolbar search, and a
+detail beside it swaps its own search for an inline field when `isBesideBrowseList`
+is set; `NativeBrowseSection` set that only above the detail stack, so a playlist
+pushed through `navigationDestination` (every external route) did not receive it and
+added a second toolbar search. Picking the playlist by click shows it as the stack's
+root, which did. It crashed from every start surface (Songs, Playlists, Home,
+Artists) and for a second playlist; album and artist links did not crash (artist
+detail has no search; album links push onto the full-width Albums stack). The fix
+sets the flag on pushed pages too. On build `202611291925.7113` all seven routes
+stayed alive, and the pushed "almost a western" showed the inline "Search tracks"
+field with one toolbar search ("Filter playlists") and Back. The same fix covers any
+page pushed beside a list, such as an album opened from a genre. No Mac UI test target
+exists, so no regression test was added. On playlist detail the inline field draws
 over the top of the header artwork (cosmetic, not filed separately).
 
 ## Store down-migration (incident)
@@ -96,7 +108,7 @@ load a playlist. The next launch of the built app migrated forward and the backf
 restored the keys: a read-only check afterwards found 5,912 of 5,912 membership rows
 with both keys, 17,565 tracks, 52 playlists and no pending mutations. Models 11 and 12
 differ only in those two columns. Every later URL went through `open -a <built app>`.
-Recorded in `ON_DECK.md`.
+Recorded in `ON_DECK.md`; the stale app was moved to the Trash at Felicity's request.
 
 ## iPad Pro M1 (iPadOS 27.3), steps 6c and 6d part 2
 

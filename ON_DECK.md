@@ -5,25 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: opening a playlist by deep link crashes the Mac app (2026-11-29)
-
-- Evidence: Release build `202611291220.1620` at `16b2c076` on Minibar. `ensemble://playlist/<ratingKey>?sourceKey=…`
-  sent from Songs, right after launch or on a settled window, crashed both times with an `NSToolbar.m:1708`
-  `NSInternalInconsistencyException` inside `-[NSToolbar _insertNewItemWithItemIdentifier:…]`, called from
-  SwiftUI's `AppKitToolbarStrategy.updateLocations` during window layout. Picking the same playlist in the
-  Playlists picker by click does not crash. The run is described in
-  `docs/investigations/2026-11-29-step-6-close-out.md`; the `.ips` reports stayed in that run's temporary
-  folder on Minibar.
-- Impact: any external route to a playlist on the Mac (deep link, Spotlight, permalink) can quit the app.
-- Hypothesis (unconfirmed): the route switches the sidebar from Songs to Playlists and pushes a playlist detail
-  in the same update, so the browse screen's search item and the detail's search item (`DetailSearch`) or its
-  `EnsembleDetailToolbarActions` are inserted into the window toolbar in one pass. Whether a build before step 6
-  crashes the same way is not known: every pre-step-6 build uses Core Data model 11 and must not open the Mac's
-  model-12 store (entry below).
-- Next step: try the route from Playlists itself and from Home, and an album and artist link from Songs, to
-  find which toolbar items collide; then split the tab switch and the push into separate updates or give the
-  detail's toolbar items stable identifiers.
-
 ## Confirmed: an older installed build down-migrates the Mac store (2026-11-29)
 
 - Evidence: during the step 6 Mac checks a bare `open "ensemble://…"` launched `/Applications/Ensemble.app`
@@ -34,9 +15,9 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: any stale Ensemble build on the Mac, including one an agent launches by URL scheme or display name,
   can rewrite the real store to an older model. Model 11 → 12 lost only rebuildable keys; a future model that
   adds device-only data would lose it.
-- Next step: remove or update `/Applications/Ensemble.app` on Minibar (Felicity's call), and decide whether the
-  store should refuse to open with a model older than the one that last wrote it (store metadata check before
-  `loadPersistentStores`).
+- Done: the stale `/Applications/Ensemble.app` (0.3.0) was moved to the Trash on 2026-11-29 at Felicity's request.
+- Next step: decide whether the store should refuse to open with a model older than the one that last wrote it
+  (store metadata check before `loadPersistentStores`).
 
 ## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 
