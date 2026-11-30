@@ -77,6 +77,30 @@ public struct WatchSourceLibraryRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The songs under one index letter of the Songs list.
+public struct WatchSongSection: Equatable, Sendable {
+    public let letter: String
+    public var tracks: [EnsembleTrack]
+
+    /// `tracks` arranged in `order` and split into runs of the same index letter.
+    public static func sections(_ tracks: [EnsembleTrack], order: EnsembleCompanionCollection.Order) -> [WatchSongSection] {
+        var sections: [WatchSongSection] = []
+        let arranged = EnsembleCompanionCollection.arranged(
+            tracks, order: order, favoritesOnly: false,
+            id: \.id, title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
+        )
+        for track in arranged {
+            let letter = track.title.ensembleIndexingLetter
+            if sections.last?.letter == letter {
+                sections[sections.count - 1].tracks.append(track)
+            } else {
+                sections.append(WatchSongSection(letter: letter, tracks: [track]))
+            }
+        }
+        return sections
+    }
+}
+
 /// A Watch presentation group for same-named regular or smart playlists.
 public struct WatchPlaylistGroup: Identifiable, Equatable, Sendable {
     public let playlists: [EnsembleMediaSummary]
@@ -1292,7 +1316,7 @@ public final class WatchExperienceModel: ObservableObject {
     @Published public private(set) var detailTracks: [EnsembleTrack] = []
     @Published public private(set) var pinnedItemIDs: Set<String> = []
     @Published public private(set) var statusMessage = "Loading Ensemble"
-    @Published public private(set) var isCatalogSyncing = false
+    @Published public private(set) var isCatalogRefreshing = false
     @Published public private(set) var detailStatusMessage = "Loading"
     @Published public private(set) var playbackStatusMessage = "Ready"
     @Published public private(set) var playlistTargets: [EnsemblePlexPlaylistTarget] = []
@@ -1305,6 +1329,12 @@ public final class WatchExperienceModel: ObservableObject {
         EnsemblePlaybackTarget(rawValue: UserDefaults.standard.string(forKey: "ensemble.watch.playbackTarget") ?? "") ?? .local {
         didSet {
             UserDefaults.standard.set(playbackTarget.rawValue, forKey: "ensemble.watch.playbackTarget")
+        }
+    }
+    /// Chosen with Control iPhone: the Watch is a remote, and all new playback goes to the iPhone.
+    @Published public var controlsPhone = UserDefaults.standard.bool(forKey: "ensemble.watch.controlsPhone") {
+        didSet {
+            UserDefaults.standard.set(controlsPhone, forKey: "ensemble.watch.controlsPhone")
         }
     }
     @Published public private(set) var queueRevision = 0
@@ -1323,6 +1353,7 @@ public final class WatchExperienceModel: ObservableObject {
     private var hiddenIdentities: Set<HiddenMediaIdentity> = []
     private var allCatalogSnapshot: EnsemblePlexCatalogSnapshot?
     private var libraryTrackCache: [EnsembleTrack]?
+    private var songSectionCache: [String: [WatchSongSection]] = [:]
     private var albumGroupCache: [WatchMediaGroup]?
     private var artistGroupCache: [WatchMediaGroup]?
     private var playlistGroupCache: [WatchPlaylistGroup]?
@@ -1445,6 +1476,7 @@ public final class WatchExperienceModel: ObservableObject {
 
     private func invalidateBrowseProjections() {
         libraryTrackCache = nil
+        songSectionCache = [:]
         albumGroupCache = nil
         artistGroupCache = nil
         playlistGroupCache = nil
@@ -1455,6 +1487,22 @@ public final class WatchExperienceModel: ObservableObject {
         let groups = WatchPlaylistGroup.grouped(catalogSnapshot?.playlists ?? [], preferences: mergingPreferences)
         playlistGroupCache = groups
         return groups
+    }
+
+    /// Songs or Favorites by index letter, in the Watch's list order. Sorting every song takes a noticeable
+    /// fraction of a second, so it runs once per catalog, order and filter, not on every redraw.
+    public func librarySongSections(
+        favoritesOnly: Bool,
+        order: EnsembleCompanionCollection.Order
+    ) -> [WatchSongSection] {
+        let key = "\(favoritesOnly)-\(order.rawValue)"
+        if let cached = songSectionCache[key] { return cached }
+        let sections = WatchSongSection.sections(
+            favoritesOnly ? libraryTracks.filter { $0.isFavorite == true } : libraryTracks,
+            order: order
+        )
+        songSectionCache[key] = sections
+        return sections
     }
 
     public var libraryTracks: [EnsembleTrack] {
@@ -2259,11 +2307,11 @@ public final class WatchExperienceModel: ObservableObject {
         sourceAccounts = Self.buildSourceAccounts(from: discoveredServers)
         libraries = (try? catalog.selectedLibraries(from: discoveredServers, fallbackToAllDiscovered: false)) ?? []
         pruneMediaToSelectedLibraries()
-        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Sync selected libraries to refresh."
+        statusMessage = libraries.isEmpty ? "Enable at least one library." : "Selection saved. Refresh to update the library."
     }
 
-    public func syncSelectedLibraries() {
-        guard !isCatalogSyncing else { return }
+    public func refreshSelectedLibraries() {
+        guard !isCatalogRefreshing else { return }
         refresh()
     }
 
@@ -2481,13 +2529,13 @@ public final class WatchExperienceModel: ObservableObject {
         Self.logger.info("WATCH_STARTUP cachedAlbums=\(self.catalogSnapshot?.albums.count ?? 0) cachedTracks=\(self.catalogSnapshot?.tracks.count ?? 0) elapsedMs=\(Int((ProcessInfo.processInfo.systemUptime - startTime) * 1000))")
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "EnsembleAutomationDisableNetwork") {
-            isCatalogSyncing = false
+            isCatalogRefreshing = false
             statusMessage = "Using cached library (offline simulation)"
             return
         }
         #endif
-        isCatalogSyncing = true
-        defer { if !Task.isCancelled { isCatalogSyncing = false } }
+        isCatalogRefreshing = true
+        defer { if !Task.isCancelled { isCatalogRefreshing = false } }
         refreshHiddenMedia()
         statusMessage = "Checking iCloud credentials"
 
@@ -2573,7 +2621,7 @@ public final class WatchExperienceModel: ObservableObject {
             return
         }
 
-        statusMessage = "Syncing selected libraries"
+        statusMessage = "Updating library"
         let cachedPins = (allCatalogSnapshot ?? catalogSnapshot)?.pins ?? []
         let pinnedReferences = await cloudPreferences.pinnedReferences()
         let snapshot = try await catalog.refreshSnapshot(

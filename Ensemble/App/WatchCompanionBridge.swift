@@ -159,7 +159,8 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             queueRevision: currentQueueRevision(for: playbackService),
             isAutoplayEnabled: playbackService.isAutoplayEnabled,
             enabledSourceKeys: deps?.accountManager.sourceConfigurationSnapshot.enabledSourceKeys.sorted(),
-            isQueueProtected: playbackService.shouldConfirmQueueReplacement()
+            isQueueProtected: playbackService.shouldConfirmQueueReplacement(),
+            supportsCollections: true
         )
     }
 
@@ -308,14 +309,10 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             playbackService.seek(to: time)
 
         case .play, .shuffle, .radio, .playNext, .playLast:
-            guard let payloads = command.tracks, !payloads.isEmpty else {
-                return WatchCompanionCommandResponse(
-                    commandID: command.id,
-                    accepted: false,
-                    errorMessage: "Missing tracks."
-                )
+            guard command.collection != nil || command.tracks?.isEmpty == false else {
+                return rejected(command, message: "Missing tracks.")
             }
-            guard sourceKeysAreEnabled(payloads.map(\.sourceKey)) else {
+            guard sourceKeysAreEnabled(requestedSourceKeys(of: command)) else {
                 return rejected(command, message: "This source is not enabled on iPhone.")
             }
             if command.kind == .play || command.kind == .shuffle || command.kind == .radio {
@@ -335,10 +332,13 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                     )
                 }
             }
-            let tracks = payloads.map(Self.track(from:))
+            guard let tracks = await requestedTracks(for: command),
+                  let startIndex = startIndex(for: command, in: tracks) else {
+                return needsTracks(command)
+            }
             switch command.kind {
             case .play:
-                await playbackService.play(tracks: tracks, startingAt: 0)
+                await playbackService.play(tracks: tracks, startingAt: startIndex)
             case .shuffle:
                 await playbackService.shufflePlay(tracks: tracks)
             case .radio:
@@ -433,7 +433,16 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                   ) else {
                 return rejected(command, message: "That playlist is no longer available.")
             }
-            let tracks = selectedTracks(for: command, in: playbackService)
+            guard sourceKeysAreEnabled(requestedSourceKeys(of: command)) else {
+                return rejected(command, message: "Those items are no longer available on iPhone.")
+            }
+            let tracks: [Track]
+            if command.collection != nil {
+                guard let resolved = await requestedTracks(for: command) else { return needsTracks(command) }
+                tracks = resolved
+            } else {
+                tracks = selectedTracks(for: command, in: playbackService)
+            }
             guard sourceKeysAreEnabled([playlistSourceKey]),
                   !tracks.isEmpty,
                   sourceKeysAreEnabled(tracks.compactMap(\.sourceCompositeKey)),
@@ -555,6 +564,47 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
             return payloads.map(Self.track(from:))
         }
         return currentTrack(matching: command, in: playbackService).map { [$0] } ?? []
+    }
+
+    /// The command's tracks: its collection read from this library, else the tracks it carries. Nil when the
+    /// collection is not in this library.
+    private func requestedTracks(for command: WatchCompanionCommand) async -> [Track]? {
+        guard let collection = command.collection else { return (command.tracks ?? []).map(Self.track(from:)) }
+        guard let deps else { return nil }
+        do {
+            let tracks = try await deps.siriPlaybackCoordinator.companionTracks(for: collection)
+            return tracks.isEmpty ? nil : tracks
+        } catch {
+            AppLogger.debug("WATCH: could not read a \(collection.kind.rawValue) collection: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func requestedSourceKeys(of command: WatchCompanionCommand) -> [String] {
+        command.collection.map { $0.members.map(\.sourceKey) } ?? (command.tracks ?? []).map(\.sourceKey)
+    }
+
+    /// Where `.play` starts: the tapped track in a collection, else the index the Watch sent. Nil when the tapped
+    /// track is not in the collection this library holds.
+    private func startIndex(for command: WatchCompanionCommand, in tracks: [Track]) -> Int? {
+        guard command.collection != nil else {
+            return EnsembleCompanionQueuePolicy.startIndex(command.startIndex, trackCount: tracks.count)
+        }
+        guard command.kind == .play, let itemID = command.itemID else { return 0 }
+        // A playlist's tracks carry the server's key on the Watch and the library's key here.
+        return tracks.firstIndex {
+            $0.id == itemID && EnsembleSourceScope.isCompatible($0.sourceCompositeKey, command.itemSourceKey)
+        }
+    }
+
+    private func needsTracks(_ command: WatchCompanionCommand) -> WatchCompanionCommandResponse {
+        WatchCompanionCommandResponse(
+            commandID: command.id,
+            accepted: false,
+            errorMessage: "iPhone couldn't find that list.",
+            snapshot: makeSnapshot(),
+            needsTracks: true
+        )
     }
 
     private func rejected(

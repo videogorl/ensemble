@@ -28,6 +28,16 @@ public struct SiriPlaybackRequest: Sendable, Equatable {
     }
 }
 
+extension RepeatMode {
+    init(_ siriRepeat: SiriPlaybackRepeat) {
+        switch siriRepeat {
+        case .off: self = .off
+        case .all: self = .all
+        case .one: self = .one
+        }
+    }
+}
+
 /// User-facing error mapping for Siri in-app playback execution.
 public enum SiriPlaybackCoordinatorError: Error, LocalizedError, Equatable {
     case unsupportedPayloadVersion(Int)
@@ -110,7 +120,7 @@ public final class SiriPlaybackCoordinator {
             throw SiriPlaybackCoordinatorError.unsupportedPayloadVersion(payload.schemaVersion)
         }
 
-        EnsembleLogger.debug("Siri payload schema=\(payload.schemaVersion) kind=\(payload.kind.rawValue) hasSource=\(payload.sourceCompositeKey != nil) hasDisplayName=\(payload.displayName != nil)")
+        EnsembleLogger.debug("Siri payload schema=\(payload.schemaVersion) kind=\(payload.kind.rawValue) hasSource=\(payload.sourceCompositeKey != nil) hasDisplayName=\(payload.displayName != nil) \(payload.playbackOptionsLogDescription)")
 
         let request = SiriPlaybackRequest(
             entityID: payload.entityID,
@@ -120,23 +130,33 @@ public final class SiriPlaybackCoordinator {
             shuffle: payload.shuffle ?? false
         )
 
-        switch payload.kind {
-        case .track where payload.kindIsUnspecified == true:
-            try await executePlayUnspecifiedKind(request: request)
-        case .track:
-            try await executePlayTrack(request: request)
-        case .album:
-            try await executePlayAlbum(request: request)
-        case .artist:
-            try await executePlayArtist(request: request)
-        case .playlist:
-            try await executePlayPlaylist(request: request)
+        var (kind, resolvedRequest) = (payload.kind, request)
+        if payload.kind == .track, payload.kindIsUnspecified == true {
+            (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
+        }
+        switch payload.queueLocation ?? .now {
+        case .now:
+            try await play(kind, request: resolvedRequest)
+        case .next:
+            try await enqueue(kind: kind, request: resolvedRequest, playNext: true)
+        case .later:
+            try await enqueue(kind: kind, request: resolvedRequest, playNext: false)
+        }
+        if let repeatMode = payload.repeatMode {
+            playbackService.setRepeatMode(RepeatMode(repeatMode))
         }
     }
 
     /// Plays the best match for a name Siri gave no kind for, across songs, albums, artists and playlists among visible
     /// items only, ranked by the resolver the extension ranks with when the index is current (artist hint included).
     public func executePlayUnspecifiedKind(request: SiriPlaybackRequest) async throws {
+        let (kind, resolvedRequest) = try await bestUnspecifiedKindMatch(for: request)
+        try await play(kind, request: resolvedRequest)
+    }
+
+    private func bestUnspecifiedKindMatch(
+        for request: SiriPlaybackRequest
+    ) async throws -> (SiriMediaKind, SiriPlaybackRequest) {
         guard let name = request.displayName, !name.isEmpty else { throw SiriPlaybackCoordinatorError.mediaNotFound(.track) }
         // A spoken name is complete, unlike a picker keystroke, so a one-character title ("U") is searched too.
         var candidates = try await libraryCandidates(kind: nil, matching: name, limit: 10, minimumQueryLength: 1)
@@ -150,7 +170,7 @@ public final class SiriPlaybackCoordinator {
             for: name, requestedKinds: nil, index: SiriMediaIndex(items: candidates),
             artistHint: request.artistHint, minimumScore: SiriMediaIndexResolver.defaultMinimumMatchScore
         ).first?.item else { throw SiriPlaybackCoordinatorError.mediaNotFound(.track) }
-        try await play(top.kind, request: SiriPlaybackRequest(
+        return (top.kind, SiriPlaybackRequest(
             entityID: top.id, sourceCompositeKey: top.sourceCompositeKey, displayName: top.displayName,
             artistHint: request.artistHint, shuffle: request.shuffle
         ))
@@ -223,6 +243,70 @@ public final class SiriPlaybackCoordinator {
     /// The playable tracks of a track, album, artist or playlist, for actions that add them elsewhere.
     public func resolveTracks(kind: SiriMediaKind, request: SiriPlaybackRequest) async throws -> [Track] {
         try await resolveMedia(kind: kind, request: request).tracks
+    }
+
+    /// The playable tracks of a list the Watch shows, read from this library, in the order the Watch lists them:
+    /// a merged album in album order, a merged playlist interleaved, Songs and Favorites from the members'
+    /// libraries; then the Watch's filter and sort. Throws when a member is not in this library.
+    public func companionTracks(for collection: EnsembleCompanionCollection) async throws -> [Track] {
+        let preferences = mergingPreferences()
+        let enabledSourceKeys = visibleLibrarySourceKeys()
+        guard !enabledSourceKeys.isEmpty else { throw SiriPlaybackCoordinatorError.noEnabledSources }
+        func memberTracks(_ kind: SiriMediaKind) async throws -> [[Track]] {
+            var sets: [[Track]] = []
+            for member in collection.members {
+                let request = SiriPlaybackRequest(entityID: member.id, sourceCompositeKey: member.sourceKey)
+                sets.append(try await resolveMedia(kind: kind, request: request).tracks)
+            }
+            return sets
+        }
+
+        var tracks: [Track]
+        switch collection.kind {
+        case .album:
+            tracks = EnsembleMergeIdentity.albumOrdered(
+                try await memberTracks(.album).flatMap { $0 },
+                preferences: preferences,
+                discNumber: \.discNumber,
+                trackNumber: \.trackNumber,
+                sourceKey: \.sourceCompositeKey
+            )
+        case .artist:
+            tracks = try await memberTracks(.artist).flatMap { $0 }
+        case .playlist:
+            tracks = PlexPlaylistMergeRules.interleaved(try await memberTracks(.playlist))
+        case .songs, .favorites:
+            // No member means every library; otherwise the libraries the Watch lists.
+            let sourceKeys = collection.members.isEmpty ? enabledSourceKeys : enabledSourceKeys.filter { key in
+                collection.members.contains { EnsembleSourceScope.isCompatible($0.sourceKey, key) }
+            }
+            let rows = collection.kind == .songs
+                ? try await libraryRepository.mapTracks(forSources: sourceKeys, batchSize: 500) { Track(from: $0) }
+                : try await libraryRepository.fetchFavoriteTracks().map(Track.init(from:))
+            tracks = rows.filter { isPlayable(track: $0, enabledSourceKeys: sourceKeys) }
+        }
+
+        if preferences.isEnabled, preferences.mergeTracks {
+            tracks = EnsembleMergeIdentity.collapsed(
+                tracks,
+                preferences: preferences,
+                identity: {
+                    EnsembleMergeIdentity.track(
+                        title: $0.title, artist: $0.artistName, album: $0.albumName,
+                        trackNumber: $0.trackNumber, discNumber: $0.discNumber, duration: $0.duration
+                    )
+                },
+                sourceKey: \.sourceCompositeKey
+            )
+        }
+        return EnsembleCompanionCollection.arranged(
+            tracks,
+            order: collection.order,
+            favoritesOnly: collection.favoritesOnly,
+            id: \.id, title: \.title,
+            artist: \.artistName,
+            isFavorite: \.isFavorite
+        )
     }
 
     /// Songs, albums and artists (or only `kind`) in enabled, visible sources whose names match `query`, read from the

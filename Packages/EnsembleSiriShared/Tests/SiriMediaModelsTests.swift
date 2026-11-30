@@ -190,8 +190,40 @@ final class SiriMediaModelsTests: XCTestCase {
         let old = #"{"schemaVersion":1,"kind":"track","entityID":"Discovery","displayName":"Discovery"}"#
         let decoded = try JSONDecoder().decode(SiriPlaybackRequestPayload.self, from: Data(old.utf8))
         XCTAssertNil(decoded.kindIsUnspecified)
+        XCTAssertNil(decoded.queueLocation)
+        XCTAssertNil(decoded.repeatMode)
         let flagged = SiriPlaybackRequestPayload(kind: .track, entityID: "x", kindIsUnspecified: true).updatingShuffle(true)
         let roundTrip = try JSONDecoder().decode(SiriPlaybackRequestPayload.self, from: JSONEncoder().encode(flagged))
         XCTAssertEqual(roundTrip.kindIsUnspecified, true)
+    }
+
+    /// The live intent's queue location and repeat win where Siri named them; otherwise the payload keeps its own,
+    /// and shuffle and the other fields survive. Log text carries the options only.
+    func testPlaybackOptionsFollowTheLiveIntentWhereNamed() throws {
+        let encoded = SiriPlaybackRequestPayload(
+            kind: .album, entityID: "album-1", displayName: "Secret Title", shuffle: true,
+            queueLocation: .later, repeatMode: .all
+        )
+        let cases: [(fields: SiriPlaybackIntentFields, location: SiriPlaybackQueueLocation?, repeatMode: SiriPlaybackRepeat?)] = [
+            (SiriPlaybackIntentFields(), .later, .all),
+            (SiriPlaybackIntentFields(queueLocation: .next), .next, .all),
+            (SiriPlaybackIntentFields(queueLocation: .now, repeatMode: .one), .now, .one),
+            (SiriPlaybackIntentFields(repeatMode: .off), .later, .off)
+        ]
+        for testCase in cases {
+            let updated = encoded.updatingPlaybackOptions(from: testCase.fields)
+            XCTAssertEqual(updated.queueLocation, testCase.location)
+            XCTAssertEqual(updated.repeatMode, testCase.repeatMode)
+            XCTAssertEqual(updated.shuffle, true)
+            XCTAssertEqual(updated.entityID, "album-1")
+            let roundTrip = try JSONDecoder().decode(SiriPlaybackRequestPayload.self, from: JSONEncoder().encode(updated))
+            XCTAssertEqual(roundTrip, updated)
+        }
+        XCTAssertEqual(encoded.updatingShuffle(false).queueLocation, .later)
+        XCTAssertEqual(
+            SiriPlaybackRequestPayload(kind: .track, entityID: "x").playbackOptionsLogDescription,
+            "location=now shuffle=false repeat=unchanged"
+        )
+        XCTAssertFalse(encoded.playbackOptionsLogDescription.contains("Secret"))
     }
 }

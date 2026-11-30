@@ -82,6 +82,19 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Siri play next, play later and repeat, `feat/siri-queue-location-repeat`
+
+Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` route (build `202611291206.7794`):
+`location=next`, `later` and `now`, plus `repeat=one` and `all`. Still owed, since a voice request cannot be automated:
+
+- Real Siri voice (needs Felicity): with a song playing, "Play <song> next in Ensemble" and "Add <song> to the queue
+  in Ensemble" keep the current song and add the requested one to Up Next / the end of the queue; the session log
+  shows `SIRI_EXT: handle ENTRY ... location=next` (or `later`) and `SIRI_APP ... location=next`. Repeat the first
+  one in CarPlay (the original report).
+- "Play <album> on repeat in Ensemble" starts it with Repeat set; the log shows `repeat=all` (or `one`).
+- Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
+  is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three
@@ -1428,3 +1441,44 @@ Still owed on the iPhone:
 Still owed on the Mac and Apple TV:
 
 - Queue > History lists the most recent song first, and tapping a row plays that song.
+
+## Watch navigation and controls (branch feature/watch-nav-controls, 2026-11-29)
+
+Checked on the Apple Watch SE 3 (40 mm, watchOS 26.5) simulator with a cached library, through DEBUG launch
+routes only (no taps, no iPhone pairing, network discovery off): Home has no "Syncing Libraries" row; the Now
+Playing toolbar button shows a waveform with a device badge; Songs, Albums and album tracks open on their rows
+with sort in a bottom-bar button; the artist page is titled with the artist's name; Now Playing shows the device
+glyph before the artist; More is one list (Queue, Control iPhone, track actions) without Output; Queue has no Done.
+
+Checked on the physical Series 10 (42 mm, watchOS 27.2) and iPhone 16 Pro on 2026-11-29, Watch on its charger:
+Home has no "Syncing" text anywhere and its footer reads "Updating library"; Settings > Plex reads "Shown on Watch"
+and "Refresh Library"; a track tap with the iPhone idle started Watch playback (Now Playing "Playing on Watch");
+"Control iPhone" closes More and switches Now Playing; with the iPhone playing and the Watch set to Control Watch,
+a playlist's Play went to the iPhone; tapping album track 1 in iPhone mode played it on the iPhone with Next
+enabled and "Stay the Night" next in the Queue; a song tapped deep in Songs queued the following songs; Next from
+the Watch advanced the iPhone; Go to Album closed Now Playing and opened the album; Queue has one Back and no
+Done; More is one level of rounded-rectangle rows; the toolbar badge shows a phone or a Watch; the artist page
+is titled with the artist; Play on an unloaded 3,460-track playlist showed a spinner, then reached the iPhone
+(after capping replacements at 100 tracks).
+
+Rechecked the same day after the Watch began naming lists for the iPhone (build 202611291750.4666, Watch on its
+charger, iPhone locked and driven only from the Watch): with Control iPhone pinned and the iPhone paused, tapping
+¡UNO! track 1 played it on the iPhone with Next enabled and the rest of the album queued; Next advanced the iPhone;
+"All Music" (3,460 tracks) played on the iPhone with 3,459 upcoming (rows shown plus "3,370 more songs"); a Songs tap
+on "12 - There's a Good Reason…" queued the songs listed after it; Shuffle ¡UNO! played the album shuffled with
+Shuffle On; Control Watch switched Now Playing back to the Watch.
+
+Songs freeze fix (build 202611291824.6820 and a 18:37 rebuild, iPhone playing): Songs returned its accessibility tree
+on every read and after 60 s idle, scrolled promptly, and Queue opened and closed over it in about 1-3 s per step
+with no freeze; a deep song tap queued the songs after it, and same-titled songs ("Angel" by Gavin Friday, then
+Massive Attack) queue in the list's order. One accessibility-runtime crash during the loop is in `ON_DECK.md`.
+Simulator probe (`-EnsembleAutomationPhoneTicks YES`, Songs open, 40 s): 62 list rebuilds at about 266 ms each
+before, 1 after.
+
+Still owed:
+
+- Watch audio and Crown volume, and opening Ensemble from the system Now Playing app while the Watch plays: the
+  Watch was on its charger, where watchOS refuses the speaker.
+- More rows that change data (Favorite, Add to Playlist, Delete) and Share were not tapped (no test-owned items).
+- On 42 mm the bottom-right sort button covers the end of a long row title ("¡Viva la Cobra!"), and long artist
+  names truncate in the title; judge whether that's OK.

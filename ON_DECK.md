@@ -28,6 +28,42 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: decide whether the store should refuse to open with a model older than the one that last wrote it
   (store metadata check before `loadPersistentStores`).
 
+## Confirmed: Watch playback skips through the whole queue when watchOS refuses the audio route (2026-11-29)
+
+- Evidence (physical Series 10 on its charger, build of `feature/watch-nav-controls`): tapping track 1 of a 12-track
+  album started Watch playback; watchOS showed "Choose where to play audio" with the speaker disabled while
+  charging. After closing it (it reappeared once), Now Playing had moved to track 8, then to track 12 with Next
+  disabled and an empty queue. Nothing in this branch touches the Watch player; `WatchPlaybackController.start`
+  sets `.failed` when `activate` fails, and something then advances the queue.
+- Impact: with no audio route (charging, no headphones), one tap burns through the album and leaves the queue at
+  its end instead of on the tapped track.
+- Next step: find what advances after a failed activation (item-failure observers or the auto-advance path in
+  `WatchExperienceModel`) and stop on the first failure, keeping the tapped track current.
+
+## Open: the Watch playlist picker still sends a track list to the iPhone (2026-11-29)
+
+- Play, Shuffle, Radio, Play Next, Play Last, track taps and "Add to <recent playlist>" now name the list and the
+  iPhone reads it from its own library (`EnsembleCompanionCollection`); a 3,460-track playlist played whole on the
+  iPhone on 2026-11-29. The Add to Playlist picker and New Playlist still send the loaded tracks, because they add
+  only the tracks on the target's server; a list over one Watch Connectivity message now shows "Too many tracks to
+  send to iPhone." instead of failing silently. Genres and an artist's album (Watch-built lists) also still send
+  tracks, sized to fit one message.
+- Next step, if a huge add from the picker matters: send the collection with the target server and let the iPhone
+  filter to it.
+
+## Suspected: the Watch app aborted inside the accessibility runtime while a tool read its screen (2026-11-29)
+
+- Evidence: on the physical Series 10 (build 202611291824.6820), during repeated Queue open/close over Songs with
+  Device MCP polling the accessibility tree, the app crashed as Now Playing closed back to Songs: EXC_CRASH SIGABRT,
+  OBJC termination code 1, main thread libobjc abort inside UIAccessibility → AXRuntime from the run loop, no
+  Ensemble frames and no exception reason. Report: `~/Library/Caches/com.proxyman.devicemcp/DeviceFiles/
+  00008310-00004D890C62601E/Reports/Ensemble Watch-2026-11-29-183004.ips`. It happened once in about 15 open/close
+  cycles; the rest of the run and a later check had no crash.
+- Impact: unknown for people without an accessibility client; likely tied to an external accessibility query
+  hitting a view being torn down.
+- Next step: symbolicate the report against the watchOS 27.2 shared cache, and try the same loop with VoiceOver on
+  (no Device MCP) to see whether a real accessibility client reproduces it.
+
 ## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 
 - Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the entitlement

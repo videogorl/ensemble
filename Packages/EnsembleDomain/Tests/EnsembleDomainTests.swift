@@ -327,4 +327,111 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(decoded.booleanValue, true)
         XCTAssertEqual(decoded.repeatMode, .one)
     }
+
+    func testCompanionPlaySendsAWindowAroundTheTappedTrack() {
+        let cases: [(count: Int, tapped: Int, limit: Int, range: Range<Int>, start: Int)] = [
+            (12, 4, 100, 0..<12, 4),        // a whole album fits
+            (1_000, 0, 100, 0..<100, 0),    // first song of a long list
+            (1_000, 500, 100, 475..<575, 25), // middle keeps a quarter before it
+            (1_000, 999, 100, 900..<1_000, 99), // last song keeps the window full
+            (0, 0, 100, 0..<0, 0)
+        ]
+        for testCase in cases {
+            let window = EnsembleCompanionQueuePolicy.playWindow(
+                count: testCase.count,
+                startIndex: testCase.tapped,
+                limit: testCase.limit
+            )
+            XCTAssertEqual(window.range, testCase.range, "count \(testCase.count), tapped \(testCase.tapped)")
+            XCTAssertEqual(window.startIndex, testCase.start, "count \(testCase.count), tapped \(testCase.tapped)")
+        }
+    }
+
+    func testCompanionPlayStartIndexIsOptionalAndClamped() throws {
+        // An older Watch build sends one track and no start index.
+        let legacy = Data(#"{"id":"\#(UUID().uuidString)","kind":"play"}"#.utf8)
+        let decoded = try JSONDecoder().decode(EnsembleCompanionCommand.self, from: legacy)
+        XCTAssertNil(decoded.startIndex)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(decoded.startIndex, trackCount: 1), 0)
+
+        let roundTrip = try JSONDecoder().decode(
+            EnsembleCompanionCommand.self,
+            from: JSONEncoder().encode(EnsembleCompanionCommand(kind: .play, startIndex: 3))
+        )
+        XCTAssertEqual(roundTrip.startIndex, 3)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(3, trackCount: 5), 3)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(5, trackCount: 5), 0)
+        XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(-1, trackCount: 5), 0)
+    }
+
+    func testCompanionCollectionRequestRoundTripsAndOlderShapesStillDecode() throws {
+        let collection = EnsembleCompanionCollection(
+            kind: .playlist,
+            members: [.init(id: "1", sourceKey: "plex:a:s1:l"), .init(id: "9", sourceKey: "plex:a:s2:l")],
+            order: .title,
+            favoritesOnly: true
+        )
+        let command = EnsembleCompanionCommand(
+            kind: .play, itemID: "42", itemSourceKey: "plex:a:s1:l", itemPlaylistItemID: "7", collection: collection
+        )
+        let decoded = try JSONDecoder().decode(EnsembleCompanionCommand.self, from: JSONEncoder().encode(command))
+        XCTAssertEqual(decoded.collection, collection)
+        XCTAssertNil(decoded.tracks)
+        XCTAssertEqual([decoded.itemID, decoded.itemSourceKey, decoded.itemPlaylistItemID], ["42", "plex:a:s1:l", "7"])
+
+        // Older builds: a command with tracks and no collection, a reply without needsTracks, a snapshot without
+        // supportsCollections.
+        let legacyCommand = try JSONDecoder().decode(
+            EnsembleCompanionCommand.self, from: Data(#"{"id":"\#(UUID().uuidString)","kind":"shuffle","tracks":[]}"#.utf8)
+        )
+        XCTAssertNil(legacyCommand.collection)
+        let legacyReply = try JSONDecoder().decode(
+            EnsembleCompanionCommandResponse.self, from: Data(#"{"accepted":false,"errorMessage":"Missing tracks."}"#.utf8)
+        )
+        XCTAssertNil(legacyReply.needsTracks)
+        let snapshot = EnsembleCompanionSessionSnapshot(
+            currentTrack: nil, playbackState: .paused, playbackError: nil, currentTime: 0, duration: 0,
+            currentQueueIndex: 0, queueCount: 0, isShuffleEnabled: false, repeatMode: .off, updatedAt: Date()
+        )
+        let legacySnapshot = try JSONDecoder().decode(
+            EnsembleCompanionSessionSnapshot.self, from: JSONEncoder().encode(snapshot)
+        )
+        XCTAssertNil(legacySnapshot.supportsCollections)
+    }
+
+    func testCompanionCollectionArrangesTracksAsTheWatchListsThem() {
+        typealias Row = (title: String, artist: String, favorite: Bool)
+        let rows: [Row] = [
+            ("beta", "Zed", false), ("The Alpha", "Ann", true), ("12 Bars", "Bob", true), ("Ångström", "Cy", false)
+        ]
+        let cases: [(EnsembleCompanionCollection.Order, Bool, [String])] = [
+            (.collection, false, ["beta", "The Alpha", "12 Bars", "Ångström"]),
+            (.collection, true, ["The Alpha", "12 Bars"]),
+            (.title, false, ["12 Bars", "Ångström", "beta", "The Alpha"]),
+            (.artist, false, ["The Alpha", "12 Bars", "Ångström", "beta"]),
+            // Index letters ignore a leading article: "#", "A" (The Alpha), "B", "Å".
+            (.indexedTitleAscending, false, ["12 Bars", "The Alpha", "beta", "Ångström"]),
+            (.indexedTitleDescending, false, ["Ångström", "beta", "The Alpha", "12 Bars"])
+        ]
+        for (order, favoritesOnly, expected) in cases {
+            let arranged = EnsembleCompanionCollection.arranged(
+                rows, order: order, favoritesOnly: favoritesOnly,
+                id: \.title, title: \.title, artist: { $0.artist }, isFavorite: \.favorite
+            )
+            XCTAssertEqual(arranged.map(\.title), expected, "\(order) favoritesOnly \(favoritesOnly)")
+        }
+
+        // Same-titled songs land in the same order whatever order each device read them in.
+        typealias Song = (id: String, title: String, artist: String)
+        let ties: [Song] = [("9", "Cheap Thrills", "Sia"), ("4", "Cheap Thrills", "Sia feat. Sean Paul"), ("2", "Cheap Thrills", "Sia")]
+        for order in [EnsembleCompanionCollection.Order.title, .indexedTitleAscending, .indexedTitleDescending] {
+            let arrange = { (songs: [Song]) in
+                EnsembleCompanionCollection.arranged(
+                    songs, order: order, favoritesOnly: false, id: \.id, title: \.title, artist: { $0.artist }, isFavorite: { _ in false }
+                ).map(\.id)
+            }
+            XCTAssertEqual(arrange(ties), arrange(ties.reversed()), "\(order)")
+            XCTAssertEqual(arrange(ties), order == .indexedTitleDescending ? ["4", "9", "2"] : ["2", "9", "4"], "\(order)")
+        }
+    }
 }

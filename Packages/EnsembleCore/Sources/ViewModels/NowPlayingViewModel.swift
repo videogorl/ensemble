@@ -1380,11 +1380,7 @@ public final class NowPlayingViewModel {
     }
 
     public func setRepeatMode(_ targetMode: RepeatMode) {
-        var attempts = 0
-        while playbackService.repeatMode != targetMode, attempts < RepeatMode.allCases.count {
-            playbackService.cycleRepeatMode()
-            attempts += 1
-        }
+        playbackService.setRepeatMode(targetMode)
     }
 
     // MARK: - Autoplay & Radio
