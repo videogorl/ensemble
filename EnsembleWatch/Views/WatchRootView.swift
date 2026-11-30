@@ -3,6 +3,7 @@ import EnsembleDesignTokens
 import EnsemblePlex
 import EnsembleWatchCore
 import Foundation
+import OSLog
 import SwiftUI
 import WatchKit
 #if canImport(UIKit)
@@ -536,6 +537,13 @@ private struct WatchPersonalizationView: View {
     }
 }
 
+#if DEBUG
+/// Simulator measurements (`log stream --predicate 'category == "probe"'`).
+enum WatchProbe {
+    static let logger = Logger(subsystem: "com.videogorl.ensemble.watchkitapp", category: "probe")
+}
+#endif
+
 private struct WatchCategoryView: View {
     @EnvironmentObject private var experience: WatchExperienceModel
     @EnvironmentObject private var remoteSession: WatchSessionModel
@@ -607,7 +615,13 @@ private struct WatchCategoryView: View {
     }
 
     private var songList: some View {
+        #if DEBUG
+        let probeStart = Date()
+        #endif
         let sections = songSections(for: songTracks)
+        #if DEBUG
+        WatchProbe.logger.debug("songs rebuild count=\(sections.reduce(0) { $0 + $1.tracks.count }, privacy: .public) ms=\(Int(Date().timeIntervalSince(probeStart) * 1000), privacy: .public)")
+        #endif
         // The order the rows show, so a tapped song is followed by the ones below it.
         let tracks = sections.flatMap(\.tracks)
         let collection = songCollection
