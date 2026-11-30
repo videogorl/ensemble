@@ -363,4 +363,62 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(5, trackCount: 5), 0)
         XCTAssertEqual(EnsembleCompanionQueuePolicy.startIndex(-1, trackCount: 5), 0)
     }
+
+    func testCompanionCollectionRequestRoundTripsAndOlderShapesStillDecode() throws {
+        let collection = EnsembleCompanionCollection(
+            kind: .playlist,
+            members: [.init(id: "1", sourceKey: "plex:a:s1:l"), .init(id: "9", sourceKey: "plex:a:s2:l")],
+            order: .title,
+            favoritesOnly: true
+        )
+        let command = EnsembleCompanionCommand(
+            kind: .play, itemID: "42", itemSourceKey: "plex:a:s1:l", itemPlaylistItemID: "7", collection: collection
+        )
+        let decoded = try JSONDecoder().decode(EnsembleCompanionCommand.self, from: JSONEncoder().encode(command))
+        XCTAssertEqual(decoded.collection, collection)
+        XCTAssertNil(decoded.tracks)
+        XCTAssertEqual([decoded.itemID, decoded.itemSourceKey, decoded.itemPlaylistItemID], ["42", "plex:a:s1:l", "7"])
+
+        // Older builds: a command with tracks and no collection, a reply without needsTracks, a snapshot without
+        // supportsCollections.
+        let legacyCommand = try JSONDecoder().decode(
+            EnsembleCompanionCommand.self, from: Data(#"{"id":"\#(UUID().uuidString)","kind":"shuffle","tracks":[]}"#.utf8)
+        )
+        XCTAssertNil(legacyCommand.collection)
+        let legacyReply = try JSONDecoder().decode(
+            EnsembleCompanionCommandResponse.self, from: Data(#"{"accepted":false,"errorMessage":"Missing tracks."}"#.utf8)
+        )
+        XCTAssertNil(legacyReply.needsTracks)
+        let snapshot = EnsembleCompanionSessionSnapshot(
+            currentTrack: nil, playbackState: .paused, playbackError: nil, currentTime: 0, duration: 0,
+            currentQueueIndex: 0, queueCount: 0, isShuffleEnabled: false, repeatMode: .off, updatedAt: Date()
+        )
+        let legacySnapshot = try JSONDecoder().decode(
+            EnsembleCompanionSessionSnapshot.self, from: JSONEncoder().encode(snapshot)
+        )
+        XCTAssertNil(legacySnapshot.supportsCollections)
+    }
+
+    func testCompanionCollectionArrangesTracksAsTheWatchListsThem() {
+        typealias Row = (title: String, artist: String, favorite: Bool)
+        let rows: [Row] = [
+            ("beta", "Zed", false), ("The Alpha", "Ann", true), ("12 Bars", "Bob", true), ("Ångström", "Cy", false)
+        ]
+        let cases: [(EnsembleCompanionCollection.Order, Bool, [String])] = [
+            (.collection, false, ["beta", "The Alpha", "12 Bars", "Ångström"]),
+            (.collection, true, ["The Alpha", "12 Bars"]),
+            (.title, false, ["12 Bars", "Ångström", "beta", "The Alpha"]),
+            (.artist, false, ["The Alpha", "12 Bars", "Ångström", "beta"]),
+            // Index letters ignore a leading article: "#", "A" (The Alpha), "B", "Å".
+            (.indexedTitleAscending, false, ["12 Bars", "The Alpha", "beta", "Ångström"]),
+            (.indexedTitleDescending, false, ["Ångström", "beta", "The Alpha", "12 Bars"])
+        ]
+        for (order, favoritesOnly, expected) in cases {
+            let arranged = EnsembleCompanionCollection.arranged(
+                rows, order: order, favoritesOnly: favoritesOnly,
+                title: \.title, artist: { $0.artist }, isFavorite: \.favorite
+            )
+            XCTAssertEqual(arranged.map(\.title), expected, "\(order) favoritesOnly \(favoritesOnly)")
+        }
+    }
 }

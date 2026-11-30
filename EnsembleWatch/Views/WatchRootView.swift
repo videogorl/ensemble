@@ -135,8 +135,13 @@ struct WatchRootView: View {
         showsNowPlaying = true
     }
 
-    /// Points Now Playing at the device that is playing; a manual choice stands while neither plays.
+    /// Points Now Playing at the device that is playing; a manual choice stands while neither plays, and
+    /// Control iPhone always shows the iPhone.
     private func selectNowPlayingSource() {
+        guard !experience.controlsPhone else {
+            experience.playbackTarget = .remote
+            return
+        }
         let watchHasTrack = experience.playback.currentTrack != nil
         let phoneHasTrack = remoteSession.snapshot?.currentTrack != nil
         switch experience.playbackTarget {
@@ -602,8 +607,10 @@ private struct WatchCategoryView: View {
     }
 
     private var songList: some View {
-        let tracks = songTracks
-        let sections = songSections(for: tracks)
+        let sections = songSections(for: songTracks)
+        // The order the rows show, so a tapped song is followed by the ones below it.
+        let tracks = sections.flatMap(\.tracks)
+        let collection = songCollection
         return List {
             if tracks.isEmpty {
                 emptyCategoryRow
@@ -613,7 +620,7 @@ private struct WatchCategoryView: View {
                         ForEach(section.tracks, id: \.watchListID) { track in
                             Button {
                                 if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                                    remoteSession.requestPlay(track, in: tracks)
+                                    remoteSession.requestPlay(track, in: tracks, collection: collection)
                                 } else {
                                     experience.play(track, in: tracks)
                                 }
@@ -725,11 +732,36 @@ private struct WatchCategoryView: View {
     }
 
     private func songSections(for tracks: [EnsembleTrack]) -> [(letter: String, tracks: [EnsembleTrack])] {
-        Dictionary(grouping: tracks) { $0.title.ensembleIndexingLetter }
-            .map { (letter: $0.key, tracks: $0.value.sorted {
-                $0.title.localizedStandardCompare($1.title) == (sortDirection == .ascending ? .orderedAscending : .orderedDescending)
-            }) }
-            .sorted { sortDirection == .ascending ? $0.letter < $1.letter : $0.letter > $1.letter }
+        var sections: [(letter: String, tracks: [EnsembleTrack])] = []
+        let ordered = EnsembleCompanionCollection.arranged(
+            tracks, order: songOrder, favoritesOnly: false,
+            title: \.title, artist: \.artistName, isFavorite: { $0.isFavorite == true }
+        )
+        for track in ordered {
+            let letter = track.title.ensembleIndexingLetter
+            if sections.last?.letter == letter {
+                sections[sections.count - 1].tracks.append(track)
+            } else {
+                sections.append((letter: letter, tracks: [track]))
+            }
+        }
+        return sections
+    }
+
+    private var songOrder: EnsembleCompanionCollection.Order {
+        sortDirection == .ascending ? .indexedTitleAscending : .indexedTitleDescending
+    }
+
+    /// Songs or Favorites as the iPhone reads them from its own library; nil while filtered, a list only the Watch
+    /// shows.
+    private var songCollection: EnsembleCompanionCollection? {
+        guard searchText.isEmpty else { return nil }
+        let sourceKeys = Set(experience.libraries.map(\.sourceKey)).sorted()
+        return EnsembleCompanionCollection(
+            kind: category == .favorites ? .favorites : .songs,
+            members: sourceKeys.map { .init(id: "", sourceKey: $0) },
+            order: songOrder
+        )
     }
 
     private var sortedItems: [EnsembleMediaSummary] {
@@ -828,7 +860,8 @@ private struct WatchArtistAlbumsView: View {
                 WatchCollectionPlaybackControls(
                     title: item.title,
                     target: .media(item),
-                    tracks: experience.detailTracks
+                    tracks: experience.detailTracks,
+                    collection: WatchMediaActionTarget.media(item).companionCollection(in: experience)
                 )
             }
             .tag(WatchDetailPage.hero)
@@ -904,7 +937,8 @@ private struct WatchTrackCollectionDetailView: View {
                     WatchCollectionPlaybackControls(
                         title: title,
                         target: headerActionTarget,
-                        tracks: tracks
+                        tracks: tracks,
+                        collection: companionCollection
                     )
                 }
             }
@@ -985,7 +1019,7 @@ private struct WatchTrackCollectionDetailView: View {
     ) -> some View {
         Button {
             if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                remoteSession.requestPlay(track, in: tracks)
+                remoteSession.requestPlay(track, in: tracks, collection: companionCollection)
             } else {
                 experience.play(track, in: tracks)
             }
@@ -1026,17 +1060,23 @@ private struct WatchTrackCollectionDetailView: View {
     }
 
     private var tracks: [EnsembleTrack] {
-        let filtered = favoritesOnly ? sourceTracks.filter { $0.isFavorite == true } : sourceTracks
-        switch sortOrder {
-        case .collection:
-            return filtered
-        case .title:
-            return filtered.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .artist:
-            return filtered.sorted {
-                ($0.artistName ?? "").localizedStandardCompare($1.artistName ?? "") == .orderedAscending
-            }
-        }
+        EnsembleCompanionCollection.arranged(
+            sourceTracks,
+            order: sortOrder.companionOrder,
+            favoritesOnly: favoritesOnly,
+            title: \.title,
+            artist: \.artistName,
+            isFavorite: { $0.isFavorite == true }
+        )
+    }
+
+    /// This list as the iPhone reads it from its own library.
+    private var companionCollection: EnsembleCompanionCollection? {
+        headerActionTarget?.companionCollection(
+            in: experience,
+            order: sortOrder.companionOrder,
+            favoritesOnly: favoritesOnly
+        )
     }
 
     private var emptyMessage: String {
@@ -1133,6 +1173,14 @@ private enum WatchTrackSortOrder: String, CaseIterable, Identifiable {
     case artist
 
     var id: String { rawValue }
+
+    var companionOrder: EnsembleCompanionCollection.Order {
+        switch self {
+        case .collection: return .collection
+        case .title: return .title
+        case .artist: return .artist
+        }
+    }
 
     var title: String {
         switch self {
@@ -1439,6 +1487,39 @@ private enum WatchMediaActionTarget: Identifiable {
         return components.url
     }
 
+    /// The list the iPhone reads from its own library in place of this target's tracks. Nil for a genre and for
+    /// lists only the Watch builds (an artist's album, a single track).
+    @MainActor
+    func companionCollection(
+        in experience: WatchExperienceModel,
+        order: EnsembleCompanionCollection.Order = .collection,
+        favoritesOnly: Bool = false
+    ) -> EnsembleCompanionCollection? {
+        let kind: EnsembleCompanionCollection.Kind
+        let members: [EnsembleMediaSummary]
+        switch self {
+        case .media(let item):
+            switch item.kind {
+            case .album: kind = .album
+            case .artist: kind = .artist
+            case .playlist: kind = .playlist
+            case .track: return nil
+            }
+            members = experience.mediaGroup(containing: item)?.items ?? [item]
+        case .playlistGroup(let group):
+            kind = .playlist
+            members = group.playlists
+        case .genre, .artistAlbum, .track:
+            return nil
+        }
+        return EnsembleCompanionCollection(
+            kind: kind,
+            members: members.map { .init(id: $0.id, sourceKey: $0.sourceKey) },
+            order: order,
+            favoritesOnly: favoritesOnly
+        )
+    }
+
     @MainActor
     func loadTracks(in experience: WatchExperienceModel) async -> [EnsembleTrack] {
         switch self {
@@ -1642,16 +1723,21 @@ private struct WatchMediaActionButtons: View {
                 })
                 .max(by: { ($0.updatedAt ?? 0, $0.id) < ($1.updatedAt ?? 0, $1.id) }) {
                 Button {
-                    Task {
-                        let tracks = await target.loadTracks(in: experience).filter {
-                            EnsembleSourceScope.isCompatible($0.sourceKey, recent.sourceKey)
-                        }
-                        remoteSession.send(
-                            .addItemsToPlaylist,
-                            tracks: tracks.map(\.companionPayload),
-                            targetID: recent.id,
-                            targetSourceKey: recent.sourceKey
-                        )
+                    // The iPhone reads the whole list when all of it is on the playlist's server.
+                    let collection = target.companionCollection(in: experience).flatMap { collection in
+                        collection.members.allSatisfy { EnsembleSourceScope.isCompatible($0.sourceKey, recent.sourceKey) }
+                            ? collection : nil
+                    }
+                    let target = target, experience = experience
+                    remoteSession.requestAction(
+                        .addItemsToPlaylist,
+                        collection: collection,
+                        targetID: recent.id,
+                        targetSourceKey: recent.sourceKey
+                    ) {
+                        await target.loadTracks(in: experience)
+                            .filter { EnsembleSourceScope.isCompatible($0.sourceKey, recent.sourceKey) }
+                            .map(\.companionPayload)
                     }
                     didPerform()
                 } label: {
@@ -1739,27 +1825,36 @@ private struct WatchMediaActionButtons: View {
         kind: WatchCompanionCommandKind
     ) -> some View {
         Button {
+            if experience.routeNewPlayback(phone: remoteSession) == .remote {
+                // The iPhone reads the whole list itself when it can.
+                let collection = target.companionCollection(in: experience)
+                let target = target, experience = experience
+                let loadTracks: @MainActor () async -> [WatchCompanionTrackPayload] = {
+                    await target.loadTracks(in: experience).map(\.companionPayload)
+                }
+                if kind == .playNext || kind == .playLast {
+                    remoteSession.requestAction(kind, collection: collection, loadTracks: loadTracks)
+                } else {
+                    remoteSession.requestQueueReplacement(WatchRemoteQueueReplacementRequest(
+                        kind: kind, collection: collection, loadTracks: loadTracks
+                    ))
+                    openNowPlaying()
+                }
+                return
+            }
             Task {
                 let tracks = await target.loadTracks(in: experience)
-                if experience.routeNewPlayback(phone: remoteSession) == .remote {
-                    if kind == .playNext || kind == .playLast {
-                        remoteSession.send(kind, tracks: tracks.map(\.companionPayload))
-                    } else {
-                        remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
-                    }
-                } else {
-                    switch kind {
-                    case .shuffle:
-                        target.play(tracks, in: experience, shuffled: true)
-                    case .radio:
-                        experience.playRadio(tracks)
-                    case .playNext:
-                        experience.playNext(tracks)
-                    case .playLast:
-                        experience.playLast(tracks)
-                    default:
-                        target.play(tracks, in: experience)
-                    }
+                switch kind {
+                case .shuffle:
+                    target.play(tracks, in: experience, shuffled: true)
+                case .radio:
+                    experience.playRadio(tracks)
+                case .playNext:
+                    experience.playNext(tracks)
+                case .playLast:
+                    experience.playLast(tracks)
+                default:
+                    target.play(tracks, in: experience)
                 }
                 if kind == .play || kind == .shuffle || kind == .radio {
                     openNowPlaying()
@@ -2090,6 +2185,8 @@ private struct WatchCollectionPlaybackControls: View {
     let title: String
     let target: WatchMediaActionTarget
     let tracks: [EnsembleTrack]
+    /// The list the iPhone reads itself, so iPhone playback need not wait for the tracks here.
+    let collection: EnsembleCompanionCollection?
     @State private var loadingKind: WatchCompanionCommandKind?
 
     var body: some View {
@@ -2118,7 +2215,7 @@ private struct WatchCollectionPlaybackControls: View {
         kind: WatchCompanionCommandKind
     ) -> some View {
         Button {
-            if tracks.isEmpty {
+            if tracks.isEmpty && !sendsCollection {
                 // Tracks are still loading: show progress on this button and play once they arrive.
                 loadingKind = kind
                 Task {
@@ -2148,11 +2245,25 @@ private struct WatchCollectionPlaybackControls: View {
         .disabled(loadingKind != nil || remotePlaybackDisabled)
     }
 
+    /// New playback goes to an iPhone that reads this list itself.
+    private var sendsCollection: Bool {
+        collection != nil
+            && remoteSession.supportsCollections
+            && experience.newPlaybackTarget(phone: remoteSession) == .remote
+    }
+
     private func play(_ kind: WatchCompanionCommandKind, tracks: [EnsembleTrack]) {
-        guard !tracks.isEmpty else { return }
         if experience.routeNewPlayback(phone: remoteSession) == .remote {
-            remoteSession.requestQueueReplacement(kind, tracks: tracks.map(\.companionPayload))
+            let target = target, experience = experience
+            remoteSession.requestQueueReplacement(WatchRemoteQueueReplacementRequest(
+                kind: kind,
+                collection: collection,
+                loadTracks: {
+                    (tracks.isEmpty ? await target.loadTracks(in: experience) : tracks).map(\.companionPayload)
+                }
+            ))
         } else {
+            guard !tracks.isEmpty else { return }
             switch kind {
             case .shuffle:
                 target.play(tracks, in: experience, shuffled: true)
@@ -2255,9 +2366,10 @@ private struct WatchOpenNowPlayingKey: EnvironmentKey {
 }
 
 private extension WatchExperienceModel {
-    /// Playback started on the Watch plays here, unless the iPhone is already playing.
+    /// With Control iPhone chosen, the iPhone. Otherwise playback started on the Watch plays here, unless the
+    /// iPhone is already playing.
     func newPlaybackTarget(phone: WatchSessionModel) -> EnsemblePlaybackTarget {
-        !playback.isPlaying && phone.isPlayingOnPhone ? .remote : .local
+        controlsPhone || (!playback.isPlaying && phone.isPlayingOnPhone) ? .remote : .local
     }
 
     /// Points controls at the device new playback goes to and returns it.
@@ -2269,20 +2381,15 @@ private extension WatchExperienceModel {
 }
 
 private extension WatchSessionModel {
-    /// Queues the list on the iPhone from the tapped track, as Watch playback does.
-    func requestPlay(_ track: EnsembleTrack, in tracks: [EnsembleTrack]) {
-        guard let index = tracks.firstIndex(where: {
-            $0.id == track.id && $0.sourceKey == track.sourceKey && $0.playlistItemID == track.playlistItemID
-        }) else {
-            requestQueueReplacement(.play, tracks: [track.companionPayload])
-            return
-        }
-        let window = EnsembleCompanionQueuePolicy.playWindow(count: tracks.count, startIndex: index)
-        requestQueueReplacement(
-            .play,
-            tracks: tracks[window.range].map(\.companionPayload),
-            startIndex: window.startIndex
-        )
+    /// Plays the list on the iPhone from the tapped track. The iPhone reads `collection` itself when it can;
+    /// otherwise the Watch sends the list.
+    func requestPlay(_ track: EnsembleTrack, in tracks: [EnsembleTrack], collection: EnsembleCompanionCollection?) {
+        requestQueueReplacement(WatchRemoteQueueReplacementRequest(
+            kind: .play,
+            collection: collection,
+            start: track.companionPayload,
+            loadTracks: { tracks.map(\.companionPayload) }
+        ))
     }
 }
 
@@ -2818,7 +2925,8 @@ private struct WatchNowPlayingView: View {
                 }
 
                 Button {
-                    experience.playbackTarget = experience.playbackTarget == .local ? .remote : .local
+                    experience.controlsPhone = experience.playbackTarget == .local
+                    experience.playbackTarget = experience.controlsPhone ? .remote : .local
                     showsMoreActions = false
                 } label: {
                     if experience.playbackTarget == .local {

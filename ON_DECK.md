@@ -17,14 +17,27 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: find what advances after a failed activation (item-failure observers or the auto-advance path in
   `WatchExperienceModel`) and stop on the first failure, keeping the tapped track current.
 
-## Suspected: Watch Play Next, Play Last and Add to Playlist send whole lists to the iPhone (2026-11-29)
+## Open: the Watch playlist picker still sends a track list to the iPhone (2026-11-29)
 
-- Evidence: Watch-to-iPhone queue replacements are now capped at 100 tracks because a 3,460-track playlist's Play
-  never reached the iPhone (Watch Connectivity's message limit is about 64 KB). `WatchMediaActionButtons` still
-  sends every loaded track for `.playNext`, `.playLast` and `.addItemsToPlaylist`. Not reproduced.
-- Impact (suspected): those actions on a large playlist fail silently in iPhone mode.
-- Next step: try Play Next on "All Music" in iPhone mode; if it fails, send in chunks (playlist adds must not be
-  truncated) or let the iPhone resolve the collection by ID.
+- Play, Shuffle, Radio, Play Next, Play Last, track taps and "Add to <recent playlist>" now name the list and the
+  iPhone reads it from its own library (`EnsembleCompanionCollection`); a 3,460-track playlist played whole on the
+  iPhone on 2026-11-29. The Add to Playlist picker and New Playlist still send the loaded tracks, because they add
+  only the tracks on the target's server; a list over one Watch Connectivity message now shows "Too many tracks to
+  send to iPhone." instead of failing silently. Genres and an artist's album (Watch-built lists) also still send
+  tracks, sized to fit one message.
+- Next step, if a huge add from the picker matters: send the collection with the target server and let the iPhone
+  filter to it.
+
+## Suspected: the Watch Songs list stalls while the iPhone plays (2026-11-29)
+
+- Evidence (physical Series 10, Control iPhone, iPhone playing): with Songs open (about 21k rows), its accessibility
+  tree never loaded within a minute and Device MCP fell back to OCR. Closing Queue over it left the app frozen
+  mid-transition for more than 20 s, and the app had to be relaunched. `WatchCategoryView` observes `WatchSessionModel`
+  (and did before this branch), so each iPhone snapshot (about once a second while playing) re-renders and re-sorts
+  every song.
+- Impact: Songs is sluggish or stuck whenever the Watch controls a playing iPhone.
+- Next step: keep the sorted sections out of `body` (cache them keyed by the catalog, order and filter) and read
+  the session from the row buttons only; then repeat the Queue-over-Songs check.
 
 ## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
 
