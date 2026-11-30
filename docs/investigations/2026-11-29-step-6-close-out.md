@@ -145,7 +145,7 @@ run's `202611291215.1620`, proven with `devicectl device info apps`.
 | Browse: Artists, Albums, Playlists, Genres sort, filter, search, open and play | PASS (Genres has no sort or filter in its list; its detail does) |
 | Albums StageFlow in landscape | PASS: the current album stays centred, nav bar hidden; rotating back restores both |
 | Songs: filter, search, open, play, pull to refresh | PASS |
-| Songs sort | FAIL (suspected): each choice applied one selection late (Duration left Title order; Date Added then showed Duration order); a relaunch applied the saved order. Other screens sorted at once. Recorded in `ON_DECK.md` |
+| Songs sort | FAIL, then fixed: each choice applied one selection late (Duration left Title order; Date Added then showed Duration order); a relaunch applied the saved order. Other screens sorted at once. See "Songs sort fix" below |
 | Track lists: Songs, album (track numbers), playlist, artist favourited tracks, Mood, Search songs, Favorites, Stage Flow track panel: leading and trailing swipe revealed, long-press menu, tap to play with indicator | PASS (actions revealed and dismissed, not run) |
 | Disc headers on a multi-disc album | NOT RUN |
 | Scroll index on Songs | PASS by scrubbing; single taps on a letter after scrolling played the row underneath twice (suspected, synthesized input) |
@@ -159,6 +159,23 @@ run's `202611291215.1620`, proven with `devicectl device info apps`.
 
 Also seen: a blue visualizer graphic draws over the queue's Autoplay header, and
 Search's pinned tiles carry the same id four times in their accessibility identifiers.
+
+## Songs sort fix
+
+Reproduced on the iPhone 17 Pro simulator (`AAD6D5F8-…`, Debug at `9f77154b`): Title
+to Duration left the rows in Title order, without section headers, and the session
+log recorded no table reload. Cause: the flat (non-Title) Songs lists passed
+`trackSnapshot.tracks` to the table, while `contentRevision` follows
+`cachedNativeTrackSections`. The table takes equal revisions as a promise of equal
+tracks. So the re-sorted snapshot reached it under the old revision, was treated as
+unchanged, and was stored without a reload; the later revision bump then compared
+equal tracks. The indexed (Title) list already read the cached sections. Fix
+(`0538ab26`): both flat lists read the cached sections too (renamed `trackSections`,
+since the iPhone uses it as well). After the fix on the same simulator, Title, Duration
+and Date Added each showed their order at once. The revision rule came in with
+`94aec7fb` ("Skip unchanged song list comparisons"). The iPad and Mac flat list
+(`largeScreenFlatSongList`) had the same wiring and gets the same fix, but neither was
+re-run; the physical iPhone was not re-run. No test was added (plan test policy).
 
 ## Left behind
 

@@ -442,8 +442,9 @@ pass before step 0 is called verified.
   download redraw (iPhone rows offer no per-track Download, so it needs an album
   download with its rows visible); rating redraw (skipped by Felicity's
   decision); VoiceOver on the playing row; a finger drag reorder in Up Next;
-  artwork after the server returns from offline; and the Songs sort, which
-  applied one choice late (see `ON_DECK.md`).
+  artwork after the server returns from offline; and the Songs sort after
+  its fix at `0538ab26` (each sort choice should apply at once; it applied one
+  choice late before, also on the Mac and iPad flat list, untested).
 
 ## Mac
 

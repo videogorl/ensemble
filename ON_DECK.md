@@ -5,18 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: the iPhone Songs sort applies one choice late (2026-11-29)
-
-- Evidence: iPhone 16 Pro, build `202611291215.1620` (`16b2c076`), Device MCP. Choosing Duration from Songs' sort
-  menu left the rows in Title order; choosing Date Added then showed Duration order while the menu read "Date
-  Added ↓". A relaunch applied the saved Date Added order. Albums, Artists and Playlists sorted at once.
-- Code read, no cause found: `EnsembleBrowseSortMenu` sets `trackSortOption`, whose `didSet` updates
-  `tracksFilterOptions` and `scheduleTracks()` with the new option; `SongsView` rebuilds sections on the new
-  snapshot, and `TrackListChange` reloads when the order changes.
-- Impact: Songs shows the wrong order after a sort change until the next change or relaunch.
-- Next step: reproduce on the simulator (`PhoneBrowseAcceptanceUITests` already opens the sort menu) with the
-  journey log; log the committed snapshot's first rows and the table decision per sort change.
-
 ## Suspected: small iPhone UI findings from the step 6 close-out (2026-11-29)
 
 - Queue long-press menu: the system "Ask Siri" item draws over "Remove from Queue", so it cannot be tapped there;
