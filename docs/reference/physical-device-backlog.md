@@ -1488,7 +1488,8 @@ Still owed:
 
 ## Rating row in iPhone and iPad menus, 2026-11-30
 
-Applies to the rating row commit on `feat/context-menu-tristate-favorites`. Only simulators have run it, with saves
+Applies to the two-button rating row (Favorite and Dislike) on `feat/context-menu-tristate-favorites`. The iPhone 16 Pro
+still has the older three-choice build. Only simulators have run the row, with saves
 held on the device (`ENSEMBLE_AUTOMATION_RATING_SAVES`), so no rating has reached a real source.
 
 Still owed (changing real ratings needs Felicity's go-ahead):
@@ -1497,8 +1498,10 @@ Still owed (changing real ratings needs Felicity's go-ahead):
 - iPhone: VoiceOver reads the selected choice.
 - iPad with a pinned album or playlist: the sidebar pin menu closes after a choice and shows it when reopened. The
   simulator library had no pins, so this has not been checked.
-- A real Plex rating saves, and shows in another Plex client.
-- Apple Music song (iPhone SE; adding a favorite needs Felicity's go-ahead): Dislike is off, and No Rating is off
-  for a favorite.
+- iPhone: a merged song or album asks which copy to rate, and the choice turns the rating on or off for that copy.
+- A real Plex rating saves, and shows in another Plex client. For a merged playlist, it saves on both servers.
+- Merged playlist with one server unavailable: the result is clear, and the other server's copy keeps the new rating.
+- Apple Music song (iPhone SE; adding a favorite needs Felicity's go-ahead): Dislike is off, and Favorite
+  is on but can't be turned off for a favorite.
 - Lock screen or Siri: rating the playing song updates an open app's row.
 - Apple Watch: a Plex song rated 1-7 no longer shows as a favorite.
