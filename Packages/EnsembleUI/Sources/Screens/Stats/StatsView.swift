@@ -398,7 +398,11 @@ struct StatsPeriodBar: View {
             .padding(.horizontal)
             .padding(.vertical, EnsembleDesign.Spacing.xs)
             .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(tvOS)
+            .background(.regularMaterial)
+            #else
             .background(.bar)
+            #endif
         }
     }
 
