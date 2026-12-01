@@ -155,9 +155,10 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
 
     /// One add gives its songs times 1 ms apart, so they keep their order.
     public static func stamped(_ items: [CloudPlaylistItem], from start: Date) -> [CloudPlaylistItem] {
-        items.enumerated().map { offset, item in
+        let startMs = Int64((start.timeIntervalSince1970 * 1000).rounded(.down))
+        return items.enumerated().map { offset, item in
             var item = item
-            item.addedAt = start.addingTimeInterval(Double(offset) / 1000)
+            item.addedAt = Date(timeIntervalSince1970: Double(startMs + Int64(offset)) / 1000)
             return item
         }
     }

@@ -22,7 +22,13 @@ struct CloudPlaylistFiles: Sendable {
     }
 
     func loadIndex(folder: String) -> CloudPlaylistIndex? {
-        load(directory(folder).appendingPathComponent("index.json"))
+        guard let index: CloudPlaylistIndex = load(directory(folder).appendingPathComponent("index.json")),
+              index.zones.allSatisfy({ zone, entry in
+                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil && (entry.summary?.zoneName ?? zone) == zone
+              }),
+              index.work.keys.allSatisfy({ CloudPlaylistRecord.playlistID(ofZone: $0) != nil })
+        else { return nil }
+        return index
     }
 
     func saveIndex(_ index: CloudPlaylistIndex, folder: String) throws {
@@ -30,17 +36,9 @@ struct CloudPlaylistFiles: Sendable {
     }
 
     /// Nil when absent; throws when the file exists but can't be read or decoded.
-    func loadFile(zone: String, folder: String) throws -> CloudPlaylistFile? {
-        let url = fileURL(zone: zone, folder: folder)
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return nil
-        }
-        let file = try JSONDecoder().decode(CloudPlaylistFile.self, from: data)
-        guard file.zoneName == zone else { throw CocoaError(.fileReadCorruptFile) }
-        return file
+    func loadFile(zone: String, folder: String) -> CloudPlaylistFile? {
+        let file: CloudPlaylistFile? = load(fileURL(zone: zone, folder: folder))
+        return file?.zoneName == zone ? file : nil
     }
 
     func saveFile(_ file: CloudPlaylistFile, zone: String, folder: String) throws {
@@ -50,7 +48,10 @@ struct CloudPlaylistFiles: Sendable {
 
     /// Only for an authorized deletion: a zone deleted in iCloud or confirmed here.
     func removeFile(zone: String, folder: String) throws {
-        let url = fileURL(zone: zone, folder: folder)
+        try remove(fileURL(zone: zone, folder: folder))
+    }
+
+    private func remove(_ url: URL) throws {
         do {
             try FileManager.default.removeItem(at: url)
         } catch let error as CocoaError where error.code == .fileNoSuchFile {
@@ -77,14 +78,13 @@ struct CloudPlaylistFiles: Sendable {
         directory(folder).appendingPathComponent("\(zone).json")
     }
 
+    func removeAccount() throws {
+        try remove(root.appendingPathComponent("account.json"))
+    }
+
     private func load<Value: Decodable>(_ url: URL) -> Value? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        do {
-            return try JSONDecoder().decode(Value.self, from: data)
-        } catch {
-            EnsembleCloudLogger.error("Shared playlists: unreadable account or index file")
-            return nil
-        }
+        return try? JSONDecoder().decode(Value.self, from: data)
     }
 
     private func save(_ value: some Encodable, to url: URL) throws {
