@@ -1344,37 +1344,21 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: only act on it if real-device sync shows the unread set is non-trivial; a per-track baseline date
   would fix it but needs storage beyond the existing cursor.
 
-## Confirmed: EnsembleTV does not build, Stats ranking view uses a tvOS-unavailable API (2026-12-01)
-
-- Evidence: `build_serial.py -scheme EnsembleTV -destination "generic/platform=tvOS Simulator"` fails with
-  `StatsRankingView.swift:90: 'listRowSeparator(_:edges:)' is unavailable in tvOS`. The file is not part of the Your
-  Week change.
-- Impact: the tvOS target cannot compile until Stats views are excluded from tvOS or the call is guarded.
-- Next step: wrap the Stats screens in `#if !os(tvOS)` (HomeView already skips the card on tvOS) or guard the modifier.
-
 ## Suspected: listening sync gaps to check on two devices (Stats step 5)
 
 - A manual `CKSyncEngine.fetchChanges()` may reach the server only when the engine already knows of changes (the
   settings store's own comment says so, and works around it by reading its fixed record names). The listening zone has
   unbounded record names, so a missed push could leave a device stale until the engine's next scheduled fetch.
   Next step: on two real devices, foreground B after A plays and see whether B catches up without a push; if not,
-  add a zone-level fetch of its own.
+  add a zone-level fetch of its own (not a second engine: the private database has exactly one).
+- The one private-database engine also fetches zones nobody hosts (it ignores their records and never changes them),
+  such as the per-playlist zones planned for cross-source playlists. That costs fetch traffic only.
 - The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so
   both would write the same `<deviceID>.<day>` records and overwrite each other. Next step: decide whether to move
   it to the Keychain with `ThisDeviceOnly` or to regenerate it when a restore is detected.
-- Step 6 (Apple Music count-change rows): each device would derive the same rows from the synced play count. Those
-  rows need ids that name their author (`ListenRecord.makeID`) and must not both upload, or the same plays count twice.
 
 ## Suspected: flaky `DownloadManagerTests.testReconciliationPreservesExistingQualityAndReplacementIsExplicit`
 
 - Evidence: `swift test -q` in EnsemblePersistence failed it in 3 of 5 full runs (`"completed"` is not equal to `"pending"`
   at DownloadManagerTests.swift:66), and passed the others, with no change to download code. Unrelated to Stats.
 - Next step: run it alone repeatedly to see whether it depends on test order or timing.
-
-## Confirmed: the EnsembleTV scheme does not build (Stats step 3 code)
-
-- Evidence: `build_serial.py -scheme EnsembleTV -destination "generic/platform=tvOS Simulator"` fails with
-  `StatsRankingView.swift:90: 'listRowSeparator(_:edges:)' is unavailable in tvOS` (EnsembleUI). `EnsembleCore` and
-  `EnsembleCloud` build for tvOS.
-- Impact: the tvOS app cannot be built from this branch.
-- Next step: guard that modifier with `#if !os(tvOS)` or leave Stats out of the tvOS target.

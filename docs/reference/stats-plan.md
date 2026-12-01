@@ -107,13 +107,16 @@ cross-source merge identity; its owner is confirmed in step 3.
 
 ### 4.4 iCloud sync
 
-A new zone, `EnsembleListening`, next to `EnsembleSettings` in `EnsembleCloud`, on the same `CKSyncEngine`
-pattern (`ListeningCloudStore`; shared record helpers in `CloudKitSupport`). Each device uploads one `ListeningDay`
+A new zone, `EnsembleListening`, next to `EnsembleSettings` in `EnsembleCloud`. Apple says not to create
+several sync engines for one database, so the private database has one engine, owned by `SettingsCloudStore`
+(its serialized state, account changes and scheduling). A zone plugs in as a small `CloudZoneHandler`
+(`ListeningCloudStore`) that the owner registers and routes events to by zone ID; zones nobody hosts are
+ignored. Shared record helpers are in `CloudKitSupport`. Each device uploads one `ListeningDay`
 record per local day, named `<deviceID>.<yyyy-MM-dd>`, holding that day's rows the device wrote, as compressed
 JSON built at send time. A device only ever writes its own records, so there are no conflicts, and a year is a few
 hundred records per device instead of ten thousand. Other devices' days are upserted into `CDListen` by row id.
 
-- Only origins in `ListenOrigin.synced` (`ensemble`, later `appleCountDelta`) upload. Imported Plex rows are not
+- Only origins in `ListenOrigin.synced` (`ensemble`) upload; Apple play-count rows are derived on each device. Imported Plex rows are not
   uploaded; any device can fetch them from the server again (see open question 2).
 - Authorship needs no new column: a row's id is `<deviceID>:<uuid>`. A device uploads the synced rows whose id
   names it (ids from before this step, which name no one, are its own), so a row that arrived from another device
