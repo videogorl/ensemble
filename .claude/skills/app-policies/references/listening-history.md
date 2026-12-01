@@ -27,12 +27,14 @@ Listening history is personal data about what the user plays.
   (same source and track, within the track's length), so no play counts twice.
 - Imports read only the signed-in user's own plays, never other accounts'.
 - History stays in the app's own store and is sent to no third party.
-- A source that keeps only a running play count (Apple Music) adds one listen per added play when the count
-  rises between library passes, minus the completed plays Ensemble recorded itself in that span, dated at the
-  song's last-played date. The first pass for a source, and a song first seen later, only set a baseline: counts
-  that predate the feature are never turned into plays. A lower count, an unread song, or the switch being off
-  writes nothing, and a pass only moves the baseline after it was applied. Plays at or before the Clear are dropped.
-
+- A source that keeps only a running play count (Apple Music) adds one listen per added play when a song's count
+  rises between the passes that read it, minus the completed plays Ensemble recorded itself in that window, dated at
+  the song's last-played date. Each song has its own baseline (count and time), kept by the importer and moved only
+  after that song's rows are stored, so a failed import is retried and a song a pass did not read keeps its old
+  baseline. A song with no baseline (first pass, added later, first real count) is only baselined, as is a song whose
+  count fell. A window that contains a Clear or a switch-off writes nothing and re-baselines. Count rows are reconciled
+  by count, never by timestamp: they are exempt from the nearby-play rule, and an Ensemble play that arrives from
+  another device inside a count row's window removes one of that window's rows.
 - History stays in the app's own store and is sent to no third party. The one exception is the user's private
   iCloud database (the `EnsembleListening` zone), which carries only rows of origin `ensemble`. Rows imported from Plex and Apple
   play-count rows (`appleCountDelta`) are derived on each device from its source and never uploaded.

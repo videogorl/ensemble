@@ -389,6 +389,9 @@ public protocol MusicSourceListeningHistoryProviding: Sendable {
 /// One song's running play count as the source reports it, read in a library pass.
 public struct PlayCountObservation: Sendable, Equatable {
     public let trackKey: String
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
     public let playCount: Int
     public let lastPlayedAt: Date?
 }
@@ -401,7 +404,10 @@ extension LibraryBatch {
         return tracks.compactMap { track in
             guard !tracksWithoutPlayHistory.contains(track.ratingKey),
                   let count = track.playCount, count >= 0 else { return nil }
-            return PlayCountObservation(trackKey: track.ratingKey, playCount: count, lastPlayedAt: track.lastPlayed)
+            return PlayCountObservation(
+                trackKey: track.ratingKey, title: track.title, artistName: track.artistName,
+                albumName: track.albumName, playCount: count, lastPlayedAt: track.lastPlayed
+            )
         }
     }
 }

@@ -346,6 +346,8 @@ public final class SettingsManager {
     nonisolated public static let listeningHistoryEnabledKey = "listeningHistoryEnabled"
     /// Device-local, not part of synced settings: when the user last cleared the listening history.
     nonisolated static let listeningHistoryClearedAtKey = "listeningHistoryClearedAt"
+    /// Device-local: when the Listening History switch was last turned off.
+    nonisolated static let listeningHistoryDisabledAtKey = "listeningHistoryDisabledAt"
     nonisolated private static let focusScrobblingOverrideKey = "focusScrobblingOverride"
     nonisolated private static let noFocusScrobblingOverride = -1
 
@@ -375,6 +377,10 @@ public final class SettingsManager {
     /// Plays at or before this time never enter the log again, from any source.
     nonisolated static func listeningHistoryClearedAt(in defaults: UserDefaults = .standard) -> Date? {
         (defaults.object(forKey: listeningHistoryClearedAtKey) as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    nonisolated static func listeningHistoryDisabledAt(in defaults: UserDefaults = .standard) -> Date? {
+        (defaults.object(forKey: listeningHistoryDisabledAtKey) as? Double).map(Date.init(timeIntervalSince1970:))
     }
 
     nonisolated static func setListeningHistoryClearedAt(_ date: Date, in defaults: UserDefaults = .standard) {
@@ -765,6 +771,9 @@ extension SettingsManager {
         set(\.visualizerStyle, VisualizerPreference.styleKey) { $0.rawValue }
         set(\.scrobblingEnabled, scrobblingEnabledKey) { $0 }
         set(\.listeningHistoryEnabled, listeningHistoryEnabledKey) { $0 }
+        if !settings.listeningHistoryEnabled, old.listeningHistoryEnabled {
+            defaults.set(Date().timeIntervalSince1970, forKey: listeningHistoryDisabledAtKey)
+        }
         set(\.focusScrobblingOverride, focusScrobblingOverrideKey) { $0.map { $0 ? 1 : 0 } ?? noFocusScrobblingOverride }
         set(\.demoModeEnabled, demoModeKey) { $0 }
         if settings.mergingPreferences != old.mergingPreferences {

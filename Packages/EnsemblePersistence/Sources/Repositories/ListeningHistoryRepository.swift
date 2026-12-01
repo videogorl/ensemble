@@ -235,6 +235,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         fill(row, from: listen)
         if listen.completed, !wasCompleted, listen.origin == .ensemble {
             try deleteImportedDuplicate(of: listen, in: context)
+            try deleteCountRow(coveredBy: listen, in: context)
         }
         return true
     }
@@ -330,7 +331,9 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                     listen.year = details.year
                     if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
                 }
-                if try Self.hasCompletedEnsembleListen(covering: listen, in: context) { continue }
+                // Count-derived rows were already reconciled against Ensemble's plays by count.
+                if listen.origin != .appleCountDelta,
+                   try Self.hasCompletedEnsembleListen(covering: listen, in: context) { continue }
                 Self.fill(CDListen(context: context), from: listen)
                 added += 1
             }
@@ -427,8 +430,8 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         let window = doubleCountWindow(for: listen)
         let request = CDListen.fetchRequest()
         request.predicate = NSPredicate(
-            format: "origin != %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
-            ListenOrigin.ensemble.rawValue,
+            format: "origin == %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
+            ListenOrigin.plexHistory.rawValue,
             listen.sourceCompositeKey,
             listen.trackKey,
             listen.startedAt.addingTimeInterval(-window) as NSDate,
@@ -438,6 +441,26 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             abs($0.startedAt.timeIntervalSince(listen.startedAt)) < abs($1.startedAt.timeIntervalSince(listen.startedAt))
         }
         if let nearest { context.delete(nearest) }
+    }
+
+    /// An Ensemble play from another device can reach this device after Apple's count already
+    /// included it and produced a count row. Count rows are matched by window, not by proximity: the
+    /// row's id names the window's start and the row is dated at its last play, so one row of a window
+    /// that holds this play is removed. A window that already subtracted the play had no row for it.
+    private static func deleteCountRow(coveredBy listen: ListenRecord, in context: NSManagedObjectContext) throws {
+        let request = CDListen.fetchRequest()
+        request.predicate = NSPredicate(
+            format: "origin == %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@",
+            ListenOrigin.appleCountDelta.rawValue, listen.sourceCompositeKey, listen.trackKey, listen.startedAt as NSDate
+        )
+        request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
+        // "appleCount:<source>:<track>:<window start seconds>:<index>"
+        let covering = try context.fetch(request).first { row in
+            let parts = row.id.split(separator: ":")
+            return parts.count >= 2
+                && Double(parts[parts.count - 2]).map { $0 <= listen.startedAt.timeIntervalSince1970 } == true
+        }
+        if let covering { context.delete(covering) }
     }
 
     /// The track's length, or a generous default when the history row carries none.

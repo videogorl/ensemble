@@ -3871,10 +3871,8 @@ private extension SyncCoordinator {
         progressHandler(0.3)
         let batch = try await provider.fetchLibrary(plan: plan)
         progressHandler(0.8)
-        // The counts in the batch replace the stored ones when it is applied, so changes are read first.
-        let baseline = await listeningPlayCountImporter?.recordChanges(in: batch, source: source, provider: provider)
+        await listeningPlayCountImporter?.recordChanges(in: batch, source: source, provider: provider)
         let result = try await libraryWriter.apply(batch, to: source)
-        if let baseline { await listeningPlayCountImporter?.commitBaseline(for: source, at: baseline) }
         progressHandler(1.0)
         return result
     }

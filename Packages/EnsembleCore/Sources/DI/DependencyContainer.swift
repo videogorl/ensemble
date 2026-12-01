@@ -1,6 +1,7 @@
 import EnsembleAPI
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Combine
 import Foundation
 
@@ -503,8 +504,7 @@ public final class DependencyContainer: @unchecked Sendable {
                 ),
                 listeningPlayCountImporter: ListeningPlayCountImporter(
                     history: core.listeningHistoryRepository,
-                    library: core.libraryRepository,
-                    cursors: core.syncCursorRepository
+                    directory: EnsembleDirectories.applicationSupport.appendingPathComponent("Ensemble/ListeningPlayCounts", isDirectory: true)
                 )
             )
         }

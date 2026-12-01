@@ -8,6 +8,33 @@ public struct AppleMusicReplay: Sendable {
     public let year: Int?
     /// Apple's ranking, best first, as playable catalog tracks.
     public let tracks: [Track]
+
+    public init(year: Int?, tracks: [Track]) {
+        self.year = year
+        self.tracks = tracks
+    }
+
+    /// The ranking without hidden media, in Apple's order. A song that is in the library is judged by
+    /// its library row too, because that is where a hidden artist or album is named. Ranks follow the
+    /// remaining order, as on the Stats ranked pages.
+    public func visible(hidden: HiddenMediaSnapshot, library: LibraryRepositoryProtocol) async -> AppleMusicReplay {
+        guard !hidden.identities.isEmpty else { return self }
+        let wanted = Set(tracks.map(\.id))
+        let rows: [Track] = (try? await library.mapTracks(
+            forSources: [MusicSourceIdentifier.appleMusic.compositeKey], batchSize: 500
+        ) { row in
+            let track = Track(from: row)
+            return track.appleMusicCatalogID.map(wanted.contains) == true ? track : nil
+        }) ?? []
+        let inLibrary = Dictionary(rows.compactMap { row in row.appleMusicCatalogID.map { ($0, row) } }) { first, _ in first }
+        return AppleMusicReplay(year: year, tracks: Self.visible(tracks, inLibrary: inLibrary, hidden: hidden))
+    }
+
+    static func visible(_ tracks: [Track], inLibrary: [String: Track], hidden: HiddenMediaSnapshot) -> [Track] {
+        tracks.filter { track in
+            !hidden.isHidden(track) && !(inLibrary[track.id].map(hidden.isHidden) ?? false)
+        }
+    }
 }
 
 /// The `music-summaries` response, decoded defensively: Apple does not document it, so every field is
