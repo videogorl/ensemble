@@ -513,6 +513,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private let libraryChanges: LibraryChanges?
     /// Imports each source's play history after its sync.
     @ObservationIgnored private let listeningHistoryImporter: ListeningHistoryImporter?
+    /// Turns a source's play-count rises into listens as its library syncs.
+    @ObservationIgnored private let listeningPlayCountImporter: ListeningPlayCountImporter?
 
     public init(
         accountManager: AccountManager,
@@ -524,10 +526,12 @@ public final class SyncCoordinator {
         networkMonitor: NetworkMonitor,
         serverHealthChecker: ServerHealthChecker,
         libraryChanges: LibraryChanges? = nil,
-        listeningHistoryImporter: ListeningHistoryImporter? = nil
+        listeningHistoryImporter: ListeningHistoryImporter? = nil,
+        listeningPlayCountImporter: ListeningPlayCountImporter? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.listeningHistoryImporter = listeningHistoryImporter
+        self.listeningPlayCountImporter = listeningPlayCountImporter
         self.accountManager = accountManager
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
@@ -3867,7 +3871,10 @@ private extension SyncCoordinator {
         progressHandler(0.3)
         let batch = try await provider.fetchLibrary(plan: plan)
         progressHandler(0.8)
+        // The counts in the batch replace the stored ones when it is applied, so changes are read first.
+        let baseline = await listeningPlayCountImporter?.recordChanges(in: batch, source: source, provider: provider)
         let result = try await libraryWriter.apply(batch, to: source)
+        if let baseline { await listeningPlayCountImporter?.commitBaseline(for: source, at: baseline) }
         progressHandler(1.0)
         return result
     }

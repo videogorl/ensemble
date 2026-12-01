@@ -114,6 +114,13 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// started within the track's length of the imported time). Returns how many rows were added.
     func importListens(_ listens: [ListenRecord]) async throws -> Int
     func count() async throws -> Int
+    /// How many completed plays Ensemble itself recorded for each listed track of the source since
+    /// `since`. Tracks with none are absent.
+    func completedEnsembleListenCounts(
+        sourceCompositeKey: String,
+        trackKeys: Set<String>,
+        since: Date
+    ) async throws -> [String: Int]
     /// Listens in start order, oldest first.
     func fetchListens(limit: Int) async throws -> [ListenRecord]
     func deleteAll() async throws
@@ -144,6 +151,26 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             if context.hasChanges {
                 try context.save()
                 Self.didChange()
+            }
+        }
+    }
+
+    public func completedEnsembleListenCounts(
+        sourceCompositeKey: String,
+        trackKeys: Set<String>,
+        since: Date
+    ) async throws -> [String: Int] {
+        guard !trackKeys.isEmpty else { return [:] }
+        return try await coreDataStack.performBackgroundContext { context in
+            let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
+            request.resultType = .dictionaryResultType
+            request.propertiesToFetch = ["trackKey"]
+            request.predicate = NSPredicate(
+                format: "origin == %@ AND completed == YES AND sourceCompositeKey == %@ AND trackKey IN %@ AND startedAt >= %@",
+                ListenOrigin.ensemble.rawValue, sourceCompositeKey, trackKeys, since as NSDate
+            )
+            return try context.fetch(request).reduce(into: [:]) { counts, row in
+                if let key = row["trackKey"] as? String { counts[key, default: 0] += 1 }
             }
         }
     }
