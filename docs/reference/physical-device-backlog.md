@@ -1561,7 +1561,10 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 - Tapping a card opens its detail: range control, large number, one chart, a few facts. Check every kind:
   Listening Time (bars with dashed earlier and solid recent average), Listening Clock (heat grid; the peak
   matches the busiest cell), Streak, Discovery, Devices, Genres, Decades, Sources, On Repeat, Top Album, Most Skipped.
-- Devices: Plex-imported plays carry no device, so the card covers only plays made in Ensemble; its facts say so.
+- Devices: new Plex imports carry the device the server names (older imported rows have none, no backfill); the card states coverage only when partial. Check against a real server, including a shared-user token where `/devices` may be refused.
+- Listening Clock Y axis and every chart with one row of data render without trapping.
+- Switching source on a ranked page: Play, Shuffle, Radio and Save as Playlist use the new source's songs. Mac: double-click in a ranked song list plays that row.
+- Disconnect a source in Settings while Stats is open: it drops out of All Sources and a selected one resets.
 - Hidden songs, albums and artists never appear in On Repeat, Top Album or Most Skipped.
 - Edit Cards: reorder and hide; the order survives a relaunch; an Insights card hidden there is also gone from Stats.
 - Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
