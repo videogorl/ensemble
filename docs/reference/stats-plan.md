@@ -162,6 +162,19 @@ check. Physical iPhone checks owed by each step go in
    Plex from a token passed at launch, so runtime checks can be scripted.
 6. **Steps 3 and 4 are approved to build** once steps 1 and 2 pass review.
 
+### Rules chosen while building (open to change)
+
+- **All Sources** means the sources connected now. History from a
+  disconnected source is kept but not counted.
+- **One song on two sources** counts together when its normalized title,
+  artist and album match.
+- **Hidden media** never appears in Stats, but its time still counts in the
+  totals.
+- **Clear Listening History** starts the log over from that moment. Plex
+  plays from before the Clear are not imported again, from any source.
+- **Imported Plex plays** carry the device they were played on.
+- **Week** is the past seven days, not the calendar week.
+
 ## 7. Risks
 
 - The re-architecture's step 6 freezes screens while it runs. Stats screens

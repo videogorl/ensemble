@@ -220,6 +220,9 @@ final class StatsUITests: XCTestCase {
         // Insight cards load after the top lists; give them time before scrolling for the section.
         let insightsLoaded = waitUntil(90) { self.el("stats.insights.seeAll").exists }
         log("insights section present after wait: \(insightsLoaded); insight ids: \(insightIdentifiers())")
+        let statsIDs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.'"))
+            .allElementsBoundByIndex.map(\.identifier)
+        log("stats identifiers: \(Set(statsIDs).sorted()); Insights text exists: \(app.staticTexts["Insights"].exists)")
         guard scrollTo("stats.insights.seeAll") else {
             let tail = app.staticTexts.allElementsBoundByIndex.suffix(12).map(\.label)
             throw StepFailure("Insights See All not found; last texts on screen: \(tail)")
@@ -286,7 +289,7 @@ final class StatsUITests: XCTestCase {
         popToRoot("Feed")
         check(!el("home.yourWeek").waitForExistence(timeout: 10), "the Home card is gone")
         try openStats()
-        check(el("stats.empty").waitForExistence(timeout: 20), "Stats shows its empty state")
+        check(app.staticTexts["Nothing to Show Yet"].waitForExistence(timeout: 20), "Stats shows its empty state")
     }
 
     // MARK: - Launch and navigation
@@ -381,8 +384,10 @@ final class StatsUITests: XCTestCase {
         let toggle = app.switches["insights.edit.visible.\(kind)"]
         guard toggle.waitForExistence(timeout: 15) else { throw StepFailure("No visibility switch for \(kind)") }
         if (toggle.value as? String == "1") != visible {
-            // A tap on the centre of a SwiftUI Toggle row can land on its label; tap the switch end.
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            // A tap on the row can land on its label or its reorder handle; tap the switch inside it.
+            let inner = toggle.switches.firstMatch
+            (inner.exists ? inner : toggle).tap()
+            _ = waitUntil(5) { (toggle.value as? String == "1") == visible }
         }
         check(toggle.value as? String == (visible ? "1" : "0"), "\(kind) switch is \(visible ? "on" : "off")")
         app.buttons["Done"].tap()

@@ -183,6 +183,7 @@ public final class StatsViewModel {
             } ?? []
             revision += 1
             loaded = Loaded(changeGeneration: generation, day: day, connected: connected, hidden: hidden, insights: withInsights)
+            EnsembleLogger.debug("Stats loaded: range=\(period.range) insightsAsked=\(withInsights) insightCards=\(insights.count)")
         } catch is CancellationError {
             // Replaced by a newer request.
         } catch {

@@ -102,6 +102,7 @@ struct InsightsTeaser: View {
                 }
             }
             .padding(.horizontal)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(StatsIdentifiers.insightsSection)
         }
     }
