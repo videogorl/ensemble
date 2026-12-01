@@ -341,6 +341,7 @@ public enum DemoModeRedaction {
 public final class SettingsManager {
     nonisolated public static let scrobblingEnabledKey = "scrobblingEnabled"
     nonisolated public static let mergingPreferencesKey = "mergingPreferences"
+    nonisolated public static let listeningHistoryEnabledKey = "listeningHistoryEnabled"
     nonisolated private static let focusScrobblingOverrideKey = "focusScrobblingOverride"
     nonisolated private static let noFocusScrobblingOverride = -1
 
@@ -360,6 +361,11 @@ public final class SettingsManager {
         guard storedMergingPreferences(in: defaults) != preferences,
               let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: mergingPreferencesKey)
+    }
+
+    /// Whether Ensemble keeps a listening history; on unless the user turned it off.
+    nonisolated public static func isListeningHistoryEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: listeningHistoryEnabledKey) as? Bool ?? true
     }
 
     nonisolated public static func effectiveScrobblingEnabled(in defaults: UserDefaults = .standard) -> Bool {
@@ -402,6 +408,7 @@ public final class SettingsManager {
         defaults.register(defaults: [
             AuroraVisualizationPreference.enabledKey: AuroraVisualizationPreference.defaultEnabled,
             Self.scrobblingEnabledKey: true,
+            Self.listeningHistoryEnabledKey: true,
             Self.demoModeKey: false
         ])
         if defaults.data(forKey: Self.enabledTabsKey)?.isEmpty ?? true,
@@ -434,6 +441,11 @@ public final class SettingsManager {
     public var scrobblingEnabled: Bool {
         get { settings.scrobblingEnabled }
         set { settings.scrobblingEnabled = newValue }
+    }
+
+    public var listeningHistoryEnabled: Bool {
+        get { settings.listeningHistoryEnabled }
+        set { settings.listeningHistoryEnabled = newValue }
     }
 
     public var demoModeEnabled: Bool {
@@ -660,6 +672,7 @@ public struct AppSettings: Equatable, Sendable {
     public var visualizerEnabled: Bool
     public var visualizerStyle: VisualizerStyle
     public var scrobblingEnabled: Bool
+    public var listeningHistoryEnabled: Bool
     public var focusScrobblingOverride: Bool?
     public var mergingPreferences: EnsembleMergingPreferences
     public var demoModeEnabled: Bool
@@ -701,6 +714,7 @@ extension SettingsManager {
             visualizerStyle: defaults.string(forKey: VisualizerPreference.styleKey)
                 .flatMap(VisualizerStyle.init(rawValue:)) ?? VisualizerPreference.defaultStyle,
             scrobblingEnabled: defaults.object(forKey: scrobblingEnabledKey) as? Bool ?? true,
+            listeningHistoryEnabled: isListeningHistoryEnabled(in: defaults),
             focusScrobblingOverride: focusOverride,
             mergingPreferences: storedMergingPreferences(in: defaults),
             demoModeEnabled: demoModeEnabled
@@ -727,6 +741,7 @@ extension SettingsManager {
         set(\.visualizerEnabled, VisualizerPreference.enabledKey) { $0 }
         set(\.visualizerStyle, VisualizerPreference.styleKey) { $0.rawValue }
         set(\.scrobblingEnabled, scrobblingEnabledKey) { $0 }
+        set(\.listeningHistoryEnabled, listeningHistoryEnabledKey) { $0 }
         set(\.focusScrobblingOverride, focusScrobblingOverrideKey) { $0.map { $0 ? 1 : 0 } ?? noFocusScrobblingOverride }
         set(\.demoModeEnabled, demoModeKey) { $0 }
         if settings.mergingPreferences != old.mergingPreferences {

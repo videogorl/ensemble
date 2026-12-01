@@ -1505,3 +1505,17 @@ Still owed (changing real ratings needs Felicity's go-ahead):
   is on but can't be turned off for a favorite.
 - Lock screen or Siri: rating the playing song updates an open app's row.
 - Apple Watch: a Plex song rated 1-7 no longer shows as a favorite.
+
+## Stats step 1: listening log (feat/stats-replay-view)
+
+Nothing here ran on a device or simulator; the recorder rules, migration and
+repository are covered by package tests only.
+
+- Play a Plex album through, skip one track at about 30%, and replace one with
+  another: each leaves one row with seconds heard, `skipped`/`completed`, the
+  album as context, and this device's name and platform.
+- Play an Apple Music song through: a row is written with the Apple Music source.
+- Settings, Listening History off: playing writes no rows; on again resumes.
+- Clear Listening History empties the rows and leaves the library and playlists alone.
+- Update from an installed build with a populated library: the store migrates
+  to model 13 and the library is intact.

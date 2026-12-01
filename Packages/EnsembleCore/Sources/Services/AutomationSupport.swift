@@ -482,6 +482,8 @@ public enum AutomationIdentifiers {
 
     public enum Profile {
         public static let clearArtworkCache = "profile.storage.clearArtworkCache"
+        public static let listeningHistoryToggle = "profile.listeningHistory.toggle"
+        public static let clearListeningHistory = "profile.listeningHistory.clear"
         public static let clearAllLibraryData = "profile.storage.clearAllLibraryData"
         public static let removeAllAccounts = "profile.reset.removeAllAccounts"
     }

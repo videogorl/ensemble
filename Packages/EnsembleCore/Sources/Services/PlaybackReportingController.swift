@@ -12,6 +12,7 @@ final class PlaybackReportingController {
     private var lastTimelineReportTime: TimeInterval = 0
     private var consecutiveTimelineFailures = 0
     private var hasScrobbled = false
+    private var listeningRecorder: ListeningRecorder?
 
     init(syncCoordinator: SyncCoordinator, defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -37,13 +38,19 @@ final class PlaybackReportingController {
         mutationCoordinator = coordinator
     }
 
+    func setListeningRecorder(_ recorder: ListeningRecorder) {
+        listeningRecorder = recorder
+    }
+
     func resetForTrack() {
+        listeningRecorder?.finish()
         lastTimelineReportTime = 0
         consecutiveTimelineFailures = 0
         hasScrobbled = false
     }
 
     func reportState(track: Track?, state: String, time: TimeInterval) {
+        if state == "stopped" { listeningRecorder?.finish() }
         guard let track else { return }
         let reportTimelineThrowing = self.reportTimelineThrowing
         Task {
@@ -57,6 +64,7 @@ final class PlaybackReportingController {
         duration: TimeInterval,
         isNetworkConnected: Bool
     ) {
+        if let track { listeningRecorder?.observe(track: track, time: time, duration: duration) }
         reportPlayingTimelineIfNeeded(track: track, time: time, isNetworkConnected: isNetworkConnected)
         scrobbleIfNeeded(track: track, time: time, duration: duration)
     }
@@ -114,5 +122,6 @@ final class PlaybackReportingController {
         }
     }
 
-    private static let scrobbleCompletionThreshold = 0.9
+    /// The share of a track that counts as played, for the scrobble and the listening history.
+    static let scrobbleCompletionThreshold = 0.9
 }

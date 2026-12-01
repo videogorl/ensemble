@@ -825,6 +825,7 @@ extension PlaybackService {
     @MainActor
     public func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async {
         guard !tracks.isEmpty, index >= 0, index < tracks.count else { return }
+        listeningRecorder?.context = ListeningRecorder.Context(context)
         playbackPreparationCount += 1
         updateNetworkWorkPressure()
         defer {
@@ -979,6 +980,7 @@ extension PlaybackService {
 
     public func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
         guard !tracks.isEmpty else { return }
+        listeningRecorder?.context = ListeningRecorder.Context(context)
 
         let startedAt = Date()
         let markedAudioCritical = await beginAudioCriticalInteractionIfNeeded(for: context)
