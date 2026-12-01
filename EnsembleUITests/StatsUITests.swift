@@ -143,11 +143,12 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         guard scrollTo("stats.songs.seeAll") else { throw StepFailure("Top Songs See All not found") }
         el("stats.songs.seeAll").tap()
-        let firstCell = app.cells.firstMatch
-        check(firstCell.waitForExistence(timeout: 30), "the Top Songs page lists rows")
+        check(app.cells.firstMatch.waitForExistence(timeout: 30), "the Top Songs page lists rows")
         Thread.sleep(forTimeInterval: 2)
+        // Cell 0 is the page header (title, count, Play, Shuffle); ranked rows follow it.
+        let firstCell = app.cells.element(boundBy: 1)
         let minutesLabel = cellText(firstCell)
-        let labels = (0..<min(3, app.cells.count)).map { cellText(app.cells.element(boundBy: $0)) }
+        let labels = (1..<min(4, app.cells.count)).map { cellText(app.cells.element(boundBy: $0)) }
         log("Top Songs rows (Minutes): \(labels)")
         check(minutesLabel.contains("min"), "row 1 shows a minutes measure: \(minutesLabel)")
         check(minutesLabel.hasPrefix("1") || minutesLabel.contains("1,") || minutesLabel.contains("1 "), "row 1 shows its rank: \(minutesLabel)")
@@ -160,8 +161,8 @@ final class StatsUITests: XCTestCase {
         let metric = el("stats.ranking.metric")
         if metric.exists {
             metric.buttons.element(boundBy: 1).tap()
-            check(waitUntil(15) { self.cellText(self.app.cells.firstMatch) != minutesLabel }, "the Plays switch changes the measure text")
-            let plays = cellText(app.cells.firstMatch)
+            check(waitUntil(15) { self.cellText(self.app.cells.element(boundBy: 1)) != minutesLabel }, "the Plays switch changes the measure text")
+            let plays = cellText(app.cells.element(boundBy: 1))
             log("Top Songs rows (Plays): \(plays)")
             check(plays.contains("play"), "row 1 shows a plays measure: \(plays)")
             metric.buttons.element(boundBy: 0).tap()
@@ -216,7 +217,13 @@ final class StatsUITests: XCTestCase {
         try openStats()
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
-        guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found") }
+        // Insight cards load after the top lists; give them time before scrolling for the section.
+        let insightsLoaded = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        log("insights section present after wait: \(insightsLoaded); insight ids: \(insightIdentifiers())")
+        guard scrollTo("stats.insights.seeAll") else {
+            let tail = app.staticTexts.allElementsBoundByIndex.suffix(12).map(\.label)
+            throw StepFailure("Insights See All not found; last texts on screen: \(tail)")
+        }
         let teaser = insightIdentifiers()
         log("teaser cards: \(teaser)")
         check(teaser.count == 2, "the Stats teaser shows two cards (\(teaser.count))")
