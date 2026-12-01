@@ -12,7 +12,12 @@ from this week to all time, across every connected source.
   (capped at 100), top albums, and later top playlists and stations.
 - **Insights** is the dashboard: listening clock, trend, streak, discovery,
   devices, genres, decades, most skipped, sources. Cards can be reordered.
-- Song lists carry the same Play, Shuffle and Radio buttons as a playlist.
+- The tap-in list pages (Top Songs and the like) carry the same Play, Shuffle
+  and Radio buttons as a library list, reusing the library list header. The
+  main Stats screen does not.
+- Charts and card labels use the app's chosen accent color. When a profile
+  photo is set, the hero wash, Home card and highlight reel take their colors
+  from a heavy blur of it.
 - Entry points: a "Your week" card on Home, and a Stats tab that sits under
   More by default on iPhone and in the sidebar on iPad and Mac.
 
@@ -25,6 +30,7 @@ from this week to all time, across every connected source.
 | Structure | Two screens: Stats, then Insights. |
 | Apple Music | Joins from the day the feature ships. No notice in the UI. |
 | Rooms | Not tracked. "Devices" is enough. |
+| Colors | Accent color for charts; profile photo colors for the hero when a photo is set. |
 | Privacy | A "Listening History" switch in general settings, on by default, with "Clear Listening History". History syncs through the user's private iCloud. |
 
 ## 3. Evidence (checked 2026-11-30)
@@ -126,7 +132,7 @@ Each step lands on `develop` and is useful alone.
 |---|---|---|
 | 1. Log | `CDListen`, repository, recorder, settings switch and Clear. No screens. | Unit tests for the recorder rules and a migration test; a scripted playback run on the simulator shows rows with correct seconds, skip and context. |
 | 2. Plex import | The connector capability, paging, cursor, account filter, double-count rule. | A test against saved history pages; a live import from the local server matches the 2026-11-30 counts within the double-count rule. |
-| 3. Stats | `StatsService`, Stats screen, Top 100 lists with Play, Shuffle, Radio, the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
+| 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
 | 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
 | 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | Mac build with the real account. |
