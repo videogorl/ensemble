@@ -15,6 +15,13 @@ struct YourWeekCard: View {
         Group {
             if let snapshot = viewModel?.snapshot, !snapshot.isEmpty {
                 card(snapshot)
+            } else {
+                // An empty Group has no view for `.task` to run on, so the card would never load.
+                // This placeholder takes no room: the padding cancels Home's section spacing.
+                Color.clear
+                    .frame(height: 0)
+                    .padding(.bottom, -EnsembleScaffold.Discovery.sectionSpacing)
+                    .accessibilityHidden(true)
             }
         }
         .task {
