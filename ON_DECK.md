@@ -1333,3 +1333,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   running `skipCount` per track with no dates (stats-plan section 3); it is not synced.
 - Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
 - Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.
+
+## Confirmed: EnsembleTV does not build, Stats ranking view uses a tvOS-unavailable API (2026-12-01)
+
+- Evidence: `build_serial.py -scheme EnsembleTV -destination "generic/platform=tvOS Simulator"` fails with
+  `StatsRankingView.swift:90: 'listRowSeparator(_:edges:)' is unavailable in tvOS`. The file is not part of the Your
+  Week change.
+- Impact: the tvOS target cannot compile until Stats views are excluded from tvOS or the call is guarded.
+- Next step: wrap the Stats screens in `#if !os(tvOS)` (HomeView already skips the card on tvOS) or guard the modifier.
