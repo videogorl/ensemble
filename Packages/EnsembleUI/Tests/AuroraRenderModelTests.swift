@@ -20,7 +20,7 @@ final class AuroraRenderModelTests: XCTestCase {
         model.advance(targetBands: (0..<24).map { Double($0) / 23 }, at: 0)
         let source = model.renderedBands
         for (width, upperIndex) in [(390.0, 18.0), (665.0, 20.5), (900.0, 23.0), (1200.0, 23.0)] {
-            for count in [24, 48] {
+            for count in [24, 48, 60] {
                 let samples = model.displayBands(width: width, count: count)
                 XCTAssertEqual(samples.count, count)
                 let edgeValue = (source[Int(floor(upperIndex))] + source[Int(ceil(upperIndex))]) / 2

@@ -32,7 +32,12 @@ public struct AuroraVisualizationView: View {
 
     /// Number of frequency bands (matches LiveFrequencyBands)
     private let bandCount = 24
-    private var displaySampleCount: Int { isLowPowerMode || isLowCoreDevice ? 24 : 48 }
+    /// Wide surfaces draw more bands to keep them close together. Phones already pack 48
+    /// tightly, and more would only add GPU work.
+    private var displaySampleCount: Int {
+        if isLowPowerMode || isLowCoreDevice { return 24 }
+        return isPhone ? 48 : 60
+    }
 
     /// Maximum height of the active aurora bands.
     private var maxHeight: CGFloat { isPhone ? 194 : 102 }
@@ -190,7 +195,8 @@ public struct AuroraVisualizationView: View {
     @ViewBuilder
     private func auroraSurface(for geometry: GeometryProxy) -> some View {
         let hostWidth = geometry.size.width
-        let activeWidth = max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, activeContentMaxWidth ?? 900))
+        let maximumWidth = activeContentMaxWidth ?? EnsembleScaffold.NowPlaying.auroraActiveContentMaxWidth
+        let activeWidth = max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, maximumWidth))
         let surfaceWidth = min(hostWidth, activeWidth * surfaceWidthScale)
         let surfaceHeight = (maxHeight + poolHeight) * 1.85 + 40
         let xOffset = (hostWidth - surfaceWidth) / 2

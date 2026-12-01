@@ -216,7 +216,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         if let device {
             // Two float4 values per band, for up to three layers. Only the GPU writes this buffer.
             self.preparedBandBuffer = device.makeBuffer(
-                length: MemoryLayout<SIMD4<Float>>.stride * 2 * 48 * 3,
+                length: MemoryLayout<SIMD4<Float>>.stride * 2 * 60 * 3,
                 options: .storageModePrivate
             )
         }
@@ -263,7 +263,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         uniforms.poolHeight = Float(poolHeight * backingScale)
         self.activeWidth = activeWidth
         uniforms.bellWidth = Float(bellWidth)
-        uniforms.bandCount = UInt32(max(1, min(48, bandCount)))
+        uniforms.bandCount = UInt32(max(1, min(60, bandCount)))
         uniforms.layerCount = UInt32(layerCount(for: surfaceTier))
         uniforms.colorScheme = colorScheme == .dark ? 1 : 0
 
@@ -453,7 +453,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         device PreparedBand *out [[buffer(2)]],
         uint id [[thread_position_in_grid]]
     ) {
-        uint bandCount = min(u.bandCount, 48u);
+        uint bandCount = min(u.bandCount, 60u);
         uint layer = id / bandCount;
         uint i = id % bandCount;
         if (layer >= u.layerCount) return;
@@ -503,7 +503,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         }
 
         float alpha = 0.0;
-        for (uint i = 0; i < min(u.bandCount, 48u) * u.layerCount; i++) {
+        for (uint i = 0; i < min(u.bandCount, 60u) * u.layerCount; i++) {
             PreparedBand b = prepared[i];
             float dx = (p.x - b.geometry.x) / b.geometry.y;
             float dy = (u.size.y - p.y) / b.geometry.z;
