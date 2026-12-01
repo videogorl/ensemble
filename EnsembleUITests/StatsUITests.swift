@@ -71,7 +71,7 @@ final class StatsUITests: XCTestCase {
     }
 
     private func item2HomeCard() throws {
-        popToRoot("Home")
+        popToRoot("Feed")
         let card = el("home.yourWeek")
         check(card.waitForExistence(timeout: 60), "Home shows the Your Week card")
         log("Your Week card: \(card.label)")
@@ -79,7 +79,7 @@ final class StatsUITests: XCTestCase {
         card.tap()
         check(el("stats.screen").waitForExistence(timeout: 20), "tapping the card opens Stats")
         check(heroNumber() != nil || el("stats.hero.title").waitForExistence(timeout: 20), "Stats from the card shows its hero")
-        popToRoot("Home")
+        popToRoot("Feed")
     }
 
     private func item3Ranges() throws {
@@ -276,7 +276,7 @@ final class StatsUITests: XCTestCase {
         app.terminate()
         launchApp(historyOff: true)
         Thread.sleep(forTimeInterval: 8)
-        popToRoot("Home")
+        popToRoot("Feed")
         check(!el("home.yourWeek").waitForExistence(timeout: 10), "the Home card is gone")
         try openStats()
         check(el("stats.empty").waitForExistence(timeout: 20), "Stats shows its empty state")
