@@ -1394,7 +1394,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         TrackRowInteractionModel(
             onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
             onShuffleFromTrack: {
-                nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: viewModel.playlistOrigins)
+                nowPlayingVM.shuffleFromTrack($0, in: $1, at: $2, playlistOrigins: viewModel.playlistOrigins)
             },
             onPlayNext: { track in
                 nowPlayingVM.playNext(track)
@@ -1525,13 +1525,13 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 if let additionalFooterContent { additionalFooterContent }
             }),
             onRemoveFromPlaylist: playlistTrackRemovalHandler
-        ) { track, _ in
-            playTrack(track)
+        ) { track, index in
+            playTrack(track, displayIndex: index)
         }
     }
 
-    private func playTrack(_ track: Track) {
-        guard let selection = viewModel.playbackSelection(for: track) else { return }
+    private func playTrack(_ track: Track, displayIndex: Int) {
+        guard let selection = viewModel.playbackSelection(for: track, displayIndex: displayIndex) else { return }
         nowPlayingVM.play(
             tracks: selection.tracks,
             startingAt: selection.index,

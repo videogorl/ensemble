@@ -876,10 +876,8 @@ public final class NowPlayingViewModel {
     public func play(tracks: [Track], startingAt index: Int = 0, context: PlaybackStartContext) {
         let visibleTracks = tracksForNewQueue(tracks)
         guard !visibleTracks.isEmpty else { return }
-        let selectedIdentity = tracks.indices.contains(index) ? tracks[index].sourceScopedID : nil
-        let visibleIndex = selectedIdentity.flatMap { selected in
-            visibleTracks.firstIndex { $0.sourceScopedID == selected }
-        } ?? 0
+        // The tapped copy of a repeated song, not its first.
+        let visibleIndex = visibleTracks.indexOfCopy(at: index, in: tracks) ?? 0
         requestPlayback(.play(
             tracks: tracksWithDisplayRatings(visibleTracks),
             startingAt: visibleIndex,
@@ -902,13 +900,17 @@ public final class NowPlayingViewModel {
         requestPlayback(.trackRadio(track: trackWithDisplayRating(track)))
     }
 
+    /// `index` is the row's position in `tracks`; it picks the chosen copy of a repeated song.
     public func shuffleFromTrack(
         _ track: Track,
         in tracks: [Track],
+        at index: Int? = nil,
         playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) {
-        let playableTracks = tracksWithDisplayRatings(tracksForNewQueue(tracks))
-        guard let index = playableTracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else { return }
+        let visibleTracks = tracksForNewQueue(tracks)
+        let playableTracks = tracksWithDisplayRatings(visibleTracks)
+        guard let index = index.flatMap({ visibleTracks.indexOfCopy(at: $0, in: tracks) })
+            ?? playableTracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else { return }
         requestPlayback(.shuffleFrom(tracks: playableTracks, startingAt: index, playlistOrigins: playlistOrigins))
     }
 
@@ -1142,7 +1144,7 @@ public final class NowPlayingViewModel {
     /// Removes the song's playlist entry from its playlist, leaving the queue, its order, playback and history
     /// alone. A second tap while it is in flight does nothing; success ends the offer on every item that held it.
     public func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track) {
-        let entryKey = "\(origin.sourceCompositeKey)|\(origin.playlistID)|\(origin.playlistItemID)"
+        let entryKey = origin.entryKey
         guard playlistEntryRemovalsInFlight.insert(entryKey).inserted else { return }
         Task { @MainActor in
             defer { playlistEntryRemovalsInFlight.remove(entryKey) }

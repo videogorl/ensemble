@@ -31,9 +31,17 @@ public extension MediaDetailViewModelProtocol {
         filteredTracks.filter(\.isLibraryAvailable)
     }
 
-    func playbackSelection(for track: Track) -> (tracks: [Track], index: Int)? {
+    /// The playable list and the start position for a tapped row. `displayIndex` is the row's position in
+    /// `filteredTracks`; it picks the tapped copy of a repeated song.
+    func playbackSelection(for track: Track, displayIndex: Int? = nil) -> (tracks: [Track], index: Int)? {
         guard track.isLibraryAvailable else { return nil }
         let tracks = playableTracks
+        if let displayIndex,
+           filteredTracks.indices.contains(displayIndex),
+           filteredTracks[displayIndex].sourceScopedID == track.sourceScopedID,
+           let index = tracks.indexOfCopy(at: displayIndex, in: filteredTracks) {
+            return (tracks, index)
+        }
         guard let index = tracks.firstIndex(where: { $0.playbackIdentity == track.playbackIdentity }) else {
             return nil
         }

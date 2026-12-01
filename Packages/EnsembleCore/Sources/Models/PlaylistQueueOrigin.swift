@@ -18,6 +18,9 @@ public struct PlaylistQueueOrigin: Codable, Equatable, Hashable, Sendable {
         self.playlistItemID = playlistItemID
     }
 
+    /// Names the playlist entry alone, for sets of entries and in-flight work.
+    public var entryKey: String { "\(sourceCompositeKey)|\(playlistID)|\(playlistItemID)" }
+
     /// Whether both name the same playlist entry, whatever title each was queued under.
     public func isSameEntry(as other: PlaylistQueueOrigin) -> Bool {
         playlistID == other.playlistID
@@ -62,6 +65,25 @@ public struct PlaylistQueueOrigins: Equatable, Sendable {
         }
     }
 
+    /// These entries and another's, for a list read from several playlists.
+    public func merging(_ other: PlaylistQueueOrigins) -> PlaylistQueueOrigins {
+        var merged = self
+        merged.entriesBySong.merge(other.entriesBySong, uniquingKeysWith: +)
+        return merged
+    }
+
+    /// Only the songs whose entries are certain to be the copies in `tracks`: one playlist holds them, and
+    /// there are as many entries as copies. A list that was merged, collapsed or trimmed past that offers none.
+    public func matching(_ tracks: [Track]) -> PlaylistQueueOrigins {
+        let copies = Dictionary(tracks.map { ($0.sourceScopedID, 1) }, uniquingKeysWith: +)
+        var kept = PlaylistQueueOrigins()
+        kept.entriesBySong = entriesBySong.filter { song, entries in
+            copies[song] == entries.count
+                && Set(entries.map { "\($0.sourceCompositeKey)|\($0.playlistID)" }).count == 1
+        }
+        return kept
+    }
+
     /// The entry for each track, taking each song's entries in order; nil where the song has none left.
     public func origins(for tracks: [Track]) -> [PlaylistQueueOrigin?] {
         var used: [String: Int] = [:]
@@ -72,5 +94,17 @@ public struct PlaylistQueueOrigins: Equatable, Sendable {
             guard let entries = entriesBySong[identity], entries.indices.contains(index) else { return nil }
             return entries[index]
         }
+    }
+}
+
+public extension Array where Element == Track {
+    /// The position in this list of the copy of a song that sits at `index` in `source`: the same occurrence
+    /// of that song, counted by `sourceScopedID`. Filters act on every copy of a song alike, so a later list
+    /// keeps the same copies; a repeated song's second row starts the second copy, not the first.
+    func indexOfCopy(at index: Int, in source: [Track]) -> Int? {
+        guard source.indices.contains(index) else { return nil }
+        let identity = source[index].sourceScopedID
+        let occurrence = source[..<index].filter { $0.sourceScopedID == identity }.count
+        return indices.filter { self[$0].sourceScopedID == identity }.dropFirst(occurrence).first
     }
 }
