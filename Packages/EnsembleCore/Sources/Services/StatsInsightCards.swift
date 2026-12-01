@@ -10,6 +10,7 @@ extension StatsService {
         sources: Set<String>? = nil,
         sourceLabels: [String: String] = [:],
         now: Date = Date(),
+        playlists: @Sendable (Set<String>) async -> [String: StatsPlaylist] = { _ in [:] },
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
     ) async throws -> [InsightCard] {
         guard let interval = snapshot.interval, !snapshot.isEmpty else { return [] }
@@ -31,24 +32,28 @@ extension StatsService {
         cards.append(try await onRepeat(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs))
         cards.append(await topAlbum(snapshot, hiddenIDs: hiddenIDs))
         cards.append(try await mostSkipped(interval: interval, sources: sources, hiddenIDs: hiddenIDs))
+        try Task.checkCancellation()
+        cards.append(await artistOrbit(snapshot, hiddenIDs: hiddenIDs))
+        cards.append(try await milestones(snapshot, interval: interval, sources: sources, profile: profile))
+        cards.append(try await playlistsAndStations(snapshot, interval: interval, sources: sources, playlists: playlists))
         return cards.compactMap { $0 }
     }
 
     // MARK: - Helpers
 
-    private static func percent(_ fraction: Double) -> String {
+    static func percent(_ fraction: Double) -> String {
         "\(Int((fraction * 100).rounded()))%"
     }
 
-    private static func count(_ n: Int, _ noun: String) -> String {
+    static func count(_ n: Int, _ noun: String) -> String {
         "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")"
     }
 
-    private static func minutes(_ seconds: TimeInterval) -> String {
+    static func minutes(_ seconds: TimeInterval) -> String {
         "\(Int((seconds / 60).rounded()).formatted()) min"
     }
 
-    private func dayName(_ date: Date) -> String {
+    func dayName(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day().year())
     }
 
@@ -127,19 +132,24 @@ extension StatsService {
         )
     }
 
-    private func streak(_ snapshot: StatsSnapshot, interval: DateInterval, profile: ListenTimeProfile, now: Date) -> InsightCard? {
-        let days = profile.daySeconds.filter { $0.value > 0 }.keys.sorted()
-        guard !days.isEmpty else { return nil }
-        // Calendar-day steps from the start of a day: a day skipped at midnight by a clock change
-        // starts at 01:00, and adding 24 hours or keeping the wall time would miss the next day.
-        func next(_ day: Date) -> Date? { shifted(day, .day, 1) }
+    /// The longest run of consecutive local days in `days` (sorted, start-of-day, not empty), the day it
+    /// ended, and the length of the last run. Steps are calendar days from the start of a day: a day
+    /// skipped at midnight by a clock change starts at 01:00, and adding 24 hours would miss the next day.
+    func streakRuns(of days: [Date]) -> (longest: Int, longestEnd: Date, last: Int) {
         var longest = 0, longestEnd = days[0], run = 0
         var previous: Date?
         for day in days {
-            run = previous.flatMap(next) == day ? run + 1 : 1
+            run = previous.flatMap { shifted($0, .day, 1) } == day ? run + 1 : 1
             if run > longest { longest = run; longestEnd = day }
             previous = day
         }
+        return (longest, longestEnd, run)
+    }
+
+    private func streak(_ snapshot: StatsSnapshot, interval: DateInterval, profile: ListenTimeProfile, now: Date) -> InsightCard? {
+        let days = profile.daySeconds.filter { $0.value > 0 }.keys.sorted()
+        guard !days.isEmpty else { return nil }
+        let (longest, longestEnd, run) = streakRuns(of: days)
         // The run that is still going: it ends today or yesterday, in a period that reaches today.
         let today = calendar.startOfDay(for: now)
         var current = 0

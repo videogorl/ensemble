@@ -14,6 +14,9 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case onRepeat
     case topAlbum
     case mostSkipped
+    case artistOrbit
+    case milestones
+    case playlists
 
     public var id: String { rawValue }
 
@@ -31,6 +34,9 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .onRepeat: return "On Repeat"
         case .topAlbum: return "Top Album"
         case .mostSkipped: return "Most Skipped"
+        case .artistOrbit: return "Artist Orbit"
+        case .milestones: return "Milestones"
+        case .playlists: return "Playlists & Stations"
         }
     }
 }
@@ -51,12 +57,46 @@ public struct InsightShare: Equatable, Identifiable, Sendable {
     public let value: Double
     /// Of the total the card compares.
     public let fraction: Double
+    /// The `StatsEntry` the share stands for, when it stands for one.
+    public let entryID: String?
     public var id: String { label }
 
-    public init(label: String, value: Double, fraction: Double) {
+    public init(label: String, value: Double, fraction: Double, entryID: String? = nil) {
         self.label = label
         self.value = value
         self.fraction = fraction
+        self.entryID = entryID
+    }
+}
+
+/// A playlist in the library, as the Playlists card names and opens it.
+public struct StatsPlaylist: Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let sourceCompositeKey: String
+    public let isHidden: Bool
+
+    public init(id: String, title: String, sourceCompositeKey: String, isHidden: Bool = false) {
+        self.id = id
+        self.title = title
+        self.sourceCompositeKey = sourceCompositeKey
+        self.isHidden = isHidden
+    }
+}
+
+/// One line of a card's detail list.
+public struct InsightRow: Equatable, Identifiable, Sendable {
+    public let title: String
+    public let detail: String
+    /// The playlist the row opens, when it is one still in the library.
+    public let playlist: StatsPlaylist?
+    public let id: String
+
+    public init(title: String, detail: String, playlist: StatsPlaylist? = nil) {
+        self.title = title
+        self.detail = detail
+        self.playlist = playlist
+        id = "\(title)|\(detail)"
     }
 }
 
@@ -68,6 +108,10 @@ public enum InsightChartData: Equatable, Sendable {
     /// Minutes per weekday and hour, indexed `(weekday - 1) * 24 + hour`, weekday 1 being Sunday.
     case clock(minutes: [Double], firstWeekday: Int)
     case shares(valueName: String, [InsightShare])
+    /// Running total of minutes by day, with a mark where a milestone was crossed.
+    case cumulative(points: [InsightPoint], marks: [InsightPoint])
+    /// The top share is the centre; the rest sit on rings around it, largest first.
+    case orbit([InsightShare])
 }
 
 public struct InsightCard: Equatable, Identifiable, Sendable {
@@ -79,6 +123,10 @@ public struct InsightCard: Equatable, Identifiable, Sendable {
     public let numberCaption: String
     public let facts: [String]
     public let chart: InsightChartData
+    /// The detail page's list, when the card has one.
+    public var rows: [InsightRow] = []
+    /// How many of `rows` the compact card shows in place of its chart.
+    public var compactRowCount = 0
 
     public var id: InsightKind { kind }
 }

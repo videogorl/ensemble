@@ -56,6 +56,7 @@ public final class StatsViewModel {
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
     @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
+    @ObservationIgnored private let playlistRepository: PlaylistRepositoryProtocol?
     @ObservationIgnored private let connectedSources: @MainActor () -> Set<String>
     @ObservationIgnored private var loadsInsights = false
     @ObservationIgnored private var loadTask: Task<Void, Never>?
@@ -76,12 +77,14 @@ public final class StatsViewModel {
         service: StatsService,
         libraryRepository: LibraryRepositoryProtocol,
         hiddenMediaStore: HiddenMediaStore,
+        playlistRepository: PlaylistRepositoryProtocol? = nil,
         connectedSources: @escaping @MainActor () -> Set<String>,
         range: StatsRange = .week
     ) {
         self.service = service
         self.libraryRepository = libraryRepository
         self.hiddenMediaStore = hiddenMediaStore
+        self.playlistRepository = playlistRepository
         self.connectedSources = connectedSources
         period = StatsPeriod(range: range)
     }
@@ -168,6 +171,7 @@ public final class StatsViewModel {
                     for: snapshot,
                     sources: scope,
                     sourceLabels: sourceLabels,
+                    playlists: { [weak self] ids in await self?.playlists(withIDs: ids) ?? [:] },
                     hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
                 )
             } else {
@@ -190,6 +194,23 @@ public final class StatsViewModel {
             EnsembleLogger.debug("Stats could not load: \(error)")
             if !Task.isCancelled { hasListens = hasListens ?? false }
         }
+    }
+
+    /// The library playlists the listening log names by id; a playlist that is gone has no entry.
+    /// Listen rows keep a playlist's id but not its source, so copies of one id on two sources
+    /// resolve to the first found.
+    func playlists(withIDs ids: Set<String>) async -> [String: StatsPlaylist] {
+        guard !ids.isEmpty, let rows = try? await playlistRepository?.fetchPlaylists() else { return [:] }
+        let snapshot = hiddenMediaStore.snapshot
+        var found: [String: StatsPlaylist] = [:]
+        for row in rows where ids.contains(row.ratingKey) && found[row.ratingKey] == nil {
+            guard let sourceKey = row.sourceCompositeKey else { continue }
+            let playlist = Playlist(from: row)
+            found[row.ratingKey] = StatsPlaylist(
+                id: playlist.id, title: playlist.title, sourceCompositeKey: sourceKey, isHidden: snapshot.isHidden(playlist)
+            )
+        }
+        return found
     }
 
     /// The entries the user hid, by id.

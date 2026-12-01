@@ -37,13 +37,14 @@ final class StatsInsightsTests: XCTestCase {
         at: String,
         seconds: TimeInterval = 120,
         completed: Bool = true,
+        context: (kind: String, id: String?)? = nil,
         origin: ListenOrigin = .ensemble
     ) -> ListenRecord {
         ListenRecord(
             id: id, sourceCompositeKey: source ?? plex, trackKey: track, title: title ?? "Song \(track)",
             artistName: artist, albumName: album, genreNames: genres, year: year, duration: 200,
             startedAt: date(at), secondsListened: origin == .ensemble ? seconds : 0,
-            completed: completed, skipped: !completed, deviceName: device, devicePlatform: platform, origin: origin
+            completed: completed, skipped: !completed, contextKind: context?.kind, contextID: context?.id, deviceName: device, devicePlatform: platform, origin: origin
         )
     }
 
@@ -55,7 +56,8 @@ final class StatsInsightsTests: XCTestCase {
         sources: Set<String>? = nil,
         now override: Date? = nil,
         hidden: Set<String> = [],
-        labels: [String: String] = [:]
+        labels: [String: String] = [:],
+        playlists: [String: StatsPlaylist] = [:]
     ) async throws -> [InsightKind: InsightCard] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -73,6 +75,7 @@ final class StatsInsightsTests: XCTestCase {
         let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sources: sources, now: at)
         let result = try await stats.insights(
             for: snapshot, sources: sources, sourceLabels: labels, now: at,
+            playlists: { ids in playlists.filter { ids.contains($0.key) } },
             hiddenIDs: { entries in Set(entries.filter { hidden.contains($0.title) }.map(\.id)) }
         )
         return Dictionary(uniqueKeysWithValues: result.map { ($0.kind, $0) })
@@ -312,6 +315,89 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(points.map(\.value), [4])
     }
 
+    // MARK: - Artist Orbit
+
+    func testTheOrbitPutsTheTopArtistInTheMiddleAndSkipsHiddenOnes() async throws {
+        let rows = [
+            listen("a", track: "t1", artist: "Alpha", at: "2026-11-28T09:00", seconds: 900),
+            listen("b", track: "t2", artist: "Beta", at: "2026-11-28T10:00", seconds: 600),
+            listen("c", track: "t3", artist: "Gamma", at: "2026-11-28T11:00", seconds: 300),
+            listen("d", track: "t4", artist: "Delta", at: "2026-11-28T12:00", seconds: 60),
+        ]
+        let found = try await cards(rows)
+        let card = try XCTUnwrap(found[.artistOrbit])
+        guard case let .orbit(shares) = card.chart else { return XCTFail("no orbit") }
+        XCTAssertEqual(shares.map(\.label), ["Alpha", "Beta", "Gamma", "Delta"])
+        XCTAssertEqual(shares[0].fraction, 900.0 / 1860, accuracy: 0.001)
+        XCTAssertEqual(shares[0].entryID, "artist:alpha")
+        XCTAssertTrue(card.headline.hasPrefix("Alpha is at the centre"), card.headline)
+        XCTAssertEqual(card.rows.count, 4)
+
+        let withoutTop = try await cards(rows, hidden: ["Alpha"])
+        guard case let .orbit(rest)? = withoutTop[.artistOrbit]?.chart else { return XCTFail("no orbit") }
+        XCTAssertEqual(rest.map(\.label), ["Beta", "Gamma", "Delta"])
+        let tooFew = try await cards(rows, hidden: ["Alpha", "Beta"])
+        XCTAssertNil(tooFew[.artistOrbit])
+    }
+
+    // MARK: - Milestones
+
+    func testMilestonesCountEarlierListeningAndFindTheCrossingDay() async throws {
+        // 900 earlier minutes, then 60 + 120 minutes this week: 1,000 is passed on the second day.
+        let found = try await cards([
+            listen("old", at: "2026-10-01T09:00", seconds: 900 * 60),
+            listen("a", track: "t2", at: "2026-11-25T09:00", seconds: 60 * 60),
+            listen("b", track: "t3", at: "2026-11-26T09:00", seconds: 120 * 60),
+            listen("c", track: "t4", at: "2026-11-27T09:00", seconds: 10 * 60),
+        ])
+        let card = try XCTUnwrap(found[.milestones])
+        XCTAssertEqual(card.headline, "You passed 1,000 minutes of listening on Nov 26, 2026.")
+        XCTAssertEqual(card.rows.first?.title, "1,000 minutes")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Biggest listening day" })?.detail, "Nov 26, 2026, 120 min")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Longest streak" })?.detail, "3 days, ending Nov 27, 2026")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Variety" })?.detail, "1 artist and 3 songs")
+        XCTAssertNil(card.rows.first { $0.title == "Your first listen" })
+        guard case let .cumulative(points, marks) = card.chart else { return XCTFail("no cumulative chart") }
+        XCTAssertEqual(points.map(\.value), [960, 1_080, 1_090])
+        XCTAssertEqual(marks.map(\.date), [date("2026-11-26T00:00")])
+
+        // No threshold passed: the biggest day is the headline. All Time adds the first listen.
+        let quiet = try await cards([listen("a", at: "2026-11-25T09:00", seconds: 600)], range: .allTime)
+        XCTAssertEqual(quiet[.milestones]?.headline, "Your biggest listening day was Nov 25, 2026, 10 min.")
+        XCTAssertEqual(quiet[.milestones]?.rows.last?.title, "Your first listen")
+    }
+
+    // MARK: - Playlists & Stations
+
+    func testPlaylistsGroupByIdNameThemAndTotalStationsTogether() async throws {
+        let road = StatsPlaylist(id: "p1", title: "Road Trip", sourceCompositeKey: plex)
+        let secret = StatsPlaylist(id: "p3", title: "Secret", sourceCompositeKey: plex, isHidden: true)
+        let rows = [
+            listen("a", track: "t1", at: "2026-11-28T09:00", seconds: 600, context: ("playlist", "p1")),
+            listen("b", track: "t2", at: "2026-11-28T10:00", seconds: 1_200, context: ("playlist", "p1")),
+            listen("c", track: "t3", at: "2026-11-28T11:00", seconds: 300, context: ("playlist", "gone")),
+            listen("d", track: "t4", at: "2026-11-28T12:00", seconds: 120, context: ("playlist", "p3")),
+            listen("e", track: "t5", at: "2026-11-28T13:00", seconds: 240, context: ("station", nil)),
+            listen("f", track: "t6", at: "2026-11-28T14:00", seconds: 600, context: ("album", "al1")),
+            listen("g", track: "t7", at: "2026-11-28T15:00", seconds: 600),
+        ]
+        let found = try await cards(rows, playlists: ["p1": road, "p3": secret])
+        let card = try XCTUnwrap(found[.playlists])
+        XCTAssertEqual(card.headline, "You spent 30 min in Road Trip.")
+        XCTAssertEqual(card.rows.map(\.title), ["Road Trip", "Deleted Playlist", "Stations"])
+        XCTAssertEqual(card.rows.map(\.detail), ["30 min · 2 plays", "5 min · 1 play", "4 min · 1 play"])
+        XCTAssertEqual(card.rows.first?.playlist, road)
+        XCTAssertNil(card.rows.last?.playlist)
+        // 3,060 of 3,660 seconds came with a recorded origin.
+        XCTAssertTrue(card.facts.contains { $0.contains("84%") }, "\(card.facts)")
+        guard case let .shares(_, shares) = card.chart else { return XCTFail("no shares") }
+        XCTAssertEqual(shares.map(\.label), ["Road Trip", "Deleted Playlist", "Stations"])
+
+        // Plays without any recorded origin leave no card.
+        let none = try await cards([listen("a", at: "2026-11-28T09:00")])
+        XCTAssertNil(none[.playlists])
+    }
+
     func testAnEmptyLogHasNoCards() async throws {
         let found = try await cards([])
         XCTAssertTrue(found.isEmpty)
@@ -323,6 +409,10 @@ final class StatsInsightsTests: XCTestCase {
         let layout = InsightsLayout(order: [.streak, .devices], hidden: [.devices, .genres])
         XCTAssertEqual(Array(layout.fullOrder.prefix(2)), [.streak, .devices])
         XCTAssertEqual(Set(layout.fullOrder), Set(InsightKind.allCases))
+        // A user who saved the order before the newest kinds existed gets them after their own cards, shown.
+        let before = InsightsLayout(order: InsightKind.allCases.filter { ![.artistOrbit, .milestones, .playlists].contains($0) }.reversed(), hidden: [])
+        XCTAssertEqual(Array(before.fullOrder.suffix(3)), [.artistOrbit, .milestones, .playlists])
+        XCTAssertTrue(before.hidden.isEmpty)
 
         // A saved layout that names an unknown kind still loads; kinds it lacks are added.
         let saved = Data(#"{"order":["streak","futureCard","discovery"],"hidden":["futureCard","sources"]}"#.utf8)
