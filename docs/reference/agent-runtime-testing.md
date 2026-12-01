@@ -144,6 +144,25 @@ and expires in the background. The app logs
 failed step, `Background refresh step failed step=… type=… domain=… code=…`.
 macOS and release builds ignore or reject it.
 
+Sign a fresh simulator in to Plex without the PIN screen (Debug builds only, compiled
+out of Release): launch an automation run with `ENSEMBLE_AUTOMATION_PLEX_TOKEN` set to a
+Plex token (`SIMCTL_CHILD_ENSEMBLE_AUTOMATION_PLEX_TOKEN`, or `launchEnvironment` in a UI
+test). When the app has no account, it discovers the account for that token and adds the
+first music library of the first owned server through the same code as Add Plex Account,
+then syncs. The token comes from the 1Password-backed `.env` at run time, passed through the
+caller's environment (for example `op run`); it is never written to the repo, a log or a
+file, and an app that already has an account ignores it. The outcome is the `signin=` field
+of `automation.listening.probe` (`signedIn`, `existing` or `failed:<reason>`).
+
+`automation.listening.probe` (automation launches, Debug) exposes `signin`, `accounts`,
+`syncing`, `enabled` (the Listening History switch), `rows`, `ensemble`, `plexHistory`,
+`appleCountDelta`, and the newest Ensemble-recorded row as `latest.*` fields (`secs`,
+`completed`, `skipped`, `ctxKind`, `ctxID`, `device`, `platform`, ...).
+`debug/play` also takes `context=album|playlist|artist&contextId=<id>` to start as that
+collection. `scripts/run_listening_log_check.sh <simulator-udid> <derived-data-path>` runs
+`ListeningLogUITests` with the token from the caller's environment; scrobbling is off for
+that launch, so it leaves no Plex play history.
+
 Use media deep links for known artist, album, and playlist identifiers. Confirm
 accepted commands through `USER_JOURNEY context=automation` logs and confirm
 rendering through a settled hierarchy or screenshot.

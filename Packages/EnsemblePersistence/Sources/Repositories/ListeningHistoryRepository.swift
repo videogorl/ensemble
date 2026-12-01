@@ -297,3 +297,33 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         listen.duration > 0 ? listen.duration : 600
     }
 }
+
+#if DEBUG
+/// What the automation probe reports about the listening log.
+public struct ListeningLogSnapshot: Sendable {
+    public let rows: Int
+    public let rowsByOrigin: [String: Int]
+    /// The newest row the app recorded itself.
+    public let latestEnsemble: ListenRecord?
+}
+
+extension ListeningHistoryRepository {
+    public func automationSnapshot() async throws -> ListeningLogSnapshot {
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDListen.fetchRequest()
+            request.propertiesToFetch = ["origin"]
+            let rowsByOrigin = try context.fetch(request).reduce(into: [String: Int]()) { $0[$1.origin, default: 0] += 1 }
+
+            let latest = CDListen.fetchRequest()
+            latest.predicate = NSPredicate(format: "origin == %@", ListenOrigin.ensemble.rawValue)
+            latest.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: false)]
+            latest.fetchLimit = 1
+            return ListeningLogSnapshot(
+                rows: rowsByOrigin.values.reduce(0, +),
+                rowsByOrigin: rowsByOrigin,
+                latestEnsemble: try context.fetch(latest).first.map(ListenRecord.init)
+            )
+        }
+    }
+}
+#endif

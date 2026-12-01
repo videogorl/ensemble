@@ -258,6 +258,26 @@ public final class AddPlexAccountViewModel {
         state = .complete
     }
 
+    #if DEBUG
+    /// Automation sign-in: discovers the account for a token and adds the first music library of
+    /// the first owned server (else the first server with one), as the confirm button would.
+    /// Returns a status for `AutomationSignIn.status`.
+    public func signInForAutomation(token: String) async -> String {
+        guard accountManager.plexAccounts.isEmpty else { return "existing" }
+        authToken = token
+        await loadServers()
+        if let error { return "failed:\(error)" }
+        let candidates = discoveredServers.filter { !$0.libraries.isEmpty }
+        guard let server = candidates.first(where: \.owned) ?? candidates.first, let library = server.libraries.first else {
+            return "failed:noMusicLibrary"
+        }
+        selectedLibraryCompositeKeys = [Self.selectionKey(serverId: server.id, libraryKey: library.key)]
+        confirmLibraries()
+        if let error { return "failed:\(error)" }
+        return state == .complete ? "signedIn" : "failed:incomplete"
+    }
+    #endif
+
     // MARK: - Cancel
 
     public func cancelAuth() {
