@@ -574,6 +574,66 @@ public struct TrackSourceStats: Sendable, Equatable {
     }
 }
 
+/// One song to look up without loading the library: rows with its track and disc numbers and a duration in
+/// range, or rows a hint names within the hint's sources. Callers check the rows they get; this only bounds them.
+public struct TrackCandidateRequest: Sendable, Hashable {
+    /// An exact row: a rating key, a key, or both, limited to the given sources.
+    public struct Hint: Sendable, Hashable {
+        public let sourceCompositeKeys: Set<String>
+        public let ratingKey: String?
+        public let key: String?
+
+        public init(sourceCompositeKeys: Set<String>, ratingKey: String? = nil, key: String? = nil) {
+            self.sourceCompositeKeys = sourceCompositeKeys
+            self.ratingKey = ratingKey
+            self.key = key
+        }
+    }
+
+    /// Requests per fetch, so the predicate stays small however long the playlist is.
+    static let maxPerFetch = 50
+
+    public let trackNumber: Int?
+    public let discNumber: Int?
+    /// Milliseconds.
+    public let durationRange: ClosedRange<Int64>?
+    public let hints: [Hint]
+
+    public init(trackNumber: Int?, discNumber: Int?, durationRange: ClosedRange<Int64>?, hints: [Hint] = []) {
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.durationRange = durationRange
+        self.hints = hints
+    }
+
+    /// Nil when nothing could match: missing or zero numbers never match by metadata.
+    var predicate: NSPredicate? {
+        var alternatives: [NSPredicate] = []
+        if let trackNumber, trackNumber > 0, let discNumber, discNumber > 0, let durationRange {
+            alternatives.append(NSPredicate(
+                format: "trackNumber == %d AND discNumber == %d AND duration BETWEEN {%lld, %lld}",
+                trackNumber, discNumber, durationRange.lowerBound, durationRange.upperBound
+            ))
+        }
+        for hint in hints where !hint.sourceCompositeKeys.isEmpty && (hint.ratingKey != nil || hint.key != nil) {
+            var parts = [NSPredicate(format: "sourceCompositeKey IN %@", Array(hint.sourceCompositeKeys))]
+            if let ratingKey = hint.ratingKey { parts.append(NSPredicate(format: "ratingKey == %@", ratingKey)) }
+            if let key = hint.key { parts.append(NSPredicate(format: "key == %@", key)) }
+            alternatives.append(NSCompoundPredicate(andPredicateWithSubpredicates: parts))
+        }
+        return alternatives.isEmpty ? nil : NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+    }
+
+    static func predicate(for requests: [TrackCandidateRequest], inSources sourceCompositeKeys: Set<String>) -> NSPredicate? {
+        let alternatives = requests.compactMap(\.predicate)
+        guard !alternatives.isEmpty, !sourceCompositeKeys.isEmpty else { return nil }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys)),
+            NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+        ])
+    }
+}
+
 public protocol LibraryRepositoryProtocol: Sendable {
     /// Refresh the context to ensure fresh data from the store
     func refreshContext() async
@@ -612,6 +672,15 @@ public protocol LibraryRepositoryProtocol: Sendable {
     /// released as they are read. Rows the transform maps to nil are dropped within their batch.
     func mapTracks<Value: Sendable>(
         forSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value]
+    /// Maps the rows in `sourceCompositeKeys` that any request could match, reading requests
+    /// `TrackCandidateRequest.maxPerFetch` at a time and hydrating `batchSize` rows at a time, so neither the
+    /// input nor the result loads the library. The transform decides which rows really match.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
         batchSize: Int,
         _ transform: @escaping @Sendable (CDTrack) -> Value?
     ) async throws -> [Value]
@@ -965,6 +1034,21 @@ public extension LibraryRepositoryProtocol {
             values += try await fetchTracks(forSource: key).compactMap(transform)
         }
         return values
+    }
+
+    /// For test doubles: filters every row of the sources in memory with the same predicate.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        // Immutable once built, so evaluating it from the read's context is safe.
+        nonisolated(unsafe) let predicate = TrackCandidateRequest.predicate(for: requests, inSources: sourceCompositeKeys)
+        guard predicate != nil else { return [] }
+        return try await mapTracks(forSources: sourceCompositeKeys, batchSize: batchSize) {
+            predicate?.evaluate(with: $0) == true ? transform($0) : nil
+        }
     }
 }
 

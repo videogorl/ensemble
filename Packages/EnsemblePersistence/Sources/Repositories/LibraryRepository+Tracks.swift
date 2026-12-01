@@ -51,18 +51,57 @@ extension LibraryRepository {
         _ transform: @escaping @Sendable (CDTrack) -> Value?
     ) async throws -> [Value] {
         let context = coreDataStack.newBackgroundContext()
-        let keys = Array(sourceCompositeKeys)
-        let ids: [NSManagedObjectID] = try await context.perform {
+        let ids = try await trackIDs(in: context) {
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+        }
+        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+    }
+
+    public func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        let context = coreDataStack.newBackgroundContext()
+        var ids: [NSManagedObjectID] = []
+        var seen = Set<NSManagedObjectID>()
+        for start in stride(from: 0, to: requests.count, by: TrackCandidateRequest.maxPerFetch) {
+            try Task.checkCancellation()
+            let chunk = Array(requests[start..<min(start + TrackCandidateRequest.maxPerFetch, requests.count)])
+            ids += try await trackIDs(in: context) {
+                TrackCandidateRequest.predicate(for: chunk, inSources: sourceCompositeKeys)
+            }.filter { seen.insert($0).inserted }
+        }
+        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+    }
+
+    /// The IDs of the rows `predicate` matches, or none when it returns nil.
+    private func trackIDs(
+        in context: NSManagedObjectContext,
+        matching predicate: @escaping @Sendable () -> NSPredicate?
+    ) async throws -> [NSManagedObjectID] {
+        try await context.perform {
+            guard let predicate = predicate() else { return [] }
             let request = CDTrack.fetchRequest() as! NSFetchRequest<NSFetchRequestResult>
             request.resultType = .managedObjectIDResultType
-            request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", keys)
+            request.predicate = predicate
             request.sortDescriptors = [
                 NSSortDescriptor(key: "sourceCompositeKey", ascending: true),
                 NSSortDescriptor(key: "ratingKey", ascending: true)
             ]
             return try context.fetch(request) as? [NSManagedObjectID] ?? []
         }
+    }
 
+    /// Hydrates `ids` `batchSize` rows at a time, resetting the context after each batch so only mapped values
+    /// accumulate.
+    private func mapTracks<Value: Sendable>(
+        _ ids: [NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
         var values: [Value] = []
         values.reserveCapacity(ids.count)
         for start in stride(from: 0, to: ids.count, by: max(batchSize, 1)) {
