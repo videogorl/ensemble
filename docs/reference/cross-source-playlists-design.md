@@ -384,8 +384,9 @@ purged files and switching profiles. Watch, for slice 8: no playlist zones downl
 
 ### 7.2 Stage 2 outline (provisional)
 
-The two-account spike is blocked because the iPhone SE can't be reached. It blocks only
-stage 2, and these details depend on it.
+The two-account spike passed on 2026-12-01; see
+[the spike note](../investigations/2026-12-01-cloudkit-sharing-spike.md). This outline
+predates it and is to be revised with its findings when stage 2 is designed.
 
 - **Share:** `CKShare(recordZoneID:)`, with `UICloudSharingController` (iPhone and iPad
   only) and `NSSharingService.Name.cloudSharing` (Mac).
