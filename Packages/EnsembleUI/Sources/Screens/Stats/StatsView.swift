@@ -82,6 +82,7 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
+                    AppleMusicReplayShelf(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                     InsightsTeaser(viewModel: viewModel)
                 }
             }

@@ -136,7 +136,7 @@ Each step lands on `develop` and is useful alone.
 | 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
 | 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
-| 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | Mac build with the real account. |
+| 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
 | 7. Extras | Top playlists and stations, orbit, milestones, highlight reel, share card, iPad and Mac polish, then widget and watch. | Per feature. |
 
 Steps 1 and 2 start collecting data before any screen exists, so Stats has

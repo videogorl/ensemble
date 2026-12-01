@@ -1,0 +1,85 @@
+import Foundation
+#if os(iOS) || os(tvOS)
+import MusicKit
+#endif
+
+/// Apple's own ranking of the user's most played songs for a year ("Apple Music Replay").
+public struct AppleMusicReplay: Sendable {
+    public let year: Int?
+    /// Apple's ranking, best first, as playable catalog tracks.
+    public let tracks: [Track]
+}
+
+/// The `music-summaries` response, decoded defensively: Apple does not document it, so every field is
+/// optional and anything unexpected reads as "no songs".
+struct AppleMusicSummaries: Decodable {
+    let data: [Summary]?
+
+    struct Summary: Decodable {
+        let attributes: Attributes?
+        let views: Views?
+    }
+
+    struct Attributes: Decodable { let year: Int? }
+
+    struct Views: Decodable {
+        let topSongs: View?
+        enum CodingKeys: String, CodingKey { case topSongs = "top-songs" }
+    }
+
+    struct View: Decodable { let data: [Item]? }
+
+    struct Item: Decodable { let relationships: Relationships? }
+
+    struct Relationships: Decodable { let song: Songs? }
+
+    struct Songs: Decodable { let data: [Song]? }
+
+    struct Song: Decodable { let id: String? }
+
+    /// The year and the catalog song ids of the first summary, in rank order without repeats.
+    var topSongs: (year: Int?, ids: [String]) {
+        guard let summary = data?.first else { return (nil, []) }
+        var seen = Set<String>()
+        let ids = (summary.views?.topSongs?.data ?? [])
+            .compactMap { $0.relationships?.song?.data?.first?.id }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+        return (summary.attributes?.year, ids)
+    }
+}
+
+/// Loads the Replay shelf's songs once per session. It never throws: any failure, an empty ranking,
+/// an unexpected shape or missing authorization is the same answer, nil, and the shelf stays hidden.
+public actor AppleMusicReplayLoader {
+    private var loaded: AppleMusicReplay?
+    private var attempted = false
+
+    public init() {}
+
+    public func replay() async -> AppleMusicReplay? {
+        if attempted { return loaded }
+        #if os(iOS) || os(tvOS)
+        guard #available(iOS 18, *), MusicAuthorization.currentStatus == .authorized else { return nil }
+        do {
+            loaded = try await Self.fetch()
+            attempted = true
+        } catch {
+            EnsembleLogger.info("Apple Music Replay unavailable: \(error.localizedDescription)")
+        }
+        #endif
+        return loaded
+    }
+
+    #if os(iOS) || os(tvOS)
+    @available(iOS 18, *)
+    private static func fetch() async throws -> AppleMusicReplay? {
+        guard let url = URL(string: "https://api.music.apple.com/v1/me/music-summaries?filter[year]=latest&views=top-songs") else { return nil }
+        let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
+        guard (200..<300).contains(response.urlResponse.statusCode) else { return nil }
+        let top = try JSONDecoder().decode(AppleMusicSummaries.self, from: response.data).topSongs
+        guard !top.ids.isEmpty else { return nil }
+        let tracks = try await AppleMusicCatalogSearch.tracks(forSongIDs: top.ids)
+        return tracks.isEmpty ? nil : AppleMusicReplay(year: top.year, tracks: tracks)
+    }
+    #endif
+}

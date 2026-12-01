@@ -17,6 +17,10 @@ enum StatsIdentifiers {
     static func row(_ kind: StatsRankingKind, rank: Int) -> String { "stats.\(kind.rawValue).row.\(rank)" }
     static let metricPicker = "stats.ranking.metric"
     static let saveAsPlaylist = "stats.ranking.saveAsPlaylist"
+    static let replayShelf = "stats.replay"
+    static let replaySeeAll = "stats.replay.seeAll"
+    static let replayPage = "stats.replay.page"
+    static func replayRow(rank: Int) -> String { "stats.replay.row.\(rank)" }
     static let yourWeekCard = "home.yourWeek"
 }
 

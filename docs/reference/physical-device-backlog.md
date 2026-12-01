@@ -1572,8 +1572,8 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 
 ## Stats step 6: Apple Music play counts (feat/stats-replay-view)
 
-Built and unit-tested (`ListeningPlayCountImporterTests`); nothing here ran on a simulator or device. The Apple
-Music Replay shelf is not built; see the report for options.
+Built and unit-tested (`ListeningPlayCountImporterTests`, `AppleMusicReplayDecodingTests`); nothing here ran on a
+simulator or device.
 
 - First Apple Music library sync after this build writes no listens (Stats shows no Apple Music plays from the
   existing counts). A song added to the library later also starts with no plays.
@@ -1583,6 +1583,13 @@ Music Replay shelf is not built; see the report for options.
 - Turn Listening History off, play in Apple's Music app, turn it on and sync: the gap does not appear as plays.
 - Clear Listening History, then sync: plays from before the Clear do not return.
 - Confirm Apple's play count really rises for a song played through Ensemble's player (the rule assumes it does).
+- Apple Music Replay shelf (iPhone/iPad, Apple Music connected, authorised): Stats shows "Apple Music Replay" with
+  the year and four rows (rank, title, artist) above the Insights teaser; tapping a row plays the list from there.
+  See All opens a ranked list (rank, title, artist, no minutes) with Play and Shuffle.
+- The shelf is absent with a Plex-only source selected, with Apple Music not connected or not authorised, in
+  airplane mode, and on a Mac. It never shows an error and Stats loads at the same speed without it.
+- Confirm the `filter[year]=latest&views=top-songs` query returns the same ranking as the 2026-11-30 capture and
+  that songs missing from the catalog lookup are simply absent.
 
 ## Remove from the playlist a queued song came from, 2026-11-30
 

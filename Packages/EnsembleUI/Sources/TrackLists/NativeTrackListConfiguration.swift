@@ -10,9 +10,9 @@ import SwiftUI
 public struct TrackRowAnnotation: Equatable {
     public let rank: Int
     /// Appended to the row's subtitle, such as "12 plays".
-    public let measure: String
+    public let measure: String?
 
-    public init(rank: Int, measure: String) {
+    public init(rank: Int, measure: String?) {
         self.rank = rank
         self.measure = measure
     }
