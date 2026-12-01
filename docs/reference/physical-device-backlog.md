@@ -1549,3 +1549,20 @@ Built and unit-tested (StatsService, tab decoding); nothing here ran on a simula
 - Home: the "Your Week" card shows this week's minutes, the change, the top artist and seven bars; it opens
   Stats and is absent with an empty log.
 - Light and dark mode, Dynamic Type at the largest size, and the Mac window at narrow and wide widths.
+
+## Stats step 4: Insights (feat/stats-replay-view)
+
+Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a simulator or device.
+
+- Stats shows an "Insights" section with two cards and See All; Insights has the same range control, stepper and
+  source menu, and changing them updates every card.
+- Each card has a label, one sentence, then a small chart in the accent color; a card with no data is absent
+  (a new install shows none; Sources needs two sources with listening; Discovery needs earlier history).
+- Tapping a card opens its detail: range control, large number, one chart, a few facts. Check every kind:
+  Listening Time (bars with dashed earlier and solid recent average), Listening Clock (heat grid; the peak
+  matches the busiest cell), Streak, Discovery, Devices, Genres, Decades, Sources, On Repeat, Top Album, Most Skipped.
+- Devices: Plex-imported plays carry no device, so the card covers only plays made in Ensemble; its facts say so.
+- Hidden songs, albums and artists never appear in On Repeat, Top Album or Most Skipped.
+- Edit Cards: reorder and hide; the order survives a relaunch; an Insights card hidden there is also gone from Stats.
+- Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
+- Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.

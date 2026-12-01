@@ -12,6 +12,17 @@ public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
     /// All time has no earlier period.
     public var isSteppable: Bool { self != .allTime }
+
+    /// The span a chart bar covers: days for a week or month, weeks for six months, months for a year,
+    /// years for all time.
+    public var barUnit: Calendar.Component {
+        switch self {
+        case .week, .month: return .day
+        case .sixMonths: return .weekOfYear
+        case .year: return .month
+        case .allTime: return .year
+        }
+    }
 }
 
 public enum StatsMetric: String, CaseIterable, Identifiable, Sendable {
@@ -131,8 +142,8 @@ public struct StatsService: Sendable {
     public static let unknownSongTitle = "Unknown Song"
     public static let unknownArtistName = "Unknown Artist"
 
-    private let reader: ListeningTotalsReading
-    private let calendar: Calendar
+    let reader: ListeningTotalsReading
+    let calendar: Calendar
 
     public init(reader: ListeningTotalsReading, calendar: Calendar = .current) {
         self.reader = reader
@@ -215,12 +226,7 @@ public struct StatsService: Sendable {
 
     /// The chart's bars: days for a week or month, weeks for six months, months for a year, years for all time.
     func buckets(for range: StatsRange, in interval: DateInterval) -> [DateInterval] {
-        let unit: Calendar.Component = switch range {
-        case .week, .month: .day
-        case .sixMonths: .weekOfYear
-        case .year: .month
-        case .allTime: .year
-        }
+        let unit = range.barUnit
         var bars: [DateInterval] = []
         var cursor = interval.start
         while cursor < interval.end, let unitInterval = calendar.dateInterval(of: unit, for: cursor) {

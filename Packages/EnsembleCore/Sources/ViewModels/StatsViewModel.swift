@@ -36,6 +36,10 @@ public struct StatsLibraryItems: Sendable {
 @Observable
 public final class StatsViewModel {
     public private(set) var snapshot: StatsSnapshot?
+    /// Every insight card with data for the period, in the default order; the screens arrange them.
+    public private(set) var insights: [InsightCard] = []
+    /// Display names for sources, set by the screen, for the Sources card.
+    @ObservationIgnored public var sourceLabels: [String: String] = [:]
     /// Whether the log holds any listen at all; nil until the first load finishes.
     public private(set) var hasListens: Bool?
     public private(set) var period: StatsPeriod
@@ -45,6 +49,7 @@ public final class StatsViewModel {
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
     @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var loadsInsights = false
 
     public init(
         service: StatsService,
@@ -85,7 +90,9 @@ public final class StatsViewModel {
         return direction < 0 ? snapshot?.previousSeconds != nil : period.offset < 0
     }
 
-    public func reload() async {
+    /// Loads the snapshot, and the insight cards once a screen that shows them has asked.
+    public func reload(includingInsights: Bool? = nil) async {
+        if let includingInsights { loadsInsights = includingInsights }
         loadGeneration += 1
         let generation = loadGeneration
         do {
@@ -93,15 +100,31 @@ public final class StatsViewModel {
             let snapshot = hasListens
                 ? try await service.snapshot(for: period, sourceCompositeKey: sourceCompositeKey)
                 : nil
+            let insights = if loadsInsights, let snapshot {
+                try await service.insights(
+                    for: snapshot,
+                    sourceCompositeKey: sourceCompositeKey,
+                    sourceLabels: sourceLabels,
+                    hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+                )
+            } else {
+                [InsightCard]()
+            }
             // A newer request replaced this one while it ran.
             guard generation == loadGeneration else { return }
             self.hasListens = hasListens
             self.snapshot = snapshot
+            self.insights = insights
         } catch {
             EnsembleLogger.debug("Stats could not load: \(error)")
             guard generation == loadGeneration else { return }
             hasListens = hasListens ?? false
         }
+    }
+
+    /// The entries the user hid, by id.
+    func hiddenIDs(of entries: [StatsEntry]) async -> Set<String> {
+        await libraryItems(for: entries).hidden
     }
 
     /// The library rows for ranked entries: the track each was heard as, and its artist and album.

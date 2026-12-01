@@ -55,16 +55,6 @@ extension StatsRange {
         }
     }
 
-    /// The span a hero chart bar covers.
-    var barUnit: Calendar.Component {
-        switch self {
-        case .week, .month: return .day
-        case .sixMonths: return .weekOfYear
-        case .year: return .month
-        case .allTime: return .year
-        }
-    }
-
     /// Where the chart labels its time axis, and how.
     var axisLabels: (component: Calendar.Component, count: Int, format: Date.FormatStyle) {
         switch self {
@@ -200,7 +190,9 @@ struct StatsSourceMenu: View {
     let viewModel: StatsViewModel
     @Environment(DependencyContainer.self) private var deps
 
-    private var sources: [(key: String, label: String)] {
+    /// The enabled sources with the names the app shows for them.
+    @MainActor
+    static func sources(in deps: DependencyContainer) -> [(key: String, label: String)] {
         deps.accountManager.enabledSources().compactMap { source in
             let key = source.compositeKey
             guard let presentation = deps.accountManager.sourcePresentation(for: key) else { return nil }
@@ -211,6 +203,8 @@ struct StatsSourceMenu: View {
             ))
         }
     }
+
+    private var sources: [(key: String, label: String)] { Self.sources(in: deps) }
 
     private var selectedLabel: String {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"

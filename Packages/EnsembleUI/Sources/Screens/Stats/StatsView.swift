@@ -9,6 +9,7 @@ public struct StatsView: View {
     let nowPlayingVM: NowPlayingViewModel
     let viewModel: StatsViewModel
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var deps
     @State private var items = StatsLibraryItems()
 
     private static let overviewSongCount = 4
@@ -62,7 +63,10 @@ public struct StatsView: View {
         }
         .navigationTitle("Stats")
         .accessibilityIdentifier(StatsIdentifiers.screen)
-        .task { await viewModel.reload() }
+        .task {
+            viewModel.sourceLabels = Dictionary(uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
+            await viewModel.reload(includingInsights: true)
+        }
         .task(id: itemsKey) {
             items = await viewModel.libraryItems(for: candidates)
         }
@@ -80,6 +84,7 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
+                    InsightsTeaser(viewModel: viewModel)
                 }
             }
             .padding(.vertical)
@@ -282,7 +287,7 @@ public struct StatsView: View {
 // MARK: - Controls
 
 /// The W M 6M Y All control, the period stepper and the source menu.
-private struct StatsRangeControls: View {
+struct StatsRangeControls: View {
     let viewModel: StatsViewModel
 
     private var rangeBinding: Binding<StatsRange> {
