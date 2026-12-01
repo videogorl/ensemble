@@ -1592,3 +1592,14 @@ Still owed, with disposable "ZZ Test…" playlists of Plex songs:
 - iPad and Mac native menus.
 - `PlaybackDeviceAcceptanceUITests.testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom` has never run. Its
   fixed dismissal tap sits near a destructive menu item; check it before trusting it.
+
+## Search scope when Apple Music is hidden, 2026-11-30
+
+On an iOS 27.0 simulator, hiding Apple Music in the profile menu with its scope selected removed the scope tabs and
+returned to Library results; showing it again brought the tabs back. A unit test covers Focus filters and removing
+the source. The simulator has no Apple Music access, so no catalog results were loaded. The Apple TV app was only built.
+
+Still owed:
+
+- iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
+- Apple TV: the search scopes disappear and return the same way.
