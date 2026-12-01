@@ -316,7 +316,7 @@ private struct HighlightsPageView: View {
             Text("\(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period))")
                 .font(.title2.weight(.bold))
             if let comparison = StatsFormat.comparison(for: snapshot) {
-                Text(comparison).font(.title3).foregroundColor(.white.opacity(0.9))
+                StatsTrendLabel(comparison, color: .white.opacity(0.9)).font(.title3)
             }
         case .artist:
             if let lead = reel.topArtist {
@@ -433,7 +433,7 @@ private struct HighlightsPageView: View {
         }
         switch page {
         case .total:
-            return "\(periodTitle). \(minutesText) \(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period)). \(StatsFormat.comparison(for: snapshot) ?? "")"
+            return "\(periodTitle). \(minutesText) \(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period)). \(StatsFormat.comparison(for: snapshot)?.text ?? "")"
         case .artist:
             guard let lead = reel.topArtist else { return "" }
             return "Top artist: \(lead.title), \(StatsFormat.minutes(lead.seconds)).\(names(reel.artists.dropFirst()))"

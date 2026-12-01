@@ -65,9 +65,8 @@ struct YourWeekCard: View {
                         .font(.title.weight(.bold))
                         .foregroundColor(EnsembleDesign.Color.primaryText)
                     if let comparison = StatsFormat.comparison(for: snapshot) {
-                        Text(comparison)
+                        StatsTrendLabel(comparison)
                             .font(EnsembleDesign.Typography.cardSubtitle)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
                     if let artist = topArtist {
                         Text("Top artist: \(artist.title)")
