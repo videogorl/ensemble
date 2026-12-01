@@ -271,6 +271,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
     case favorites = "Favorites"
     case search = "Search"
     case downloads = "Downloads"
+    case stats = "Stats"
     case settings = "Settings"
     
     public var id: String { rawValue }
@@ -295,6 +296,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
         case .favorites: return "heart"
         case .search: return "magnifyingglass"
         case .downloads: return "arrow.down.circle"
+        case .stats: return "chart.bar.xaxis"
         case .settings: return "gear"
         }
     }
@@ -386,6 +388,7 @@ public final class SettingsManager {
     private static let trackSwipeLayoutKey = "trackSwipeLayout"
     private static let songsTableColumnsKey = "songsTableColumns"
     private static let demoModeKey = "demoModeEnabled"
+    private static let insightsLayoutKey = "insightsLayout"
 
     /// Every setting, persisted field by field as it changes.
     public private(set) var settings: AppSettings {
@@ -485,6 +488,12 @@ public final class SettingsManager {
     /// Applies or clears the temporary scrobbling value supplied by the active system Focus.
     public func setFocusScrobblingOverride(_ isEnabled: Bool?) {
         settings.focusScrobblingOverride = isEnabled
+    }
+
+    /// Which Insights cards show and in what order; local to this device.
+    public var insightsLayout: InsightsLayout {
+        get { settings.insightsLayout }
+        set { settings.insightsLayout = newValue }
     }
 
     public var enabledTabs: [TabItem] {
@@ -676,6 +685,7 @@ public struct AppSettings: Equatable, Sendable {
     public var focusScrobblingOverride: Bool?
     public var mergingPreferences: EnsembleMergingPreferences
     public var demoModeEnabled: Bool
+    public var insightsLayout: InsightsLayout
 }
 
 extension SettingsManager {
@@ -717,7 +727,8 @@ extension SettingsManager {
             listeningHistoryEnabled: isListeningHistoryEnabled(in: defaults),
             focusScrobblingOverride: focusOverride,
             mergingPreferences: storedMergingPreferences(in: defaults),
-            demoModeEnabled: demoModeEnabled
+            demoModeEnabled: demoModeEnabled,
+            insightsLayout: decoded(insightsLayoutKey, fallback: InsightsLayout.default)
         )
     }
 
@@ -736,6 +747,7 @@ extension SettingsManager {
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
         store(\.trackSwipeLayout, trackSwipeLayoutKey)
         store(\.songsTableColumns, songsTableColumnsKey)
+        store(\.insightsLayout, insightsLayoutKey)
         set(\.allowInsecureConnectionsPolicy, AllowInsecureConnectionsPolicy.defaultsKey) { $0.rawValue }
         set(\.auroraVisualizationEnabled, AuroraVisualizationPreference.enabledKey) { $0 }
         set(\.visualizerEnabled, VisualizerPreference.enabledKey) { $0 }

@@ -1294,3 +1294,17 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Evidence: the recorder saves a listen at 90% and again when it ends, so a listen that has not reached 90%
   when the app is force-quit or crashes is never written (a skip in progress). Impact: slightly low skip
   counts after a quit. Next step: if it matters, also save on app backgrounding; not built.
+
+## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
+
+- Evidence: `HomeView.loadProfileBackgroundImage` and `StatsHeroBackdrop` (Screens/Stats/StatsView.swift) both load the
+  profile photo, look up the cached blur and ask `artworkLoader.blurredImage`.
+- Impact: two copies of about 25 lines drift apart. Not a defect.
+- Next step: extract one `ProfilePhotoBackdrop` view and use it in both, when Home is next touched.
+
+## Suspected: Most Skipped only sees skips Ensemble recorded (2026-11-30)
+
+- Evidence: the Insights "Most Skipped" card counts `skipped` listen rows, and only Ensemble writes those. Plex keeps a
+  running `skipCount` per track with no dates (stats-plan section 3); it is not synced.
+- Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
+- Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.

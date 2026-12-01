@@ -164,6 +164,7 @@ enum TrackListChange: Equatable {
         let rowHeight: CGFloat
         let supplementalMetadataWidth: CGFloat?
         let trackSourceLabels: [String: String]
+        let rowAnnotations: [String: TrackRowAnnotation]
         let currentTrackId: String?
         let availabilityGeneration: UInt64
         let activeDownloadTrackIdentities: Set<String>
@@ -178,6 +179,7 @@ enum TrackListChange: Equatable {
             rowHeight = configuration.rowHeight
             supplementalMetadataWidth = configuration.supplementalMetadataWidth
             trackSourceLabels = configuration.trackSourceLabels
+            rowAnnotations = configuration.rowAnnotations
             currentTrackId = configuration.currentTrackId
             availabilityGeneration = configuration.availabilityGeneration
             activeDownloadTrackIdentities = configuration.activeDownloadTrackIdentities

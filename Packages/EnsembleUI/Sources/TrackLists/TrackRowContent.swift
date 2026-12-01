@@ -36,13 +36,16 @@ struct TrackRowContent: Equatable {
         let sourceLabel = track.sourceCompositeKey.flatMap { configuration.trackSourceLabels[$0] }
         let columnWidths = TrackListLayoutMetrics.metadataColumnWidths(for: configuration.supplementalMetadataWidth)
 
+        let annotation = configuration.rowAnnotations[track.playbackIdentity]
+
         title = track.title
-        trackNumber = isPlaying ? "" : "\(track.trackNumber)"
+        trackNumber = isPlaying ? "" : "\(annotation?.rank ?? track.trackNumber)"
         subtitle = [
             track.artistName,
             configuration.showAlbumName ? track.albumName : nil,
             track.unavailableReason,
-            sourceLabel
+            sourceLabel,
+            annotation?.measure
         ].compactMap { $0 }.joined(separator: " · ")
         duration = track.formattedDuration
         self.isPlaying = isPlaying
@@ -58,7 +61,7 @@ struct TrackRowContent: Equatable {
         showsArtwork = configuration.showArtwork
         showsTrackNumber = configuration.showTrackNumbers
         artistColumnWidth = columnWidths.artist
-        artistColumn = [track.artistName ?? "Unknown Artist", sourceLabel]
+        artistColumn = [track.artistName ?? "Unknown Artist", sourceLabel, annotation?.measure]
             .compactMap { $0 }
             .joined(separator: " · ")
         albumColumn = track.albumName ?? "Unknown Album"

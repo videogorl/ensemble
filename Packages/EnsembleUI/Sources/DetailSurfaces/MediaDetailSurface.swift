@@ -591,6 +591,8 @@ extension MediaDetailSurface {
         @ViewBuilder private let artwork: () -> Artwork
         private let play: () -> Void
         private let shuffle: () -> Void
+        /// Shown as the album-style radio button when set.
+        private let radio: (() -> Void)?
         private let isDisabled: Bool
 
         init(
@@ -602,7 +604,8 @@ extension MediaDetailSurface {
             isDisabled: Bool,
             @ViewBuilder artwork: @escaping () -> Artwork,
             play: @escaping () -> Void,
-            shuffle: @escaping () -> Void
+            shuffle: @escaping () -> Void,
+            radio: (() -> Void)? = nil
         ) {
             self.title = title
             self.subtitle = subtitle
@@ -613,6 +616,7 @@ extension MediaDetailSurface {
             self.artwork = artwork
             self.play = play
             self.shuffle = shuffle
+            self.radio = radio
         }
 
         var body: some View {
@@ -635,21 +639,31 @@ extension MediaDetailSurface {
                     play: play,
                     shuffle: shuffle
                 ) {
-                    EmptyView()
+                    radioButton
                 }
             } wideActions: { availableWidth in
                 AdaptivePlaybackActionRow(
                     availableWidth: availableWidth,
                     isDisabled: isDisabled,
-                    includesExtraActions: false,
+                    includesExtraActions: radio != nil,
                     play: play,
                     shuffle: shuffle
                 ) {
-                    EmptyView()
+                    radioButton
                 }
                 .padding(.bottom, EnsembleDesign.Spacing.lg)
             }
             .padding(.bottom, bottomPadding)
+        }
+
+        @ViewBuilder
+        private var radioButton: some View {
+            if let radio {
+                Button(action: radio) {
+                    IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
+                }
+                .mediaDetailActionButtonStyle(role: .secondary)
+            }
         }
     }
 

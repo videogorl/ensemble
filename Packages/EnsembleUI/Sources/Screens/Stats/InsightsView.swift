@@ -1,0 +1,340 @@
+import Charts
+import EnsembleDesignTokens
+import EnsembleCore
+import SwiftUI
+
+extension StatsIdentifiers {
+    static let insightsSection = "stats.insights"
+    static let insightsSeeAll = "stats.insights.seeAll"
+    static let insightsScreen = "insights.screen"
+    static let insightsEdit = "insights.edit"
+    static let insightsEmpty = "insights.empty"
+    static func insightCard(_ kind: InsightKind) -> String { "insights.card.\(kind.rawValue)" }
+    static let insightDetail = "insights.detail"
+    static let insightDetailNumber = "insights.detail.number"
+    static let insightDetailChart = "insights.detail.chart"
+    static func insightVisibility(_ kind: InsightKind) -> String { "insights.edit.visible.\(kind.rawValue)" }
+}
+
+/// Every insight card for the range and source chosen on Stats, arranged by the user's layout.
+struct InsightsView: View {
+    let viewModel: StatsViewModel
+    @Environment(DependencyContainer.self) private var deps
+    @State private var isEditing = false
+
+    private var cards: [InsightCard] {
+        deps.settingsManager.insightsLayout.arranged(viewModel.insights)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
+                StatsRangeControls(viewModel: viewModel)
+                if cards.isEmpty {
+                    EnsembleStateScaffold(
+                        kind: .empty,
+                        title: "No Insights for This Range",
+                        message: "Try another range, or listen a little more.",
+                        iconSystemName: EnsembleDesign.Icon.stats,
+                        presentation: .compactFooter
+                    )
+                    .accessibilityIdentifier(StatsIdentifiers.insightsEmpty)
+                }
+                ForEach(cards) { card in
+                    NavigationLink {
+                        InsightDetailView(kind: card.kind, viewModel: viewModel)
+                    } label: {
+                        InsightCardView(card: card, isCompact: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(StatsIdentifiers.insightCard(card.kind))
+                }
+            }
+            .padding()
+        }
+        .miniPlayerBottomSpacing()
+        .navigationTitle("Insights")
+        .accessibilityIdentifier(StatsIdentifiers.insightsScreen)
+        .toolbar {
+            ToolbarItem {
+                Button("Edit Cards") { isEditing = true }
+                    .accessibilityIdentifier(StatsIdentifiers.insightsEdit)
+            }
+        }
+        .sheet(isPresented: $isEditing) { InsightsEditSheet() }
+        .task { await viewModel.reload(includingInsights: true) }
+    }
+}
+
+/// The two-card preview at the bottom of Stats.
+struct InsightsTeaser: View {
+    let viewModel: StatsViewModel
+    @Environment(DependencyContainer.self) private var deps
+
+    private var cards: [InsightCard] {
+        Array(deps.settingsManager.insightsLayout.arranged(viewModel.insights).prefix(2))
+    }
+
+    var body: some View {
+        if !cards.isEmpty {
+            VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+                HStack {
+                    EnsembleContentSectionHeader("Insights")
+                    Spacer()
+                    NavigationLink {
+                        InsightsView(viewModel: viewModel)
+                    } label: {
+                        Text("See All").font(EnsembleDesign.Typography.chipLabel)
+                    }
+                    .accessibilityIdentifier(StatsIdentifiers.insightsSeeAll)
+                }
+                ForEach(cards) { card in
+                    NavigationLink {
+                        InsightDetailView(kind: card.kind, viewModel: viewModel)
+                    } label: {
+                        InsightCardView(card: card, isCompact: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(StatsIdentifiers.insightCard(card.kind))
+                }
+            }
+            .padding(.horizontal)
+            .accessibilityIdentifier(StatsIdentifiers.insightsSection)
+        }
+    }
+}
+
+// MARK: - Card
+
+/// A rounded card: a small accent label, one sentence saying what was found, then a small chart.
+struct InsightCardView: View {
+    let card: InsightCard
+    let isCompact: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
+            Text(card.kind.label)
+                .font(EnsembleDesign.Typography.cardSubtitle.weight(.semibold))
+                .foregroundColor(EnsembleDesign.Color.accent)
+            Text(card.headline)
+                .font(EnsembleDesign.Typography.rowPrimary.weight(.semibold))
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            InsightChart(data: card.chart, isCompact: isCompact)
+                .frame(height: isCompact ? 96 : 240)
+                .allowsHitTesting(false)
+        }
+        .padding(EnsembleDesign.Spacing.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            EnsembleDesign.Color.groupedSurface,
+            in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
+        )
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Detail
+
+/// One card at full size: the range control, a large number, one chart and a few plain facts.
+/// Every card kind uses this page.
+struct InsightDetailView: View {
+    let kind: InsightKind
+    let viewModel: StatsViewModel
+
+    private var card: InsightCard? { viewModel.insights.first { $0.kind == kind } }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
+                StatsRangeControls(viewModel: viewModel)
+                if let card {
+                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                        Text(card.number)
+                            .font(.system(size: 56, weight: .bold, design: .rounded))
+                            .foregroundColor(EnsembleDesign.Color.accent)
+                            .accessibilityIdentifier(StatsIdentifiers.insightDetailNumber)
+                        Text(card.numberCaption)
+                            .font(EnsembleDesign.Typography.stateMessage)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    }
+                    Text(card.headline)
+                        .font(EnsembleDesign.Typography.detailSubtitle.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    InsightChart(data: card.chart, isCompact: false)
+                        .frame(height: 260)
+                        .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
+                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
+                        ForEach(card.facts, id: \.self) { fact in
+                            Text(fact)
+                                .font(EnsembleDesign.Typography.stateMessage)
+                                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        }
+                    }
+                } else {
+                    EnsembleStateScaffold(
+                        kind: .empty,
+                        title: "No Data for This Range",
+                        message: "Try another range.",
+                        iconSystemName: EnsembleDesign.Icon.stats,
+                        presentation: .compactFooter
+                    )
+                }
+            }
+            .padding()
+        }
+        .miniPlayerBottomSpacing()
+        .navigationTitle(kind.label)
+        .accessibilityIdentifier(StatsIdentifiers.insightDetail)
+    }
+}
+
+// MARK: - Chart
+
+/// The one chart view every card uses; the card's data picks the form.
+struct InsightChart: View {
+    let data: InsightChartData
+    let isCompact: Bool
+
+    var body: some View {
+        switch data {
+        case let .trend(points, split, earlier, recent, unit):
+            trend(points, split: split, earlier: earlier, recent: recent, unit: unit)
+        case let .series(points, unit, valueName):
+            Chart(points) { point in
+                BarMark(x: .value("Period", point.date, unit: unit), y: .value(valueName, point.value))
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .cornerRadius(2)
+            }
+            .chartYAxis(isCompact ? .hidden : .automatic)
+        case let .clock(minutes, firstWeekday):
+            clock(minutes, firstWeekday: firstWeekday)
+        case let .shares(valueName, shares):
+            Chart(shares) { share in
+                BarMark(x: .value(valueName, share.value), y: .value("Name", share.label))
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .cornerRadius(3)
+                    .annotation(position: .trailing) {
+                        Text("\(Int((share.fraction * 100).rounded()))%")
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    }
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis {
+                AxisMarks { _ in AxisValueLabel().font(EnsembleDesign.Typography.cardMetadata) }
+            }
+        }
+    }
+
+    private func trend(_ points: [InsightPoint], split: Int, earlier: Double, recent: Double, unit: Calendar.Component) -> some View {
+        let calendar = Calendar.current
+        func end(of index: Int) -> Date {
+            calendar.date(byAdding: unit, value: 1, to: points[index].date) ?? points[index].date
+        }
+        return Chart {
+            ForEach(points) { point in
+                BarMark(x: .value("Period", point.date, unit: unit), y: .value("Minutes", point.value))
+                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.45))
+                    .cornerRadius(2)
+            }
+            if split > 0, split < points.count {
+                RuleMark(xStart: .value("Start", points[0].date), xEnd: .value("End", end(of: split - 1)), y: .value("Earlier average", earlier))
+                    .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                RuleMark(xStart: .value("Start", points[split].date), xEnd: .value("End", end(of: points.count - 1)), y: .value("Recent average", recent))
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+        }
+        .chartYAxis(isCompact ? .hidden : .automatic)
+    }
+
+    /// Weekday rows by hour columns, darker where more was heard.
+    private func clock(_ minutes: [Double], firstWeekday: Int) -> some View {
+        let symbols = Calendar.current.veryShortWeekdaySymbols
+        let weekdays = (0..<7).map { (firstWeekday - 1 + $0) % 7 }
+        let peak = max(minutes.max() ?? 1, 1)
+        return Chart {
+            ForEach(Array(weekdays.enumerated()), id: \.element) { row, weekday in
+                ForEach(0..<24, id: \.self) { hour in
+                    RectangleMark(
+                        x: .value("Hour", hour),
+                        y: .value("Day", row),
+                        width: .ratio(0.92), height: .ratio(0.9)
+                    )
+                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.08 + 0.92 * minutes[weekday * 24 + hour] / peak))
+                }
+            }
+        }
+        .chartXScale(domain: -0.5...23.5)
+        .chartYScale(domain: 6.5...(-0.5))
+        .chartXAxis {
+            AxisMarks(values: [0, 6, 12, 18]) { value in
+                AxisValueLabel {
+                    if let hour = value.as(Int.self) { Text(hour == 0 ? "12a" : hour == 12 ? "12p" : hour < 12 ? "\(hour)a" : "\(hour - 12)p") }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(values: Array(0..<7)) { value in
+                AxisValueLabel {
+                    if let row = value.as(Int.self), row < weekdays.count { Text(symbols[weekdays[row]]) }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Editing
+
+/// Reorder and hide the Insights cards; the choice is saved on this device.
+private struct InsightsEditSheet: View {
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(\.dismiss) private var dismiss
+
+    private var layout: InsightsLayout { deps.settingsManager.insightsLayout }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(layout.fullOrder) { kind in
+                    Toggle(kind.label, isOn: visibility(kind))
+                        .accessibilityIdentifier(StatsIdentifiers.insightVisibility(kind))
+                }
+                .onMove { source, destination in
+                    var order = layout.fullOrder
+                    order.move(fromOffsets: source, toOffset: destination)
+                    deps.settingsManager.insightsLayout.order = order
+                }
+            }
+            .navigationTitle("Edit Cards")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .environment(\.editMode, .constant(.active))
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 480)
+        #endif
+    }
+
+    private func visibility(_ kind: InsightKind) -> Binding<Bool> {
+        Binding(
+            get: { !layout.hidden.contains(kind) },
+            set: { isShown in
+                if isShown {
+                    deps.settingsManager.insightsLayout.hidden.remove(kind)
+                } else {
+                    deps.settingsManager.insightsLayout.hidden.insert(kind)
+                }
+            }
+        )
+    }
+}

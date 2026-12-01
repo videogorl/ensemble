@@ -264,6 +264,12 @@ private struct NavigationTabContentView: View {
             #else
             DownloadsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.downloads)
             #endif
+        case .stats:
+            #if os(tvOS)
+            EmptyView() // The TV app has no stats.
+            #else
+            StatsView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.stats)
+            #endif
         case .settings:
             ProfileView()
         }

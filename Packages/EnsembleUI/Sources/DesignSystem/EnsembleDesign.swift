@@ -268,6 +268,8 @@ public extension TabItem {
             return EnsembleDesign.Icon.search
         case .downloads:
             return EnsembleDesign.Icon.download
+        case .stats:
+            return EnsembleDesign.Icon.stats
         case .settings:
             return EnsembleDesign.Icon.settings
         }
