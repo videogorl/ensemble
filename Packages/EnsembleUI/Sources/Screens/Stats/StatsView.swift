@@ -136,7 +136,7 @@ public struct StatsView: View {
     private func hero(_ snapshot: StatsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
             (Text("You listened for ")
-                + Text("\(StatsFormat.minuteCount(snapshot.totalSeconds).formatted()) minutes")
+                + Text(StatsFormat.counted(StatsFormat.minuteCount(snapshot.totalSeconds), "minute", "minutes"))
                 .foregroundColor(EnsembleDesign.Color.accent)
                 + Text(" \(StatsFormat.phrase(for: snapshot.period))."))
                 .font(EnsembleDesign.Typography.screenTitle)
@@ -148,7 +148,7 @@ public struct StatsView: View {
             }
 
             if snapshot.songCount > 0 {
-                Text("\(snapshot.songCount.formatted()) different songs · \(snapshot.artistCount.formatted()) artists")
+                Text("\(StatsFormat.counted(snapshot.songCount, "different song", "different songs")) · \(StatsFormat.counted(snapshot.artistCount, "artist", "artists"))")
                     .font(EnsembleDesign.Typography.stateMessage)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }

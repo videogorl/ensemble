@@ -83,12 +83,17 @@ enum StatsFormat {
     }
 
     static func plays(_ count: Int) -> String {
-        count == 1 ? "1 play" : "\(count.formatted()) plays"
+        counted(count, "play", "plays")
+    }
+
+    /// "1 minute", "1,234 minutes".
+    static func counted(_ count: Int, _ singular: String, _ plural: String) -> String {
+        "\(count.formatted()) \(count == 1 ? singular : plural)"
     }
 
     /// For an artist or album, whose count is plays of its songs, not listens of the whole thing.
     static func songPlays(_ count: Int) -> String {
-        count == 1 ? "1 song play" : "\(count.formatted()) song plays"
+        counted(count, "song play", "song plays")
     }
 
     /// "Nov 24 – 30, 2026", "November 2026", "Jun – Nov 2026", "2026" or "All Time".
