@@ -308,7 +308,7 @@ public struct StatsService: Sendable {
         return groups.map { $0.value.entry(kind: kind, id: $0.key) }
     }
 
-    private static func artistLabel(_ name: String?) -> String {
+    static func artistLabel(_ name: String?) -> String {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? unknownArtistName : trimmed
     }
@@ -327,7 +327,7 @@ public struct StatsService: Sendable {
     /// The same song on two sources counts once. Listen rows carry no track or disc number or
     /// duration to build the library's `EnsembleMergeIdentity.track` from, so copies match on
     /// normalized title, artist and album. A row with no title stays its own song.
-    private static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+    static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .song) { total in
             songKey(title: total.title, artist: total.artistName, album: total.albumName)
                 ?? "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
@@ -337,13 +337,13 @@ public struct StatsService: Sendable {
         }
     }
 
-    private static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+    static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .artist) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
             (artistLabel($0.artistName), nil)
         }
     }
 
-    private static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+    static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .album) { total in
             guard let album = EnsembleMergeIdentity.normalized(total.albumName) else { return nil }
             return "\(album)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"

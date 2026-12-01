@@ -99,11 +99,13 @@ final class StatsUITests: XCTestCase {
             let title = label("stats.period.title")
             titles.append(title)
             numbers[name] = heroNumber()
-            log("range \(name): period=\"\(title)\" minutes=\(numbers[name].map(String.init) ?? "none") hero=\"\(label("stats.hero.title"))\" prevEnabled=\(el("stats.period.previous").isEnabled) nextEnabled=\(el("stats.period.next").isEnabled)")
+            log("range \(name): period=\"\(title)\" minutes=\(numbers[name].map(String.init) ?? "none") hero=\"\(label("stats.hero.title"))\" prevExists=\(el("stats.period.previous").exists) nextEnabled=\(el("stats.period.next").exists && el("stats.period.next").isEnabled)")
             if name == "All" {
-                check(!el("stats.period.previous").isEnabled && !el("stats.period.next").isEnabled, "All has both steppers disabled")
+                // All time has no earlier period, so the pinned period bar is not shown.
+                check(!el("stats.period.previous").exists && !el("stats.period.next").exists, "All has no period bar")
             } else {
                 check(!el("stats.period.next").isEnabled, "\(name): the current period's Next is disabled")
+                check(!title.hasPrefix("Past 7 days"), "\(name): the period label shows only dates (\(title))")
             }
         }
         check(Set(titles).count == titles.count, "the period label differs for every range: \(titles)")
@@ -166,6 +168,7 @@ final class StatsUITests: XCTestCase {
         let metric = el("stats.ranking.metric")
         if metric.exists {
             metric.buttons.element(boundBy: 1).tap()
+            check(app.cells.element(boundBy: 1).exists, "the list still shows its first row right after the Plays switch")
             check(waitUntil(15) { self.cellText(self.app.cells.element(boundBy: 1)) != minutesLabel }, "the Plays switch changes the measure text")
             let plays = cellText(app.cells.element(boundBy: 1))
             log("Top Songs rows (Plays): \(plays)")
@@ -437,7 +440,9 @@ final class StatsUITests: XCTestCase {
             check(waitFor("insights.detail", 20), "\(kind) detail opens")
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
-            app.swipeUp()
+            // On to what made the number up.
+            if !scrollTo("insights.detail.breakdown") { app.swipeUp() }
+            scrollContent(by: 160)
             Thread.sleep(forTimeInterval: 1)
             shot("\(prefix)-detail-scrolled")
             if kind == "artistOrbit" {
@@ -486,6 +491,7 @@ final class StatsUITests: XCTestCase {
             app.swipeUp()
         }
         check(reached, "the Insights teaser's last card scrolled fully into view")
+        check(el("stats.period.title").exists && el("stats.period.title").isHittable, "the period bar stays pinned while the page is scrolled")
         Thread.sleep(forTimeInterval: 1)
         shot("09-stats-year-bottom")
     }

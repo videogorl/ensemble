@@ -94,7 +94,7 @@ struct ArtistOrbitView: View {
     @State private var phase = 0.0
 
     private var labelHeight: Double { isCompact ? 0 : 18 }
-    private var gap: Double { isCompact ? 3 : 6 }
+    private var gap: Double { isCompact ? 4 : 6 }
 
     var body: some View {
         GeometryReader { proxy in
@@ -144,7 +144,7 @@ struct ArtistOrbitView: View {
         let share = shares[placement.index]
         let opacity = placement.index == 0 ? 1 : placement.index <= OrbitLayout.innerRingCount ? 0.7 : 0.4
         return Group {
-            if !isCompact, let entry = share.entryID.flatMap({ artwork?.entries[$0] }), let artwork {
+            if let entry = share.entryID.flatMap({ artwork?.entries[$0] }), let artwork {
                 StatsEntryArtwork(kind: .artists, entry: entry, items: artwork.items, size: placement.diameter > 60 ? .card : .tiny, dimension: placement.diameter)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(EnsembleDesign.Color.accent.opacity(opacity), lineWidth: 2))

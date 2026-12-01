@@ -3,10 +3,10 @@ import XCTest
 @testable import EnsembleCore
 
 final class StatsInsightsTests: XCTestCase {
-    private let plex = "plex:acct:srv:3"
-    private let apple = "appleMusic:device:system:library"
+    let plex = "plex:acct:srv:3"
+    let apple = "appleMusic:device:system:library"
 
-    private func calendar(_ zone: String = "UTC") -> Calendar {
+    func calendar(_ zone: String = "UTC") -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: zone)!
         calendar.firstWeekday = 2
@@ -14,16 +14,16 @@ final class StatsInsightsTests: XCTestCase {
         return calendar
     }
 
-    private func date(_ text: String) -> Date {
+    func date(_ text: String) -> Date {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text + ":00Z")!
     }
 
     /// Monday 2026-11-30, noon UTC.
-    private var now: Date { date("2026-11-30T12:00") }
+    var now: Date { date("2026-11-30T12:00") }
 
-    private func listen(
+    func listen(
         _ id: String,
         source: String? = nil,
         track: String = "t1",
@@ -48,17 +48,8 @@ final class StatsInsightsTests: XCTestCase {
         )
     }
 
-    private func cards(
-        _ rows: [ListenRecord],
-        range: StatsRange = .week,
-        offset: Int = 0,
-        zone: String = "UTC",
-        sources: Set<String>? = nil,
-        now override: Date? = nil,
-        hidden: Set<String> = [],
-        labels: [String: String] = [:],
-        playlists: [String: StatsPlaylist] = [:]
-    ) async throws -> [InsightKind: InsightCard] {
+    /// A service over an on-disk log holding `rows`.
+    func makeService(_ rows: [ListenRecord], zone: String = "UTC") async throws -> StatsService {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -70,7 +61,21 @@ final class StatsInsightsTests: XCTestCase {
                 _ = try await repository.importListens([row])
             }
         }
-        let stats = StatsService(reader: repository, calendar: calendar(zone))
+        return StatsService(reader: repository, calendar: calendar(zone))
+    }
+
+    private func cards(
+        _ rows: [ListenRecord],
+        range: StatsRange = .week,
+        offset: Int = 0,
+        zone: String = "UTC",
+        sources: Set<String>? = nil,
+        now override: Date? = nil,
+        hidden: Set<String> = [],
+        labels: [String: String] = [:],
+        playlists: [String: StatsPlaylist] = [:]
+    ) async throws -> [InsightKind: InsightCard] {
+        let stats = try await makeService(rows, zone: zone)
         let at = override ?? now
         let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sources: sources, now: at)
         let result = try await stats.insights(
@@ -127,7 +132,11 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(minutes[(4 - 1) * 24 + 17], 16, accuracy: 0.001) // Wednesday is weekday 4, hour 17
     }
 
-    // MARK: - Streak
+    // MARK: - Streak (a fact on Listening Time)
+
+    private func streakFact(_ card: InsightCard?) -> String? {
+        card?.facts.first { $0.contains("streak") }
+    }
 
     func testAStreakRunsAcrossLocalMidnightNotUTCMidnight() async throws {
         // 07:30 and 08:30 UTC on 29 November are 23:30 on the 28th and 00:30 on the 29th in Los Angeles.
@@ -140,8 +149,9 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-29T08:30"),
         ], now: date("2026-11-30T12:00"))
 
-        XCTAssertEqual(found[.streak]?.number, "2")
-        XCTAssertEqual(sameDayUTC[.streak]?.number, "1")
+        XCTAssertEqual(streakFact(found[.listeningTime]), "Current streak 2 days · longest 2 days")
+        XCTAssertEqual(streakFact(sameDayUTC[.listeningTime]), "Current streak 1 day · longest 1 day")
+        XCTAssertNil(found[.streak], "the Streak card is retired")
     }
 
     func testTheCurrentStreakCountsOnlyWhileItReachesTodayOrYesterday() async throws {
@@ -161,9 +171,9 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-21T09:00"),
         ], offset: -1)
 
-        XCTAssertEqual(running[.streak]?.headline, "Your listening streak is 3 days.")
-        XCTAssertEqual(broken[.streak]?.headline, "Your longest listening streak was 3 days.")
-        XCTAssertEqual(earlierWeek[.streak]?.headline, "Your longest listening streak was 2 days.")
+        XCTAssertEqual(streakFact(running[.listeningTime]), "Current streak 3 days · longest 3 days")
+        XCTAssertEqual(streakFact(broken[.listeningTime]), "Longest streak 3 days · no current streak")
+        XCTAssertEqual(streakFact(earlierWeek[.listeningTime]), "Longest streak 2 days · no current streak")
     }
 
     // MARK: - Discovery
@@ -312,7 +322,9 @@ final class StatsInsightsTests: XCTestCase {
 
         XCTAssertTrue(found[.onRepeat]?.headline.lowercased().hasPrefix("you played merged 4 times on") ?? false, found[.onRepeat]?.headline ?? "")
         guard case let .series(points, _, _)? = found[.onRepeat]?.chart else { return XCTFail("no series") }
-        XCTAssertEqual(points.map(\.value), [4])
+        // One bar per day of the week, empty days included, so the field is not a single spike.
+        XCTAssertEqual(points.count, 7)
+        XCTAssertEqual(points.map(\.value).reduce(0, +), 4)
     }
 
     // MARK: - Artist Orbit
@@ -406,8 +418,8 @@ final class StatsInsightsTests: XCTestCase {
     // MARK: - Layout
 
     func testTheLayoutOrdersHidesAndKeepsNewKinds() throws {
-        let layout = InsightsLayout(order: [.streak, .devices], hidden: [.devices, .genres])
-        XCTAssertEqual(Array(layout.fullOrder.prefix(2)), [.streak, .devices])
+        let layout = InsightsLayout(order: [.genres, .devices], hidden: [.devices, .genres])
+        XCTAssertEqual(Array(layout.fullOrder.prefix(2)), [.genres, .devices])
         XCTAssertEqual(Set(layout.fullOrder), Set(InsightKind.allCases))
         // A user who saved the order before the newest kinds existed gets them after their own cards, shown.
         let before = InsightsLayout(order: InsightKind.allCases.filter { ![.artistOrbit, .milestones, .playlists].contains($0) }.reversed(), hidden: [])
@@ -420,6 +432,12 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(decoded.order, [.streak, .discovery])
         XCTAssertEqual(decoded.hidden, [.sources])
         XCTAssertEqual(decoded.fullOrder.count, InsightKind.allCases.count)
+        // The retired Streak card stays decodable but is never listed or arranged.
+        XCTAssertFalse(decoded.fullOrder.contains(.streak))
+        XCTAssertEqual(decoded.fullOrder.first, .discovery)
+        let old = InsightsLayout(order: [.streak, .devices], hidden: [.streak])
+        let streakCard = InsightCard(kind: .streak, headline: "", number: "", numberCaption: "", facts: [], chart: .orbit([]))
+        XCTAssertTrue(old.arranged([streakCard]).isEmpty)
         let roundTrip = try JSONDecoder().decode(InsightsLayout.self, from: JSONEncoder().encode(layout))
         XCTAssertEqual(roundTrip, layout)
     }

@@ -20,9 +20,14 @@ struct StatsRankingView: View {
 
     private var rankedEntries: [StatsEntry] { viewModel.ranked(entryKind, by: metric) }
 
-    /// The rows resolved for exactly this snapshot and measure; rows for another are ignored, so a
-    /// source or range switch never leaves Play and Shuffle on the old copies.
-    private var itemsKey: String { "\(viewModel.revision)|\(metric.rawValue)" }
+    /// The rows resolved for exactly this snapshot; rows for another are ignored, so a source or range
+    /// switch never leaves Play and Shuffle on the old copies. They cover both measures' lists, so
+    /// switching Minutes and Plays only reorders what is already on screen.
+    private var itemsKey: String { "\(viewModel.revision)" }
+    private var resolvedEntries: [StatsEntry] {
+        var seen = Set<String>()
+        return (viewModel.ranked(entryKind, by: .minutes) + viewModel.ranked(entryKind, by: .plays)).filter { seen.insert($0.id).inserted }
+    }
     private var isResolved: Bool { items.key == itemsKey }
     private var currentItems: StatsLibraryItems { isResolved ? items : StatsLibraryItems() }
     private var entries: [StatsEntry] { isResolved ? items.visible(rankedEntries) : [] }
@@ -46,9 +51,11 @@ struct StatsRankingView: View {
         }
         .task(id: itemsKey) {
             let key = itemsKey
-            let resolved = await viewModel.libraryItems(for: rankedEntries, key: key)
+            let resolved = await viewModel.libraryItems(for: resolvedEntries, key: key)
             if !Task.isCancelled { items = resolved }
         }
+        // The previous period's ranking arrives after the list, which never waits for it.
+        .task(id: viewModel.revision) { await viewModel.loadMovements() }
     }
 }
 
@@ -98,6 +105,7 @@ private struct StatsEntryList: View {
             }
         }
         .listStyle(.plain)
+        .animation(.default, value: metric)
         .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .miniPlayerBottomSpacing()
     }
@@ -105,10 +113,13 @@ private struct StatsEntryList: View {
     @ViewBuilder
     private func row(rank: Int, entry: StatsEntry) -> some View {
         let label = HStack(spacing: EnsembleDesign.Spacing.md) {
-            Text("\(rank)")
-                .font(.title3.weight(.bold).monospacedDigit())
-                .foregroundColor(EnsembleDesign.Color.accent)
-                .frame(minWidth: 32)
+            HStack(spacing: 0) {
+                Text("\(rank)")
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                    .frame(minWidth: 28)
+                RankMovementMarker(movement: viewModel.movement(of: entry, rank: rank, by: metric), period: viewModel.period)
+            }
             StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)
@@ -180,9 +191,12 @@ private struct StatsSongsList: View {
         var annotations: [String: TrackRowAnnotation] = [:]
         for (index, entry) in entries.enumerated() {
             guard let track = items.tracks[entry.id] else { continue }
+            // The native table's number column is a fixed label, so movement rides with the measure.
+            let measure = metric == .plays ? StatsFormat.plays(entry.plays) : StatsFormat.minutes(entry.seconds)
+            let moved = viewModel.movement(of: entry, rank: index + 1, by: metric).shortText
             annotations[track.playbackIdentity] = TrackRowAnnotation(
                 rank: index + 1,
-                measure: metric == .plays ? StatsFormat.plays(entry.plays) : StatsFormat.minutes(entry.seconds)
+                measure: [measure, moved].compactMap { $0 }.joined(separator: " · ")
             )
         }
         return annotations

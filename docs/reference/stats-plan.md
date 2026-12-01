@@ -173,6 +173,27 @@ All in `EnsembleUI`, charts with Swift Charts:
   VoiceOver runs, and holds a snapshot from when it opened. Full-screen cover on iPhone, sheet on iPad and Mac. The
   summary and the Stats toolbar share one 1080 x 1920 image (`ImageRenderer`, artwork resolved first) with the period,
   minutes, top artist, top three songs, top album artwork and the app name. Not on tvOS.
+- Step 7, third slice (Felicity's review): **Insight detail breakdowns**. A detail page keeps the range control,
+  the big number and one chart, then lists what made the number up, loaded when the page opens
+  (`StatsService.breakdown`, grouped fetches over the period; the card list does no extra work): Discovery names the
+  new artists (first heard date) and the top familiar ones; Devices, Genres, Decades and Sources give minutes, share
+  and top artists; the Clock lists top hours and weekday totals; On Repeat, Most Skipped and Top Album list their
+  songs. Rows (`InsightRow`) carry a subtitle, an optional entry (artwork, opens the artist or album, plays the
+  song) and a section header. **Streak is folded into Listening Time**: a fact ("8 days in a row · longest 47") and,
+  on the detail page, a calendar grid of weeks by weekdays (all time shows the last 53 weeks). `InsightKind.streak`
+  stays decodable so saved layouts load; it is never listed. The reel no longer offers a Streak page. The detail
+  breakdown for Playlists & Stations, Milestones and Artist Orbit is the card's own rows. Genres and Decades name
+  top artists (not albums), and new songs are not counted (they need a per-song first-heard query).
+- Stats header: the source picker is a toolbar item; the period stepper is pinned under the navigation bar
+  (`safeAreaInset`), shows just the dates, in the accent colour for the current period, and is absent for All Time.
+  Comparison lines carry a trend arrow (`StatsComparison`, `StatsTrend`).
+- Rank movement: Top Artists, Songs and Albums (Stats and the See All pages) mark each entry against the previous
+  period of the same range (`StatsService.previousRanking`, one grouped fetch, loaded after the list by
+  `StatsViewModel.loadMovements`; never for the Home card). Up or down arrow, a sparkle for an entry not heard before;
+  nothing when unchanged, for All Time, or when the previous period has no listening. Ranks are not capped at 100
+  there, so an entry that rose from 140th is an up arrow. Song rows on the native table show the movement in the
+  measure text ("54 min · ↑ from 5") because the number column is a fixed label.
+- A Minutes/Plays switch reorders rows already resolved for both measures instead of resolving them again.
 - Later: widget, watch.
 
 ## 5. Steps

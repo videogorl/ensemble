@@ -27,7 +27,7 @@ public struct HighlightReel: Identifiable, Sendable {
     /// A reel needs at least this many pages to be offered.
     public static let minimumPages = 3
     /// Insights worth a page of their own, best first; the first two the period has are used.
-    static let insightPreference: [InsightKind] = [.listeningClock, .streak, .onRepeat, .discovery]
+    static let insightPreference: [InsightKind] = [.listeningClock, .onRepeat, .discovery]
     /// The lead entry and the four small ones after it.
     static let entriesPerPage = 5
 

@@ -74,6 +74,7 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.screen)
         #if !os(tvOS)
         .toolbar {
+            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             if let reel = highlightReel {
                 ToolbarItem {
                     ShareLink(
@@ -98,6 +99,13 @@ public struct StatsView: View {
             let resolved = await viewModel.libraryItems(for: viewModel.overviewCandidates, key: key)
             if !Task.isCancelled { items = resolved }
         }
+        // The previous period's ranking arrives after the lists, which never wait for it.
+        .task(id: viewModel.revision) { await viewModel.loadMovements() }
+    }
+
+    /// How an entry on these lists (ranked by minutes) moved against the previous period.
+    private func movement(_ entry: StatsEntry, _ rank: Int) -> RankMovement {
+        viewModel.movement(of: entry, rank: rank, by: .minutes)
     }
 
     private var content: some View {
@@ -113,11 +121,12 @@ public struct StatsView: View {
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
                     AppleMusicReplayShelf(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-                    InsightsTeaser(viewModel: viewModel)
+                    InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
             .padding(.vertical)
         }
+        .statsPeriodBar(viewModel)
         .foregroundScrollActivity()
         .miniPlayerBottomSpacing()
     }
@@ -125,7 +134,7 @@ public struct StatsView: View {
     // MARK: - Hero
 
     private func hero(_ snapshot: StatsSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
             (Text("You listened for ")
                 + Text("\(StatsFormat.minuteCount(snapshot.totalSeconds).formatted()) minutes")
                 .foregroundColor(EnsembleDesign.Color.accent)
@@ -134,9 +143,8 @@ public struct StatsView: View {
                 .accessibilityIdentifier(StatsIdentifiers.heroTitle)
 
             if let comparison = StatsFormat.comparison(for: snapshot) {
-                Text(comparison)
+                StatsTrendLabel(comparison)
                     .font(EnsembleDesign.Typography.stateMessage)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
 
             if snapshot.songCount > 0 {
@@ -198,9 +206,12 @@ public struct StatsView: View {
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
         let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            Text("\(rank)")
-                .font(.system(size: 44, weight: .heavy, design: .rounded))
-                .foregroundColor(EnsembleDesign.Color.accent)
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                Text("\(rank)")
+                    .font(.system(size: 44, weight: .heavy, design: .rounded))
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 18)
+            }
             StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
@@ -247,10 +258,13 @@ public struct StatsView: View {
             nowPlayingVM.play(tracks: [track])
         } label: {
             HStack(spacing: EnsembleDesign.Spacing.md) {
-                Text("\(rank)")
-                    .font(.title3.weight(.bold).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.accent)
-                    .frame(width: 28)
+                HStack(spacing: 0) {
+                    Text("\(rank)")
+                        .font(.title3.weight(.bold).monospacedDigit())
+                        .foregroundColor(EnsembleDesign.Color.accent)
+                        .frame(width: 28)
+                    RankMovementMarker(movement: movement(entry, rank), period: viewModel.period)
+                }
                 StatsEntryArtwork(kind: .songs, entry: entry, items: currentItems, size: .tiny, dimension: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
@@ -294,8 +308,11 @@ public struct StatsView: View {
                 dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
             )
             .overlay(alignment: .topLeading) {
-                Text("\(rank)")
-                    .font(.headline.weight(.heavy).monospacedDigit())
+                HStack(spacing: 2) {
+                    Text("\(rank)")
+                        .font(.headline.weight(.heavy).monospacedDigit())
+                    RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 12)
+                }
                     .foregroundColor(EnsembleDesign.Color.onAccent)
                     .padding(.horizontal, EnsembleDesign.Spacing.sm)
                     .padding(.vertical, EnsembleDesign.Spacing.xxs)
@@ -329,7 +346,7 @@ public struct StatsView: View {
 
 // MARK: - Controls
 
-/// The W M 6M Y All control, the period stepper and the source menu.
+/// The W M 6M Y All control.
 struct StatsRangeControls: View {
     let viewModel: StatsViewModel
 
@@ -341,28 +358,51 @@ struct StatsRangeControls: View {
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.md) {
-            Picker("Range", selection: rangeBinding) {
-                ForEach(StatsRange.allCases) { range in
-                    Text(range.shortTitle)
-                        .accessibilityLabel(range.accessibilityName)
-                        .tag(range)
-                }
+        Picker("Range", selection: rangeBinding) {
+            ForEach(StatsRange.allCases) { range in
+                Text(range.shortTitle)
+                    .accessibilityLabel(range.accessibilityName)
+                    .tag(range)
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier(StatsIdentifiers.range)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(StatsIdentifiers.range)
+    }
+}
 
+extension View {
+    /// Pins the period stepper under the navigation bar while the content scrolls beneath it.
+    func statsPeriodBar(_ viewModel: StatsViewModel) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) { StatsPeriodBar(viewModel: viewModel) }
+    }
+}
+
+/// Previous and next arrows around the period's dates, accent-coloured while it is the current period.
+/// All time has no stepping, so it has no bar.
+struct StatsPeriodBar: View {
+    let viewModel: StatsViewModel
+
+    var body: some View {
+        if viewModel.period.range.isSteppable {
             HStack(spacing: EnsembleDesign.Spacing.sm) {
                 stepButton(direction: -1, systemImage: EnsembleDesign.Icon.back, identifier: StatsIdentifiers.periodPrevious, label: "Previous period")
                 Text(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period))
                     .font(EnsembleDesign.Typography.cardTitle)
+                    .foregroundColor(viewModel.period.offset == 0 ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .accessibilityIdentifier(StatsIdentifiers.periodTitle)
                 stepButton(direction: 1, systemImage: EnsembleDesign.Icon.chevronRight, identifier: StatsIdentifiers.periodNext, label: "Next period")
                 Spacer(minLength: 0)
-                StatsSourceMenu(viewModel: viewModel)
             }
+            .padding(.horizontal)
+            .padding(.vertical, EnsembleDesign.Spacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(tvOS)
+            .background(.regularMaterial)
+            #else
+            .background(.bar)
+            #endif
         }
     }
 

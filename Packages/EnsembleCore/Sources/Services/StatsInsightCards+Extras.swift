@@ -33,7 +33,7 @@ extension StatsService {
             facts: ["These \(artists.count) artists made up \(Self.percent(shown / total)) of your listening time."],
             chart: .orbit(shares),
             rows: artists.enumerated().map { index, artist in
-                InsightRow(title: "\(index + 1). \(artist.title)", detail: "\(Self.minutes(artist.seconds)) · \(Self.percent(artist.seconds / total))")
+                InsightRow(title: "\(index + 1). \(artist.title)", detail: "\(Self.minutes(artist.seconds)) · \(Self.percent(artist.seconds / total))", entryID: artist.id)
             }
         )
     }

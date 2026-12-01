@@ -20,6 +20,13 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// The kinds that have cards. `streak` is retired (Listening Time carries the streak) but stays
+    /// decodable, so a layout saved with it still loads and simply no longer shows it.
+    public static let allCases: [InsightKind] = [
+        .listeningTime, .listeningClock, .discovery, .devices, .genres, .decades, .sources,
+        .onRepeat, .topAlbum, .mostSkipped, .artistOrbit, .milestones, .playlists,
+    ]
+
     /// The small label at the top of a card.
     public var label: String {
         switch self {
@@ -84,19 +91,69 @@ public struct StatsPlaylist: Equatable, Sendable {
     }
 }
 
+/// Which way a number moved against an earlier period; shown as an arrow beside its sentence.
+public enum StatsTrend: Equatable, Sendable {
+    case up
+    case down
+    case same
+}
+
 /// One line of a card's detail list.
 public struct InsightRow: Equatable, Identifiable, Sendable {
     public let title: String
+    /// The trailing value, such as "212 min".
     public let detail: String
+    public let subtitle: String?
+    /// The `StatsEntry` the row stands for: its artwork shows, and the row opens or plays it.
+    public let entryID: String?
+    /// A header shown above the first row of each run of rows that share it.
+    public let section: String?
     /// The playlist the row opens, when it is one still in the library.
     public let playlist: StatsPlaylist?
     public let id: String
 
-    public init(title: String, detail: String, playlist: StatsPlaylist? = nil) {
+    public init(
+        title: String,
+        detail: String,
+        subtitle: String? = nil,
+        entryID: String? = nil,
+        section: String? = nil,
+        playlist: StatsPlaylist? = nil
+    ) {
         self.title = title
         self.detail = detail
+        self.subtitle = subtitle
+        self.entryID = entryID
+        self.section = section
         self.playlist = playlist
-        id = "\(title)|\(detail)"
+        id = [section, entryID, title, detail].compactMap { $0 }.joined(separator: "|")
+    }
+}
+
+/// Days listened in a span, for the calendar grid on Listening Time.
+public struct InsightCalendar: Equatable, Sendable {
+    /// Minutes on each day with listening, keyed by the day's start.
+    public let minutes: [Date: Double]
+    /// The days the grid covers; the span may be shorter than the period (all time shows the last 53 weeks).
+    public let span: DateInterval
+    public let firstWeekday: Int
+    /// The run still going (0 when it has ended) and the longest in the whole period.
+    public let currentStreak: Int
+    public let longestStreak: Int
+    public let note: String?
+}
+
+/// What made up a card's number, loaded when its detail page opens.
+public struct InsightBreakdown: Equatable, Sendable {
+    public var rows: [InsightRow] = []
+    /// The entries `rows` name, so the screen can resolve their artwork.
+    public var entries: [StatsEntry] = []
+    public var calendar: InsightCalendar?
+
+    public init(rows: [InsightRow] = [], entries: [StatsEntry] = [], calendar: InsightCalendar? = nil) {
+        self.rows = rows
+        self.entries = entries
+        self.calendar = calendar
     }
 }
 
@@ -123,6 +180,8 @@ public struct InsightCard: Equatable, Identifiable, Sendable {
     public let numberCaption: String
     public let facts: [String]
     public let chart: InsightChartData
+    /// Set when the headline compares with an earlier stretch.
+    public var trend: StatsTrend?
     /// The detail page's list, when the card has one.
     public var rows: [InsightRow] = []
     /// How many of `rows` the compact card shows in place of its chart.
@@ -146,7 +205,7 @@ public struct InsightsLayout: Codable, Equatable, Sendable {
     /// Every kind once: the saved order first, then any kind it does not know.
     public var fullOrder: [InsightKind] {
         var seen = Set<InsightKind>()
-        return (order + InsightKind.allCases).filter { seen.insert($0).inserted }
+        return (order + InsightKind.allCases).filter { InsightKind.allCases.contains($0) && seen.insert($0).inserted }
     }
 
     public func arranged(_ cards: [InsightCard]) -> [InsightCard] {
