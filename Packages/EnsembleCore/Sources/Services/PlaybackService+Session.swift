@@ -1267,40 +1267,15 @@ extension PlaybackService {
     }
 
     public func playFromHistory(at historyIndex: Int) async {
-        guard historyIndex >= 0, historyIndex < playbackHistory.count else { return }
-
-        let historyItem = playbackHistory[historyIndex]
-        let trackId = historyItem.track.playbackIdentity
-
-        EnsembleLogger.debug("🔙 Playing from history: \(historyItem.track.title)")
-
-        // Check if this track already exists in the queue
-        if let existingIndex = queue.firstIndex(where: { $0.track.playbackIdentity == trackId }) {
-            // Track exists in queue - just navigate to it
-            EnsembleLogger.debug("   Found in queue at index \(existingIndex)")
-
-            // Remove tapped item and everything after from history
-            playbackHistory.removeSubrange(historyIndex...)
-            currentQueueIndex = existingIndex
-
-            await playCurrentQueueItem(caller: "playFromHistory-existing")
-            savePlaybackState()
-        } else {
-            // Track not in queue - insert it at current position
-            EnsembleLogger.debug("   Not in queue, inserting at current position")
-
-            // Remove from history
-            playbackHistory.remove(at: historyIndex)
-
-            // Insert at current position
-            let insertPosition = max(0, currentQueueIndex)
-            queue.insert(historyItem, at: insertPosition)
-            currentQueueIndex = insertPosition
-
-            await playCurrentQueueItem(caller: "playFromHistory-inserted")
-            savePlaybackState()
-        }
-
+        guard let targetIndex = queueController.restorePreviousHistoryItem(
+            at: historyIndex,
+            queue: &queue,
+            playbackHistory: &playbackHistory,
+            currentQueueIndex: currentQueueIndex
+        ) else { return }
+        currentQueueIndex = targetIndex
+        await playCurrentQueueItem(caller: "playFromHistory")
+        savePlaybackState()
         await checkAndRefreshAutoplayQueue()
     }
 

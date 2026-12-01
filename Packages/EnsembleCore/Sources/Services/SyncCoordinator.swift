@@ -1292,7 +1292,8 @@ public final class SyncCoordinator {
         return count
     }
 
-    /// Stores a removal the provider accepted, so the cached body, and the next removal, start from it.
+    /// Stores a removal the provider accepted, so the cached body, and the next removal, start from it. The
+    /// provider already removed the entry, so a failed local save is logged and never turns it into a failure.
     internal func persistPlaylistEntryRemoval(playlistItemID: String, from playlist: Playlist) async {
         guard let sourceKey = playlist.sourceCompositeKey else { return }
         do {
@@ -1302,7 +1303,7 @@ public final class SyncCoordinator {
             notifyPlaylistRefreshCompleted(serverSourceKey: sourceKey)
         } catch {
             EnsembleLogger.error(
-                "Playlist removal cache update failed source=\(sourceKey) playlist=\(playlist.id): \(error.localizedDescription)"
+                "Playlist removal cache update failed source=\(sourceKey) playlist=\(playlist.id): \(type(of: error))"
             )
         }
     }
@@ -1585,7 +1586,8 @@ public final class SyncCoordinator {
     public func editPlaylistItems(
         _ playlist: Playlist,
         originalItems: [PlaylistItem],
-        editedItems: [PlaylistItem]
+        editedItems: [PlaylistItem],
+        afterAccepted: (() async -> Void)? = nil
     ) async throws {
         guard playlist.supportsPlaylistEditing else {
             throw PlaylistMutationError.smartPlaylistReadOnly
@@ -1601,6 +1603,8 @@ public final class SyncCoordinator {
         let provider = try playlistMutationProvider(for: sourceKey)
         guard !playlist.isSmart else { throw PlaylistMutationError.smartPlaylistReadOnly }
         try await provider.capability.editPlaylistItems(playlist.id, originalItems: originalItems, editedItems: editedItems)
+        // Still holding the source's lease, and before any refresh can read the playlist.
+        await afterAccepted?()
         Task { [weak self] in
             await self?.refreshPlaylistsAfterMutation(sourceKey: sourceKey, requiredTracks: [])
         }

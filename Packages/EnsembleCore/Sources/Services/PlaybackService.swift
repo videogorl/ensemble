@@ -302,6 +302,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         get { snapshot.currentTrack }
         set {
             snapshot.currentTrack = newValue
+            let item = queue.indices.contains(currentQueueIndex) ? queue[currentQueueIndex] : nil
+            snapshot.currentQueueItemID = item?.track.playbackIdentity == newValue?.playbackIdentity ? item?.id : nil
             // Every path that makes another item current sets its track after its index.
             reconcileItemFailureMarkers()
         }
@@ -620,6 +622,9 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     /// Fetches the sources' similar songs for a Smart Shuffle and re-chains the unplayed queue with them.
     var smartShuffleRefinement: Task<Void, Never>?
     var isApplyingSmartShuffleRefinement = false
+    /// Playlist entries removed this session. Plex entry identifiers name one membership, so a start or restore
+    /// that was already under way cannot put an entry back on a new queue item.
+    var removedPlaylistEntryKeys = Set<String>()
     let smartShuffleNeighbourStore = SmartShuffleNeighbourStore()
     /// A seek made while an item was loading, applied when that item starts.
     var pendingSeek: (itemID: String, time: TimeInterval)?

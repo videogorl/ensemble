@@ -597,7 +597,8 @@ public final class MutationCoordinator {
     public func editPlaylistItems(
         _ playlist: Playlist,
         originalItems: [PlaylistItem],
-        editedItems: [PlaylistItem]
+        editedItems: [PlaylistItem],
+        afterAccepted: (() async -> Void)? = nil
     ) async throws {
         _ = try requireSourceKey(for: playlist)
         guard playlist.supportsPlaylistEditing else {
@@ -610,7 +611,8 @@ public final class MutationCoordinator {
             try await syncCoordinator.editPlaylistItems(
                 playlist,
                 originalItems: originalItems,
-                editedItems: editedItems
+                editedItems: editedItems,
+                afterAccepted: afterAccepted
             )
         } catch where isConnectionFailure(error) {
             throw MutationError.unavailableOffline("Edit playlist tracks")
@@ -643,19 +645,15 @@ public final class MutationCoordinator {
         guard playlist.sourceType?.capabilities.playlistEditsRequireItemIdentifiers == true else {
             throw PlaylistMutationError.invalidSource
         }
-        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
-        guard items.count >= Int(cached.trackCount), items.allSatisfy({ $0.playlistItemID != nil }) else {
-            throw PlaylistMutationError.incompletePlaylistContents
-        }
-        guard let index = items.firstIndex(where: {
+        // Only the named entry is sent, so the rest of the stored body, however stale, cannot affect the edit.
+        guard let item = cached.playlistItemsArray.map(PlaylistItem.init(from:)).first(where: {
             $0.playlistItemID == origin.playlistItemID && $0.track.id == track.id
         }) else {
             throw PlaylistMutationError.trackNotInPlaylist
         }
-        var editedItems = items
-        editedItems.remove(at: index)
-        try await editPlaylistItems(playlist, originalItems: items, editedItems: editedItems)
-        await syncCoordinator.persistPlaylistEntryRemoval(playlistItemID: origin.playlistItemID, from: playlist)
+        try await editPlaylistItems(playlist, originalItems: [item], editedItems: []) {
+            await self.syncCoordinator.persistPlaylistEntryRemoval(playlistItemID: origin.playlistItemID, from: playlist)
+        }
     }
 
     private func requireSourceKey(for playlist: Playlist) throws -> String {

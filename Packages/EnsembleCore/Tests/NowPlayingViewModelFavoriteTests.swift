@@ -205,6 +205,9 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         var snapshot: PlaybackSnapshot {
             PlaybackSnapshot(
                 currentTrack: currentTrack,
+                currentQueueItemID: queue.indices.contains(currentQueueIndex)
+                    && queue[currentQueueIndex].track.playbackIdentity == currentTrack?.playbackIdentity
+                    ? queue[currentQueueIndex].id : nil,
                 playbackState: playbackState,
                 queue: queue,
                 currentQueueIndex: currentQueueIndex,
@@ -1005,6 +1008,24 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertEqual(playback.lastPlayedTrack?.id, "2")
     }
 
+    /// A repeated song's second row starts the second copy, through Play and Shuffle From Here.
+    func testTheTappedCopyOfARepeatedSongStartsPlayback() async {
+        let viewModelTuple = makeViewModel()
+        let viewModel = viewModelTuple.viewModel
+        let playback = viewModelTuple.playbackService
+        let a = Track(id: "1", key: "/library/metadata/1", title: "A", rating: 0)
+        let b = Track(id: "2", key: "/library/metadata/2", title: "B", rating: 0)
+        let tracks = [a, b, a]
+
+        viewModel.play(tracks: tracks, startingAt: 2)
+        await waitForProjectionPropagation()
+        XCTAssertEqual(playback.lastQueuedStartIndex, 2)
+
+        viewModel.shuffleFromTrack(a, in: tracks, at: 2)
+        await waitForProjectionPropagation()
+        XCTAssertEqual(playback.lastQueuedStartIndex, 2)
+    }
+
     func testPlayWaitsForConfirmationBeforeReplacingEditedQueue() async {
         let viewModelTuple = makeViewModel()
         let viewModel = viewModelTuple.viewModel
@@ -1340,6 +1361,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let history = [QueueItem(id: "history-1", track: first)]
 
         playback.setQueue(queue, currentIndex: 1)
+        playback.setCurrentTrack(second)
         playback.setHistory(history)
 
         try? await Task.sleep(nanoseconds: 25_000_000)

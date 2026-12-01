@@ -91,6 +91,24 @@ final class PlaylistQueueOriginTests: XCTestCase {
         )
     }
 
+    // MARK: Choosing a copy
+
+    func testACopyIsChosenByItsOccurrenceNotByTheFirstMatch() {
+        let source = ["a", "b", "a", "c", "a"].map { track($0) }
+        let withoutC = source.filter { $0.id != "c" }
+        let cases: [(name: String, index: Int, list: [Track], expected: Int?)] = [
+            ("the second copy", 2, source, 2),
+            ("the third copy", 4, source, 4),
+            ("the first copy", 0, source, 0),
+            ("a second copy after a filtered row", 4, withoutC, 3),
+            ("a row filtered out entirely", 3, withoutC, nil),
+            ("an index outside the list", 9, source, nil),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(testCase.list.indexOfCopy(at: testCase.index, in: source), testCase.expected, testCase.name)
+        }
+    }
+
     // MARK: Removal
 
     private actor EditRecorder {
@@ -108,7 +126,8 @@ final class PlaylistQueueOriginTests: XCTestCase {
         func deletePlaylist(_ playlistID: String) async throws {}
         func replacePlaylistContents(_ playlistID: String, tracks: [Track]) async throws {}
         func editPlaylistItems(_ playlistID: String, originalItems: [PlaylistItem], editedItems: [PlaylistItem]) async throws {
-            await recorder.record(editedItems.map(\.playlistItemID))
+            XCTAssertTrue(editedItems.isEmpty, "only the named entry is sent")
+            await recorder.record(originalItems.map(\.playlistItemID))
         }
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
@@ -179,20 +198,30 @@ final class PlaylistQueueOriginTests: XCTestCase {
         PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: serverKey, title: "Mix", playlistItemID: itemID)
     }
 
-    func testRemovalTargetsTheExactEntryAndQuickRemovalsNeverRestoreAnEarlierOne() async throws {
+    /// The second copy of a song is removed by its own entry, and the first copy stays.
+    func testRemovalSendsTheExactEntryAndKeepsTheOtherCopy() async throws {
         let fixture = try await makeRemovalFixture()
 
-        // Two removals started together: the second starts from the body the first left.
+        try await fixture.coordinator.removePlaylistEntry(origin("i3"), track: track("a"))
+
+        let edits = await fixture.recorder.edits
+        XCTAssertEqual(edits, [["i3"]])
+        let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
+        XCTAssertEqual(stored?.playlistItemsArray.map(\.playlistItemID), ["i1", "i2"])
+    }
+
+    /// Removals started together run one at a time, each sending its own entry, and both leave the store.
+    func testOverlappingRemovalsEachSendTheirOwnEntry() async throws {
+        let fixture = try await makeRemovalFixture()
+
         async let first: Void = fixture.coordinator.removePlaylistEntry(origin("i3"), track: track("a"))
         async let second: Void = fixture.coordinator.removePlaylistEntry(origin("i1"), track: track("a"))
         try await first
         try await second
 
-        // Whichever ran first, the second sent the body it left, so the first removed entry never returns.
         let edits = await fixture.recorder.edits
+        XCTAssertEqual(Set(edits.flatMap { $0 }), ["i1", "i3"])
         XCTAssertEqual(edits.count, 2)
-        XCTAssertEqual(edits.first?.count, 2)
-        XCTAssertEqual(edits.last, ["i2"])
         let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
         XCTAssertEqual(stored?.playlistItemsArray.map(\.playlistItemID), ["i2"])
     }
@@ -217,19 +246,24 @@ final class PlaylistQueueOriginTests: XCTestCase {
         XCTAssertEqual(stored?.playlistItemsArray.count, 3)
     }
 
-    func testRemovalRefusesAnIncompleteStoredBody() async throws {
+    /// A stored body that lags the server (a shorter count, a row with no entry ID) cannot block removing a named entry.
+    func testRemovalIgnoresTheRestOfALaggingStoredBody() async throws {
         let fixture = try await makeRemovalFixture()
         _ = try await fixture.repository.upsertPlaylist(
             ratingKey: "p1", key: "/playlists/p1", title: "Mix", summary: nil, compositePath: nil, isSmart: false,
             duration: nil, trackCount: 5, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: serverKey
         )
-        do {
-            try await fixture.coordinator.removePlaylistEntry(origin("i1"), track: track("a"))
-            XCTFail("a body shorter than the playlist must not be edited")
-        } catch {
-            XCTAssertEqual(error as? PlaylistMutationError, .incompletePlaylistContents)
-        }
+        try await fixture.repository.setPlaylistTrackSnapshots(
+            [("a", "i1"), ("b", nil)].map {
+                PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: libraryKey)
+            },
+            forPlaylist: "p1",
+            sourceCompositeKey: serverKey
+        )
+
+        try await fixture.coordinator.removePlaylistEntry(origin("i1"), track: track("a"))
+
         let edits = await fixture.recorder.edits
-        XCTAssertTrue(edits.isEmpty)
+        XCTAssertEqual(edits, [["i1"]])
     }
 }

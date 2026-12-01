@@ -419,8 +419,12 @@ extension PlaybackService {
         source: QueueItemSource,
         playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) -> [QueueItem] {
-        zip(tracks, playlistOrigins.origins(for: tracks)).map {
-            makeQueueItem(track: $0, source: source, playlistOrigin: $1)
+        zip(tracks, playlistOrigins.origins(for: tracks)).map { track, origin in
+            makeQueueItem(
+                track: track,
+                source: source,
+                playlistOrigin: origin.flatMap { removedPlaylistEntryKeys.contains($0.entryKey) ? nil : $0 }
+            )
         }
     }
 
@@ -825,18 +829,21 @@ extension PlaybackService {
     /// only the offer to remove it again goes.
     @MainActor
     public func clearPlaylistOrigin(_ origin: PlaylistQueueOrigin) {
-        func cleared(_ items: [QueueItem]) -> [QueueItem] {
-            items.map { item in
-                guard let itemOrigin = item.playlistOrigin, itemOrigin.isSameEntry(as: origin) else { return item }
-                var item = item
-                item.playlistOrigin = nil
-                return item
-            }
-        }
-        queue = cleared(queue)
-        originalQueue = cleared(originalQueue)
-        playbackHistory = cleared(playbackHistory)
+        removedPlaylistEntryKeys.insert(origin.entryKey)
+        queue = withoutRemovedOrigins(queue)
+        originalQueue = withoutRemovedOrigins(originalQueue)
+        playbackHistory = withoutRemovedOrigins(playbackHistory)
         savePlaybackState()
+    }
+
+    /// Items keep their place; one whose playlist entry was removed this session loses only its origin.
+    func withoutRemovedOrigins(_ items: [QueueItem]) -> [QueueItem] {
+        items.map { item in
+            guard let origin = item.playlistOrigin, removedPlaylistEntryKeys.contains(origin.entryKey) else { return item }
+            var item = item
+            item.playlistOrigin = nil
+            return item
+        }
     }
 
     @MainActor

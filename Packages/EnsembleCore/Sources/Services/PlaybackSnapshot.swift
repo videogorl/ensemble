@@ -10,6 +10,9 @@ import Foundation
 /// re-render everything that reads the queue or the current track.
 public struct PlaybackSnapshot: Equatable, Sendable {
     public var currentTrack: Track?
+    /// The queue item that `currentTrack` was taken from, which can differ from the item at
+    /// `currentQueueIndex` while a transition is under way.
+    public var currentQueueItemID: String?
     public var playbackState: PlaybackState
     public var queue: [QueueItem]
     public var currentQueueIndex: Int
@@ -30,6 +33,7 @@ public struct PlaybackSnapshot: Equatable, Sendable {
 
     public init(
         currentTrack: Track? = nil,
+        currentQueueItemID: String? = nil,
         playbackState: PlaybackState = .stopped,
         queue: [QueueItem] = [],
         currentQueueIndex: Int = -1,
@@ -49,6 +53,7 @@ public struct PlaybackSnapshot: Equatable, Sendable {
         isExternalPlaybackActive: Bool = false
     ) {
         self.currentTrack = currentTrack
+        self.currentQueueItemID = currentQueueItemID
         self.playbackState = playbackState
         self.queue = queue
         self.currentQueueIndex = currentQueueIndex

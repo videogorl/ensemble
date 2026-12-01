@@ -842,6 +842,34 @@ final class LibraryWriterPlaylistTests: XCTestCase {
         XCTAssertNil(missing, "a playlist that is not stored reports so")
     }
 
+    /// A local edit rewrites the body, not the playlist's rating: appending and removing keep it.
+    func testLocalEditsKeepThePlaylistsRating() async throws {
+        let f = try makeFixture()
+        let rated = PlaylistUpsertInput(
+            ratingKey: "p1", key: "/playlists/p1", title: "Playlist p1", summary: nil, compositePath: nil, isSmart: false,
+            duration: 0, trackCount: 2, dateAdded: nil, dateModified: Date(timeIntervalSince1970: 100), lastPlayed: nil,
+            lastRatedAt: Date(timeIntervalSince1970: 50), rating: 8
+        )
+        let source = MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "1").compositeKey
+        let body = ["a", "b"].enumerated().map {
+            PlaylistTrackSnapshot(ratingKey: $1, playlistItemID: "item-\($0)", title: $1, sourceCompositeKey: source)
+        }
+        try await f.writer.apply(PlaylistBatch(entries: [PlaylistEntry(header: rated, body: body)], queryStartedAt: t0), for: scope)
+
+        _ = try await f.writer.appendLocally([Track(id: "c", key: "c", title: "c", sourceCompositeKey: source)], toPlaylist: "p1", for: scope)
+        var state = try await f.playlists.fetchPlaylistSyncStates(forSource: scope)["p1"]
+        XCTAssertEqual(state?.rating, 8)
+        XCTAssertEqual(state?.lastRatedAt, Date(timeIntervalSince1970: 50))
+
+        let removed = try await f.writer.removeLocally(playlistItemID: "item-0", fromPlaylist: "p1", for: scope)
+        XCTAssertTrue(removed)
+        state = try await f.playlists.fetchPlaylistSyncStates(forSource: scope)["p1"]
+        XCTAssertEqual(state?.rating, 8)
+        XCTAssertEqual(state?.lastRatedAt, Date(timeIntervalSince1970: 50))
+        let rows = try await self.body(f, "p1")
+        XCTAssertEqual(rows, ["b", "c"])
+    }
+
     /// The local delete of a playlist the server already deleted is retried, so one failed save does not leave
     /// the row of a scope's last playlist behind. A persistent failure is reported, and the row stays.
     func testAFailedLocalDeleteIsRetried() async throws {

@@ -409,7 +409,8 @@ public actor LibraryWriter {
                 compositePath: cached.compositePath, isSmart: cached.isSmart, duration: nil, trackCount: nil,
                 dateAdded: cached.dateAdded,
                 // The server's date stays, so the next read of the changed playlist replaces this body.
-                dateModified: cached.dateModified, lastPlayed: cached.lastPlayed
+                dateModified: cached.dateModified, lastPlayed: cached.lastPlayed,
+                lastRatedAt: cached.lastRatedAt, rating: Int(cached.rating)
             ), cached.playlistItemsArray.map(PlaylistItem.init(from:)))
         }
     }
@@ -437,7 +438,8 @@ public actor LibraryWriter {
 
     /// Drops the entry the user just removed from a playlist, before the server's list shows it, so the next
     /// removal starts from the accepted edit. Reads that began earlier cannot restore it. Returns false, and
-    /// stores nothing, when the playlist or entry is not stored or a remaining row could not be kept.
+    /// stores nothing, when the playlist or entry is not stored. A remaining row naming no valid source cannot
+    /// be stored and is left for the next read of the playlist.
     public func removeLocally(playlistItemID: String, fromPlaylist id: String, for scope: String) async throws -> Bool {
         try await serialized {
             guard let (header, items) = try await self.storedBody(ofPlaylist: id, for: scope),
@@ -445,7 +447,6 @@ public actor LibraryWriter {
             var remaining = items
             remaining.remove(at: index)
             let snapshots = remaining.compactMap { PlaylistTrackSnapshot($0.track, playlistItemID: $0.playlistItemID) }
-            guard snapshots.count == remaining.count else { return false }
             let existing = try await self.playlistRepository.fetchPlaylistSyncStates(forSource: scope)[id]
             self.noteLocalEdit(id, in: scope)
             try await self.write(

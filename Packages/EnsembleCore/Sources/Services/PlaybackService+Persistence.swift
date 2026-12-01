@@ -180,7 +180,7 @@ extension PlaybackService {
             startupRestoreStatus = .skippedBecausePlaybackAlreadyActive
             return
         }
-        playbackHistory = snapshot.history
+        playbackHistory = withoutRemovedOrigins(snapshot.history)
         persistRestoredSnapshotRepair(snapshot, comparedTo: storedSnapshot)
         guard snapshot.queue.indices.contains(snapshot.currentIndex) else {
             startupRestoreStatus = .historyOnly(count: snapshot.history.count)
@@ -217,8 +217,8 @@ extension PlaybackService {
             )
         }
 
-        queue = decision.queue
-        originalQueue = decision.originalQueue
+        queue = withoutRemovedOrigins(decision.queue)
+        originalQueue = withoutRemovedOrigins(decision.originalQueue)
         hasPendingShuffleReorder = false
         currentQueueIndex = decision.currentIndex
         isShuffleEnabled = decision.shuffleEnabled
