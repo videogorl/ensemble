@@ -1,6 +1,7 @@
 import Charts
 import EnsembleDesignTokens
 import EnsembleCore
+import EnsemblePersistence
 import SwiftUI
 
 /// Home's "Your week": this week's minutes, the change since last week, the top artist and a
@@ -36,6 +37,14 @@ struct YourWeekCard: View {
         }
         .onChange(of: viewModel?.hiddenSnapshot) {
             Task { await viewModel?.reload() }
+        }
+        // Listens arrive while Home is on screen (a history import, a finished song), so the card
+        // cannot rely on appearing again to pick them up.
+        .onReceive(
+            NotificationCenter.default.publisher(for: .listeningHistoryDidChange)
+                .debounce(for: .seconds(1), scheduler: RunLoop.main)
+        ) { _ in
+            Task { await viewModel?.reloadIfNeeded() }
         }
         .task(id: viewModel?.revision) {
             guard let model = viewModel, model.snapshot != nil else { return }

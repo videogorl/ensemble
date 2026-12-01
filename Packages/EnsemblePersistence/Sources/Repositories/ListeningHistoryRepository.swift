@@ -172,7 +172,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     let coreDataStack: CoreDataStack
     /// Counts stored changes across every instance; see `ListeningTotalsReading.changeGeneration`.
     static let generation = OSAllocatedUnfairLock(initialState: 0)
-    static func didChange() { generation.withLock { $0 += 1 } }
+    static func didChange() {
+        generation.withLock { $0 += 1 }
+        NotificationCenter.default.post(name: .listeningHistoryDidChange, object: nil)
+    }
 
     public init(coreDataStack: CoreDataStack = .shared) {
         self.coreDataStack = coreDataStack
@@ -498,3 +501,9 @@ extension ListeningHistoryRepository {
     }
 }
 #endif
+
+public extension Notification.Name {
+    /// Posted, on any thread, whenever a listen is stored, changed or removed. An import posts once
+    /// per batch, so observers should debounce.
+    static let listeningHistoryDidChange = Notification.Name("EnsembleListeningHistoryDidChange")
+}
