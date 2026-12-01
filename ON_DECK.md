@@ -1389,3 +1389,9 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
   it starts on the next launch. Fine unless launches before first unlock are common.
 
+
+## Confirmed: the hub ordering sheet names a hub differently from the Feed (2026-12-01)
+
+- Evidence: the Feed heading reads "Recently Played" while the ordering sheet row reads "Recent Plays"
+  (`HubOrderingSheet.swift:247`); seen in the Stats UI test screenshots. Impact: cosmetic, the same hub has two
+  names. Next step: have the sheet use the hub's own title unless the short name was deliberate.
