@@ -6,37 +6,47 @@ final class ListeningRecorderTests: XCTestCase {
     private struct Scenario {
         let name: String
         let duration: TimeInterval
-        /// Positions of consecutive one-second ticks, split into runs; a gap between runs is a seek.
-        let runs: [ClosedRange<Int>]
+        /// (position, seconds of clock since the previous tick)
+        let ticks: [(Double, Double)]
         let expected: (completed: Bool, skipped: Bool, seconds: TimeInterval)?
+    }
+
+    /// One tick per second over `range`, the first tick `gap` seconds after the previous one.
+    private func run(_ range: ClosedRange<Int>, gap: Double = 1) -> [(Double, Double)] {
+        range.enumerated().map { (Double($1), $0 == 0 ? gap : 1) }
     }
 
     func testRecorderRules() async throws {
         let scenarios = [
-            Scenario(name: "plays to the end", duration: 100, runs: [0...97], expected: (true, false, 97)),
-            Scenario(name: "reaches ninety percent", duration: 100, runs: [0...90], expected: (true, false, 90)),
-            Scenario(name: "moves on before ninety percent", duration: 100, runs: [0...30], expected: (false, true, 30)),
-            Scenario(name: "moves on after two seconds", duration: 100, runs: [0...2], expected: (false, true, 2)),
-            Scenario(name: "under two seconds writes nothing", duration: 100, runs: [0...1], expected: nil),
-            Scenario(name: "a seek is not listening", duration: 100, runs: [0...10, 80...85], expected: (false, true, 15)),
+            Scenario(name: "plays to the end", duration: 100, ticks: run(0...97), expected: (true, false, 97)),
+            Scenario(name: "reaches ninety percent", duration: 100, ticks: run(0...90), expected: (true, false, 90)),
+            Scenario(name: "moves on before ninety percent", duration: 100, ticks: run(0...30), expected: (false, true, 30)),
+            Scenario(name: "moves on after two seconds", duration: 100, ticks: run(0...2), expected: (false, true, 2)),
+            Scenario(name: "under two seconds writes nothing", duration: 100, ticks: run(0...1), expected: nil),
+            Scenario(name: "a long seek is not listening", duration: 100, ticks: run(0...10) + run(80...85), expected: (false, true, 15)),
+            Scenario(name: "a short forward seek adds nothing", duration: 100, ticks: run(0...5) + run(8...10), expected: (false, true, 8)),
+            Scenario(name: "rewinding after ninety percent is one listen", duration: 100, ticks: run(0...95) + run(50...55), expected: (true, false, 100)),
         ]
 
         for scenario in scenarios {
             let store = StubListeningStore()
-            let recorder = makeRecorder(store: store, context: .init(kind: "playlist", id: "p1"))
+            let clock = Clock()
+            let recorder = makeRecorder(store: store, clock: clock, context: .init(kind: "playlist", id: "p1"))
             let track = makeTrack(id: "t1")
 
-            for run in scenario.runs {
-                for second in run { recorder.observe(track: track, time: Double(second), duration: scenario.duration) }
+            for (position, elapsed) in scenario.ticks {
+                clock.advance(elapsed)
+                recorder.observe(track: track, time: position, duration: scenario.duration)
             }
             recorder.finish()
 
             guard let expected = scenario.expected else {
                 try await Task.sleep(nanoseconds: 50_000_000)
-                XCTAssertEqual(store.records.count, 0, scenario.name)
+                XCTAssertEqual(store.calls.count, 0, scenario.name)
                 continue
             }
-            let record = try await store.waitForRecord(scenario.name)
+            let record = try await store.waitForLastRecord(scenario.name)
+            XCTAssertEqual(Set(store.calls.map(\.id)).count, 1, "\(scenario.name): one row")
             XCTAssertEqual(record.completed, expected.completed, scenario.name)
             XCTAssertEqual(record.skipped, expected.skipped, scenario.name)
             XCTAssertEqual(record.secondsListened, expected.seconds, accuracy: 0.001, scenario.name)
@@ -50,27 +60,92 @@ final class ListeningRecorderTests: XCTestCase {
         }
     }
 
+    func testRepeatOneOfAShortTrackWritesOneRowPerLoop() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        let track = makeTrack(id: "short")
+        let loop: [Double] = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 3.9]
+
+        for _ in 0..<2 {
+            for position in loop {
+                clock.advance(0.5)
+                recorder.observe(track: track, time: position, duration: 4)
+            }
+        }
+        recorder.finish()
+
+        _ = try await store.waitForLastRecord("loops")
+        try await store.waitForRows(2)
+        XCTAssertEqual(store.rows.count, 2)
+        XCTAssertTrue(store.rows.allSatisfy(\.completed))
+    }
+
+    func testRowIsSavedAtNinetyPercentAndUpdatedByIDAfterwards() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        let track = makeTrack(id: "t1")
+
+        for second in 0...91 {
+            clock.advance(1)
+            recorder.observe(track: track, time: Double(second), duration: 100)
+        }
+        // Nothing more happens: the app quits here. The completed row is already stored.
+        _ = try await store.waitForLastRecord("saved at ninety percent")
+        XCTAssertEqual(store.calls.count, 1)
+        XCTAssertTrue(store.calls[0].completed)
+
+        for second in 92...97 {
+            clock.advance(1)
+            recorder.observe(track: track, time: Double(second), duration: 100)
+        }
+        recorder.finish()
+        try await store.waitForCalls(2)
+        XCTAssertEqual(store.calls[1].id, store.calls[0].id)
+        XCTAssertEqual(store.calls[1].secondsListened, 97, accuracy: 0.001)
+    }
+
     func testReplacingTheTrackEndsItsListen() async throws {
         let store = StubListeningStore()
-        let recorder = makeRecorder(store: store)
-        for second in 0...20 { recorder.observe(track: makeTrack(id: "a"), time: Double(second), duration: 200) }
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        for second in 0...20 {
+            clock.advance(1)
+            recorder.observe(track: makeTrack(id: "a"), time: Double(second), duration: 200)
+        }
         recorder.observe(track: makeTrack(id: "b"), time: 0, duration: 200)
 
-        let record = try await store.waitForRecord("replaced")
+        let record = try await store.waitForLastRecord("replaced")
         XCTAssertEqual(record.trackKey, "a")
         XCTAssertTrue(record.skipped)
     }
 
-    func testTurnedOffRecordsNothing() async throws {
+    func testSwitchOffDiscardsTheListenAndTimeHeardWhileOffIsNeverSaved() async throws {
         let defaults = makeDefaults()
-        defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey)
         let store = StubListeningStore()
-        let recorder = makeRecorder(store: store, defaults: defaults)
-        for second in 0...30 { recorder.observe(track: makeTrack(id: "a"), time: Double(second), duration: 100) }
-        recorder.finish()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock, defaults: defaults)
+        let track = makeTrack(id: "a")
+        func play(_ range: ClosedRange<Int>) {
+            for second in range {
+                clock.advance(1)
+                recorder.observe(track: track, time: Double(second), duration: 100)
+            }
+        }
 
+        play(0...20)
+        defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey)
+        play(21...30)
+        recorder.finish()
         try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(store.records.count, 0)
+        XCTAssertEqual(store.calls.count, 0)
+
+        defaults.set(true, forKey: SettingsManager.listeningHistoryEnabledKey)
+        play(31...40)
+        recorder.finish()
+        let record = try await store.waitForLastRecord("after switching on")
+        XCTAssertEqual(record.secondsListened, 9, accuracy: 0.001)
     }
 
     func testListeningHistoryDefaultsOn() {
@@ -79,15 +154,22 @@ final class ListeningRecorderTests: XCTestCase {
 
     // MARK: - Helpers
 
+    private final class Clock: @unchecked Sendable {
+        private(set) var date = Date(timeIntervalSince1970: 1_000_000)
+        func advance(_ seconds: Double) { date = date.addingTimeInterval(seconds) }
+    }
+
     private func makeRecorder(
         store: StubListeningStore,
+        clock: Clock,
         defaults: UserDefaults? = nil,
         context: ListeningRecorder.Context? = nil
     ) -> ListeningRecorder {
         let recorder = ListeningRecorder(
             repository: store,
             device: .init(name: "Test Device", platform: "iOS"),
-            defaults: defaults ?? makeDefaults()
+            defaults: defaults ?? makeDefaults(),
+            now: { clock.date }
         )
         recorder.context = context
         return recorder
@@ -105,23 +187,47 @@ final class ListeningRecorderTests: XCTestCase {
     }
 }
 
+/// Keeps every `record` call in order and, like the repository, one row per id.
 private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [ListenRecord] = []
 
-    var records: [ListenRecord] { lock.withLock { stored } }
+    var calls: [ListenRecord] { lock.withLock { stored } }
+    var rows: [ListenRecord] {
+        lock.withLock {
+            var byID: [String: ListenRecord] = [:]
+            var order: [String] = []
+            for call in stored {
+                if byID[call.id] == nil { order.append(call.id) }
+                byID[call.id] = call
+            }
+            return order.compactMap { byID[$0] }
+        }
+    }
 
-    func waitForRecord(_ message: String) async throws -> ListenRecord {
+    func waitForCalls(_ count: Int) async throws {
+        for _ in 0..<200 where calls.count < count { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertGreaterThanOrEqual(calls.count, count)
+    }
+
+    func waitForRows(_ count: Int) async throws {
+        for _ in 0..<200 where rows.count < count { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func waitForLastRecord(_ message: String) async throws -> ListenRecord {
         for _ in 0..<200 {
-            if let first = records.first { return first }
             try await Task.sleep(nanoseconds: 10_000_000)
+            if let last = calls.last, lock.withLock({ true }) {
+                try await Task.sleep(nanoseconds: 20_000_000)
+                return calls.last ?? last
+            }
         }
         throw XCTSkip("No record written: \(message)")
     }
 
     func record(_ listen: ListenRecord) async throws { lock.withLock { stored.append(listen) } }
     func importListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
-    func count() async throws -> Int { records.count }
-    func fetchListens(limit: Int) async throws -> [ListenRecord] { records }
+    func count() async throws -> Int { rows.count }
+    func fetchListens(limit: Int) async throws -> [ListenRecord] { rows }
     func deleteAll() async throws {}
 }

@@ -937,7 +937,12 @@ public func getStreamURL(
     /// The server's own account id for its owner; a shared user's token is scoped to that user.
     static let ownerAccountID = 1
 
-    public func fetchListeningHistory(since: Date?, offset: Int, limit: Int) async throws -> ListeningHistoryPage {
+    public func fetchListeningHistory(
+        since: Date?,
+        offset: Int,
+        limit: Int,
+        expectedAccount: String?
+    ) async throws -> ListeningHistoryPage {
         let page = try await apiClient.getPlayHistoryPage(
             sectionKey: sectionKey,
             accountID: isServerOwner ? Self.ownerAccountID : nil,
@@ -949,22 +954,32 @@ public func getStreamURL(
             from: page,
             serverId: sourceIdentifier.serverId,
             sectionKey: sectionKey,
-            ownsServer: isServerOwner
+            ownsServer: isServerOwner,
+            expectedAccount: expectedAccount
         )
     }
 
     /// Keeps the signed-in user's track plays of this library. The owner's token returns every
     /// account's rows, so the owner's rows are picked by account. A shared user's token returns
-    /// only that user's rows; a page that mixes accounts there is refused rather than guessed at.
+    /// only that user's rows; there every row must name one account, the same one as on earlier
+    /// pages, or the page is refused rather than guessed at.
     static func listeningHistoryPage(
         from page: PlexHistoryPage,
         serverId: String,
         sectionKey: String,
-        ownsServer: Bool
+        ownsServer: Bool,
+        expectedAccount: String?
     ) throws -> ListeningHistoryPage {
-        if !ownsServer, Set(page.items.compactMap(\.accountID)).count > 1 {
-            throw PlexAPIError.invalidResponse
+        let account: String?
+        if ownsServer {
+            account = String(ownerAccountID)
+        } else {
+            let accounts = Set(page.items.map(\.accountID))
+            guard accounts.count <= 1, !accounts.contains(nil) else { throw PlexAPIError.invalidResponse }
+            account = accounts.first.flatMap { $0 }.map(String.init)
         }
+        if let expectedAccount, let account, expectedAccount != account { throw PlexAPIError.invalidResponse }
+
         let entries = page.items.compactMap { item -> ListeningHistoryEntry? in
             guard item.type == "track",
                   let historyKey = item.historyKey,
@@ -982,11 +997,13 @@ public func getStreamURL(
                 origin: .plexHistory
             )
         }
-        let newest = page.items.compactMap(\.viewedAt).max()
+        let times = page.items.compactMap(\.viewedAt)
         return ListeningHistoryPage(
             entries: entries,
             nextOffset: page.isLast ? nil : page.offset + page.items.count,
-            coveredThrough: newest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            coveredFrom: times.min().map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            coveredThrough: times.max().map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            account: account
         )
     }
 

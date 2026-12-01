@@ -9,6 +9,7 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         track: String = "t1",
         at seconds: TimeInterval,
         duration: TimeInterval = 200,
+        completed: Bool = true,
         origin: ListenOrigin
     ) -> ListenRecord {
         ListenRecord(
@@ -20,7 +21,8 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
             duration: duration,
             startedAt: Date(timeIntervalSince1970: seconds),
             secondsListened: origin == .ensemble ? 180 : 0,
-            completed: true,
+            completed: completed,
+            skipped: !completed,
             origin: origin
         )
     }
@@ -54,6 +56,49 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(again, 0)
         let total = try await repository.count()
         XCTAssertEqual(total, 3)
+    }
+
+    func testALocalSkipNeverSuppressesAnImportedPlay() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        try await repository.record(listen("skip", at: 10_000, completed: false, origin: .ensemble))
+
+        let added = try await repository.importListens([listen("plex:1", at: 10_100, origin: .plexHistory)])
+
+        XCTAssertEqual(added, 1)
+    }
+
+    func testCompletingALocalPlayRemovesOnlyTheImportedDuplicateAlreadyStored() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        _ = try await repository.importListens([
+            listen("plex:near", at: 10_190, origin: .plexHistory),
+            listen("plex:far", at: 10_900, origin: .plexHistory),
+            listen("plex:other", track: "t2", at: 10_190, origin: .plexHistory),
+        ])
+
+        // Saved as a skip first: nothing is removed. Then it reaches ninety percent.
+        try await repository.record(listen("local", at: 10_000, completed: false, origin: .ensemble))
+        var ids = Set(try await repository.fetchListens(limit: 10).map(\.id))
+        XCTAssertEqual(ids, ["plex:near", "plex:far", "plex:other", "local"])
+
+        try await repository.record(listen("local", at: 10_000, origin: .ensemble))
+        ids = Set(try await repository.fetchListens(limit: 10).map(\.id))
+        XCTAssertEqual(ids, ["plex:far", "plex:other", "local"])
+
+        // Updating the already completed row again removes nothing more.
+        _ = try await repository.importListens([listen("plex:again", at: 10_120, origin: .plexHistory)])
+        try await repository.record(listen("local", at: 10_000, origin: .ensemble))
+        let total = try await repository.count()
+        XCTAssertEqual(total, 3)
+    }
+
+    func testRecordUpdatesTheStoredRowByID() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        try await repository.record(listen("local", at: 10_000, completed: false, origin: .ensemble))
+        try await repository.record(listen("local", at: 10_000, origin: .ensemble))
+
+        let stored = try await repository.fetchListens(limit: 10)
+        XCTAssertEqual(stored.count, 1)
+        XCTAssertTrue(stored[0].completed)
     }
 
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {

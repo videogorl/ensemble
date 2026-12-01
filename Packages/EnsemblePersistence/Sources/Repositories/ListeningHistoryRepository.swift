@@ -103,7 +103,9 @@ public struct ListenRecord: Equatable, Sendable {
 }
 
 public protocol ListeningHistoryRepositoryProtocol: Sendable {
-    /// Stores one listen; a row with the same id is left as it is.
+    /// Stores a listen the app recorded itself, or updates the stored row with the same id as more
+    /// is heard. When the row first becomes completed, the one imported play it duplicates (same
+    /// source and track, nearest in time within the track's length) is removed.
     func record(_ listen: ListenRecord) async throws
     /// Stores imported listens in one save. A listen without a duration takes its duration, genres
     /// and year from the library row with the same source and track key, when there is one. Skips
@@ -124,11 +126,19 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     }
 
     public func record(_ listen: ListenRecord) async throws {
-        _ = try await importListens([listen], dropsDoubleCounts: false)
-    }
-
-    public func importListens(_ listens: [ListenRecord]) async throws -> Int {
-        try await importListens(listens, dropsDoubleCounts: true)
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDListen.fetchRequest()
+            request.predicate = NSPredicate(format: "id == %@", listen.id)
+            request.fetchLimit = 1
+            let stored = try context.fetch(request).first
+            let wasCompleted = stored?.completed ?? false
+            let row = stored ?? CDListen(context: context)
+            Self.fill(row, from: listen)
+            if listen.completed, !wasCompleted, listen.origin == .ensemble {
+                try Self.deleteImportedDuplicate(of: listen, in: context)
+            }
+            if context.hasChanges { try context.save() }
+        }
     }
 
     public func count() async throws -> Int {
@@ -162,7 +172,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
     }
 
-    private func importListens(_ listens: [ListenRecord], dropsDoubleCounts: Bool) async throws -> Int {
+    public func importListens(_ listens: [ListenRecord]) async throws -> Int {
         guard !listens.isEmpty else { return 0 }
         return try await coreDataStack.performBackgroundContext { context in
             let existingIDs = try Self.existingIDs(of: listens, in: context)
@@ -175,27 +185,8 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                     listen.year = details.year
                     if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
                 }
-                if dropsDoubleCounts, try Self.hasEnsembleListen(covering: listen, in: context) { continue }
-                let row = CDListen(context: context)
-                row.id = listen.id
-                row.sourceCompositeKey = listen.sourceCompositeKey
-                row.trackKey = listen.trackKey
-                row.title = listen.title
-                row.artistName = listen.artistName
-                row.albumName = listen.albumName
-                row.genreNames = listen.genreNames.isEmpty
-                    ? nil : listen.genreNames.joined(separator: ListenRecord.genreSeparator)
-                row.year = Int32(clamping: listen.year)
-                row.duration = listen.duration
-                row.startedAt = listen.startedAt
-                row.secondsListened = listen.secondsListened
-                row.completed = listen.completed
-                row.skipped = listen.skipped
-                row.contextKind = listen.contextKind
-                row.contextID = listen.contextID
-                row.deviceName = listen.deviceName
-                row.devicePlatform = listen.devicePlatform
-                row.origin = listen.origin.rawValue
+                if try Self.hasCompletedEnsembleListen(covering: listen, in: context) { continue }
+                Self.fill(CDListen(context: context), from: listen)
                 added += 1
             }
             if context.hasChanges { try context.save() }
@@ -243,20 +234,62 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         return Set(try context.fetch(request).compactMap { $0["id"] as? String })
     }
 
-    /// Plex scrobbles an Ensemble play, so the same play arrives again in the server's
-    /// history, stamped near the time Ensemble started it.
-    private static func hasEnsembleListen(covering listen: ListenRecord, in context: NSManagedObjectContext) throws -> Bool {
+    private static func fill(_ row: CDListen, from listen: ListenRecord) {
+        row.id = listen.id
+        row.sourceCompositeKey = listen.sourceCompositeKey
+        row.trackKey = listen.trackKey
+        row.title = listen.title
+        row.artistName = listen.artistName
+        row.albumName = listen.albumName
+        row.genreNames = listen.genreNames.isEmpty
+            ? nil : listen.genreNames.joined(separator: ListenRecord.genreSeparator)
+        row.year = Int32(clamping: listen.year)
+        row.duration = listen.duration
+        row.startedAt = listen.startedAt
+        row.secondsListened = listen.secondsListened
+        row.completed = listen.completed
+        row.skipped = listen.skipped
+        row.contextKind = listen.contextKind
+        row.contextID = listen.contextID
+        row.deviceName = listen.deviceName
+        row.devicePlatform = listen.devicePlatform
+        row.origin = listen.origin.rawValue
+    }
+
+    /// Plex scrobbles a completed Ensemble play, so the same play arrives again in the server's
+    /// history, stamped near the time Ensemble started it. A skip is never scrobbled and so
+    /// never suppresses a server row.
+    private static func hasCompletedEnsembleListen(covering listen: ListenRecord, in context: NSManagedObjectContext) throws -> Bool {
+        let window = doubleCountWindow(for: listen)
         let request = CDListen.fetchRequest()
         request.predicate = NSPredicate(
-            format: "origin == %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
+            format: "origin == %@ AND completed == YES AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
             ListenOrigin.ensemble.rawValue,
             listen.sourceCompositeKey,
             listen.trackKey,
-            listen.startedAt.addingTimeInterval(-Self.doubleCountWindow(for: listen)) as NSDate,
-            listen.startedAt.addingTimeInterval(Self.doubleCountWindow(for: listen)) as NSDate
+            listen.startedAt.addingTimeInterval(-window) as NSDate,
+            listen.startedAt.addingTimeInterval(window) as NSDate
         )
         request.fetchLimit = 1
         return try context.count(for: request) > 0
+    }
+
+    /// The imported row that duplicates a play Ensemble just completed, when it came first.
+    private static func deleteImportedDuplicate(of listen: ListenRecord, in context: NSManagedObjectContext) throws {
+        let window = doubleCountWindow(for: listen)
+        let request = CDListen.fetchRequest()
+        request.predicate = NSPredicate(
+            format: "origin != %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
+            ListenOrigin.ensemble.rawValue,
+            listen.sourceCompositeKey,
+            listen.trackKey,
+            listen.startedAt.addingTimeInterval(-window) as NSDate,
+            listen.startedAt.addingTimeInterval(window) as NSDate
+        )
+        let nearest = try context.fetch(request).min {
+            abs($0.startedAt.timeIntervalSince(listen.startedAt)) < abs($1.startedAt.timeIntervalSince(listen.startedAt))
+        }
+        if let nearest { context.delete(nearest) }
     }
 
     /// The track's length, or a generous default when the history row carries none.

@@ -5,10 +5,10 @@ import Foundation
 /// delete: a failed, partial or empty read leaves the stored rows and the cursor alone, and the
 /// cursor moves only over pages that were stored.
 public actor ListeningHistoryImporter {
-    static let pageSize = 200
     /// Syncs can follow each other closely; one history read per source in this span is enough.
     static let minimumInterval: TimeInterval = 300
 
+    private let pageSize: Int
     private let history: ListeningHistoryRepositoryProtocol
     private let cursors: SyncCursorRepositoryProtocol
     private let defaults: UserDefaults
@@ -20,8 +20,10 @@ public actor ListeningHistoryImporter {
         history: ListeningHistoryRepositoryProtocol,
         cursors: SyncCursorRepositoryProtocol,
         defaults: UserDefaults = .standard,
+        pageSize: Int = 200,
         now: @escaping () -> Date = Date.init
     ) {
+        self.pageSize = pageSize
         self.history = history
         self.cursors = cursors
         self.defaults = defaults
@@ -44,28 +46,58 @@ public actor ListeningHistoryImporter {
 
         var added = 0
         do {
-            let since = try await cursors.fetchCursor(scopeKey: sourceKey, scopeType: .listeningHistory)?
-                .lastIncrementalSyncAt
+            let stored = try await cursors.fetchCursor(scopeKey: sourceKey, scopeType: .listeningHistory)
+            var since = stored?.lastIncrementalSyncAt
+            var account = stored?.scopeValue
             var offset = 0
-            while SettingsManager.isListeningHistoryEnabled(in: defaults) {
+            while true {
                 try Task.checkCancellation()
-                let page = try await provider.fetchListeningHistory(since: since, offset: offset, limit: Self.pageSize)
-                added += try await history.importListens(page.entries.map { Self.record(for: $0, sourceKey: sourceKey) })
-                if let coveredThrough = page.coveredThrough {
-                    try await cursors.recordIncrementalSync(
-                        scopeKey: sourceKey,
-                        scopeType: .listeningHistory,
-                        at: coveredThrough
-                    )
+                let page = try await provider.fetchListeningHistory(
+                    since: since, offset: offset, limit: pageSize, expectedAccount: account
+                )
+                // The switch may have been turned off while the page was on its way.
+                guard SettingsManager.isListeningHistoryEnabled(in: defaults) else { break }
+
+                if let pageAccount = page.account, let account, pageAccount != account {
+                    throw ImportError.otherAccount
                 }
+                if let pageAccount = page.account, pageAccount != account {
+                    try await cursors.recordScopeValue(scopeKey: sourceKey, scopeType: .listeningHistory, value: pageAccount)
+                    account = pageAccount
+                }
+                added += try await history.importListens(page.entries.map { Self.record(for: $0, sourceKey: sourceKey) })
+                guard let coveredThrough = page.coveredThrough, let coveredFrom = page.coveredFrom else {
+                    // More results with nothing in this page is a failed read, not an end.
+                    if page.nextOffset != nil { throw ImportError.emptyPageWithMoreResults }
+                    break
+                }
+                try await cursors.recordIncrementalSync(scopeKey: sourceKey, scopeType: .listeningHistory, at: coveredThrough)
                 guard let nextOffset = page.nextOffset else { break }
-                offset = nextOffset
+                // Ask by time, not by position: the list changes between reads and ties share a
+                // second. Only a page that is one second wide continues by offset within it.
+                if coveredFrom == coveredThrough {
+                    offset = nextOffset
+                } else {
+                    since = coveredThrough
+                    offset = 0
+                }
             }
         } catch {
-            EnsembleLogger.error("Listening history import stopped for \(sourceKey): \(error.localizedDescription)")
+            EnsembleLogger.error("Listening history import stopped for a \(source.type.rawValue) source: \(error.localizedDescription)")
         }
-        if added > 0 { EnsembleLogger.info("Listening history imported \(added) plays for \(sourceKey)") }
+        if added > 0 { EnsembleLogger.info("Listening history imported \(added) plays for a \(source.type.rawValue) source") }
         return added
+    }
+
+    private enum ImportError: LocalizedError {
+        case emptyPageWithMoreResults
+        case otherAccount
+        var errorDescription: String? {
+            switch self {
+            case .emptyPageWithMoreResults: "The source reported more history but returned an empty page"
+            case .otherAccount: "The history belongs to a different account than earlier pages"
+            }
+        }
     }
 
     /// An imported play carries no seconds heard, so it counts as a completed play of the track.

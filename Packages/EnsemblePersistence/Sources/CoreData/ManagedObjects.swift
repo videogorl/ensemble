@@ -50,6 +50,8 @@ extension CDServer {
 public class CDSyncCursor: NSManagedObject {
     @NSManaged public var scopeKey: String
     @NSManaged public var scopeType: String
+    /// A value a scope keeps beside its dates, such as the account a history cursor belongs to.
+    @NSManaged public var scopeValue: String?
     @NSManaged public var lastIncrementalSyncAt: Date?
     @NSManaged public var lastInventorySyncAt: Date?
     @NSManaged public var lastFullSyncAt: Date?

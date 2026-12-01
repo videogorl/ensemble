@@ -1515,6 +1515,7 @@ repository are covered by package tests only.
   another: each leaves one row with seconds heard, `skipped`/`completed`, the
   album as context, and this device's name and platform.
 - Play an Apple Music song through: a row is written with the Apple Music source.
+- Force-quit the app after a song passes 90%: the row survives with its seconds heard.
 - Settings, Listening History off: playing writes no rows; on again resumes.
 - Clear Listening History empties the rows and leaves the library and playlists alone.
 - Update from an installed build with a populated library: the store migrates

@@ -9,6 +9,7 @@ public struct SyncCursorRecord: Equatable, Sendable {
     public let lastFullSyncAt: Date?
     public let lastSuccessfulSyncAt: Date?
     public let updatedAt: Date?
+    public let scopeValue: String?
 
     public init(
         scopeKey: String,
@@ -17,7 +18,8 @@ public struct SyncCursorRecord: Equatable, Sendable {
         lastInventorySyncAt: Date? = nil,
         lastFullSyncAt: Date? = nil,
         lastSuccessfulSyncAt: Date? = nil,
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil,
+        scopeValue: String? = nil
     ) {
         self.scopeKey = scopeKey
         self.scopeType = scopeType
@@ -26,6 +28,7 @@ public struct SyncCursorRecord: Equatable, Sendable {
         self.lastFullSyncAt = lastFullSyncAt
         self.lastSuccessfulSyncAt = lastSuccessfulSyncAt
         self.updatedAt = updatedAt
+        self.scopeValue = scopeValue
     }
 }
 
@@ -45,6 +48,7 @@ public protocol SyncCursorRepositoryProtocol: Sendable {
     /// Records that everything was read without proving an inventory, so the next full read waits its interval.
     func recordFullRead(scopeKey: String, scopeType: SyncCursorScopeType, at date: Date) async throws
     func invalidateInventorySync(scopeKey: String, scopeType: SyncCursorScopeType) async throws
+    func recordScopeValue(scopeKey: String, scopeType: SyncCursorScopeType, value: String) async throws
     func deleteCursor(scopeKey: String, scopeType: SyncCursorScopeType) async throws
 }
 
@@ -99,6 +103,10 @@ public final class SyncCursorRepository: SyncCursorRepositoryProtocol, @unchecke
             cursor.updatedAt = Date()
             try context.save()
         }
+    }
+
+    public func recordScopeValue(scopeKey: String, scopeType: SyncCursorScopeType, value: String) async throws {
+        try await updateCursor(scopeKey: scopeKey, scopeType: scopeType, at: Date()) { $0.scopeValue = value }
     }
 
     public func deleteCursor(scopeKey: String, scopeType: SyncCursorScopeType) async throws {
@@ -162,7 +170,8 @@ public final class SyncCursorRepository: SyncCursorRepositoryProtocol, @unchecke
             lastInventorySyncAt: cursor.lastInventorySyncAt,
             lastFullSyncAt: cursor.lastFullSyncAt,
             lastSuccessfulSyncAt: cursor.lastSuccessfulSyncAt,
-            updatedAt: cursor.updatedAt
+            updatedAt: cursor.updatedAt,
+            scopeValue: cursor.scopeValue
         )
     }
 }

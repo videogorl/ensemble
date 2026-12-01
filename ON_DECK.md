@@ -1291,3 +1291,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Evidence: the importer assumes the server owner's local account id is 1 (true on the local server, and a
   Plex Media Server invariant as far as observed). Impact: if an owner's server ever used another id the
   import would return nothing, never wrong rows. Next step: none unless an owner reports an empty import.
+- Evidence: the recorder saves a listen at 90% and again when it ends, so a listen that has not reached 90%
+  when the app is force-quit or crashes is never written (a skip in progress). Impact: slightly low skip
+  counts after a quit. Next step: if it matters, also save on app backgrounding; not built.

@@ -24,13 +24,21 @@ final class ListeningRecorder {
     static let maximumTickGapSeconds: TimeInterval = 5
 
     private struct Active {
+        let id = UUID().uuidString
         let track: Track
         let startedAt: Date
         let context: Context?
         var duration: TimeInterval
         var lastPosition: TimeInterval
+        var lastTickAt: Date
         var furthestPosition: TimeInterval
         var secondsHeard: TimeInterval = 0
+        /// Whether the row was already written at ninety percent, so a quit cannot lose it.
+        var savedAsCompleted = false
+
+        var isCompleted: Bool {
+            duration > 0 && furthestPosition / duration >= PlaybackReportingController.scrobbleCompletionThreshold
+        }
     }
 
     private let defaults: UserDefaults
@@ -40,6 +48,8 @@ final class ListeningRecorder {
     /// Where the current queue came from; each listen takes it when it begins.
     var context: Context?
     private var active: Active?
+    /// Writes run one after another so a later update of a row never lands before its first save.
+    private var lastWrite: Task<Void, Never>?
 
     init(
         repository: ListeningHistoryRepositoryProtocol,
@@ -53,20 +63,40 @@ final class ListeningRecorder {
         self.now = now
     }
 
+    private var isEnabled: Bool { SettingsManager.isListeningHistoryEnabled(in: defaults) }
+
     /// A progress tick of the playing track. A different track than the last tick ends that listen.
     func observe(track: Track, time: TimeInterval, duration: TimeInterval) {
+        // Turned off: drop the listen in progress, so time heard now is never saved later.
+        guard isEnabled else {
+            active = nil
+            return
+        }
         let duration = duration > 0 ? duration : track.duration
-        if let current = active, current.track.playbackIdentity != track.playbackIdentity
-            || Self.isRestart(of: current, at: time) {
+        if let current = active,
+           current.track.playbackIdentity != track.playbackIdentity || Self.isRestart(of: current, at: time) {
             finish()
         }
-        guard var listen = active ?? begin(track, time: time, duration: duration) else { return }
+        let tickAt = now()
+        var listen = active ?? Active(
+            track: track, startedAt: tickAt, context: context, duration: duration,
+            lastPosition: time, lastTickAt: tickAt, furthestPosition: time
+        )
 
-        let step = time - listen.lastPosition
-        if step > 0, step <= Self.maximumTickGapSeconds { listen.secondsHeard += step }
+        // Heard time is the position moved, but never more than the clock allows: a short
+        // forward seek moves the position without time passing.
+        let moved = time - listen.lastPosition
+        if moved > 0, moved <= Self.maximumTickGapSeconds {
+            listen.secondsHeard += min(moved, tickAt.timeIntervalSince(listen.lastTickAt))
+        }
         listen.lastPosition = time
+        listen.lastTickAt = tickAt
         listen.furthestPosition = max(listen.furthestPosition, time)
         listen.duration = duration
+        if !listen.savedAsCompleted, listen.isCompleted, listen.secondsHeard >= Self.minimumListenSeconds {
+            listen.savedAsCompleted = true
+            save(listen)
+        }
         active = listen
     }
 
@@ -74,14 +104,15 @@ final class ListeningRecorder {
     func finish() {
         guard let listen = active else { return }
         active = nil
-        guard SettingsManager.isListeningHistoryEnabled(in: defaults),
-              listen.secondsHeard >= Self.minimumListenSeconds else { return }
+        guard isEnabled, listen.secondsHeard >= Self.minimumListenSeconds else { return }
+        save(listen)
+    }
 
-        let completed = listen.duration > 0
-            && listen.furthestPosition / listen.duration >= PlaybackReportingController.scrobbleCompletionThreshold
+    /// Writes the row, or updates it by id when it was saved at ninety percent.
+    private func save(_ listen: Active) {
         let track = listen.track
         let record = ListenRecord(
-            id: UUID().uuidString,
+            id: listen.id,
             sourceCompositeKey: track.sourceCompositeKey ?? "",
             trackKey: track.id,
             title: track.title,
@@ -91,8 +122,8 @@ final class ListeningRecorder {
             duration: listen.duration,
             startedAt: listen.startedAt,
             secondsListened: listen.secondsHeard,
-            completed: completed,
-            skipped: !completed,
+            completed: listen.isCompleted,
+            skipped: !listen.isCompleted,
             contextKind: listen.context?.kind,
             contextID: listen.context?.id,
             deviceName: device.name,
@@ -100,7 +131,9 @@ final class ListeningRecorder {
             origin: .ensemble
         )
         let repository = self.repository
-        Task.detached(priority: .utility) {
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
             do {
                 try await repository.record(record)
             } catch {
@@ -109,23 +142,10 @@ final class ListeningRecorder {
         }
     }
 
-    private func begin(_ track: Track, time: TimeInterval, duration: TimeInterval) -> Active? {
-        guard SettingsManager.isListeningHistoryEnabled(in: defaults) else { return nil }
-        return Active(
-            track: track,
-            startedAt: now(),
-            context: context,
-            duration: duration,
-            lastPosition: time,
-            furthestPosition: time
-        )
-    }
-
-    /// A finished track whose position falls back to the start played again (repeat one).
+    /// A finished track played again from its start (repeat one). Rewinding after ninety
+    /// percent to somewhere in the track is the same listen.
     private static func isRestart(of listen: Active, at time: TimeInterval) -> Bool {
-        listen.duration > 0
-            && listen.furthestPosition / listen.duration >= PlaybackReportingController.scrobbleCompletionThreshold
-            && time < listen.lastPosition - maximumTickGapSeconds
+        listen.isCompleted && time < listen.lastPosition && time < min(5, listen.duration / 4)
     }
 }
 

@@ -308,25 +308,43 @@ public struct ListeningHistoryEntry: Sendable, Equatable {
 /// One checked page of a source's play history, oldest first.
 public struct ListeningHistoryPage: Sendable, Equatable {
     public let entries: [ListeningHistoryEntry]
-    /// Where the next page starts; nil on the last page.
+    /// Where the next page starts; nil when the source has nothing more after this page.
     public let nextOffset: Int?
-    /// The time of the newest play this page covered, including plays it left out as not the
-    /// user's or not music. A cursor may move up to here once the entries are stored.
+    /// The oldest and newest play time this page covered, including plays it left out as not the
+    /// user's or not music. A cursor may move up to `coveredThrough` once the entries are stored.
+    public let coveredFrom: Date?
     public let coveredThrough: Date?
+    /// The account the rows belong to, when the source could tell. The importer remembers it and
+    /// refuses a later page for another account.
+    public let account: String?
 
-    public init(entries: [ListeningHistoryEntry], nextOffset: Int?, coveredThrough: Date?) {
+    public init(
+        entries: [ListeningHistoryEntry],
+        nextOffset: Int?,
+        coveredFrom: Date?,
+        coveredThrough: Date?,
+        account: String? = nil
+    ) {
         self.entries = entries
         self.nextOffset = nextOffset
+        self.coveredFrom = coveredFrom
         self.coveredThrough = coveredThrough
+        self.account = account
     }
 }
 
 /// Optional: a source that remembers plays made outside Ensemble.
 public protocol MusicSourceListeningHistoryProviding: Sendable {
     /// The signed-in user's plays on or after `since` (all when nil), oldest first, one bounded
-    /// page from `offset`. A failed or inconsistent read throws; it never returns a partial page
-    /// as if it were complete.
-    func fetchListeningHistory(since: Date?, offset: Int, limit: Int) async throws -> ListeningHistoryPage
+    /// page from `offset`. `expectedAccount` is the account earlier pages belonged to; a page for
+    /// anyone else, or one that cannot be attributed, throws. A failed or inconsistent read
+    /// throws; it never returns a partial page as if it were complete.
+    func fetchListeningHistory(
+        since: Date?,
+        offset: Int,
+        limit: Int,
+        expectedAccount: String?
+    ) async throws -> ListeningHistoryPage
 }
 
 /// The converged result of adding a catalog item to its source library.

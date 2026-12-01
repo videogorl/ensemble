@@ -27,7 +27,9 @@ final class ListeningHistoryImportTests: XCTestCase {
     }
 
     func testOwnerPageKeepsOnlyTheOwnersTrackPlaysOfThisLibrary() throws {
-        let page = try PlexConnector.listeningHistoryPage(from: fixturePage(), serverId: "srv", sectionKey: "3", ownsServer: true)
+        let page = try PlexConnector.listeningHistoryPage(
+            from: fixturePage(), serverId: "srv", sectionKey: "3", ownsServer: true, expectedAccount: nil
+        )
 
         XCTAssertEqual(page.entries.map(\.title), ["One", "Deleted item", "", "Last"])
         XCTAssertEqual(page.entries.map(\.trackKey), ["101", nil, "105", "104"])
@@ -35,55 +37,83 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertEqual(page.entries[0].artistName, "Artist A")
         XCTAssertEqual(page.entries[0].origin, .plexHistory)
         XCTAssertEqual(page.nextOffset, 7)
+        XCTAssertEqual(page.coveredFrom, Date(timeIntervalSince1970: 900))
         XCTAssertEqual(page.coveredThrough, Date(timeIntervalSince1970: 1500))
+        XCTAssertEqual(page.account, "1")
     }
 
-    func testSharedUserPageIsRefusedWhenItMixesAccounts() throws {
-        XCTAssertThrowsError(
-            try PlexConnector.listeningHistoryPage(from: fixturePage(), serverId: "srv", sectionKey: "3", ownsServer: false)
-        )
+    func testSharedUserPageMustNameOneAccountThatMatchesEarlierPages() throws {
+        func shared(_ rows: String, expected: String? = nil) throws -> ListeningHistoryPage {
+            let data = Data(#"{"MediaContainer":{"size":2,"totalSize":2,"offset":0,"Metadata":[\#(rows)]}}"#.utf8)
+            let items = try JSONDecoder().decode(PlexMediaContainer<PlexHistoryItem>.self, from: data).mediaContainer.items
+            return try PlexConnector.listeningHistoryPage(
+                from: PlexHistoryPage(items: items, offset: 0, totalSize: 2),
+                serverId: "srv", sectionKey: "3", ownsServer: false, expectedAccount: expected
+            )
+        }
+        let a = #"{"historyKey":"/h/1","type":"track","viewedAt":1,"accountID":7},{"historyKey":"/h/2","type":"track","viewedAt":2,"accountID":7}"#
+        XCTAssertEqual(try shared(a).account, "7")
+        XCTAssertEqual(try shared(a, expected: "7").entries.count, 2)
+        XCTAssertThrowsError(try shared(a, expected: "8"))
+        XCTAssertThrowsError(try shared(#"{"historyKey":"/h/1","type":"track","viewedAt":1,"accountID":7},{"historyKey":"/h/2","type":"track","viewedAt":2,"accountID":8}"#))
+        XCTAssertThrowsError(try shared(#"{"historyKey":"/h/1","type":"track","viewedAt":1,"accountID":7},{"historyKey":"/h/2","type":"track","viewedAt":2}"#))
     }
 
     func testLastPageHasNoNextOffset() throws {
         let page = try PlexConnector.listeningHistoryPage(
-            from: fixturePage(offset: 3, total: 9), serverId: "srv", sectionKey: "3", ownsServer: true
+            from: fixturePage(offset: 3, total: 10), serverId: "srv", sectionKey: "3", ownsServer: true, expectedAccount: nil
         )
         XCTAssertNil(page.nextOffset)
     }
 
     // MARK: - Importer
 
-    func testImportPagesStoresEachPlayOnceAndAdvancesTheCursor() async throws {
-        let (importer, history, cursors) = makeImporter()
-        let provider = StubHistoryProvider(pages: [
-            .init(entries: [entry(1), entry(2)], nextOffset: 2, coveredThrough: date(2)),
-            .init(entries: [entry(3)], nextOffset: nil, coveredThrough: date(3)),
-        ])
+    func testPagesByTimeAndContinuesByOffsetOnlyInsideOneSecond() async throws {
+        let (importer, history, cursors) = makeImporter(pageSize: 3)
+        // Times 1, 2, then five plays in second 3 (a full page of one second), then 4.
+        let provider = FakeHistorySource(times: [1, 2, 3, 3, 3, 3, 3, 4])
 
         let added = await importer.importHistory(source: source, provider: provider)
         let total = try await history.count()
         let cursor = try await cursors.fetchCursor(scopeKey: source.compositeKey, scopeType: .listeningHistory)
-        XCTAssertEqual(added, 3)
-        XCTAssertEqual(total, 3)
-        XCTAssertEqual(cursor?.lastIncrementalSyncAt, date(3))
+        XCTAssertEqual(added, 8)
+        XCTAssertEqual(total, 8)
+        XCTAssertEqual(cursor?.lastIncrementalSyncAt, date(4))
+        // A page spanning seconds asks again by time; only the one-second page continues by offset.
+        XCTAssertEqual(provider.requests.map(\.offset), [0, 0, 3])
+        XCTAssertEqual(provider.requests.map(\.since), [nil, date(3), date(3)])
+    }
 
-        // A second pass from the stored cursor re-reads the newest play and adds nothing.
+    func testRepeatImportReadsFromTheCursorAndAddsNothing() async throws {
+        let (importer, history, cursors) = makeImporter()
+        let provider = FakeHistorySource(times: [1, 2, 3])
+        _ = await importer.importHistory(source: source, provider: provider)
+
         let (again, _, _) = makeImporter(history: history, cursors: cursors, now: date(1_000))
-        let provider2 = StubHistoryProvider(pages: [.init(entries: [entry(3)], nextOffset: nil, coveredThrough: date(3))])
+        let provider2 = FakeHistorySource(times: [1, 2, 3])
         let addedAgain = await again.importHistory(source: source, provider: provider2)
-        let requestedSince = provider2.requests.first?.since
-        let totalAgain = try await history.count()
+        let total = try await history.count()
         XCTAssertEqual(addedAgain, 0)
-        XCTAssertEqual(requestedSince, date(3))
-        XCTAssertEqual(totalAgain, 3)
+        XCTAssertEqual(provider2.requests.first?.since, date(3))
+        XCTAssertEqual(total, 3)
+    }
+
+    func testEmptyPageThatReportsMoreResultsIsAFailedReadAndStopsWithoutLooping() async throws {
+        let (importer, history, cursors) = makeImporter()
+        let provider = FakeHistorySource(times: [], reportsMoreWhenEmpty: true)
+
+        let added = await importer.importHistory(source: source, provider: provider)
+        let total = try await history.count()
+        let cursor = try await cursors.fetchCursor(scopeKey: source.compositeKey, scopeType: .listeningHistory)
+        XCTAssertEqual(added, 0)
+        XCTAssertEqual(total, 0)
+        XCTAssertNil(cursor?.lastIncrementalSyncAt)
+        XCTAssertEqual(provider.requests.count, 1)
     }
 
     func testFailureAfterOnePageKeepsStoredRowsAndTheCursorAtTheStoredPage() async throws {
-        let (importer, history, cursors) = makeImporter()
-        let provider = StubHistoryProvider(
-            pages: [.init(entries: [entry(1), entry(2)], nextOffset: 2, coveredThrough: date(2))],
-            thenFails: true
-        )
+        let (importer, history, cursors) = makeImporter(pageSize: 2)
+        let provider = FakeHistorySource(times: [1, 2, 3, 4], failsAfterPages: 1)
 
         let added = await importer.importHistory(source: source, provider: provider)
         let total = try await history.count()
@@ -93,32 +123,26 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertEqual(cursor?.lastIncrementalSyncAt, date(2))
     }
 
-    func testFailedOrEmptyReadChangesNothing() async throws {
-        let (importer, history, cursors) = makeImporter()
-        _ = await importer.importHistory(source: source, provider: StubHistoryProvider(pages: [
-            .init(entries: [entry(1)], nextOffset: nil, coveredThrough: date(1)),
-        ]))
+    func testSwitchTurnedOffWhileAPageIsInFlightStoresNothingAndKeepsTheCursor() async throws {
+        let defaults = makeDefaults()
+        let (importer, history, cursors) = makeImporter(defaults: defaults, pageSize: 2)
+        let provider = FakeHistorySource(times: [1, 2, 3, 4], onFetch: { count in
+            if count == 2 { defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey) }
+        })
 
-        let (later, _, _) = makeImporter(history: history, cursors: cursors, now: date(1_000))
-        let failing = await later.importHistory(source: source, provider: StubHistoryProvider(pages: [], thenFails: true))
-        let (muchLater, _, _) = makeImporter(history: history, cursors: cursors, now: date(2_000))
-        let empty = await muchLater.importHistory(source: source, provider: StubHistoryProvider(pages: [
-            .init(entries: [], nextOffset: nil, coveredThrough: nil),
-        ]))
-
+        let added = await importer.importHistory(source: source, provider: provider)
         let total = try await history.count()
         let cursor = try await cursors.fetchCursor(scopeKey: source.compositeKey, scopeType: .listeningHistory)
-        XCTAssertEqual(failing, 0)
-        XCTAssertEqual(empty, 0)
-        XCTAssertEqual(total, 1)
-        XCTAssertEqual(cursor?.lastIncrementalSyncAt, date(1))
+        XCTAssertEqual(added, 2)
+        XCTAssertEqual(total, 2)
+        XCTAssertEqual(cursor?.lastIncrementalSyncAt, date(2))
     }
 
     func testSwitchOffImportsNothing() async throws {
         let defaults = makeDefaults()
         defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey)
         let (importer, history, _) = makeImporter(defaults: defaults)
-        let provider = StubHistoryProvider(pages: [.init(entries: [entry(1)], nextOffset: nil, coveredThrough: date(1))])
+        let provider = FakeHistorySource(times: [1])
 
         let added = await importer.importHistory(source: source, provider: provider)
         let total = try await history.count()
@@ -127,28 +151,37 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertTrue(provider.requests.isEmpty)
     }
 
+    func testAccountSeenOnTheFirstRunIsKeptAndAnotherAccountIsRefusedLater() async throws {
+        let (importer, history, cursors) = makeImporter()
+        _ = await importer.importHistory(source: source, provider: FakeHistorySource(times: [1], account: "7"))
+        let stored = try await cursors.fetchCursor(scopeKey: source.compositeKey, scopeType: .listeningHistory)
+        XCTAssertEqual(stored?.scopeValue, "7")
+
+        let (later, _, _) = makeImporter(history: history, cursors: cursors, now: date(1_000))
+        let other = FakeHistorySource(times: [1, 2], account: "8")
+        let added = await later.importHistory(source: source, provider: other)
+        let total = try await history.count()
+        XCTAssertEqual(added, 0)
+        XCTAssertEqual(total, 1)
+        XCTAssertEqual(other.requests.first?.expectedAccount, "7")
+    }
+
     // MARK: - Helpers
 
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
-
-    private func entry(_ n: Int) -> ListeningHistoryEntry {
-        ListeningHistoryEntry(
-            id: "srv:/h/\(n)", trackKey: "t\(n)", title: "Song \(n)", artistName: "Artist", albumName: "Album",
-            playedAt: date(TimeInterval(n)), origin: .plexHistory
-        )
-    }
 
     private func makeImporter(
         history: ListeningHistoryRepository? = nil,
         cursors: SyncCursorRepository? = nil,
         defaults: UserDefaults? = nil,
+        pageSize: Int = 200,
         now: Date = Date(timeIntervalSince1970: 0)
     ) -> (ListeningHistoryImporter, ListeningHistoryRepository, SyncCursorRepository) {
         let stack = CoreDataStack.inMemory()
         let history = history ?? ListeningHistoryRepository(coreDataStack: stack)
         let cursors = cursors ?? SyncCursorRepository(coreDataStack: stack)
         let importer = ListeningHistoryImporter(
-            history: history, cursors: cursors, defaults: defaults ?? makeDefaults(), now: { now }
+            history: history, cursors: cursors, defaults: defaults ?? makeDefaults(), pageSize: pageSize, now: { now }
         )
         return (importer, history, cursors)
     }
@@ -161,32 +194,59 @@ final class ListeningHistoryImportTests: XCTestCase {
     }
 }
 
-/// Serves the given pages in order, then optionally fails; it is both a history source and a connector.
-private final class StubHistoryProvider: MusicSourceConnector, MusicSourceListeningHistoryProviding, @unchecked Sendable {
-    struct Request { let since: Date?; let offset: Int }
+/// A history list that answers like the server: plays on or after `since`, oldest first, by offset.
+private final class FakeHistorySource: MusicSourceConnector, MusicSourceListeningHistoryProviding, @unchecked Sendable {
+    struct Request { let since: Date?; let offset: Int; let expectedAccount: String? }
 
     private let lock = NSLock()
-    private var remaining: [ListeningHistoryPage]
-    private let thenFails: Bool
+    private let times: [TimeInterval]
+    private let account: String?
+    private let reportsMoreWhenEmpty: Bool
+    private let failsAfterPages: Int?
+    private let onFetch: (Int) -> Void
     private var recorded: [Request] = []
     var requests: [Request] { lock.withLock { recorded } }
 
     var sourceIdentifier: MusicSourceIdentifier { MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "3") }
 
-    init(pages: [ListeningHistoryPage], thenFails: Bool = false) {
-        remaining = pages
-        self.thenFails = thenFails
+    init(
+        times: [TimeInterval],
+        account: String? = nil,
+        reportsMoreWhenEmpty: Bool = false,
+        failsAfterPages: Int? = nil,
+        onFetch: @escaping (Int) -> Void = { _ in }
+    ) {
+        self.times = times
+        self.account = account
+        self.reportsMoreWhenEmpty = reportsMoreWhenEmpty
+        self.failsAfterPages = failsAfterPages
+        self.onFetch = onFetch
     }
 
-    func fetchListeningHistory(since: Date?, offset: Int, limit: Int) async throws -> ListeningHistoryPage {
-        try lock.withLock {
-            recorded.append(Request(since: since, offset: offset))
-            if remaining.isEmpty {
-                if thenFails { throw PlexAPIError.invalidResponse }
-                return ListeningHistoryPage(entries: [], nextOffset: nil, coveredThrough: nil)
-            }
-            return remaining.removeFirst()
+    func fetchListeningHistory(since: Date?, offset: Int, limit: Int, expectedAccount: String?) async throws -> ListeningHistoryPage {
+        let count = lock.withLock { () -> Int in
+            recorded.append(Request(since: since, offset: offset, expectedAccount: expectedAccount))
+            return recorded.count
         }
+        onFetch(count)
+        if let failsAfterPages, count > failsAfterPages { throw PlexAPIError.invalidResponse }
+        if reportsMoreWhenEmpty { return ListeningHistoryPage(entries: [], nextOffset: offset + limit, coveredFrom: nil, coveredThrough: nil) }
+
+        let matching = times.enumerated().filter { since == nil || $0.element >= since!.timeIntervalSince1970 }
+        let slice = Array(matching.dropFirst(offset).prefix(limit))
+        let entries = slice.map {
+            ListeningHistoryEntry(
+                id: "srv:/h/\($0.offset)", trackKey: "t\($0.offset)", title: "Song \($0.offset)", artistName: nil, albumName: nil,
+                playedAt: Date(timeIntervalSince1970: $0.element), origin: .plexHistory
+            )
+        }
+        return ListeningHistoryPage(
+            entries: entries,
+            nextOffset: offset + slice.count < matching.count ? offset + slice.count : nil,
+            coveredFrom: slice.first.map { Date(timeIntervalSince1970: $0.element) },
+            coveredThrough: slice.last.map { Date(timeIntervalSince1970: $0.element) },
+            account: account
+        )
     }
 
     func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { fatalError("unused") }
