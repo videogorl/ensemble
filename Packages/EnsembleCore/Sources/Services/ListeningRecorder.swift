@@ -24,7 +24,7 @@ final class ListeningRecorder {
     static let maximumTickGapSeconds: TimeInterval = 5
 
     private struct Active {
-        let id = UUID().uuidString
+        let id: String
         let track: Track
         let startedAt: Date
         let context: Context?
@@ -44,6 +44,7 @@ final class ListeningRecorder {
     private let defaults: UserDefaults
     private let repository: ListeningHistoryRepositoryProtocol
     private let device: Device
+    private let sync: ListeningSyncing?
     private let now: () -> Date
     /// Where the current queue came from; each listen takes it when it begins.
     var context: Context?
@@ -54,11 +55,13 @@ final class ListeningRecorder {
     init(
         repository: ListeningHistoryRepositoryProtocol,
         device: Device,
+        sync: ListeningSyncing? = nil,
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init
     ) {
         self.repository = repository
         self.device = device
+        self.sync = sync
         self.defaults = defaults
         self.now = now
     }
@@ -79,6 +82,7 @@ final class ListeningRecorder {
         }
         let tickAt = now()
         var listen = active ?? Active(
+            id: ListenRecord.makeID(deviceID: sync?.deviceID),
             track: track, startedAt: tickAt, context: context, duration: duration,
             lastPosition: time, lastTickAt: tickAt, furthestPosition: time
         )
@@ -109,6 +113,7 @@ final class ListeningRecorder {
         // Before the delete, so an import page arriving meanwhile is already filtered.
         SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
         try await repository.deleteAll()
+        await sync?.cleared()
     }
 
     /// The listen ended: the track stopped, finished, or was replaced.
@@ -142,11 +147,13 @@ final class ListeningRecorder {
             origin: .ensemble
         )
         let repository = self.repository
+        let sync = self.sync
         let previous = lastWrite
         lastWrite = Task {
             await previous?.value
             do {
                 try await repository.record(record)
+                sync?.recorded(record)
             } catch {
                 EnsembleLogger.error("Listening history write failed: \(error.localizedDescription)")
             }

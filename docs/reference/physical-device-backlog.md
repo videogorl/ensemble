@@ -1570,6 +1570,28 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 - Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
 - Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.
 
+## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
+
+Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
+Needs two devices on one Apple ID, with the Listening History switch on.
+
+- Play a song past 90% on device A. After a foreground or a push, device B's Stats count it (the row appears with
+  device A's name). Device B must not upload it back: the `EnsembleListening` zone holds only `<deviceID>.<day>`
+  records per device (CloudKit dashboard, or log lines `Listening cloud: sent ...`).
+- Play on both within the same minute: each device's Stats show both plays once.
+- Play a song on A that Plex also scrobbles, with B importing Plex history: B shows one play, in either order
+  (import before or after A's row arrives).
+- A device that already had a log (from step 1) uploads it once on first launch with this build; the other device
+  then sees the older days.
+- Clear Listening History on A: A's own day records vanish from the zone; B's records stay; B keeps showing A's
+  old plays until B is cleared; A does not show B's plays from before the Clear but does show later ones.
+- Switch the history off on A and play: nothing new on B. Switch it on: plays sync again.
+- Account change: sign A out of iCloud and into another account (and back): the local log stays; days upload to
+  the new account's zone. Sign out with no network and back in: queued days send.
+- Airplane mode while playing, then online: the day uploads.
+- A new device (fresh install) on the same account downloads the older days after its first fetch. Check that a
+  manual fetch (foreground) reaches the server and does not wait for a push (see ON_DECK: CKSyncEngine manual fetch).
+
 ## Remove from the playlist a queued song came from, 2026-11-30
 
 Commit `2eae3dc8`. Package tests and the iOS, macOS and tvOS builds pass. Nothing has run in the app: two iPhone SE

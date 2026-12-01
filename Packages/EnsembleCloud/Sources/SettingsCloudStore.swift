@@ -134,7 +134,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         Task { [engine] in
             // A partial failure also arrives as `sentRecordZoneChanges`; it is handled there.
             do { try await engine.sendChanges() } catch {
-                EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(Self.describe(error))")
+                EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(CloudKitSupport.describe(error))")
             }
         }
     }
@@ -283,7 +283,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             var changed = Set<String>()
             for record in sent.savedRecords {
                 let name = record.recordID.recordName
-                state.confirmSaved(decode(record).value, systemFields: Self.systemFields(of: record), for: name)
+                state.confirmSaved(decode(record).value, systemFields: CloudKitSupport.systemFields(of: record), for: name)
             }
             for failure in sent.failedRecordSaves {
                 if handleFailedSave(failure.record, error: failure.error, engine: syncEngine) {
@@ -299,11 +299,11 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             notify(changed)
         case .sentDatabaseChanges(let sent):
             for failure in sent.failedZoneSaves {
-                EnsembleCloudLogger.error("Settings cloud: zone save failed: \(Self.describe(failure.error))")
+                EnsembleCloudLogger.error("Settings cloud: zone save failed: \(CloudKitSupport.describe(failure.error))")
             }
         case .didFetchRecordZoneChanges(let fetch):
             if let error = fetch.error {
-                EnsembleCloudLogger.error("Settings cloud: zone fetch failed: \(Self.describe(error))")
+                EnsembleCloudLogger.error("Settings cloud: zone fetch failed: \(CloudKitSupport.describe(error))")
             }
         case .willFetchChanges, .didFetchChanges, .willFetchRecordZoneChanges, .willSendChanges, .didSendChanges:
             break
@@ -361,7 +361,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         let changed = state.receive(
             decoded.value,
             isNewerSchema: decoded.isNewerSchema,
-            systemFields: Self.systemFields(of: record),
+            systemFields: CloudKitSupport.systemFields(of: record),
             for: name
         )
         if name == SettingsCloudRecord.profileName, let server = decoded.value, state.value(for: name) == server {
@@ -409,7 +409,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         guard state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
               let value = entry.value,
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
-        let record = entry.systemFields.flatMap(Self.record(fromSystemFields:))
+        let record = entry.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
             ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))
         switch value {
         case let .setting(payload, modifiedAt):
@@ -452,9 +452,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
              .zoneBusy, .notAuthenticated, .accountTemporarilyUnavailable, .operationCancelled:
             // The engine retries these itself; the edit stays in `pending`.
-            EnsembleCloudLogger.info("Settings cloud: will retry \(name) after \(Self.describe(error))")
+            EnsembleCloudLogger.info("Settings cloud: will retry \(name) after \(CloudKitSupport.describe(error))")
         default:
-            EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(Self.describe(error))")
+            EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(CloudKitSupport.describe(error))")
         }
         return false
     }
@@ -480,24 +480,5 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         } catch {
             EnsembleCloudLogger.error("Settings cloud: could not save the local snapshot: \(error.localizedDescription)")
         }
-    }
-
-    private static func systemFields(of record: CKRecord) -> Data {
-        let coder = NSKeyedArchiver(requiringSecureCoding: true)
-        record.encodeSystemFields(with: coder)
-        coder.finishEncoding()
-        return coder.encodedData
-    }
-
-    private static func record(fromSystemFields data: Data) -> CKRecord? {
-        guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
-        coder.requiresSecureCoding = true
-        defer { coder.finishDecoding() }
-        return CKRecord(coder: coder)
-    }
-
-    static func describe(_ error: Error) -> String {
-        guard let error = error as? CKError else { return error.localizedDescription }
-        return "CKError \(error.code.rawValue)"
     }
 }

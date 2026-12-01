@@ -26,4 +26,13 @@ Listening history is personal data about what the user plays.
 - An imported play is dropped when Ensemble already recorded the same play
   (same source and track, within the track's length), so no play counts twice.
 - Imports read only the signed-in user's own plays, never other accounts'.
-- History stays in the app's own store and is sent to no third party.
+- History stays in the app's own store and is sent to no third party. The one exception is the user's private
+  iCloud database (the `EnsembleListening` zone), which carries only rows of a synced origin (`ensemble`, later
+  `appleCountDelta`), never rows imported from Plex.
+- Each device writes only its own iCloud day records. A row names its author in its id, a device uploads only the
+  rows it wrote, and a row from another device is never uploaded again or accepted under this device's name.
+- A downloaded row counts like a local one for the double-count rule, in either arrival order.
+- Clear deletes this device's iCloud records and local rows, never another device's records, and rows downloaded
+  from before the Clear are not applied. A missing, partial, or failed CloudKit response, a remote deletion, a
+  deleted zone, or an account change never deletes local rows; it only makes the device upload its days again.
+- With the switch off nothing new is recorded or uploaded; downloads still apply.

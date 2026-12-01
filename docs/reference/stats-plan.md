@@ -107,14 +107,24 @@ cross-source merge identity; its owner is confirmed in step 3.
 
 ### 4.4 iCloud sync
 
-A new zone next to `EnsembleSettings` in `EnsembleCloud`, on the same
-`CKSyncEngine` pattern. Each device uploads one record per day holding that
-day's Ensemble-origin rows. A device only ever writes its own records, so
-there are no conflicts, and a year is a few hundred records per device
-instead of ten thousand.
+A new zone, `EnsembleListening`, next to `EnsembleSettings` in `EnsembleCloud`, on the same `CKSyncEngine`
+pattern (`ListeningCloudStore`; shared record helpers in `CloudKitSupport`). Each device uploads one `ListeningDay`
+record per local day, named `<deviceID>.<yyyy-MM-dd>`, holding that day's rows the device wrote, as compressed
+JSON built at send time. A device only ever writes its own records, so there are no conflicts, and a year is a few
+hundred records per device instead of ten thousand. Other devices' days are upserted into `CDListen` by row id.
 
-Imported Plex rows are not uploaded; any device can fetch them from the
-server again (see open question 2).
+- Only origins in `ListenOrigin.synced` (`ensemble`, later `appleCountDelta`) upload. Imported Plex rows are not
+  uploaded; any device can fetch them from the server again (see open question 2).
+- Authorship needs no new column: a row's id is `<deviceID>:<uuid>`. A device uploads the synced rows whose id
+  names it (ids from before this step, which name no one, are its own), so a row that arrived from another device
+  is never uploaded again. A downloaded row must carry the uploader's prefix, or it is refused.
+- The double-count rule applies to synced rows: a row that arrives completed removes the imported play it
+  duplicates, and a later import is dropped because a completed `ensemble` row covers it.
+- Listening History off: nothing is recorded, so nothing new uploads; downloads are still applied.
+- Clear: deletes this device's day records from iCloud and its local rows. Other devices' records stay. Downloaded
+  rows dated at or before the cleared-at time are not applied. Nothing is ever deleted or cleared from an
+  unavailable or partial CloudKit response, a remote deletion, an account change or a deleted zone; those only
+  make this device upload its days again.
 
 ### 4.5 Screens
 

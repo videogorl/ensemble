@@ -723,7 +723,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
-        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil
+        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
+        listeningSync: ListeningSyncService? = nil
     ) {
         self.init(
             syncCoordinator: syncCoordinator,
@@ -735,7 +736,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             foregroundWorkScheduler: foregroundWorkScheduler,
             libraryChanges: libraryChanges,
             toastCenter: toastCenter,
-            listeningHistoryRepository: listeningHistoryRepository
+            listeningHistoryRepository: listeningHistoryRepository,
+            listeningSync: listeningSync
         )
     }
 
@@ -749,7 +751,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
-        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil
+        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
+        listeningSync: ListeningSyncService? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.toastCenter = toastCenter
@@ -771,7 +774,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         settingsObserver = PlaybackSettingsObserver()
         reportingController = PlaybackReportingController(syncCoordinator: syncCoordinator)
         listeningRecorder = listeningHistoryRepository.map {
-            ListeningRecorder(repository: $0, device: .current())
+            ListeningRecorder(repository: $0, device: .current(), sync: listeningSync)
         }
         if let listeningRecorder { reportingController.setListeningRecorder(listeningRecorder) }
         super.init()

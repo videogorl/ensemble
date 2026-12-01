@@ -1,6 +1,7 @@
 import CloudKit
 import EnsembleCloud
 import EnsembleDomain
+import EnsemblePersistence
 import Foundation
 #if os(macOS)
 import Security
@@ -27,6 +28,8 @@ public actor CloudSyncService {
     public nonisolated let settingsStore: SettingsCloudStore
     /// False when the build lacks the CloudKit container entitlement.
     public nonisolated let isCloudKitEnabled: Bool
+    /// The `EnsembleListening` zone's sync; nil without the entitlement or a listening log.
+    public nonisolated let listeningSync: ListeningSyncService?
 
     private var profileTransportState: ProfileTransportState = .unknown
     private var fetchTask: Task<Bool, Never>?
@@ -43,7 +46,8 @@ public actor CloudSyncService {
     public init(
         containerIdentifier: String = "iCloud.com.videogorl.ensemble",
         isCloudKitAvailable: Bool? = nil,
-        directory: URL = SettingsCloudStore.defaultDirectory
+        directory: URL = SettingsCloudStore.defaultDirectory,
+        listeningHistory: ListeningHistoryRepositoryProtocol? = nil
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
         isCloudKitEnabled = isAvailable
@@ -52,6 +56,18 @@ public actor CloudSyncService {
             directory: directory,
             isEnabled: isAvailable
         )
+        listeningSync = listeningHistory.flatMap { history in
+            isAvailable
+                ? ListeningSyncService(
+                    store: ListeningCloudStore(
+                        deviceID: ListeningSyncService.deviceID(),
+                        containerIdentifier: containerIdentifier,
+                        directory: directory
+                    ),
+                    repository: history
+                )
+                : nil
+        }
         if !isAvailable {
             profileTransportState = .unavailable
             EnsembleLogger.error(
@@ -81,6 +97,7 @@ public actor CloudSyncService {
             await self?.routeRemoteChanges(names)
         }
         await settingsStore.start()
+        await listeningSync?.start()
     }
 
     public func currentProfileTransportState() -> ProfileTransportState {
@@ -115,6 +132,7 @@ public actor CloudSyncService {
     }
 
     private func performFetch() async -> Bool {
+        await fetchListeningChanges()
         do {
             if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }
             try await settingsStore.fetchChanges()
@@ -125,6 +143,16 @@ public actor CloudSyncService {
             await updateTransportState(for: error)
             Self.logCloudKitError(error, context: "fetchChanges")
             return false
+        }
+    }
+
+    /// The listening zone is separate: its failure neither blocks nor changes the settings result.
+    private func fetchListeningChanges() async {
+        guard let listeningSync, !Self.simulatesUnreachableCloudKit else { return }
+        do {
+            try await listeningSync.fetchChanges()
+        } catch {
+            Self.logCloudKitError(error, context: "listening fetchChanges")
         }
     }
 
