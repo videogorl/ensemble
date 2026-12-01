@@ -758,10 +758,16 @@ public struct PlaylistDetailView: View {
                                     showDeleteConfirmation = true
                                 },
                                 onPlayNext: {
-                                    nowPlayingVM.playNext(viewModel.filteredTracks.filter(\.isLibraryAvailable))
+                                    nowPlayingVM.playNext(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
                                 },
                                 onPlayLast: {
-                                    nowPlayingVM.playLast(viewModel.filteredTracks.filter(\.isLibraryAvailable))
+                                    nowPlayingVM.playLast(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
                                 }
                             )
                         ),

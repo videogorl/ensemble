@@ -89,6 +89,39 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         attach("after-next")
     }
 
+    /// A song started from a Plex playlist offers its playlist in a queue row's menu and in Now Playing's
+    /// overflow menu. Both menus are opened and dismissed; nothing is removed from the real playlist.
+    func testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom() throws {
+        startPlaylist(named: "Ambient Electric", atTrackNumber: 1)
+        XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 30), "Plex track did not start")
+        let current = try XCTUnwrap(miniPlayerTrackLabel())
+        openQueue(currentTrack: current)
+
+        let rowActions = app.buttons.matching(NSPredicate(format: "label == 'Track Actions'"))
+            .allElementsBoundByIndex.first(where: \.isHittable)
+        try XCTUnwrap(rowActions, "No queue row menu").tap()
+        assertOffersRemoveFromPlaylist(in: "queue row menu")
+        dismissMenu()
+
+        app.swipeLeft()
+        let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
+        XCTAssertTrue(overflow.waitForExistence(timeout: 10), "Controls overflow not found")
+        overflow.tap()
+        assertOffersRemoveFromPlaylist(in: "controls overflow menu")
+        dismissMenu()
+    }
+
+    private func assertOffersRemoveFromPlaylist(in surface: String) {
+        let removal = app.descendants(matching: .any)["menu.removeFromPlaylist"].firstMatch
+        XCTAssertTrue(removal.waitForExistence(timeout: 5), "\(surface) lacks Remove from playlist")
+        XCTAssertTrue(removal.label.hasPrefix("Remove from \u{201C}"), "\(surface) label: \(removal.label)")
+        attach(surface)
+    }
+
+    private func dismissMenu() {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    }
+
     /// Step 1f: Apple Music items start one at a time. Start a finite Apple
     /// Music queue from a later track and let it advance through two tracks.
     /// Set ENSEMBLE_DEVICE_APPLE_MUSIC_PLAYLIST to a playlist of Apple Music

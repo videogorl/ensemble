@@ -931,29 +931,15 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         displayIndex: Int,
         playlistViewModel: PlaylistDetailViewModel
     ) {
-        let pendingToast = ToastPayload(
-            style: .info,
-            iconSystemName: EnsembleDesign.Icon.removeFromPlaylist,
-            title: "Removing from Playlist…",
-            message: track.title,
-            isPersistent: true,
-            dedupeKey: "playlist-track-remove-pending-\(playlistViewModel.playlist.id)-\(track.sourceScopedID)",
-            showsActivityIndicator: true
-        )
-        deps.toastCenter.show(pendingToast)
-
         Task { @MainActor in
-            let didRemove = await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
-            deps.toastCenter.dismiss(id: pendingToast.id)
-            deps.toastCenter.show(
-                ToastPayload(
-                    style: didRemove ? .success : .error,
-                    iconSystemName: didRemove ? EnsembleDesign.Icon.removeFromPlaylist : EnsembleDesign.Icon.error,
-                    title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Track",
-                    message: didRemove ? nil : playlistViewModel.error,
-                    dedupeKey: "playlist-track-remove-result-\(playlistViewModel.playlist.id)-\(track.sourceScopedID)"
-                )
-            )
+            await deps.mutationCoordinator.showingPlaylistRemovalFeedback(
+                trackTitle: track.title,
+                dedupeSuffix: "\(playlistViewModel.playlist.id)-\(track.sourceScopedID)"
+            ) {
+                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                    ? nil
+                    : playlistViewModel.error
+            }
         }
     }
 
@@ -962,29 +948,15 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         displayIndex: Int,
         playlistViewModel: MergedPlaylistDetailViewModel
     ) {
-        let pendingToast = ToastPayload(
-            style: .info,
-            iconSystemName: EnsembleDesign.Icon.removeFromPlaylist,
-            title: "Removing from Playlist…",
-            message: track.title,
-            isPersistent: true,
-            dedupeKey: "merged-playlist-track-remove-pending-\(playlistViewModel.displayPlaylist.id)-\(track.sourceScopedID)",
-            showsActivityIndicator: true
-        )
-        deps.toastCenter.show(pendingToast)
-
         Task { @MainActor in
-            let didRemove = await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
-            deps.toastCenter.dismiss(id: pendingToast.id)
-            deps.toastCenter.show(
-                ToastPayload(
-                    style: didRemove ? .success : .error,
-                    iconSystemName: didRemove ? EnsembleDesign.Icon.removeFromPlaylist : EnsembleDesign.Icon.error,
-                    title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Track",
-                    message: didRemove ? nil : playlistViewModel.error,
-                    dedupeKey: "merged-playlist-track-remove-result-\(playlistViewModel.displayPlaylist.id)-\(track.sourceScopedID)"
-                )
-            )
+            await deps.mutationCoordinator.showingPlaylistRemovalFeedback(
+                trackTitle: track.title,
+                dedupeSuffix: "merged-\(playlistViewModel.displayPlaylist.id)-\(track.sourceScopedID)"
+            ) {
+                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                    ? nil
+                    : playlistViewModel.error
+            }
         }
     }
 
@@ -1355,7 +1327,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private var playbackStartContext: PlaybackStartContext {
         guard let mediaType, let ratingKey = headerData.ratingKey else {
-            return .userInitiated
+            return PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins)
         }
 
         let source: PlaybackStartSource
@@ -1373,7 +1345,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             id: ratingKey,
             sourceCompositeKey: headerData.sourceKey,
             displayName: headerData.title,
-            secondaryText: headerData.subtitle
+            secondaryText: headerData.subtitle,
+            playlistOrigins: viewModel.playlistOrigins
         )
     }
 
@@ -1420,7 +1393,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private var trackInteractionModel: TrackRowInteractionModel {
         TrackRowInteractionModel(
             onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
-            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1) },
+            onShuffleFromTrack: {
+                nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: viewModel.playlistOrigins)
+            },
             onPlayNext: { track in
                 nowPlayingVM.playNext(track)
             },
@@ -1557,7 +1532,11 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private func playTrack(_ track: Track) {
         guard let selection = viewModel.playbackSelection(for: track) else { return }
-        nowPlayingVM.play(tracks: selection.tracks, startingAt: selection.index)
+        nowPlayingVM.play(
+            tracks: selection.tracks,
+            startingAt: selection.index,
+            context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins)
+        )
     }
 
     private var tableHeaderTopPadding: CGFloat {

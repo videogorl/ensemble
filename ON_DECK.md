@@ -14,6 +14,26 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Queue: a blue visualizer graphic draws over the Autoplay header.
 - Search: pinned tiles' accessibility identifiers repeat the same id four times.
 
+## Confirmed: some playlist playback paths do not remember their playlist entry (2026-11-30)
+
+- Evidence: queue items carry a playlist entry only from playlist detail, the playlist and merged-playlist menus,
+  and the playlist list's Play Next/Last. Stage Flow (`StageFlowTrackLoader`, `resolvePlaybackTracks`), Siri and
+  the Watch companion (`SiriPlaybackCoordinator.memberTracks`/`companionTracks`), download targets
+  (`DownloadTargetDetailView`) and the tvOS shell (`TVShell.tracks(of:)`) read tracks without playlist items.
+- Impact: songs started there never offer Remove from "<playlist>" in the queue or Now Playing menus.
+- Next step: have each read return its `PlaylistQueueOrigins` (`DisplayPlaylist.resolvedTracksWithOrigins`) and pass
+  it in a `PlaybackStartContext`.
+
+## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
+
+- Evidence: `PlaylistDetailViewModel.removeTrackFromPlaylist` and `saveEditedItems` reload from the cache 0.5 s after
+  an accepted edit, while `SyncCoordinator.editPlaylistItems` refreshes in a deferred task; nothing stores the accepted
+  body first (the queue's removal does, through `LibraryWriter.removeLocally`).
+- Impact: a slow refresh could briefly show the removed song again on the open page; Plex removes by item
+  identifier, so no later edit restores it on the server. Apple Music rewrites the whole body, which is why the
+  queue's removal is not offered there.
+- Next step: store the accepted body from the detail edits the same way, then drop the timed reload.
+
 ## Confirmed: an older installed build down-migrates the Mac store (2026-11-29)
 
 - Evidence: during the step 6 Mac checks a bare `open "ensemble://…"` launched `/Applications/Ensemble.app`

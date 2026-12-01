@@ -33,7 +33,7 @@ struct MediaActionLabel: View {
         case shareEnsembleLink
         case shareLink
         case shareAudioFile
-        case removeFromPlaylist
+        case removeFromPlaylist(named: String? = nil)
         case removeFromQueue
         case deleteTrack
         case deleteAlbum
@@ -44,6 +44,10 @@ struct MediaActionLabel: View {
 
     var body: some View {
         Label(title, systemImage: systemImage)
+    }
+
+    static func removeFromPlaylistTitle(named name: String?) -> String {
+        name.map { "Remove from “\($0)”" } ?? "Remove from Playlist"
     }
 
     private var title: String {
@@ -102,8 +106,8 @@ struct MediaActionLabel: View {
             return "Share Link…"
         case .shareAudioFile:
             return "Share Audio File…"
-        case .removeFromPlaylist:
-            return "Remove from Playlist"
+        case .removeFromPlaylist(let name):
+            return Self.removeFromPlaylistTitle(named: name)
         case .removeFromQueue:
             return "Remove from Queue"
         case .deleteTrack:

@@ -117,7 +117,8 @@ public struct MiniPlayer: View {
                                 to: .artist(id: artistId, sourceKey: track.sourceCompositeKey)
                             )
                         }
-                    }
+                    },
+                    playlistOrigin: viewModel.queueProjection.currentQueueItem?.playlistOrigin
                 )
 
                 Section {

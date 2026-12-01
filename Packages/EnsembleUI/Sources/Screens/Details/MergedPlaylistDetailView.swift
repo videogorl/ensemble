@@ -118,10 +118,10 @@ public struct MergedPlaylistDetailView: View {
                             }?()
                         },
                         onPlayNext: {
-                            nowPlayingVM.playNext(viewModel.filteredTracks)
+                            nowPlayingVM.playNext(viewModel.filteredTracks, playlistOrigins: viewModel.playlistOrigins)
                         },
                         onPlayLast: {
-                            nowPlayingVM.playLast(viewModel.filteredTracks)
+                            nowPlayingVM.playLast(viewModel.filteredTracks, playlistOrigins: viewModel.playlistOrigins)
                         }
                     )
                 ),

@@ -156,6 +156,7 @@ private func nativeMediaTableMenuAvailability(
         canEditPlaylist: false,
         canRemoveFromPlaylist: onRemoveFromPlaylist != nil,
         canRemoveFromQueue: onRemoveFromQueue != nil,
+        canRemoveFromOriginPlaylist: onRemoveFromPlaylist != nil,
         itemActions: [
             .favorite: resolvedActions.favoriteAvailability,
             .editMetadata: resolvedActions.editMetadataAvailability,
@@ -205,6 +206,7 @@ enum NativeMediaTableActionBuilder {
         context: MediaMenuContext = .library,
         interaction: @escaping () -> UIContextMenuInteraction?,
         onRemoveFromPlaylist: (() -> Void)? = nil,
+        removeFromPlaylistTitle: String? = nil,
         onRemoveFromQueue: (() -> Void)? = nil
     ) -> UIMenu? {
         guard resolvedActions.hasContextMenu || onRemoveFromPlaylist != nil || onRemoveFromQueue != nil else { return nil }
@@ -228,6 +230,7 @@ enum NativeMediaTableActionBuilder {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: resolvedActions.recentPlaylistTitle,
+                removeFromPlaylistTitle: removeFromPlaylistTitle,
                 isFavorited: resolvedActions.isFavorited,
                 isHidden: resolvedActions.isHidden,
                 hideRequiresSourceSelection: resolvedActions.hideRequiresSourceSelection
@@ -250,6 +253,7 @@ enum NativeMediaTableActionBuilder {
         resolvedActions: TrackRowInteractionModel.ResolvedActions,
         context: MediaMenuContext = .library,
         onRemoveFromPlaylist: (() -> Void)? = nil,
+        removeFromPlaylistTitle: String? = nil,
         onRemoveFromQueue: (() -> Void)? = nil
     ) -> NSMenu? {
         guard resolvedActions.hasContextMenu || onRemoveFromPlaylist != nil || onRemoveFromQueue != nil else { return nil }
@@ -267,6 +271,7 @@ enum NativeMediaTableActionBuilder {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: resolvedActions.recentPlaylistTitle,
+                removeFromPlaylistTitle: removeFromPlaylistTitle,
                 isFavorited: resolvedActions.isFavorited,
                 isHidden: resolvedActions.isHidden,
                 hideRequiresSourceSelection: resolvedActions.hideRequiresSourceSelection

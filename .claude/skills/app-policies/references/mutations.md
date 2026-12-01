@@ -10,8 +10,7 @@
   provider explicitly supports it. Queue records retain the exact owner and all
   referenced source scopes; removing a referenced source prevents replay.
 - Plex playlist/rating/scrobble operations may opt into offline replay. Apple
-  Music playlist/favorite/library operations remain online-only unless a proven
-  provider capability changes that contract.
+  Music's remain online-only unless a proven provider capability changes that.
 - Playlist mutations are source-aware. Reject incompatible sources, read-only or
   smart targets, unresolved tracks, and duplicates according to the shared
   resolver. Never rebuild a partially available playlist solely from locally
@@ -42,6 +41,9 @@
 - A merged artist, album, or playlist is pinned only when every constituent is
   pinned. Pin and unpin update every exact-source constituent as one reversible
   batch while persistence remains source-scoped.
+- A queued song remembers its playlist entry. Removing it from there is online-only,
+  never queued, and leaves the queue untouched; a provider that rewrites whole
+  playlists never offers it.
 - Playlist membership identity/order and enough display metadata remain durable
   independently of the current library cache, so disabled or unavailable library
   tracks remain visible and removable even when they cannot play/download.
@@ -62,11 +64,11 @@
   the current category again never rewrites the stored value.
 - Quick rating changes to one item save in order and the last choice wins. If
   its save fails, the last saved rating returns.
-- Artwork double-tap is an idempotent favorite shortcut: it may add or replay
-  feedback, but removal remains an explicit menu action.
+- Artwork double-tap is an idempotent favorite shortcut; removal stays an
+  explicit menu action.
 - Pins and source-visibility preferences are local reversible mutations.
   Focus-based overrides are temporary and restore the saved preference when
-  Focus ends; they do not discard already queued mutations.
+  Focus ends, without discarding queued mutations.
 - Hidden selections are exact source-scoped roots. Artists derive their albums
   and tracks, albums derive their tracks, and playlists derive nothing. They
   affect newly generated queues but never rewrite the active playback queue.

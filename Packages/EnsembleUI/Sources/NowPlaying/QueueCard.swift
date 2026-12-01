@@ -211,6 +211,9 @@ public struct QueueCard: View {
                         onRemoveFromQueue: { absoluteIndex in
                             viewModel.removeFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
                         },
+                        onRemoveFromPlaylist: { origin, track in
+                            viewModel.removeFromPlaylist(origin, track: track)
+                        },
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1
                             viewModel.moveQueueItem(
@@ -522,7 +525,8 @@ public struct QueueCard: View {
                 onGetInfo: {
                     libraryItemInfoRequest = .track(item.track)
                 },
-                onRemoveFromQueue: onRemoveFromQueue
+                onRemoveFromQueue: onRemoveFromQueue,
+                playlistOrigin: item.playlistOrigin
             )
         }
     #endif
