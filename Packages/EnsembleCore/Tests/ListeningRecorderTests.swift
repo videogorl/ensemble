@@ -256,6 +256,7 @@ private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unc
     func record(_ listen: ListenRecord) async throws { lock.withLock { stored.append(listen) } }
     func importListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
     func count() async throws -> Int { rows.count }
+    func completedEnsembleListenCounts(sourceCompositeKey: String, trackKeys: Set<String>, since: Date) async throws -> [String: Int] { [:] }
     func fetchListens(limit: Int) async throws -> [ListenRecord] { rows }
     func deleteAll() async throws {}
 }

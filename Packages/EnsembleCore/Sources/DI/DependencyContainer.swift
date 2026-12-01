@@ -497,6 +497,11 @@ public final class DependencyContainer: @unchecked Sendable {
                 listeningHistoryImporter: ListeningHistoryImporter(
                     history: core.listeningHistoryRepository,
                     cursors: core.syncCursorRepository
+                ),
+                listeningPlayCountImporter: ListeningPlayCountImporter(
+                    history: core.listeningHistoryRepository,
+                    library: core.libraryRepository,
+                    cursors: core.syncCursorRepository
                 )
             )
         }

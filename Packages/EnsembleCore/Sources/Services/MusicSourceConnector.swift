@@ -386,6 +386,31 @@ public protocol MusicSourceListeningHistoryProviding: Sendable {
     ) async throws -> ListeningHistoryPage
 }
 
+/// One song's running play count as the source reports it, read in a library pass.
+public struct PlayCountObservation: Sendable, Equatable {
+    public let trackKey: String
+    public let playCount: Int
+    public let lastPlayedAt: Date?
+}
+
+extension LibraryBatch {
+    /// The counts this pass actually read. A song the pass could not read, or one with no count, is
+    /// left out so its stored count stays the baseline.
+    var playCountObservations: [PlayCountObservation] {
+        guard isFullMetadataPass else { return [] }
+        return tracks.compactMap { track in
+            guard !tracksWithoutPlayHistory.contains(track.ratingKey),
+                  let count = track.playCount, count >= 0 else { return nil }
+            return PlayCountObservation(trackKey: track.ratingKey, playCount: count, lastPlayedAt: track.lastPlayed)
+        }
+    }
+}
+
+/// Optional: a source that keeps only a running play count per song, with no play history, and
+/// reports it in its library passes. `ListeningPlayCountImporter` turns a rise in the count between
+/// passes into listens.
+public protocol MusicSourcePlayCountReporting: Sendable {}
+
 /// The converged result of adding a catalog item to its source library.
 public enum MusicSourceLibraryAddOutcome: Sendable, Equatable {
     case added
