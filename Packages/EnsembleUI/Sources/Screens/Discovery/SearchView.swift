@@ -27,7 +27,6 @@ public struct SearchView: View {
     private let accountManager: AccountManager
     private let syncCoordinator: SyncCoordinator
     @State private var hasAnySources: Bool
-    @State private var hasAppleMusic: Bool
     @State private var isSyncing: Bool
     @State private var hasEnabledLibrariesState: Bool
     @State private var isRestoringCloudSources: Bool
@@ -57,7 +56,6 @@ public struct SearchView: View {
         self.pinnedVM = pinnedVM
         self.resultSection = resultSection
         _hasAnySources = State(initialValue: container.accountManager.hasAnySources)
-        _hasAppleMusic = State(initialValue: container.accountManager.isAppleMusicEnabled)
         _isSyncing = State(initialValue: container.syncCoordinator.isSyncing)
         _hasEnabledLibrariesState = State(
             initialValue: !container.accountManager.enabledSources().isEmpty
@@ -69,7 +67,7 @@ public struct SearchView: View {
         let baseContent = VStack(spacing: EnsembleDesign.Spacing.none) {
             #if os(iOS)
             if resultSection == nil,
-               hasAppleMusic,
+               viewModel.isAppleMusicScopeAvailable,
                isSearchFieldFocused || !viewModel.searchQuery.isEmpty {
                 Picker("Search", selection: $viewModel.scope) {
                     ForEach(SearchScope.allCases, id: \.self) { scope in
@@ -116,13 +114,6 @@ public struct SearchView: View {
             if snapshot.hasAnySources != hasAnySources { hasAnySources = snapshot.hasAnySources }
             let enabledLibs = !snapshot.enabledSources.isEmpty
             if enabledLibs != hasEnabledLibrariesState { hasEnabledLibrariesState = enabledLibs }
-        }
-        .onChange(of: accountManager.isAppleMusicEnabled, initial: true) { _, enabled in
-            hasAppleMusic = enabled
-            hasAnySources = accountManager.hasAnySources
-            if !enabled, viewModel.scope == .appleMusic {
-                viewModel.scope = .library
-            }
         }
         .onChange(of: syncCoordinator.isSyncing, initial: true) { _, syncing in
             if syncing != isSyncing { isSyncing = syncing }
@@ -919,7 +910,7 @@ public struct SearchView: View {
         if usesLibrarySyncRecovery {
             return .syncing
         }
-        if !hasEnabledSearchLibrary {
+        if !hasEnabledLibrariesState {
             return .noEnabledLibraries
         }
         return .empty(message: "Start typing to search your library")
@@ -1205,7 +1196,7 @@ public struct SearchView: View {
 
     @ViewBuilder
     private var noResultsView: some View {
-        if isRestoringCloudSources || !hasAnySources || usesLibrarySyncRecovery || !hasEnabledSearchLibrary {
+        if isRestoringCloudSources || !hasAnySources || usesLibrarySyncRecovery || !hasEnabledLibrariesState {
             EnsembleLibraryEmptyStateScaffold(
                 title: "No Results",
                 iconSystemName: EnsembleDesign.Icon.musicNote,
@@ -1233,7 +1224,7 @@ public struct SearchView: View {
         if usesLibrarySyncRecovery {
             return .syncing
         }
-        if !hasEnabledSearchLibrary {
+        if !hasEnabledLibrariesState {
             return .noEnabledLibraries
         }
         return .empty(message: "Try a different search term")
@@ -1243,10 +1234,6 @@ public struct SearchView: View {
 
     private var gridColumns: [GridItem] {
         AlbumCardLayoutMetrics.compact.gridColumns
-    }
-
-    private var hasEnabledSearchLibrary: Bool {
-        hasAppleMusic || hasEnabledLibrariesState
     }
 
     private var usesLibrarySyncRecovery: Bool {

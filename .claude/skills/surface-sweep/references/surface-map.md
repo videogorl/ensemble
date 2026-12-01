@@ -48,7 +48,7 @@ Normalized browse and identity:
 - Verify Recently Added, Recently Played, and Most Played use explicit normalized hub semantics, merge eligible sources, deduplicate correctly, and sort globally rather than in provider-sized blocks.
 
 Search and catalog:
-- Before focusing Search, verify no Library/Apple Music scope tabs are shown. Focus the field with Apple Music enabled and verify the Apple-style scope tabs appear; remove/disable Apple Music and verify the extra scope disappears.
+- Before focusing Search, verify no Library/Apple Music scope tabs are shown. Focus the field with Apple Music enabled and verify the Apple-style scope tabs appear; remove, disable, or hide Apple Music (profile menu or Focus filter) and verify the tabs disappear and search returns to Library.
 - Search Library and Apple Music for the same term. Verify category previews expose Show All when more results exist, the expanded view is not capped at the preview count, and switching/clearing scopes does not leave stale results.
 - Play an Apple catalog song that is not yet in the library. It must remain the selected/playing item instead of immediately skipping, and artwork plus normalized Now Playing metadata must populate.
 - Open row swipes and context menus in both scopes. Play Next/Last availability must respect the active playback engine; Add to Library appears only for eligible catalog items and disappears or updates after confirmed convergence.

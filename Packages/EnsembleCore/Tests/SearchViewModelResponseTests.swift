@@ -123,6 +123,54 @@ final class SearchViewModelResponseTests: XCTestCase {
         XCTAssertNil(harness.viewModel.searchError)
         XCTAssertEqual(harness.viewModel.trackResults.map(\.id), ["apple-espresso"])
     }
+
+    func testHidingAppleMusicRemovesItsScopeAndReturnsToLibrary() async throws {
+        let accountManager = AccountManager(keychain: TestKeychain())
+        let wasAppleMusicEnabled = accountManager.isAppleMusicEnabled
+        accountManager.setAppleMusicEnabled(true)
+        defer { accountManager.setAppleMusicEnabled(wasAppleMusicEnabled) }
+        let harness = makeHarness(
+            accountManager: accountManager,
+            appleMusicCatalogSearch: AppleMusicCatalogSearchClient { _ in
+                AppleMusicCatalogSearchResults(tracks: [], artists: [], albums: [], playlists: [])
+            }
+        )
+        let viewModel = harness.viewModel
+        let store = harness.visibilityStore
+        let appleMusicKey = MusicSourceIdentifier.appleMusic.compositeKey
+        let changes: [(name: String, hide: () -> Void, show: () -> Void)] = [
+            (
+                "profile",
+                { store.setSourceVisibility(sourceCompositeKey: appleMusicKey, isVisible: false) },
+                { store.setSourceVisibility(sourceCompositeKey: appleMusicKey, isVisible: true) }
+            ),
+            (
+                "Focus",
+                { store.setFocusVisibleSourceCompositeKeys([Self.plexSourceOne]) },
+                { store.setFocusVisibleSourceCompositeKeys(nil) }
+            ),
+            (
+                "source",
+                { accountManager.setAppleMusicEnabled(false) },
+                { accountManager.setAppleMusicEnabled(true) }
+            )
+        ]
+
+        for change in changes {
+            XCTAssertTrue(viewModel.isAppleMusicScopeAvailable, change.name)
+            viewModel.scope = .appleMusic
+
+            change.hide()
+            XCTAssertFalse(viewModel.isAppleMusicScopeAvailable, change.name)
+            let deadline = Date().addingTimeInterval(2)
+            while viewModel.scope != .library && Date() < deadline {
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            XCTAssertEqual(viewModel.scope, .library, change.name)
+
+            change.show()
+        }
+    }
     #endif
 
     func testAppleCatalogTimeoutClearsSearchingAndSurfacesRetryableError() async throws {

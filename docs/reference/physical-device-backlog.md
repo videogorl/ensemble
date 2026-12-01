@@ -1505,3 +1505,14 @@ Still owed (changing real ratings needs Felicity's go-ahead):
   is on but can't be turned off for a favorite.
 - Lock screen or Siri: rating the playing song updates an open app's row.
 - Apple Watch: a Plex song rated 1-7 no longer shows as a favorite.
+
+## Search scope when Apple Music is hidden, 2026-11-30
+
+On an iOS 27.0 simulator, hiding Apple Music in the profile menu with its scope selected removed the scope tabs and
+returned to Library results; showing it again brought the tabs back. A unit test covers Focus filters and removing
+the source. The simulator has no Apple Music access, so no catalog results were loaded. The Apple TV app was only built.
+
+Still owed:
+
+- iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
+- Apple TV: the search scopes disappear and return the same way.
