@@ -64,6 +64,20 @@ public struct ListenGroup: Equatable, Sendable {
     }
 }
 
+/// How many times one song, as stored, was completed on a day.
+public struct CompletedSongCount: Sendable {
+    public struct Key: Hashable, Sendable {
+        public let sourceCompositeKey: String
+        public let trackKey: String
+        public let title: String
+        public let artistName: String?
+        public let albumName: String?
+    }
+
+    public let key: Key
+    public let plays: Int
+}
+
 public struct ListenTimeProfile: Equatable, Sendable {
     /// Seconds per local day, keyed by the day's start. Days without listening are absent.
     public var daySeconds: [Date: TimeInterval] = [:]
@@ -77,30 +91,40 @@ public struct ListenTimeProfile: Equatable, Sendable {
 /// day totals, one paged scan of three columns) so no query loads whole rows.
 public protocol ListeningTotalsReading: Sendable {
     /// One total per stored track (and title spelling) listened to in the interval, in no order.
-    func trackTotals(in interval: DateInterval, sourceCompositeKey: String?) async throws -> [ListenTrackTotal]
+    func trackTotals(in interval: DateInterval, sources: Set<String>?) async throws -> [ListenTrackTotal]
     /// Time listened in each interval, in the order given.
-    func secondsTotals(in intervals: [DateInterval], sourceCompositeKey: String?) async throws -> [TimeInterval]
+    func secondsTotals(in intervals: [DateInterval], sources: Set<String>?) async throws -> [TimeInterval]
     /// When the first listen started.
-    func earliestListen(sourceCompositeKey: String?) async throws -> Date?
+    func earliestListen(sources: Set<String>?) async throws -> Date?
     /// One total per distinct combination of the given stored attributes (such as `devicePlatform`).
     func groups(
         by keys: [String],
         matching filter: ListenFilter,
         in interval: DateInterval,
-        sourceCompositeKey: String?
+        sources: Set<String>?
     ) async throws -> [ListenGroup]
     /// When each artist (by stored name; "" for none) was first heard, over all history before `end`.
-    func firstListens(before end: Date, sourceCompositeKey: String?) async throws -> [String: Date]
+    func firstListens(before end: Date, sources: Set<String>?) async throws -> [String: Date]
     /// Listening by local day and by weekday and hour.
-    func timeProfile(in interval: DateInterval, sourceCompositeKey: String?, calendar: Calendar) async throws -> ListenTimeProfile
-    /// The start times of one track's completed listens.
-    func completedStarts(sourceCompositeKey: String, trackKey: String, in interval: DateInterval) async throws -> [Date]
+    func timeProfile(in interval: DateInterval, sources: Set<String>?, calendar: Calendar) async throws -> ListenTimeProfile
+    /// Folds completed listens one local day at a time, oldest day first, so only a day's songs are in memory.
+    func reduceCompletedDays<State: Sendable>(
+        in interval: DateInterval,
+        sources: Set<String>?,
+        calendar: Calendar,
+        initial: State,
+        _ step: @escaping @Sendable (inout State, Date, [CompletedSongCount]) -> Void
+    ) async throws -> State
+    /// Bumps whenever a listen is stored, changed or removed, so a screen can tell its numbers are stale.
+    var changeGeneration: Int { get }
 }
 
 extension ListeningHistoryRepository: ListeningTotalsReading {
-    public func trackTotals(in interval: DateInterval, sourceCompositeKey: String?) async throws -> [ListenTrackTotal] {
+    public var changeGeneration: Int { Self.generation.withLock { $0 } }
+
+    public func trackTotals(in interval: DateInterval, sources: Set<String>?) async throws -> [ListenTrackTotal] {
         let keys = ["sourceCompositeKey", "trackKey", "title", "artistName", "albumName"]
-        return try await groups(by: keys, matching: .all, in: interval, sourceCompositeKey: sourceCompositeKey)
+        return try await groups(by: keys, matching: .all, in: interval, sources: sources)
             .compactMap { group in
                 guard let source = group.values["sourceCompositeKey"],
                       let trackKey = group.values["trackKey"],
@@ -117,19 +141,19 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
             }
     }
 
-    public func secondsTotals(in intervals: [DateInterval], sourceCompositeKey: String?) async throws -> [TimeInterval] {
+    public func secondsTotals(in intervals: [DateInterval], sources: Set<String>?) async throws -> [TimeInterval] {
         try await coreDataStack.performBackgroundContext { context in
             try intervals.map { interval in
-                try Self.sum("secondsListened", where: "secondsListened > 0", in: interval, source: sourceCompositeKey, context: context)
-                    + Self.sum("duration", where: "secondsListened == 0", in: interval, source: sourceCompositeKey, context: context)
+                try Self.sum("secondsListened", where: "secondsListened > 0", in: interval, sources: sources, context: context)
+                    + Self.sum("duration", where: "secondsListened == 0", in: interval, sources: sources, context: context)
             }
         }
     }
 
-    public func earliestListen(sourceCompositeKey: String?) async throws -> Date? {
+    public func earliestListen(sources: Set<String>?) async throws -> Date? {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDListen.fetchRequest()
-            request.predicate = sourceCompositeKey.map { NSPredicate(format: "sourceCompositeKey == %@", $0) }
+            request.predicate = sources.map { NSPredicate(format: "sourceCompositeKey IN %@", $0) }
             request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
             request.fetchLimit = 1
             return try context.fetch(request).first?.startedAt
@@ -140,18 +164,18 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
         by keys: [String],
         matching filter: ListenFilter,
         in interval: DateInterval,
-        sourceCompositeKey: String?
+        sources: Set<String>?
     ) async throws -> [ListenGroup] {
         try await coreDataStack.performBackgroundContext { context in
             let condition = filter.condition
             // Rows heard in Ensemble carry seconds; imported rows carry only the track duration.
             let heard = try Self.groupedRows(
                 keys: keys, sum: "secondsListened", where: "secondsListened > 0 AND \(condition)",
-                in: interval, source: sourceCompositeKey, context: context
+                in: interval, sources: sources, context: context
             )
             let estimated = try Self.groupedRows(
                 keys: keys, sum: "duration", where: "secondsListened == 0 AND \(condition)",
-                in: interval, source: sourceCompositeKey, context: context
+                in: interval, sources: sources, context: context
             )
             var byValues: [[String: String]: ListenGroup] = [:]
             for group in heard + estimated {
@@ -167,11 +191,11 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
         }
     }
 
-    public func firstListens(before end: Date, sourceCompositeKey: String?) async throws -> [String: Date] {
+    public func firstListens(before end: Date, sources: Set<String>?) async throws -> [String: Date] {
         try await coreDataStack.performBackgroundContext { context in
             let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
             request.resultType = .dictionaryResultType
-            request.predicate = Self.predicate("TRUEPREDICATE", from: nil, to: end, source: sourceCompositeKey)
+            request.predicate = Self.predicate("TRUEPREDICATE", from: nil, to: end, sources: sources)
             request.propertiesToGroupBy = ["artistName"]
             request.propertiesToFetch = [
                 "artistName",
@@ -188,7 +212,7 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
 
     public func timeProfile(
         in interval: DateInterval,
-        sourceCompositeKey: String?,
+        sources: Set<String>?,
         calendar: Calendar
     ) async throws -> ListenTimeProfile {
         try await coreDataStack.performBackgroundContext { context in
@@ -198,7 +222,7 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
             while true {
                 let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
                 request.resultType = .dictionaryResultType
-                request.predicate = Self.predicate("TRUEPREDICATE", from: interval.start, to: interval.end, source: sourceCompositeKey)
+                request.predicate = Self.predicate("TRUEPREDICATE", from: interval.start, to: interval.end, sources: sources)
                 request.propertiesToFetch = ["startedAt", "secondsListened", "duration"]
                 request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true), NSSortDescriptor(key: "id", ascending: true)]
                 request.fetchOffset = offset
@@ -220,39 +244,73 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
         }
     }
 
-    public func completedStarts(
-        sourceCompositeKey: String,
-        trackKey: String,
-        in interval: DateInterval
-    ) async throws -> [Date] {
+    public func reduceCompletedDays<State: Sendable>(
+        in interval: DateInterval,
+        sources: Set<String>?,
+        calendar: Calendar,
+        initial: State,
+        _ step: @escaping @Sendable (inout State, Date, [CompletedSongCount]) -> Void
+    ) async throws -> State {
         try await coreDataStack.performBackgroundContext { context in
-            let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
-            request.resultType = .dictionaryResultType
-            request.predicate = NSPredicate(
-                format: "startedAt >= %@ AND startedAt < %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND completed == YES",
-                interval.start as NSDate, interval.end as NSDate, sourceCompositeKey, trackKey
-            )
-            request.propertiesToFetch = ["startedAt"]
-            return try context.fetch(request).compactMap { $0["startedAt"] as? Date }
+            var state = initial
+            var currentDay: Date?
+            var counts: [CompletedSongCount.Key: Int] = [:]
+            func flush() {
+                guard let day = currentDay, !counts.isEmpty else { return }
+                step(&state, day, counts.map { CompletedSongCount(key: $0.key, plays: $0.value) })
+                counts = [:]
+            }
+            let pageSize = 2_000
+            var offset = 0
+            while true {
+                let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
+                request.resultType = .dictionaryResultType
+                request.predicate = Self.predicate("completed == YES", from: interval.start, to: interval.end, sources: sources)
+                request.propertiesToFetch = ["startedAt", "sourceCompositeKey", "trackKey", "title", "artistName", "albumName"]
+                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true), NSSortDescriptor(key: "id", ascending: true)]
+                request.fetchOffset = offset
+                request.fetchLimit = pageSize
+                let page = try context.fetch(request)
+                for row in page {
+                    guard let start = row["startedAt"] as? Date,
+                          let source = row["sourceCompositeKey"] as? String,
+                          let trackKey = row["trackKey"] as? String,
+                          let title = row["title"] as? String else { continue }
+                    let day = calendar.startOfDay(for: start)
+                    if day != currentDay {
+                        flush()
+                        currentDay = day
+                    }
+                    let key = CompletedSongCount.Key(
+                        sourceCompositeKey: source, trackKey: trackKey, title: title,
+                        artistName: row["artistName"] as? String, albumName: row["albumName"] as? String
+                    )
+                    counts[key, default: 0] += 1
+                }
+                if page.count < pageSize { break }
+                offset += pageSize
+            }
+            flush()
+            return state
         }
     }
 
     // MARK: - Queries
 
-    private static func predicate(_ condition: String, in interval: DateInterval, source: String?) -> NSPredicate {
-        predicate(condition, from: interval.start, to: interval.end, source: source)
+    private static func predicate(_ condition: String, in interval: DateInterval, sources: Set<String>?) -> NSPredicate {
+        predicate(condition, from: interval.start, to: interval.end, sources: sources)
     }
 
-    private static func predicate(_ condition: String, from start: Date?, to end: Date, source: String?) -> NSPredicate {
+    private static func predicate(_ condition: String, from start: Date?, to end: Date, sources: Set<String>?) -> NSPredicate {
         var format = "startedAt < %@ AND \(condition)"
         var arguments: [Any] = [end as NSDate]
         if let start {
             format += " AND startedAt >= %@"
             arguments.append(start as NSDate)
         }
-        if let source {
-            format += " AND sourceCompositeKey == %@"
-            arguments.append(source)
+        if let sources {
+            format += " AND sourceCompositeKey IN %@"
+            arguments.append(sources)
         }
         return NSPredicate(format: format, argumentArray: arguments)
     }
@@ -275,12 +333,12 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
         sum keyPath: String,
         where condition: String,
         in interval: DateInterval,
-        source: String?,
+        sources: Set<String>?,
         context: NSManagedObjectContext
     ) throws -> [ListenGroup] {
         let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
         request.resultType = .dictionaryResultType
-        request.predicate = predicate(condition, in: interval, source: source)
+        request.predicate = predicate(condition, in: interval, sources: sources)
         request.propertiesToGroupBy = keys + ["completed"]
         request.propertiesToFetch = keys + ["completed"] + [
             aggregate("seconds", function: "sum:", of: keyPath, type: .doubleAttributeType),
@@ -308,12 +366,12 @@ extension ListeningHistoryRepository: ListeningTotalsReading {
         _ keyPath: String,
         where condition: String,
         in interval: DateInterval,
-        source: String?,
+        sources: Set<String>?,
         context: NSManagedObjectContext
     ) throws -> TimeInterval {
         let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
         request.resultType = .dictionaryResultType
-        request.predicate = predicate(condition, in: interval, source: source)
+        request.predicate = predicate(condition, in: interval, sources: sources)
         request.propertiesToFetch = [aggregate("total", function: "sum:", of: keyPath, type: .doubleAttributeType)]
         return (try context.fetch(request).first?["total"] as? Double) ?? 0
     }

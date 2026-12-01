@@ -33,8 +33,10 @@ struct InsightsView: View {
                 if cards.isEmpty {
                     EnsembleStateScaffold(
                         kind: .empty,
-                        title: "No Insights for This Range",
-                        message: "Try another range, or listen a little more.",
+                        title: viewModel.insights.isEmpty ? "No Insights for This Range" : "All Cards Are Hidden",
+                        message: viewModel.insights.isEmpty
+                            ? "Try another range, or listen a little more."
+                            : "Choose Edit Cards to bring some back.",
                         iconSystemName: EnsembleDesign.Icon.stats,
                         presentation: .compactFooter
                     )
@@ -62,7 +64,7 @@ struct InsightsView: View {
             }
         }
         .sheet(isPresented: $isEditing) { InsightsEditSheet() }
-        .task { await viewModel.reload(includingInsights: true) }
+        .task { await viewModel.reloadIfNeeded(includingInsights: true) }
     }
 }
 
@@ -76,7 +78,8 @@ struct InsightsTeaser: View {
     }
 
     var body: some View {
-        if !cards.isEmpty {
+        // Cards the user hid still leave the header, so Edit Cards stays one tap away.
+        if !viewModel.insights.isEmpty {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
                 HStack {
                     EnsembleContentSectionHeader("Insights")
@@ -261,7 +264,7 @@ struct InsightChart: View {
                 ForEach(0..<24, id: \.self) { hour in
                     RectangleMark(
                         x: .value("Hour", hour),
-                        y: .value("Day", row),
+                        y: .value("Day", 6 - row), // the first weekday on top
                         width: .ratio(0.92), height: .ratio(0.9)
                     )
                     .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.08 + 0.92 * minutes[weekday * 24 + hour] / peak))
@@ -269,7 +272,7 @@ struct InsightChart: View {
             }
         }
         .chartXScale(domain: -0.5...23.5)
-        .chartYScale(domain: 6.5...(-0.5))
+        .chartYScale(domain: -0.5...6.5)
         .chartXAxis {
             AxisMarks(values: [0, 6, 12, 18]) { value in
                 AxisValueLabel {
@@ -280,7 +283,7 @@ struct InsightChart: View {
         .chartYAxis {
             AxisMarks(values: Array(0..<7)) { value in
                 AxisValueLabel {
-                    if let row = value.as(Int.self), row < weekdays.count { Text(symbols[weekdays[row]]) }
+                    if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
                 }
             }
         }

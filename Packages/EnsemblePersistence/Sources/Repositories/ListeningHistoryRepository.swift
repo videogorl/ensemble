@@ -1,5 +1,6 @@
 import CoreData
 import Foundation
+import os
 
 /// Where a listen came from.
 public enum ListenOrigin: String, Sendable {
@@ -120,6 +121,9 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
 
 public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtocol, @unchecked Sendable {
     let coreDataStack: CoreDataStack
+    /// Counts stored changes across every instance; see `ListeningTotalsReading.changeGeneration`.
+    static let generation = OSAllocatedUnfairLock(initialState: 0)
+    static func didChange() { generation.withLock { $0 += 1 } }
 
     public init(coreDataStack: CoreDataStack = .shared) {
         self.coreDataStack = coreDataStack
@@ -137,7 +141,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             if listen.completed, !wasCompleted, listen.origin == .ensemble {
                 try Self.deleteImportedDuplicate(of: listen, in: context)
             }
-            if context.hasChanges { try context.save() }
+            if context.hasChanges {
+                try context.save()
+                Self.didChange()
+            }
         }
     }
 
@@ -167,6 +174,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                 if batch.isEmpty { return }
                 batch.forEach(context.delete)
                 try context.save()
+                Self.didChange()
                 context.reset()
             }
         }
@@ -189,7 +197,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                 Self.fill(CDListen(context: context), from: listen)
                 added += 1
             }
-            if context.hasChanges { try context.save() }
+            if context.hasChanges {
+                try context.save()
+                Self.didChange()
+            }
             return added
         }
     }

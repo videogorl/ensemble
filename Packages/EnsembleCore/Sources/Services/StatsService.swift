@@ -151,27 +151,33 @@ public struct StatsService: Sendable {
     }
 
     /// Whether the log holds any listen; the Home card and the Stats screen hide when it does not.
-    public func hasListens(sourceCompositeKey: String? = nil) async throws -> Bool {
-        try await reader.earliestListen(sourceCompositeKey: sourceCompositeKey) != nil
+    public func hasListens(sources: Set<String>? = nil) async throws -> Bool {
+        try await reader.earliestListen(sources: sources) != nil
     }
 
+    /// Changes whenever a listen is stored, so a screen can tell its numbers are stale.
+    public var changeGeneration: Int { reader.changeGeneration }
+
+    /// `sources` limits every number to those sources; nil counts every stored listen.
     public func snapshot(
         for period: StatsPeriod,
-        sourceCompositeKey: String? = nil,
+        sources: Set<String>? = nil,
         now: Date = Date()
     ) async throws -> StatsSnapshot {
-        let earliest = try await reader.earliestListen(sourceCompositeKey: sourceCompositeKey)
+        let earliest = try await reader.earliestListen(sources: sources)
         guard let interval = interval(for: period, now: now, earliest: earliest) else {
             return .empty(period)
         }
-        let totals = try await reader.trackTotals(in: interval, sourceCompositeKey: sourceCompositeKey)
+        try Task.checkCancellation()
+        let totals = try await reader.trackTotals(in: interval, sources: sources)
+        try Task.checkCancellation()
         let bars = buckets(for: period.range, in: interval)
-        let barSeconds = try await reader.secondsTotals(in: bars, sourceCompositeKey: sourceCompositeKey)
+        let barSeconds = try await reader.secondsTotals(in: bars, sources: sources)
 
         var previousSeconds: TimeInterval?
         if period.range.isSteppable, let earliest, earliest < interval.start,
            let previous = self.interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest) {
-            previousSeconds = try await reader.secondsTotals(in: [previous], sourceCompositeKey: sourceCompositeKey).first
+            previousSeconds = try await reader.secondsTotals(in: [previous], sources: sources).first
         }
 
         let songs = Self.songs(from: totals)
@@ -201,20 +207,20 @@ public struct StatsService: Sendable {
         let end: Date?
         switch period.range {
         case .week:
-            end = calendar.date(byAdding: .day, value: 1 + period.offset * 7, to: today)
-            start = end.flatMap { calendar.date(byAdding: .day, value: -7, to: $0) }
+            end = shifted(today, .day, 1 + period.offset * 7)
+            start = end.flatMap { shifted($0, .day, -7) }
         case .month:
             let thisMonth = calendar.dateInterval(of: .month, for: now)?.start
-            start = thisMonth.flatMap { calendar.date(byAdding: .month, value: period.offset, to: $0) }
-            end = start.flatMap { calendar.date(byAdding: .month, value: 1, to: $0) }
+            start = thisMonth.flatMap { shifted($0, .month, period.offset) }
+            end = start.flatMap { shifted($0, .month, 1) }
         case .sixMonths:
             let thisMonth = calendar.dateInterval(of: .month, for: now)?.start
-            end = thisMonth.flatMap { calendar.date(byAdding: .month, value: 1 + period.offset * 6, to: $0) }
-            start = end.flatMap { calendar.date(byAdding: .month, value: -6, to: $0) }
+            end = thisMonth.flatMap { shifted($0, .month, 1 + period.offset * 6) }
+            start = end.flatMap { shifted($0, .month, -6) }
         case .year:
             let thisYear = calendar.dateInterval(of: .year, for: now)?.start
-            start = thisYear.flatMap { calendar.date(byAdding: .year, value: period.offset, to: $0) }
-            end = start.flatMap { calendar.date(byAdding: .year, value: 1, to: $0) }
+            start = thisYear.flatMap { shifted($0, .year, period.offset) }
+            end = start.flatMap { shifted($0, .year, 1) }
         case .allTime:
             guard let earliest else { return nil }
             start = calendar.dateInterval(of: .year, for: earliest)?.start
@@ -222,6 +228,12 @@ public struct StatsService: Sendable {
         }
         guard let start, let end, start < end else { return nil }
         return DateInterval(start: start, end: end)
+    }
+
+    /// A date moved by whole calendar units and put back on the start of its day. Adding to a midnight
+    /// that a daylight-saving change skipped lands on 01:00, and that would leave a sliver bar.
+    func shifted(_ date: Date, _ unit: Calendar.Component, _ value: Int) -> Date? {
+        calendar.date(byAdding: unit, value: value, to: date).map(calendar.startOfDay(for:))
     }
 
     /// The chart's bars: days for a week or month, weeks for six months, months for a year, years for all time.
@@ -301,15 +313,24 @@ public struct StatsService: Sendable {
         return trimmed.isEmpty ? unknownArtistName : trimmed
     }
 
+    /// Normalized title, artist and album, which tells copies of one recording on different sources
+    /// from two songs that share a title ("Intro" on two albums). Nil without a title.
+    static func songKey(title: String?, artist: String?, album: String?) -> String? {
+        guard let title = EnsembleMergeIdentity.normalized(title) else { return nil }
+        return [
+            title,
+            EnsembleMergeIdentity.normalizedArtist(artist) ?? "",
+            EnsembleMergeIdentity.normalized(album) ?? "",
+        ].joined(separator: "|")
+    }
+
     /// The same song on two sources counts once. Listen rows carry no track or disc number or
     /// duration to build the library's `EnsembleMergeIdentity.track` from, so copies match on
-    /// normalized title and artist. A row with no title stays its own song.
+    /// normalized title, artist and album. A row with no title stays its own song.
     private static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .song) { total in
-            guard let title = EnsembleMergeIdentity.normalized(total.title) else {
-                return "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
-            }
-            return "\(title)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
+            songKey(title: total.title, artist: total.artistName, album: total.albumName)
+                ?? "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
         } label: { total in
             let title = total.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return (title.isEmpty ? unknownSongTitle : title, artistLabel(total.artistName))

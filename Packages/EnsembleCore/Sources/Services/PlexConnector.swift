@@ -17,6 +17,7 @@ public final class PlexConnector:
     MusicSourceRadioProviding,
     MusicSourceSimilarityProviding,
     MusicSourceListeningHistoryProviding,
+    MusicSourceListeningDevicesProviding,
     @unchecked Sendable
 {
     public let sourceIdentifier: MusicSourceIdentifier
@@ -959,6 +960,12 @@ public func getStreamURL(
         )
     }
 
+    public func fetchListeningDevices() async throws -> [String: ListeningDevice] {
+        try await apiClient.getDevices().reduce(into: [:]) {
+            $0[String($1.id)] = ListeningDevice(name: $1.name, platform: $1.platform)
+        }
+    }
+
     /// Keeps the signed-in user's track plays of this library. The owner's token returns every
     /// account's rows, so the owner's rows are picked by account. A shared user's token returns
     /// only that user's rows; there every row must name one account, the same one as on earlier
@@ -994,7 +1001,8 @@ public func getStreamURL(
                 artistName: item.grandparentTitle,
                 albumName: item.parentTitle,
                 playedAt: Date(timeIntervalSince1970: TimeInterval(viewedAt)),
-                origin: .plexHistory
+                origin: .plexHistory,
+                deviceID: item.deviceID.map(String.init)
             )
         }
         let times = page.items.compactMap(\.viewedAt)

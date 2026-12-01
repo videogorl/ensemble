@@ -25,6 +25,20 @@ final class PlexHistoryPageTests: XCTestCase {
         XCTAssertFalse(page.isLast)
     }
 
+    func testDevicesDecodeByIdAndRowsNameTheirDevice() async throws {
+        HistoryURLProtocol.install { _ in
+            Data(#"{"MediaContainer":{"size":2,"Device":[{"id":17,"name":"Studio Mac","platform":"macOS","clientIdentifier":"abc","createdAt":1},{"id":4,"clientIdentifier":"def","createdAt":2}]}}"#.utf8)
+        }
+        let devices = try await makeClient().getDevices()
+        XCTAssertEqual(devices, [
+            PlexServerDevice(id: 17, name: "Studio Mac", platform: "macOS"),
+            PlexServerDevice(id: 4, name: nil, platform: nil),
+        ])
+
+        let rows = try JSONDecoder().decode([PlexHistoryItem].self, from: Data(#"[{"deviceID":17},{}]"#.utf8))
+        XCTAssertEqual(rows.map(\.deviceID), [17, nil])
+    }
+
     func testContainerThatDisagreesWithItselfIsRejected() async {
         HistoryURLProtocol.install { _ in
             Data(#"{"MediaContainer":{"size":2,"totalSize":5,"offset":0,"Metadata":[{"historyKey":"/h/1","viewedAt":1}]}}"#.utf8)

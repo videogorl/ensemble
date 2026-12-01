@@ -36,6 +36,7 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertEqual(page.entries[0].id, "srv:/status/sessions/history/11")
         XCTAssertEqual(page.entries[0].artistName, "Artist A")
         XCTAssertEqual(page.entries[0].origin, .plexHistory)
+        XCTAssertEqual(page.entries.map(\.deviceID), ["17", "17", "17", "37"])
         XCTAssertEqual(page.nextOffset, 7)
         XCTAssertEqual(page.coveredFrom, Date(timeIntervalSince1970: 900))
         XCTAssertEqual(page.coveredThrough, Date(timeIntervalSince1970: 1500))
@@ -166,6 +167,39 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertEqual(other.requests.first?.expectedAccount, "7")
     }
 
+    // MARK: - Device information
+
+    func testImportedRowsCarryTheDeviceTheServerNamesAndFailSoftWhenItCannot() async throws {
+        let (importer, history, _) = makeImporter()
+        let provider = FakeHistorySource(times: [1, 2, 3], devices: [
+            "d1": ListeningDevice(name: " Living Room ", platform: "macos"),
+        ])
+        provider.deviceIDs = ["d1", "unknown", nil]
+        _ = await importer.importHistory(source: source, provider: provider)
+
+        let rows = try await history.fetchListens(limit: 10).sorted { $0.startedAt < $1.startedAt }
+        XCTAssertEqual(rows.map(\.deviceName), ["Living Room", nil, nil])
+        XCTAssertEqual(rows.map(\.devicePlatform), ["macOS", nil, nil])
+
+        // A refused /devices read (a shared user's token) still imports every play.
+        let (other, otherHistory, _) = makeImporter()
+        let refusing = FakeHistorySource(times: [1, 2], devicesFail: true)
+        refusing.deviceIDs = ["d1", "d1"]
+        let added = await other.importHistory(source: source, provider: refusing)
+        let stored = try await otherHistory.fetchListens(limit: 10)
+        XCTAssertEqual(added, 2)
+        XCTAssertEqual(stored.compactMap(\.deviceName), [])
+        XCTAssertEqual(refusing.deviceReads, 1)
+    }
+
+    func testPlatformSpellingsMatchWhatTheRecorderWrites() {
+        let spellings = ["macos", "Mac OS X", "IOS", "ipados", "WatchOS", "tvos", "Windows", " "]
+        XCTAssertEqual(
+            spellings.map { ListeningDevice(name: nil, platform: $0).platform },
+            ["macOS", "macOS", "iOS", "iPadOS", "watchOS", "tvOS", "Windows", nil]
+        )
+    }
+
     // MARK: - Helpers
 
     private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
@@ -195,7 +229,7 @@ final class ListeningHistoryImportTests: XCTestCase {
 }
 
 /// A history list that answers like the server: plays on or after `since`, oldest first, by offset.
-private final class FakeHistorySource: MusicSourceConnector, MusicSourceListeningHistoryProviding, @unchecked Sendable {
+private final class FakeHistorySource: MusicSourceConnector, MusicSourceListeningHistoryProviding, MusicSourceListeningDevicesProviding, @unchecked Sendable {
     struct Request { let since: Date?; let offset: Int; let expectedAccount: String? }
 
     private let lock = NSLock()
@@ -204,7 +238,13 @@ private final class FakeHistorySource: MusicSourceConnector, MusicSourceListenin
     private let reportsMoreWhenEmpty: Bool
     private let failsAfterPages: Int?
     private let onFetch: (Int) -> Void
+    private let devices: [String: ListeningDevice]
+    private let devicesFail: Bool
     private var recorded: [Request] = []
+    private var reads = 0
+    /// The device id of each play, by position; nil entries carry none.
+    var deviceIDs: [String?] = []
+    var deviceReads: Int { lock.withLock { reads } }
     var requests: [Request] { lock.withLock { recorded } }
 
     var sourceIdentifier: MusicSourceIdentifier { MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "3") }
@@ -214,8 +254,12 @@ private final class FakeHistorySource: MusicSourceConnector, MusicSourceListenin
         account: String? = nil,
         reportsMoreWhenEmpty: Bool = false,
         failsAfterPages: Int? = nil,
+        devices: [String: ListeningDevice] = [:],
+        devicesFail: Bool = false,
         onFetch: @escaping (Int) -> Void = { _ in }
     ) {
+        self.devices = devices
+        self.devicesFail = devicesFail
         self.times = times
         self.account = account
         self.reportsMoreWhenEmpty = reportsMoreWhenEmpty
@@ -237,7 +281,8 @@ private final class FakeHistorySource: MusicSourceConnector, MusicSourceListenin
         let entries = slice.map {
             ListeningHistoryEntry(
                 id: "srv:/h/\($0.offset)", trackKey: "t\($0.offset)", title: "Song \($0.offset)", artistName: nil, albumName: nil,
-                playedAt: Date(timeIntervalSince1970: $0.element), origin: .plexHistory
+                playedAt: Date(timeIntervalSince1970: $0.element), origin: .plexHistory,
+                deviceID: $0.offset < deviceIDs.count ? deviceIDs[$0.offset] : nil
             )
         }
         return ListeningHistoryPage(
@@ -247,6 +292,12 @@ private final class FakeHistorySource: MusicSourceConnector, MusicSourceListenin
             coveredThrough: slice.last.map { Date(timeIntervalSince1970: $0.element) },
             account: account
         )
+    }
+
+    func fetchListeningDevices() async throws -> [String: ListeningDevice] {
+        lock.withLock { reads += 1 }
+        if devicesFail { throw PlexAPIError.invalidResponse }
+        return devices
     }
 
     func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { fatalError("unused") }

@@ -35,4 +35,19 @@ extension PlexAPIClient {
         }
         return PlexHistoryPage(items: items, offset: offset, totalSize: totalSize)
     }
+
+    /// The devices the server knows, to name the `deviceID` of history rows. A shared user's token
+    /// may be refused; callers treat that as "no device names".
+    public func getDevices() async throws -> [PlexServerDevice] {
+        struct Devices: Decodable {
+            struct Container: Decodable {
+                let device: [PlexServerDevice]?
+                enum CodingKeys: String, CodingKey { case device = "Device" }
+            }
+            let mediaContainer: Container
+            enum CodingKeys: String, CodingKey { case mediaContainer = "MediaContainer" }
+        }
+        let data = try await serverRequest(path: "/devices")
+        return try JSONDecoder().decode(Devices.self, from: data).mediaContainer.device ?? []
+    }
 }

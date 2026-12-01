@@ -1047,10 +1047,12 @@ public struct PlexHistoryItem: Codable, Sendable {
     public let type: String?
     public let viewedAt: Int?
     public let accountID: Int?
+    /// The server's id for the device that played it; `PlexServerDevice.id` names it.
+    public let deviceID: Int?
     public let librarySectionID: String?
 
     enum CodingKeys: String, CodingKey {
-        case historyKey, ratingKey, title, parentTitle, grandparentTitle, type, viewedAt, accountID, librarySectionID
+        case historyKey, ratingKey, title, parentTitle, grandparentTitle, type, viewedAt, accountID, deviceID, librarySectionID
     }
 
     public init(from decoder: Decoder) throws {
@@ -1063,6 +1065,7 @@ public struct PlexHistoryItem: Codable, Sendable {
         type = try container.decodeIfPresent(String.self, forKey: .type)
         viewedAt = try container.decodeIfPresent(Int.self, forKey: .viewedAt)
         accountID = try container.decodeIfPresent(Int.self, forKey: .accountID)
+        deviceID = try? container.decodeIfPresent(Int.self, forKey: .deviceID)
         // Plex writes the section id as a string here and as a number elsewhere.
         if let text = try? container.decodeIfPresent(String.self, forKey: .librarySectionID) {
             librarySectionID = text
@@ -1085,4 +1088,17 @@ public struct PlexHistoryPage: Sendable {
     }
 
     public var isLast: Bool { offset + items.count >= totalSize }
+}
+
+/// A device the server has seen, from `GET /devices`.
+public struct PlexServerDevice: Codable, Sendable, Equatable {
+    public let id: Int
+    public let name: String?
+    public let platform: String?
+
+    public init(id: Int, name: String?, platform: String?) {
+        self.id = id
+        self.name = name
+        self.platform = platform
+    }
 }
