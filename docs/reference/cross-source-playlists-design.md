@@ -203,7 +203,9 @@ This narrows the race if iCloud switches accounts before delivering its notifica
 
 Fetch on launch, foreground, list or detail open, and pull-to-refresh. While a Mac list
 or detail is visible, refresh every 60 seconds. Honor the iCloud Sync switch, entitlement
-check and Debug unreachable option. Push can trigger a fetch.
+check and Debug unreachable option. Push can trigger a fetch. For live route tests,
+`ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION` selects a disposable cache and limits discovery
+to that session's zones.
 
 ### 4.3 Edits and accounts
 

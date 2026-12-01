@@ -65,10 +65,14 @@ public enum CloudPlaylistDebugRoute {
 
     @MainActor
     private static func makeStore(syncSettings: SyncSettingsManager) -> CloudPlaylistStore {
-        let store = CloudPlaylistStore(
-            container: CKContainer(identifier: "iCloud.com.videogorl.ensemble"),
-            shouldProbeAccount: { await syncSettings.isMasterSyncEnabled }
-        )
+        let container = CKContainer(identifier: "iCloud.com.videogorl.ensemble")
+        let shouldProbe: @Sendable () async -> Bool = { await syncSettings.isMasterSyncEnabled }
+        let session = ProcessInfo.processInfo.environment["ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION"].flatMap(UUID.init(uuidString:))
+        let store = if let session {
+            CloudPlaylistStore(container: container, debugSession: session, shouldProbeAccount: shouldProbe)
+        } else {
+            CloudPlaylistStore(container: container, shouldProbeAccount: shouldProbe)
+        }
         accountObserver = NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { _ in
             store.accountDidChange()
         }

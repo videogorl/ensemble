@@ -69,6 +69,9 @@ public actor CloudPlaylistStore {
     private let files: CloudPlaylistFiles
     private let transport: CloudPlaylistTransport
     private let shouldProbeAccount: @Sendable () async -> Bool
+    private let discoverZones: Bool
+    // Keep scope after a test Delete removes the zone from the cache.
+    private var debugZones: Set<String> = []
     /// Single consumer. Each transition carries the generation to publish on the UI actor.
     public nonisolated let accountEvents: AsyncStream<CloudPlaylistAccountEvent>
     private var lane: Task<Void, Never>?
@@ -84,9 +87,24 @@ public actor CloudPlaylistStore {
                   directory: directory ?? CloudPlaylistFiles.defaultRoot, shouldProbeAccount: shouldProbeAccount)
     }
 
-    init(transport: CloudPlaylistTransport, directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool = { true }) {
+    #if DEBUG
+    /// A disposable cache for route tests. The database feed only schedules zones owned by this session.
+    public init(container: CKContainer, debugSession: UUID, shouldProbeAccount: @escaping @Sendable () async -> Bool) {
+        self.init(
+            transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
+            directory: CloudPlaylistFiles.defaultRoot.appendingPathComponent("Debug-" + debugSession.uuidString),
+            shouldProbeAccount: shouldProbeAccount, discoverZones: false
+        )
+    }
+    #endif
+
+    init(
+        transport: CloudPlaylistTransport, directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool = { true },
+        discoverZones: Bool = true
+    ) {
         self.transport = transport
         self.shouldProbeAccount = shouldProbeAccount
+        self.discoverZones = discoverZones
         files = CloudPlaylistFiles(root: directory)
         let (stream, continuation) = AsyncStream.makeStream(of: CloudPlaylistAccountEvent.self)
         accountEvents = stream
@@ -270,10 +288,14 @@ public actor CloudPlaylistStore {
             start = nil
             listing = try await collect(from: nil)
         }
-        if start == nil {
-            for zone in files.zonesWithFiles(folder: folder).union(index.zones.keys).union(index.work.keys)
-                where listing.work[zone] == nil {
-                listing.work[zone] = .delete
+        if start == nil || !discoverZones {
+            let local = files.zonesWithFiles(folder: folder).union(index.zones.keys).union(index.work.keys)
+            if !discoverZones {
+                debugZones.formUnion(local)
+                listing.work = listing.work.filter { debugZones.contains($0.key) }
+            }
+            if start == nil {
+                for zone in local where listing.work[zone] == nil { listing.work[zone] = .delete }
             }
         }
         // Both a complete inventory and explicit deletions can unlink cached files.

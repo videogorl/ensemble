@@ -6,7 +6,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
     func testFetchUsesAuthoritativeReadsAndKeepsFailedWork() async throws {
         enum Scenario: CaseIterable {
             case paged, expiredZone, expiredDatabase, failedRecord, failedPage, throttled, missingZone
-            case deleted, rootless, rootTombstone, newerRoot, corruptDetail, corruptIndex, anotherAccount, zoneWrongAccount
+            case deleted, rootless, rootTombstone, newerRoot, corruptDetail, corruptIndex, anotherAccount, zoneWrongAccount, scopedDiscovery
         }
         for scenario in Scenario.allCases {
             let fixture = try Fixture()
@@ -31,6 +31,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 case .deleted: return ([], [zone], Data([2]), false)
                 case .failedRecord, .throttled, .missingZone: return ([zone, other], [], Data([2]), false)
                 case .rootless: return ([Fixture.emptyZone], [], Data([2]), false)
+                case .scopedDiscovery: return ([zone, Fixture.emptyZone], [], Data([2]), false)
                 default: return ([zone], [], Data([2]), false)
                 }
             }
@@ -41,6 +42,9 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 await calls.count(id.zoneName)
                 if id.zoneName == other { return Fixture.page([Fixture.root(other)], token: Data([8])) }
                 switch scenario {
+                case .scopedDiscovery:
+                    XCTAssertEqual(id.zoneName, zone)
+                    return Fixture.page([Fixture.root(zone)], token: Data([7]))
                 case .paged:
                     if cursor == Fixture.zoneToken {
                         let share = CKRecord.ID(recordName: "cloudkit.zoneshare", zoneID: id)
@@ -80,7 +84,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 }
             }
 
-            let store = fixture.store(transport)
+            let store = fixture.store(transport, discoverZones: scenario != .scopedDiscovery)
             if scenario == .corruptDetail {
                 let detail = await store.playlist(zone: zone)
                 let summaries = await store.summaries()
@@ -106,6 +110,10 @@ final class CloudPlaylistStoreTests: XCTestCase {
             let detail = await store.playlist(zone: zone).value
             let saved = fixture.index
             switch scenario {
+            case .scopedDiscovery:
+                let foreignReads = await calls.total(Fixture.emptyZone)
+                XCTAssertEqual(foreignReads, 0)
+                XCTAssertNil(saved.zones[Fixture.emptyZone])
             case .paged:
                 XCTAssertEqual(detail?.summary.title, "Page two")
                 XCTAssertEqual(detail?.items.count, 1)
@@ -364,8 +372,9 @@ private struct Fixture {
     func file(_ zone: String) -> CloudPlaylistFile? { files.loadFile(zone: zone, folder: Self.user) }
     func fileURL(_ zone: String) -> URL { files.root.appendingPathComponent(Self.user).appendingPathComponent(zone + ".json") }
 
-    func store(_ transport: CloudPlaylistTransport) -> CloudPlaylistStore {
-        CloudPlaylistStore(transport: transport, directory: files.root, shouldProbeAccount: { false })
+    func store(_ transport: CloudPlaylistTransport, discoverZones: Bool = true) -> CloudPlaylistStore {
+        CloudPlaylistStore(transport: transport, directory: files.root,
+                           shouldProbeAccount: { false }, discoverZones: discoverZones)
     }
 
     var transport: CloudPlaylistTransport {
