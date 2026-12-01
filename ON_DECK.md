@@ -1378,3 +1378,15 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `EnsembleCloud` build for tvOS.
 - Impact: the tvOS app cannot be built from this branch.
 - Next step: guard that modifier with `#if !os(tvOS)` or leave Stats out of the tvOS target.
+
+
+## Confirmed: radio plays record no station, and playlist plays no source (2026-12-01)
+
+- Evidence: `ListeningRecorder.Context(_:)` takes `start.reference?.id`, and `PlaybackStartSource.radio` has no
+  `siriMediaKind`, so a station listen stores `contextKind = "station"` with no `contextID`. A playlist listen stores
+  the playlist's rating key without its source.
+- Impact: the Playlists & Stations insight can only total stations together and resolves a playlist id by rating key
+  alone, so the same key on two sources would be confused.
+- Next step: if per-station names matter, give radio starts a reference (name and id) and store the playlist's
+  source with the context; that touches the `CDListen` model, which step 7 left alone.
+

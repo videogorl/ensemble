@@ -1647,3 +1647,25 @@ Still owed, with disposable "ZZ Test…" playlists of Plex songs:
 - The card still opens Stats, and `home.yourWeek` is reachable.
 - A build from before this change reading the saved order: it should show the hubs unchanged (the card's id is
   skipped); its next edit drops the card's position.
+
+## Stats step 7: Orbit, Milestones, Playlists & Stations (stats-step7-cards)
+
+Built and unit-tested (StatsInsightsTests); the screens were only built (iOS, macOS, tvOS), never run.
+
+- Insights shows Artist Orbit, Milestones and Playlists & Stations after the existing cards; a layout saved before
+  this change keeps its order and gains the three at the end, shown. Edit Cards lists them.
+- Artist Orbit: needs three artists with listening, else absent. Top artist in the middle, up to eight on two rings,
+  circle size by share. Compact card shows plain discs; the detail shows artwork and names. Check names do not collide
+  at eight artists on iPhone, iPad and Mac, at the largest Dynamic Type, light and dark.
+- Orbit motion: the rings turn slowly on the detail page with names staying upright; with Reduce Motion on, nothing
+  moves; leaving the page stops it (check CPU and battery in Instruments, since only the detail page animates).
+- Orbit VoiceOver: reads "Artist orbit" and then each artist with its percent, not the circles.
+- A hidden artist never appears in the orbit; hide the top one and the next takes the middle.
+- Milestones: compact card shows the headline and three lines; detail has the cumulative line with a dot where
+  1,000 / 5,000 / 10,000 / 25,000 / 50,000 / 100,000 minutes were passed. Thresholds count all earlier listening, so a
+  week can show "passed 10,000 minutes". All Time adds "Your first listen". Check against the real log.
+- Playlists & Stations: only plays started in Ensemble from a playlist or radio carry a context. Play a playlist, then a
+  station; the card names the playlist, totals stations as one row, and says what share of listening has a recorded
+  origin. Tapping a playlist row opens that playlist (iPhone, iPad, Mac); Stations and Deleted Playlist rows do not
+  open anything. Delete a played playlist in Plex and resync: it moves into "Deleted Playlist".
+- A playlist on two sources with the same title shows as one row and opens the first copy.

@@ -136,7 +136,14 @@ All in `EnsembleUI`, charts with Swift Charts:
 - `StatsView`, `InsightsView`, ranked list pages (songs, artists, albums),
   card detail charts.
 - `TabItem.stats`, the Home card, the settings switch.
-- Later: orbit, milestones, highlight reel, share card, widget, watch.
+- Step 7, first slice: three more Insights cards, built on the same card pipeline. **Artist Orbit**: the top artist
+  in the centre, up to eight more on two rings sized by share, rings turning slowly on the detail page unless Reduce
+  Motion is on. **Milestones**: total-minute thresholds passed (counted over all earlier listening), biggest day,
+  longest streak, artists and songs heard, and the first listen for All Time, with a cumulative chart. **Playlists &
+  Stations**: time and plays per playlist, named from the library at read time, and one total for stations (a listen
+  records no station name); a playlist no longer in the library is "Deleted Playlist"; hidden playlists are not named.
+  Only plays made in Ensemble record where they came from, and the card says how much listening that covers.
+- Later: highlight reel, share card, widget, watch.
 
 ## 5. Steps
 
@@ -150,7 +157,7 @@ Each step lands on `develop` and is useful alone.
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
 | 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
 | 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
-| 7. Extras | Top playlists and stations, orbit, milestones, highlight reel, share card, iPad and Mac polish, then widget and watch. | Per feature. |
+| 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel, share card, iPad and Mac polish, widget and watch. | Per feature. |
 
 Steps 1 and 2 start collecting data before any screen exists, so Stats has
 history on the day it appears.
