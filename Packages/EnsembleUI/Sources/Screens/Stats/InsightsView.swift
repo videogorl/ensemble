@@ -243,6 +243,7 @@ struct InsightDetailView: View {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, EnsembleDesign.Spacing.lg)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(StatsIdentifiers.insightBreakdown)
     }
 

@@ -1718,3 +1718,18 @@ never run. Everything visual is unchecked.
 - Artwork is resolved inside the share export, so the sheet can take a moment on a cold cache; check it does not feel
   stuck, and that sharing twice works.
 
+## Stats review round: detail breakdowns, header, rank movement
+
+Built and unit-tested (breakdowns, rank movement, layout decoding); the screens were built only, never run.
+
+- Insight detail pages: each shows its breakdown under the chart (a spinner while it loads). Check artwork on rows,
+  tapping an artist or album row (opens it), a song row (plays it), no hidden media by name, and that the Insights list
+  itself scrolls as quickly as before. Listening Time: the calendar grid (week, month, year, all time with its "last 53
+  weeks" note), current and longest streak above it, scrolls sideways ending on today.
+- Saved Insights layouts from before the Streak card was retired: the card is gone, nothing else moves.
+- Header: source picker in the navigation bar next to the title (iPhone, iPad, Mac window toolbar); the period bar
+  stays under the navigation bar while scrolling and does not fight the large title; All Time has no bar; the label is
+  accent coloured for the current period only; trend arrows on the hero, Your Week, the reel and Listening Time.
+- Rank movement: arrows and sparkles beside the rank on Stats and the See All pages after a moment; stepping back
+  compares with the period before; a first period of history and All Time show none; the measure switch on the song
+  list reorders without the list disappearing; VoiceOver reads "up 2 from 5", "new this week".
