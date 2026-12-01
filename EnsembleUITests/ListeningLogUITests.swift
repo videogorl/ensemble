@@ -150,9 +150,10 @@ final class ListeningLogUITests: XCTestCase {
 
         // 4. Playing from an album and from a playlist records that context.
         for (kind, id) in [("album", "zz-test-album"), ("playlist", "zz-test-playlist")] {
-            let count = try XCTUnwrap(read()).ensemble
             play([tracks[0], tracks[1]], context: (kind, id))
             _ = try XCTUnwrap(wait(120, "\(kind) track playing") { $0["id"].hasSuffix(tracks[0]) && $0["state"] == "playing" && $0.number("pos") >= 5 })
+            // Count only now: replacing the track that was playing writes that track's own row first.
+            let count = try XCTUnwrap(read()).ensemble
             transport("next")
             let row = try XCTUnwrap(wait(30, "\(kind) row") { $0.ensemble == count + 1 })
             log("ITEM 4 \(kind) \(row.text)")
