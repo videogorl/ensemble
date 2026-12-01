@@ -268,7 +268,11 @@ public final class AddPlexAccountViewModel {
         await loadServers()
         if let error { return "failed:\(error)" }
         let candidates = discoveredServers.filter { !$0.libraries.isEmpty }
-        guard let server = candidates.first(where: \.owned) ?? candidates.first, let library = server.libraries.first else {
+        // A server can hold several artist-type libraries (audiobooks, for one); prefer the one named.
+        let wanted = ProcessInfo.processInfo.environment[AutomationSignIn.libraryEnvironmentKey] ?? "Music"
+        guard let server = candidates.first(where: \.owned) ?? candidates.first,
+              let library = server.libraries.first(where: { $0.title.caseInsensitiveCompare(wanted) == .orderedSame })
+                ?? server.libraries.first else {
             return "failed:noMusicLibrary"
         }
         selectedLibraryCompositeKeys = [Self.selectionKey(serverId: server.id, libraryKey: library.key)]

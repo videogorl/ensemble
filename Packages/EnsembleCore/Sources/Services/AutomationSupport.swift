@@ -70,6 +70,8 @@ enum RatingAutomation {
 /// read once, never logged, and kept only where a normal sign-in keeps it.
 public enum AutomationSignIn {
     public static let tokenEnvironmentKey = "ENSEMBLE_AUTOMATION_PLEX_TOKEN"
+    /// Optional library title to connect; defaults to "Music", then the first library.
+    public static let libraryEnvironmentKey = "ENSEMBLE_AUTOMATION_PLEX_LIBRARY"
 
     /// What the last attempt did: `none`, `signedIn`, `existing`, or `failed:<reason>`.
     @MainActor public static var status = "none"
