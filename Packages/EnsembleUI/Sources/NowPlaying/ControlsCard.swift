@@ -539,6 +539,17 @@ public struct ControlsCard: View {
                     }
                 }
             }
+            // The current queue item's own playlist, bound now so a song change cannot redirect the action.
+            if let (origin, track) = viewModel.currentPlaylistRemoval {
+                Section {
+                    Button(role: .destructive) {
+                        viewModel.removeFromPlaylist(origin, track: track)
+                    } label: {
+                        MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
+                    }
+                    .accessibilityIdentifier("menu.removeFromPlaylist")
+                }
+            }
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
                 .font(EnsembleDesign.Typography.detailSubtitle)

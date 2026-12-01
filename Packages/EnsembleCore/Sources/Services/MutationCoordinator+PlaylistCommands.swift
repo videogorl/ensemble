@@ -36,6 +36,7 @@ extension MutationCoordinator {
         static let failure = "xmark.octagon.fill"
         static let playlistCreate = "plus.circle.fill"
         static let queued = "clock.arrow.circlepath"
+        static let removeTrack = "text.badge.minus"
         static let success = "checkmark.circle.fill"
         static let warning = "exclamationmark.triangle.fill"
     }
@@ -61,6 +62,37 @@ extension MutationCoordinator {
             outcome: outcome,
             toast: addToast(playlist: playlist, result: result, openPlaylist: openPlaylist)
         )
+    }
+
+    /// Shows the pending, then success or error, toasts for removing one song from a playlist. `removal` returns
+    /// nil on success, or the message to show. Playlist detail and the queue menus share this feedback.
+    @discardableResult
+    public func showingPlaylistRemovalFeedback(
+        trackTitle: String,
+        dedupeSuffix: String,
+        _ removal: () async -> String?
+    ) async -> Bool {
+        let pendingToast = ToastPayload(
+            style: .info,
+            iconSystemName: PlaylistIcon.removeTrack,
+            title: "Removing from Playlist…",
+            message: trackTitle,
+            isPersistent: true,
+            dedupeKey: "playlist-track-remove-pending-\(dedupeSuffix)",
+            showsActivityIndicator: true
+        )
+        toastCenter.show(pendingToast)
+        let failureMessage = await removal()
+        toastCenter.dismiss(id: pendingToast.id)
+        let didRemove = failureMessage == nil
+        toastCenter.show(ToastPayload(
+            style: didRemove ? .success : .error,
+            iconSystemName: didRemove ? PlaylistIcon.removeTrack : PlaylistIcon.warning,
+            title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Track",
+            message: failureMessage,
+            dedupeKey: "playlist-track-remove-result-\(dedupeSuffix)"
+        ))
+        return didRemove
     }
 
     public func addTracksOptimistically(

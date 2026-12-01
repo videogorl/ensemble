@@ -91,6 +91,7 @@ public final class NowPlayingViewModel {
     private var optimisticTrackFavoritesByIdentity: [String: Bool] = [:]
     private var acceptedSourceLibraryCatalogIDs = Set<String>()
     private var sourceLibraryCatalogIDsInFlight = Set<String>()
+    private var playlistRemovalsInFlight = Set<String>()
     /// Mirrors TrackAvailabilityResolver generation to drive isCurrentTrackPlayable re-evaluation
     private var availabilityGeneration: UInt64 = 0 {
         didSet { publishCurrentTrackAvailability() }
@@ -901,10 +902,14 @@ public final class NowPlayingViewModel {
         requestPlayback(.trackRadio(track: trackWithDisplayRating(track)))
     }
 
-    public func shuffleFromTrack(_ track: Track, in tracks: [Track]) {
+    public func shuffleFromTrack(
+        _ track: Track,
+        in tracks: [Track],
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+    ) {
         let playableTracks = tracksWithDisplayRatings(tracksForNewQueue(tracks))
         guard let index = playableTracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else { return }
-        requestPlayback(.shuffleFrom(tracks: playableTracks, startingAt: index))
+        requestPlayback(.shuffleFrom(tracks: playableTracks, startingAt: index, playlistOrigins: playlistOrigins))
     }
 
     /// Starts the queued action after the user accepts replacing manual queue edits.
@@ -935,7 +940,7 @@ public final class NowPlayingViewModel {
         case shuffle(tracks: [Track], context: PlaybackStartContext)
         case radio(tracks: [Track])
         case trackRadio(track: Track)
-        case shuffleFrom(tracks: [Track], startingAt: Int)
+        case shuffleFrom(tracks: [Track], startingAt: Int, playlistOrigins: PlaylistQueueOrigins)
 
         var journeyName: String {
             switch self {
@@ -1028,8 +1033,12 @@ public final class NowPlayingViewModel {
                 if !playbackService.isAutoplayEnabled {
                     playbackService.toggleAutoplay()
                 }
-            case let .shuffleFrom(tracks, startingAt):
-                await playbackService.play(tracks: tracks, startingAt: startingAt, context: .userInitiated)
+            case let .shuffleFrom(tracks, startingAt, playlistOrigins):
+                await playbackService.play(
+                    tracks: tracks,
+                    startingAt: startingAt,
+                    context: PlaybackStartContext(playlistOrigins: playlistOrigins)
+                )
                 guard playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
                 if !playbackService.isShuffleEnabled {
                     playbackService.toggleShuffle()
@@ -1088,9 +1097,9 @@ public final class NowPlayingViewModel {
         showQueueConfirmation([track], playNext: true)
     }
 
-    public func playNext(_ tracks: [Track]) {
+    public func playNext(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()) {
         let tracks = tracksForNewQueue(tracks)
-        playbackService.playNext(tracks)
+        playbackService.playNext(tracks, playlistOrigins: playlistOrigins)
         showQueueConfirmation(tracks, playNext: true)
     }
 
@@ -1100,9 +1109,9 @@ public final class NowPlayingViewModel {
         showQueueConfirmation([track], playNext: false)
     }
 
-    public func playLast(_ tracks: [Track]) {
+    public func playLast(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()) {
         let tracks = tracksForNewQueue(tracks)
-        playbackService.playLast(tracks)
+        playbackService.playLast(tracks, playlistOrigins: playlistOrigins)
         showQueueConfirmation(tracks, playNext: false)
     }
 
@@ -1128,6 +1137,39 @@ public final class NowPlayingViewModel {
 
     public func removeFromQueue(at index: Int) {
         playbackService.removeFromQueue(at: index)
+    }
+
+    /// Removes the song from the playlist it was queued from, leaving the queue, its order, playback and
+    /// history alone. A second tap while it is in flight does nothing; success ends the offer for that
+    /// playlist and song on every item that held it.
+    public func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track) {
+        let removalKey = "\(origin.sourceCompositeKey)|\(origin.playlistID)|\(track.sourceScopedID)"
+        guard playlistRemovalsInFlight.insert(removalKey).inserted else { return }
+        Task { @MainActor in
+            defer { playlistRemovalsInFlight.remove(removalKey) }
+            let didRemove = await mutationCoordinator.showingPlaylistRemovalFeedback(
+                trackTitle: track.title,
+                dedupeSuffix: removalKey
+            ) {
+                do {
+                    try await mutationCoordinator.removePlaylistEntry(from: origin, track: track)
+                    return nil
+                } catch {
+                    EnsembleLogger.debug("Remove from playlist failed: \(error.localizedDescription)")
+                    return error.localizedDescription
+                }
+            }
+            if didRemove { playbackService.clearPlaylistOrigin(origin, for: track) }
+        }
+    }
+
+    /// The playlist the displayed song was queued from, and that queue item's track, read together. Taken from
+    /// the item at the current index and only while it is the displayed song; mid-transition it is nil.
+    public var currentPlaylistRemoval: (origin: PlaylistQueueOrigin, track: Track)? {
+        guard let item = queueProjection.currentQueueItem,
+              let origin = item.playlistOrigin,
+              item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity else { return nil }
+        return (origin, item.track)
     }
 
     /// Clears the upcoming items; the current track keeps playing (G20).

@@ -78,6 +78,12 @@ struct MiniPlayerActionsMenuButton: View {
         )
     }
 
+    /// The playlist of the current queue item, not of any item with the same song: the song can be queued
+    /// from two playlists.
+    private var currentPlaylistOrigin: PlaylistQueueOrigin? {
+        viewModel.currentPlaylistRemoval?.origin
+    }
+
     private var menuSections: [MediaMenuSection] {
         guard let track = playbackProjection.currentTrack else { return [] }
         return MediaMenuCatalog.sections(
@@ -99,6 +105,7 @@ struct MiniPlayerActionsMenuButton: View {
                 canRename: false,
                 canEditPlaylist: false,
                 canRemoveFromQueue: false,
+                canRemoveFromOriginPlaylist: currentPlaylistOrigin != nil,
                 itemActions: [
                     .favorite: track.actionAvailability(
                         for: .favorite,
@@ -119,6 +126,7 @@ struct MiniPlayerActionsMenuButton: View {
         }
         return MediaMenuState(
             recentPlaylistTitle: currentTrackRecentPlaylistTitle,
+            removeFromPlaylistTitle: currentPlaylistOrigin?.title,
             isFavorited: ratingProjection.isTrackFavorited(track),
             isShuffleEnabled: playbackProjection.isShuffleEnabled,
             repeatMode: playbackProjection.repeatMode
@@ -140,8 +148,15 @@ struct MiniPlayerActionsMenuButton: View {
             favorite: toggleFavorite,
             shareEnsembleLink: shareEnsembleLink,
             shareLink: shareTrackLink,
-            shareAudioFile: shareTrackFile
+            shareAudioFile: shareTrackFile,
+            removeFromPlaylist: removeFromPlaylist
         )
+    }
+
+    /// Bound to the item the menu was built for, so a song change while it is open cannot redirect it.
+    private var removeFromPlaylist: (() -> Void)? {
+        guard let (origin, track) = viewModel.currentPlaylistRemoval else { return nil }
+        return { viewModel.removeFromPlaylist(origin, track: track) }
     }
 
     private func playNext() {

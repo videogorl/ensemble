@@ -1594,6 +1594,32 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(queue.actions(in: .playlist), history.actions(in: .playlist))
     }
 
+    func testMediaMenuCatalogOffersRemoveFromTheOriginPlaylistBesideQueueRemovalAndNamesIt() throws {
+        let origin = MediaMenuAvailability(canRemoveFromOriginPlaylist: true)
+        let cases: [(MediaMenuContext, [MediaMenuActionID])] = [
+            (.queue(canRemove: true), [.removeFromQueue, .removeFromPlaylist]),
+            (.history, [.removeFromPlaylist]),
+            (.miniPlayer, [.removeFromPlaylist]),
+            (.nowPlayingControls, [.removeFromPlaylist]),
+        ]
+        for (context, expected) in cases {
+            let sections = MediaMenuCatalog.sections(for: .track, context: context, availability: origin)
+            XCTAssertEqual(sections.actions(in: .destructive), expected, "\(context)")
+            XCTAssertEqual(sections.role(for: .removeFromPlaylist), .destructive)
+            // Without a playlist the action is not in the menu at all.
+            let without = MediaMenuCatalog.sections(for: .track, context: context, availability: MediaMenuAvailability())
+            XCTAssertFalse(without.flatMap(\.actions).contains { $0.id == .removeFromPlaylist }, "\(context)")
+        }
+
+        let descriptor = MediaMenuActionDescriptor(.removeFromPlaylist, role: .destructive)
+        XCTAssertEqual(
+            descriptor.label(state: MediaMenuState(removeFromPlaylistTitle: "Road Trip"))?.title,
+            "Remove from \u{201C}Road Trip\u{201D}"
+        )
+        XCTAssertEqual(descriptor.label(state: MediaMenuState())?.title, "Remove from Playlist")
+        XCTAssertEqual(descriptor.accessibilityIdentifier, "menu.removeFromPlaylist")
+    }
+
     func testMediaMenuCatalogPlaylistTrackAddsRemoveFromPlaylist() {
         let sections = MediaMenuCatalog.sections(
             for: .track,

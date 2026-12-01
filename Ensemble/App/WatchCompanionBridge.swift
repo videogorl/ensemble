@@ -332,21 +332,22 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
                     )
                 }
             }
-            guard let tracks = await requestedTracks(for: command),
+            guard let (tracks, playlistOrigins) = await requestedPlayback(for: command),
                   let startIndex = startIndex(for: command, in: tracks) else {
                 return needsTracks(command)
             }
+            let context = PlaybackStartContext(playlistOrigins: playlistOrigins)
             switch command.kind {
             case .play:
-                await playbackService.play(tracks: tracks, startingAt: startIndex)
+                await playbackService.play(tracks: tracks, startingAt: startIndex, context: context)
             case .shuffle:
-                await playbackService.shufflePlay(tracks: tracks)
+                await playbackService.shufflePlay(tracks: tracks, context: context)
             case .radio:
                 await playbackService.enableRadio(tracks: tracks)
             case .playNext:
-                playbackService.playNext(tracks)
+                playbackService.playNext(tracks, playlistOrigins: playlistOrigins)
             case .playLast:
-                playbackService.playLast(tracks)
+                playbackService.playLast(tracks, playlistOrigins: playlistOrigins)
             default:
                 break
             }
@@ -569,11 +570,21 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
     /// The command's tracks: its collection read from this library, else the tracks it carries. Nil when the
     /// collection is not in this library.
     private func requestedTracks(for command: WatchCompanionCommand) async -> [Track]? {
-        guard let collection = command.collection else { return (command.tracks ?? []).map(Self.track(from:)) }
+        await requestedPlayback(for: command)?.tracks
+    }
+
+    /// The command's tracks with the playlists they came from, when the Watch sent a playlist; the Watch
+    /// itself shows nothing of them.
+    private func requestedPlayback(
+        for command: WatchCompanionCommand
+    ) async -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins)? {
+        guard let collection = command.collection else {
+            return ((command.tracks ?? []).map(Self.track(from:)), PlaylistQueueOrigins())
+        }
         guard let deps else { return nil }
         do {
-            let tracks = try await deps.siriPlaybackCoordinator.companionTracks(for: collection)
-            return tracks.isEmpty ? nil : tracks
+            let playback = try await deps.siriPlaybackCoordinator.companionPlayback(for: collection)
+            return playback.tracks.isEmpty ? nil : playback
         } catch {
             AppLogger.debug("WATCH: could not read a \(collection.kind.rawValue) collection: \(error.localizedDescription)")
             return nil

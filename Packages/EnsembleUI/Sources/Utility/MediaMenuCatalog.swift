@@ -225,6 +225,8 @@ struct MediaMenuAvailability: Equatable {
     var canEditPlaylist = true
     var canRemoveFromPlaylist = true
     var canRemoveFromQueue = true
+    /// The song came from a playlist it can leave, outside a playlist's own track list.
+    var canRemoveFromOriginPlaylist = false
     var itemActions: [MediaMenuActionID: EnsembleDomain.MusicItemActionAvailability] = [:]
 
     static let full = MediaMenuAvailability(
@@ -252,6 +254,8 @@ struct MediaMenuAvailability: Equatable {
 /// Runtime values used by labels once an action is selected by the catalog.
 struct MediaMenuState: Equatable {
     var recentPlaylistTitle: String?
+    /// The playlist the song would leave; unnamed, the label is generic.
+    var removeFromPlaylistTitle: String?
     var isFavorited = false
     var isDownloaded = false
     var isPinned = false
@@ -370,12 +374,17 @@ enum MediaMenuCatalog {
             sections.append(section(.transport, [.toggleShuffle, .repeatAll, .repeatOne]))
         }
 
-        if case .playlistTrack(let canRemove) = context, canRemove, availability.canRemoveFromPlaylist {
-            sections.append(section(.destructive, [.removeFromPlaylist], role: .destructive))
-        }
-
+        var removalActions: [MediaMenuActionID] = []
         if case .queue(let canRemove) = context, canRemove, availability.canRemoveFromQueue {
-            sections.append(section(.destructive, [.removeFromQueue], role: .destructive))
+            removalActions.append(.removeFromQueue)
+        }
+        if case .playlistTrack(let canRemove) = context {
+            if canRemove, availability.canRemoveFromPlaylist { removalActions.append(.removeFromPlaylist) }
+        } else if availability.canRemoveFromOriginPlaylist {
+            removalActions.append(.removeFromPlaylist)
+        }
+        if !removalActions.isEmpty {
+            sections.append(section(.destructive, removalActions, role: .destructive))
         }
 
         var managementActions: [MediaMenuActionID] = []
@@ -688,7 +697,10 @@ extension MediaMenuActionDescriptor {
         case .shareAudioFile:
             return MediaMenuLabel(title: "Share Audio File…", systemImage: EnsembleDesign.Icon.shareAudioFile)
         case .removeFromPlaylist:
-            return MediaMenuLabel(title: "Remove from Playlist", systemImage: EnsembleDesign.Icon.removeFromPlaylist)
+            return MediaMenuLabel(
+                title: MediaActionLabel.removeFromPlaylistTitle(named: state.removeFromPlaylistTitle),
+                systemImage: EnsembleDesign.Icon.removeFromPlaylist
+            )
         case .removeFromQueue:
             return MediaMenuLabel(title: "Remove from Queue", systemImage: EnsembleDesign.Icon.removeCircle)
         case .deleteTrack:
@@ -699,6 +711,9 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Delete Playlist", systemImage: EnsembleDesign.Icon.delete)
         }
     }
+
+    /// Stable per action, for tests and automation.
+    var accessibilityIdentifier: String { "menu.\(id.rawValue)" }
 
     private var sharedDescriptor: EnsembleMediaActionDescriptor? {
         guard let action = id.ensembleAction else { return nil }
@@ -740,7 +755,7 @@ extension MediaMenuActionDescriptor {
         case .shareEnsembleLink: return .shareEnsembleLink
         case .shareLink: return .shareLink
         case .shareAudioFile: return .shareAudioFile
-        case .removeFromPlaylist: return .removeFromPlaylist
+        case .removeFromPlaylist: return .removeFromPlaylist(named: state.removeFromPlaylistTitle)
         case .removeFromQueue: return .removeFromQueue
         case .deleteTrack: return .deleteTrack
         case .deleteAlbum: return .deleteAlbum
@@ -773,6 +788,7 @@ struct SwiftUIMediaMenuRenderer: View {
                         }
                         .disabled(!descriptor.availability.isAvailable)
                         .accessibilityHint(descriptor.availability.reason ?? "")
+                        .accessibilityIdentifier(descriptor.accessibilityIdentifier)
                     }
                 }
             }
@@ -803,7 +819,7 @@ enum UIKitMediaMenuRenderer {
                     if !descriptor.availability.isAvailable {
                         attributes.insert(.disabled)
                     }
-                    return UIAction(
+                    let action = UIAction(
                         title: label.title,
                         subtitle: descriptor.availability.reason,
                         image: UIImage(systemName: label.systemImage),
@@ -811,6 +827,8 @@ enum UIKitMediaMenuRenderer {
                     ) { _ in
                         handler()
                     }
+                    action.accessibilityIdentifier = descriptor.accessibilityIdentifier
+                    return action
                 }
             )
         }
@@ -839,6 +857,7 @@ enum AppKitMediaMenuRenderer {
                 item.image = NSImage(systemSymbolName: label.systemImage, accessibilityDescription: label.title)
                 item.isEnabled = descriptor.availability.isAvailable
                 item.toolTip = descriptor.availability.reason
+                item.setAccessibilityIdentifier(descriptor.accessibilityIdentifier)
                 menu.addItem(item)
             }
         }

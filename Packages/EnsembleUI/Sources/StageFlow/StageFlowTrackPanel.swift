@@ -16,17 +16,18 @@ struct StageFlowTrackLoader {
     let playlistRepository: PlaylistRepositoryProtocol
     let mergingPreferences: EnsembleMergingPreferences
 
-    func loadTracks(for contentType: StageFlowContentType) async throws -> [Track] {
+    /// The tracks, and for a playlist the entries behind them, so playing from the panel can offer to remove one.
+    func loadPlayback(for contentType: StageFlowContentType) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
         switch contentType {
         case .album(let id, let sourceCompositeKey):
             guard let sourceCompositeKey,
-                  MediaSourceIdentity.parse(sourceCompositeKey) != nil else { return [] }
+                  MediaSourceIdentity.parse(sourceCompositeKey) != nil else { return ([], PlaylistQueueOrigins()) }
             let tracks = try await libraryRepository.fetchTracks(
                 forAlbum: id,
                 sourceCompositeKey: sourceCompositeKey
             )
 
-            return tracks
+            let sorted = tracks
                 .map { Track(from: $0) }
                 .sorted { lhs, rhs in
                     if lhs.discNumber != rhs.discNumber {
@@ -37,27 +38,30 @@ struct StageFlowTrackLoader {
                     }
                     return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
                 }
+            return (sorted, PlaylistQueueOrigins())
 
         case .albumGroup(let albums):
-            guard let first = albums.first else { return [] }
-            return try await DisplayAlbum(id: first.sourceScopedID, albums: albums).resolvedTracks(
+            guard let first = albums.first else { return ([], PlaylistQueueOrigins()) }
+            let tracks = try await DisplayAlbum(id: first.sourceScopedID, albums: albums).resolvedTracks(
                 using: libraryRepository,
                 preferences: mergingPreferences
             )
+            return (tracks, PlaylistQueueOrigins())
 
         case .playlist(let id, let sourceCompositeKey):
             guard let playlist = try await playlistRepository.fetchPlaylist(
                 ratingKey: id,
                 sourceCompositeKey: sourceCompositeKey
             ) else {
-                return []
+                return ([], PlaylistQueueOrigins())
             }
 
-            return playlist.tracksArray.map { Track(from: $0) }
+            return DisplayPlaylist.resolvedTracksWithOrigins(from: [playlist], title: playlist.title)
 
         case .mergedPlaylist(let playlists):
-            return try await DisplayPlaylist.resolvedTracks(
+            return try await DisplayPlaylist.resolvedTracksWithOrigins(
                 for: playlists,
+                title: playlists.first?.title ?? "",
                 using: playlistRepository
             )
         }
@@ -72,6 +76,7 @@ struct StageFlowTrackPanel: View {
     @Environment(DependencyContainer.self) private var deps
 
     @State private var tracks: [Track] = []
+    @State private var playlistOrigins = PlaylistQueueOrigins()
     @State private var isLoading = true
     @State private var error: Error?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -104,7 +109,7 @@ struct StageFlowTrackPanel: View {
                         interactionModel: trackInteractionModel
                     )
                 ) { _, index in
-                    nowPlayingVM.play(tracks: tracks, startingAt: index)
+                    nowPlayingVM.play(tracks: tracks, startingAt: index, context: PlaybackStartContext(playlistOrigins: playlistOrigins))
                 }
             }
         }
@@ -151,7 +156,7 @@ struct StageFlowTrackPanel: View {
                 playlistRepository: deps.playlistRepository,
                 mergingPreferences: deps.settingsManager.mergingPreferences
             )
-            tracks = try await loader.loadTracks(for: contentType)
+            (tracks, playlistOrigins) = try await loader.loadPlayback(for: contentType)
             isLoading = false
         } catch {
             self.error = error
@@ -169,7 +174,8 @@ struct StageFlowTrackPanel: View {
             deps: deps,
             includeAlbumNavigation: false,
             includeArtistNavigation: false,
-            recentPlaylistTitle: recentPlaylistTitle
+            recentPlaylistTitle: recentPlaylistTitle,
+            playlistOrigins: playlistOrigins
         ) { tracks in
             presentPlaylistPicker(with: tracks)
         } onGetInfo: { track in

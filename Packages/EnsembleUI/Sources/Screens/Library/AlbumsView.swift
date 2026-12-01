@@ -154,8 +154,8 @@ public struct AlbumsView: View {
             },
             titleContent: { $0.title },
             subtitleContent: { $0.artistName },
-            resolvePlaybackTracks: { album in
-                await resolveStageFlowTracks(for: album)
+            resolvePlayback: { album in
+                (await resolveStageFlowTracks(for: album), PlaylistQueueOrigins())
             },
             selectedItem: $selectedAlbum
         )

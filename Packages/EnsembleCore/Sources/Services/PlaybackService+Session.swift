@@ -813,7 +813,12 @@ extension PlaybackService {
 
     public func play(track: Track, context: PlaybackStartContext) async {
         let resolvedContext = context.reference == nil
-            ? PlaybackStartContext(origin: context.origin, source: .track, reference: Self.systemMediaReference(for: track, kind: .track))
+            ? PlaybackStartContext(
+                origin: context.origin,
+                source: .track,
+                reference: Self.systemMediaReference(for: track, kind: .track),
+                playlistOrigins: context.playlistOrigins
+            )
             : context
         await play(tracks: [track], startingAt: 0, context: resolvedContext)
     }
@@ -861,7 +866,7 @@ extension PlaybackService {
         guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index) else {
             // Stop any currently playing audio before showing error state
             await stop()
-            queue = tracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
+            queue = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
             originalQueue = queue
             currentQueueIndex = index
             currentTrack = tracks[index]
@@ -905,7 +910,7 @@ extension PlaybackService {
             )
         }
 
-        queue = queueTracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
+        queue = makeQueueItems(tracks: queueTracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
         originalQueue = queue
         hasPendingShuffleReorder = false
         currentQueueIndex = playableQueue.startIndex
@@ -1008,7 +1013,7 @@ extension PlaybackService {
 
         guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0) else {
             await stop()
-            queue = tracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
+            queue = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
             originalQueue = queue
             currentQueueIndex = 0
             currentTrack = tracks[0]
@@ -1051,7 +1056,11 @@ extension PlaybackService {
             )
         }
 
-        let items = playableQueue.tracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
+        let items = makeQueueItems(
+            tracks: playableQueue.tracks,
+            source: .continuePlaying,
+            playlistOrigins: context.playlistOrigins
+        )
         originalQueue = items
         hasPendingShuffleReorder = false
 

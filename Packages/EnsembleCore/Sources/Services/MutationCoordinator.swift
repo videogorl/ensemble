@@ -615,6 +615,40 @@ public final class MutationCoordinator {
         }
     }
 
+    /// Removes `track` from the stored playlist `origin` names, only when the playlist holds it exactly once,
+    /// by that entry's own identifier. Online only, never queued, and the queue and history are untouched.
+    ///
+    /// The whole stored list is sent as the original and the same list without that entry as the edit, so
+    /// the provider can only compute the removal of that one identifier, however stale the stored list is.
+    /// Only a source that removes by identifier is accepted; one that rewrites the whole body would receive
+    /// the stored list as the playlist's new contents.
+    public func removePlaylistEntry(from origin: PlaylistQueueOrigin, track: Track) async throws {
+        guard let cached = try await playlistRepository?.fetchPlaylist(
+            ratingKey: origin.playlistID,
+            sourceCompositeKey: origin.sourceCompositeKey
+        ) else {
+            throw PlaylistMutationError.playlistNotFound
+        }
+        let playlist = Playlist(from: cached)
+        guard playlist.supportsPlaylistEditing else { throw PlaylistMutationError.smartPlaylistReadOnly }
+        guard playlist.sourceType?.capabilities.playlistEditsRequireItemIdentifiers == true else {
+            throw PlaylistMutationError.invalidSource
+        }
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        guard MediaSourceIdentity.playlistScopeKey(from: track.sourceCompositeKey)
+                == MediaSourceIdentity.playlistScopeKey(from: playlist.sourceCompositeKey),
+              items.contains(where: { $0.track.id == track.id }) else {
+            throw PlaylistMutationError.trackNotInPlaylist
+        }
+        // The same rule that offered it, on the list as it is stored now.
+        guard let index = PlaylistQueueOrigins.soleEntries(of: playlist, items: items)[track.id] else {
+            throw PlaylistMutationError.trackNeedsPlaylistPage
+        }
+        var edited = items
+        edited.remove(at: index)
+        try await editPlaylistItems(playlist, originalItems: items, editedItems: edited)
+    }
+
     private func requireSourceKey(for playlist: Playlist) throws -> String {
         guard let sourceKey = playlist.sourceCompositeKey,
               MediaSourceIdentity.parse(sourceKey) != nil else {
