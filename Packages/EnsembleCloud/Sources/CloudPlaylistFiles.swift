@@ -29,20 +29,23 @@ struct CloudPlaylistFiles: Sendable {
         try save(index, to: directory(folder).appendingPathComponent("index.json"))
     }
 
-    func loadFile(zone: String, folder: String) -> CloudPlaylistFile? {
-        load(fileURL(zone: zone, folder: folder))
+    /// Nil when absent; throws when the file exists but can't be read or decoded.
+    func loadFile(zone: String, folder: String) throws -> CloudPlaylistFile? {
+        let url = fileURL(zone: zone, folder: folder)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(CloudPlaylistFile.self, from: Data(contentsOf: url))
     }
 
-    /// Saves the file, or removes it when nil.
-    func saveFile(_ file: CloudPlaylistFile?, zone: String, folder: String) throws {
+    func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
+        try save(file, to: fileURL(zone: file.zoneName, folder: folder))
+    }
+
+    /// Only for an authorized deletion: a zone deleted in iCloud or confirmed here.
+    func removeFile(zone: String, folder: String) throws {
         let url = fileURL(zone: zone, folder: folder)
-        guard let file else {
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.removeItem(at: url)
-            }
-            return
+        if FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
         }
-        try save(file, to: url)
     }
 
     /// Zones with a playlist file in the folder.

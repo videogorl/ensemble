@@ -23,6 +23,8 @@ struct CloudPlaylistZoneRead: Equatable {
     var token: Data?
     /// True once a page reported no more changes.
     var isComplete = false
+    /// The read started without a cursor, so it is a full inventory.
+    var fromScratch = false
 
     /// Later pages win: a modification undoes an earlier deletion and the reverse.
     mutating func append(
@@ -102,30 +104,38 @@ struct CloudPlaylistFile: Codable, Equatable {
         }
     }
 
-    /// Record IDs to reread by ID: failed ones on every fetch, unreadable ones once per launch.
-    func rereadIDs(includingUnreadable: Bool) -> [String] {
-        var ids: [String] = []
-        if let problem = root?.problem, problem == .failed || includingUnreadable {
-            ids.append(CloudPlaylistRecord.rootName)
-        }
-        for (name, entry) in items {
-            guard let problem = entry.problem else { continue }
-            if problem == .failed || includingUnreadable { ids.append(name) }
-        }
-        return ids.sorted()
+    /// Record IDs to reread by ID: failed ones on every fetch, unreadable ones unless
+    /// `rereadAlready` says this launch already did.
+    func rereadIDs(skipping rereadAlready: (String) -> Bool) -> [String] {
+        var problems = items.mapValues(\.problem)
+        problems[CloudPlaylistRecord.rootName] = root?.problem
+        return problems.compactMap { name, problem in
+            switch problem {
+            case .failed?: name
+            case .unreadable?: rereadAlready(name) ? nil : name
+            case nil: nil
+            }
+        }.sorted()
+    }
+
+    /// The names a Remove may send: items of this playlist, including placeholders.
+    /// Never the root, a zone share or a name this playlist doesn't hold.
+    func removableItems(_ names: [String]) -> [String] {
+        Set(names).filter { CloudPlaylistRecord.isItemName($0) && items[$0] != nil }.sorted()
     }
 
     var hasFailedRecords: Bool {
         root?.problem == .failed || items.values.contains { $0.problem == .failed }
     }
 
-    /// Applies a whole zone read. Returns true when the zone keeps its work entry.
+    /// Applies a whole zone read. Returns false, changing nothing, when the read is
+    /// incomplete, or is from scratch without a valid root.
     mutating func apply(_ read: CloudPlaylistZoneRead) -> Bool {
-        guard read.isComplete, let token = read.token else { return true }
-        if zoneToken == nil {
-            // From scratch: only a valid root and a complete inventory replace saved data.
+        guard read.isComplete, let token = read.token else { return false }
+        if read.fromScratch {
+            // Only a valid root and a complete inventory replace saved data.
             guard case let .decoded(decoded, _)? = read.records[CloudPlaylistRecord.rootName],
-                  decoded.isValidRoot else { return true }
+                  decoded.isValidRoot else { return false }
             let inventory = Set(read.records.keys)
             for name in items.keys where !inventory.contains(name) {
                 removeItem(name)
@@ -142,7 +152,7 @@ struct CloudPlaylistFile: Codable, Equatable {
             }
         }
         zoneToken = token
-        return hasFailedRecords
+        return true
     }
 
     /// A record reread by ID. Nil (`unknownItem`) or a failure changes nothing.
@@ -226,12 +236,25 @@ struct CloudPlaylistPendingCreate: Codable, Equatable {
     var startToken: Data?
     var step: Step
 
+    /// What a direct lookup of the root found.
+    enum RootLookup: Equatable {
+        case found(CloudPlaylistRoot)
+        /// `unknownItem` from a zone confirmed to exist.
+        case absent
+        /// Unreadable, newer, a failed lookup or no lookup.
+        case unknown
+    }
+
     /// Read-only resolution after finishing the database feed from `startToken`.
-    func resolve(wasDeleted: Bool, zoneExists: Bool, foundRoot: CloudPlaylistRoot?) -> Outcome {
+    /// Only evidence decides: a matching root, a deletion, or a complete feed with a
+    /// confirmed zone and a confirmed absent root that was never sent.
+    func resolve(wasDeleted: Bool, feedComplete: Bool, root found: RootLookup) -> Outcome {
         if wasDeleted { return .deleted }
-        guard zoneExists else { return .uncertain }
-        if let foundRoot { return foundRoot.createdAt == root.createdAt ? .succeeded : .uncertain }
-        return step == .zoneSent ? .canFinish : .uncertain
+        switch found {
+        case let .found(value): return value.createdAt == root.createdAt ? .succeeded : .uncertain
+        case .absent: return feedComplete && step == .zoneSent ? .canFinish : .uncertain
+        case .unknown: return .uncertain
+        }
     }
 }
 
@@ -288,23 +311,31 @@ struct CloudPlaylistIndex: Codable, Equatable {
         }
     }
 
-    /// A known zone whose file is lost rereads from nil.
-    mutating func queueMissingFile(_ zone: String) {
+    /// Queues a read of a zone (a lost or unreadable file, or a failed edit). Never
+    /// replaces a deletion saved with the database cursor.
+    mutating func queueFetch(_ zone: String) {
         if work[zone] == nil { work[zone] = .fetch }
     }
 
-    /// Applies a zone deletion to the zone's file. Save the file (or remove it when
-    /// it becomes nil) before saving the index.
-    mutating func applyDeletion(_ reason: ZoneDeletionReason, of zone: String, file: inout CloudPlaylistFile?) {
+    /// Deleted for good: applied, or saved with the cursor and not yet applied.
+    func isDeleted(_ zone: String) -> Bool {
+        deletedZones.contains(zone) || work[zone] == .deleted(.deleted) || work[zone] == .deleted(.purged)
+    }
+
+    /// Applies a zone deletion to the zone's file. Returns true when the file must be
+    /// removed; otherwise save the file, if any. Do either before saving the index.
+    mutating func applyDeletion(_ reason: ZoneDeletionReason, of zone: String, file: inout CloudPlaylistFile?) -> Bool {
+        work[zone] = nil
         switch reason {
         case .deleted, .purged:
             file = nil
             knownZones.remove(zone)
             deletedZones.insert(zone)
+            return true
         case .encryptedDataReset:
             file?.readOnlyReason = .encryptedDataReset
+            return false
         }
-        work[zone] = nil
     }
 
     /// A zone read reported `zoneNotFound` or `userDeletedZone`, or the reset flag.
@@ -316,9 +347,30 @@ struct CloudPlaylistIndex: Codable, Equatable {
     }
 
     /// A Delete confirmed here (including `zoneNotFound` without the reset flag).
-    mutating func confirmDeleted(_ zone: String, file: inout CloudPlaylistFile?) {
-        applyDeletion(.deleted, of: zone, file: &file)
+    /// The zone's file must be removed.
+    mutating func confirmDeleted(_ zone: String) {
+        var file: CloudPlaylistFile?
+        _ = applyDeletion(.deleted, of: zone, file: &file)
         creates[zone] = nil
+    }
+}
+
+/// What a lost or unclear add response turned out to be, from the zone's feed.
+enum CloudPlaylistSendCheck: Equatable {
+    case saved
+    /// Saved, then deleted elsewhere. Never send it again.
+    case deletedElsewhere
+    /// A complete feed from a cursor older than the add doesn't have it.
+    case notSaved
+    /// No evidence either way; ask before adding again.
+    case unknown
+
+    /// - Parameter fromCursor: the feed started at a cursor saved before the add, so a
+    ///   save and later deletion would show as a deletion.
+    static func classify(found: Bool, deleted: Bool, feedComplete: Bool, fromCursor: Bool) -> Self {
+        if found { return .saved }
+        guard feedComplete, fromCursor else { return .unknown }
+        return deleted ? .deletedElsewhere : .notSaved
     }
 }
 
@@ -350,51 +402,60 @@ struct CloudPlaylistAccount: Codable, Equatable {
         checkPending = true
     }
 
-    /// Settles a pending check. Returns true when the folder changed.
-    mutating func settle(_ status: Status) -> Bool {
+    /// Settles a pending check. An undetermined status keeps it pending.
+    mutating func settle(_ status: Status) {
         switch status {
         case let .available(name):
-            let changed = name != userRecordName
             userRecordName = name
             isSignedOut = false
             checkPending = false
-            return changed
         case .noAccount:
             isSignedOut = true
             checkPending = false
-            return false
         case .undetermined:
-            return false
+            break
         }
     }
 }
 
-/// The account generation, advanced immediately by the account-change handler,
-/// outside the store's serial lane. Work captures a ticket when queued and drops its
-/// result when the ticket is old.
-public final class CloudPlaylistAccountGate: Sendable {
+/// The account generation and whether playlists are hidden, changed together under one
+/// lock by the account-change handler, outside the store's serial lane. Work captures a
+/// ticket when queued and drops its result when the ticket is old.
+final class CloudPlaylistAccountGate: Sendable {
     struct Ticket: Equatable, Sendable {
         let generation: Int
+        /// Nil while hidden.
         let folder: String?
     }
 
-    private let generation = OSAllocatedUnfairLock(initialState: 0)
+    private let state: OSAllocatedUnfairLock<(generation: Int, hidden: Bool)>
 
-    public init() {}
+    init(hidden: Bool) {
+        state = OSAllocatedUnfairLock(initialState: (0, hidden))
+    }
 
+    var generation: Int { state.withLock { $0.generation } }
+
+    /// An account change: old work becomes stale and playlists hide at once.
+    func hide() {
+        state.withLock { $0 = ($0.generation + 1, true) }
+    }
+
+    /// Shows playlists again, unless another change arrived after `generation`.
     @discardableResult
-    public func advance() -> Int {
-        generation.withLock { value in
-            value += 1
-            return value
+    func reveal(ifStill generation: Int) -> Bool {
+        state.withLock { value in
+            guard value.generation == generation else { return false }
+            value.hidden = false
+            return true
         }
     }
 
     func ticket(folder: String?) -> Ticket {
-        Ticket(generation: generation.withLock { $0 }, folder: folder)
+        state.withLock { Ticket(generation: $0.generation, folder: $0.hidden ? nil : folder) }
     }
 
     func isCurrent(_ ticket: Ticket) -> Bool {
-        generation.withLock { $0 } == ticket.generation
+        state.withLock { $0.generation == ticket.generation }
     }
 }

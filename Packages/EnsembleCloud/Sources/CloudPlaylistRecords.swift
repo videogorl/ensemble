@@ -16,7 +16,15 @@ public enum CloudPlaylistRecord {
     /// The playlist ID of a zone this feature owns, or nil for any other zone.
     public static func playlistID(ofZone zoneName: String) -> UUID? {
         guard zoneName.hasPrefix(zonePrefix) else { return nil }
-        return UUID(uuidString: String(zoneName.dropFirst(zonePrefix.count)))
+        guard let id = UUID(uuidString: String(zoneName.dropFirst(zonePrefix.count))),
+              Self.zoneName(for: id) == zoneName else { return nil }
+        return id
+    }
+
+    /// True only for an item record name this feature makes: an uppercase UUID.
+    /// Never the root, a zone share or another feature's record.
+    public static func isItemName(_ name: String) -> Bool {
+        UUID(uuidString: name)?.uuidString == name
     }
 
     enum Field {
@@ -37,9 +45,13 @@ public enum CloudPlaylistRecord {
 
     /// Decodes a record from its fields. `field` returns a record's raw value, so this
     /// stays free of CloudKit. Unknown fields are ignored.
-    static func decode(type: String, field: (String) -> Any?) -> CloudPlaylistDecoded {
+    static func decode(name: String, type: String, field: (String) -> Any?) -> CloudPlaylistDecoded {
         // Other record types, such as `cloudkit.zoneshare`, are not ours.
         guard type == rootType || type == itemType else { return .foreign }
+        // Only `playlist` may be a root, and only a UUID name an item.
+        guard (name == rootName) == (type == rootType), type == rootType || isItemName(name) else {
+            return .unreadable(.malformed)
+        }
         let version = field(Field.schemaVersion) as? Int64
         if let version, version > schemaVersion { return .unreadable(.newer) }
         switch type {
