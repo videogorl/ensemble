@@ -8,25 +8,21 @@ final class ListeningPlayCountImporterTests: XCTestCase {
 
     private struct Fixture {
         let importer: ListeningPlayCountImporter
-        let writer: LibraryWriter
         let history: ListeningHistoryRepository
         let defaults: UserDefaults
     }
 
-    private func makeFixture() -> Fixture {
-        let stack = CoreDataStack.inMemory()
-        let library = LibraryRepository(coreDataStack: stack)
-        let cursors = SyncCursorRepository(coreDataStack: stack)
-        let history = ListeningHistoryRepository(coreDataStack: stack)
+    private func makeFixture(history failing: ((ListeningHistoryRepository) -> ListeningHistoryRepositoryProtocol)? = nil) -> Fixture {
+        let history = ListeningHistoryRepository(coreDataStack: .inMemory())
         let suite = "ListeningPlayCountImporterTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
         return Fixture(
-            importer: ListeningPlayCountImporter(history: history, library: library, cursors: cursors, defaults: defaults),
-            writer: LibraryWriter(
-                libraryRepository: library, playlistRepository: PlaylistRepository(coreDataStack: stack),
-                syncCursorRepository: cursors, pendingMutationRepository: nil
-            ),
+            importer: ListeningPlayCountImporter(history: failing?(history) ?? history, directory: directory, defaults: defaults),
             history: history,
             defaults: defaults
         )
@@ -41,19 +37,12 @@ final class ListeningPlayCountImporterTests: XCTestCase {
         )
     }
 
-    /// One library pass the way the connector reports it, run the way the sync coordinator runs it.
-    private func sync(
-        _ fixture: Fixture,
-        _ tracks: [TrackUpsertInput],
-        unread: Set<String> = [],
-        at offset: TimeInterval
-    ) async throws {
+    /// One full library pass the way the connector reports it; `unread` songs carry no count.
+    private func sync(_ fixture: Fixture, _ tracks: [TrackUpsertInput], unread: Set<String> = [], at offset: TimeInterval) async {
         var batch = LibraryBatch(tracks: tracks, queryStartedAt: t0.addingTimeInterval(offset))
         batch.isFullMetadataPass = true
         batch.tracksWithoutPlayHistory = unread
-        let baseline = await fixture.importer.recordChanges(in: batch, source: source, provider: FakeCountSource())
-        try await fixture.writer.apply(batch, to: source)
-        if let baseline { await fixture.importer.commitBaseline(for: source, at: baseline) }
+        await fixture.importer.recordChanges(in: batch, source: source, provider: FakeCountSource())
     }
 
     private func appleRows(_ fixture: Fixture) async throws -> [ListenRecord] {
@@ -62,46 +51,34 @@ final class ListeningPlayCountImporterTests: XCTestCase {
 
     func testFirstPassOnlyBaselinesAndLaterRisesWriteOnePlayEach() async throws {
         let f = makeFixture()
-        try await sync(f, [track("a", count: 5), track("b", count: 2)], at: 0)
+        await sync(f, [track("a", count: 5), track("b", count: 2)], at: 0)
         var rows = try await appleRows(f)
         XCTAssertTrue(rows.isEmpty, "counts that predate the feature are not plays")
 
         // "a" rose by two, "b" is unchanged, "c" is new with a count of its own.
-        try await sync(f, [track("a", count: 7, lastPlayed: 5_000), track("b", count: 2), track("c", count: 9)], at: 100)
+        await sync(f, [track("a", count: 7, lastPlayed: 5_000), track("b", count: 2), track("c", count: 9)], at: 100)
         rows = try await appleRows(f)
         XCTAssertEqual(rows.map(\.trackKey), ["a", "a"])
         XCTAssertEqual(rows.map(\.startedAt), [Date(timeIntervalSince1970: 5_000), Date(timeIntervalSince1970: 5_000)])
-        XCTAssertTrue(rows.allSatisfy { $0.completed && $0.title == "Song a" && $0.deviceName == nil && $0.duration == 200 })
+        XCTAssertTrue(rows.allSatisfy { $0.completed && $0.title == "Song a" && $0.deviceName == nil })
 
         // The same counts again change nothing.
-        try await sync(f, [track("a", count: 7, lastPlayed: 5_000), track("c", count: 9)], at: 200)
+        await sync(f, [track("a", count: 7, lastPlayed: 5_000), track("c", count: 9)], at: 200)
         let again = try await appleRows(f)
         XCTAssertEqual(again.count, 2)
     }
 
-    func testPassThatFailedToApplyDoesNotDuplicateWhenRepeated() async throws {
+    func testAnEnsemblePlayAndAnOutsidePlayCloseTogetherAreBothCountedOnce() async throws {
         let f = makeFixture()
-        try await sync(f, [track("a", count: 1)], at: 0)
-        var batch = LibraryBatch(tracks: [track("a", count: 3, lastPlayed: 500)], queryStartedAt: t0.addingTimeInterval(50))
-        batch.isFullMetadataPass = true
-        // Rows were written, then the apply never happened, so the baseline stayed put.
-        _ = await f.importer.recordChanges(in: batch, source: source, provider: FakeCountSource())
-        try await sync(f, [track("a", count: 3, lastPlayed: 500)], at: 60)
-        let rows = try await appleRows(f)
-        XCTAssertEqual(rows.count, 2)
-    }
-
-    func testEnsemblePlaysAreSubtractedAndNeverGoNegative() async throws {
-        let f = makeFixture()
-        try await sync(f, [track("a", count: 1), track("b", count: 1)], at: 0)
+        await sync(f, [track("a", count: 1), track("b", count: 1)], at: 0)
         let key = source.compositeKey
-        for (index, trackKey) in ["a", "a", "b", "b", "b"].enumerated() {
+        for (index, trackKey) in ["a", "b", "b", "b"].enumerated() {
             try await f.history.record(ListenRecord(
                 id: "e\(index)", sourceCompositeKey: key, trackKey: trackKey, title: "t",
                 startedAt: t0.addingTimeInterval(10 + Double(index) * 300), completed: true, origin: .ensemble
             ))
         }
-        // An Ensemble skip is not a play Apple counted as one, and an earlier play is outside the span.
+        // An Ensemble skip and an earlier play are not plays of this window.
         try await f.history.record(ListenRecord(
             id: "skip", sourceCompositeKey: key, trackKey: "a", title: "t", startedAt: t0.addingTimeInterval(20), completed: false, skipped: true, origin: .ensemble
         ))
@@ -109,44 +86,113 @@ final class ListeningPlayCountImporterTests: XCTestCase {
             id: "old", sourceCompositeKey: key, trackKey: "a", title: "t", startedAt: t0.addingTimeInterval(-500), completed: true, origin: .ensemble
         ))
 
-        // "a" rose by 3 (2 Ensemble plays: 1 outside), "b" rose by 2 (3 Ensemble plays: none outside).
-        try await sync(f, [track("a", count: 4, lastPlayed: 9_000), track("b", count: 3, lastPlayed: 9_000)], at: 5_000)
+        // "a" rose by 2 (one Ensemble play, so one outside it, dated seconds after the Ensemble play);
+        // "b" rose by 2 but Ensemble made 3, so none are outside.
+        await sync(f, [track("a", count: 3, lastPlayed: 1_000_015), track("b", count: 3, lastPlayed: 9_000)], at: 5_000)
         let rows = try await appleRows(f)
         XCTAssertEqual(rows.map(\.trackKey), ["a"])
     }
 
-    func testCountDropAndUnreadSongsWriteNothingAndKeepTheirBaselines() async throws {
-        let f = makeFixture()
-        try await sync(f, [track("a", count: 8), track("b", count: 4)], at: 0)
-        // "a" dropped (a reset) and "b" was not read; neither writes rows.
-        try await sync(f, [track("a", count: 2), track("b", count: nil)], unread: ["b"], at: 100)
+    func testFailedChunkKeepsItsBaselineAndRetryAddsEachPlayOnce() async throws {
+        let failing = FailingOnce()
+        let f = makeFixture { FailingHistory(wrapping: $0, failing: failing) }
+        await sync(f, [track("a", count: 1)], at: 0)
+        await sync(f, [track("a", count: 3, lastPlayed: 500)], at: 100)
         var rows = try await appleRows(f)
         XCTAssertTrue(rows.isEmpty)
 
-        // "a" is re-baselined at 2, and "b" still compares against its old 4.
-        try await sync(f, [track("a", count: 3, lastPlayed: 300), track("b", count: 5, lastPlayed: 300)], at: 200)
+        await sync(f, [track("a", count: 3, lastPlayed: 500)], at: 200)
+        rows = try await appleRows(f)
+        XCTAssertEqual(rows.count, 2)
+        await sync(f, [track("a", count: 3, lastPlayed: 500)], at: 300)
+        let again = try await appleRows(f)
+        XCTAssertEqual(again.count, 2)
+    }
+
+    func testUnreadSongsKeepTheirBaselineAndAFirstRealCountIsOnlyABaseline() async throws {
+        let f = makeFixture()
+        await sync(f, [track("a", count: 8), track("b", count: 4), track("n", count: nil)], unread: ["n"], at: 0)
+        // "b" is not read this pass and "a" dropped (a reset); "n" gets its first real count.
+        await sync(f, [track("a", count: 2), track("b", count: nil), track("n", count: 6)], unread: ["b"], at: 100)
+        var rows = try await appleRows(f)
+        XCTAssertTrue(rows.isEmpty)
+
+        // "a" re-baselined at 2, "b" still compares against its old 4, "n" against 6.
+        await sync(f, [track("a", count: 3, lastPlayed: 300), track("b", count: 5, lastPlayed: 300), track("n", count: 6)], at: 200)
         rows = try await appleRows(f)
         XCTAssertEqual(rows.map(\.trackKey).sorted(), ["a", "b"])
     }
 
-    func testSwitchOffKeepsBaselinesCurrentAndClearDropsOlderPlays() async throws {
+    func testWindowsSpanningAClearOrASwitchOffAreReBaselinedNotImported() async throws {
         let f = makeFixture()
-        try await sync(f, [track("a", count: 1), track("b", count: 1)], at: 0)
+        await sync(f, [track("a", count: 1), track("b", count: 1)], at: 0)
 
-        f.defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey)
-        try await sync(f, [track("a", count: 4, lastPlayed: 500), track("b", count: 1)], at: 100)
-        f.defaults.removeObject(forKey: SettingsManager.listeningHistoryEnabledKey)
-        // Turned back on: the gap is not dumped as plays.
-        try await sync(f, [track("a", count: 4, lastPlayed: 500), track("b", count: 1)], at: 200)
+        // A Clear and a switch-off both fall inside this window: nothing is imported.
+        SettingsManager.setListeningHistoryClearedAt(t0.addingTimeInterval(40), in: f.defaults)
+        f.defaults.set(t0.addingTimeInterval(60).timeIntervalSince1970, forKey: SettingsManager.listeningHistoryDisabledAtKey)
+        await sync(f, [track("a", count: 11, lastPlayed: 1_000_080), track("b", count: 4, lastPlayed: 1_000_080)], at: 100)
         var rows = try await appleRows(f)
         XCTAssertTrue(rows.isEmpty)
 
-        // A play dated at or before the Clear is dropped; a later one is kept.
-        SettingsManager.setListeningHistoryClearedAt(Date(timeIntervalSince1970: 1_000), in: f.defaults)
-        try await sync(f, [track("a", count: 5, lastPlayed: 1_000), track("b", count: 2, lastPlayed: 1_001)], at: 300)
+        // The next window starts after both, so its plays count.
+        await sync(f, [track("a", count: 12, lastPlayed: 1_000_150), track("b", count: 4)], at: 200)
         rows = try await appleRows(f)
-        XCTAssertEqual(rows.map(\.trackKey), ["b"])
+        XCTAssertEqual(rows.map(\.trackKey), ["a"])
+
+        // While the switch is off the baseline still moves, so turning it on does not dump the gap.
+        f.defaults.set(false, forKey: SettingsManager.listeningHistoryEnabledKey)
+        await sync(f, [track("a", count: 15, lastPlayed: 1_000_250), track("b", count: 4)], at: 300)
+        f.defaults.removeObject(forKey: SettingsManager.listeningHistoryEnabledKey)
+        await sync(f, [track("a", count: 15), track("b", count: 4)], at: 400)
+        rows = try await appleRows(f)
+        XCTAssertEqual(rows.count, 1)
     }
+
+    func testHiddenSongsAreRemovedFromReplayInAppleOrder() {
+        func song(_ id: String, artist: String?) -> Track {
+            Track(id: id, key: "apple-catalog", title: "Song \(id)", artistRatingKey: artist, sourceCompositeKey: source.compositeKey)
+        }
+        let hiddenArtist = HiddenMediaIdentity(kind: .artist, itemID: "apple-artist:9", sourceCompositeKey: source.compositeKey)
+        let hiddenTrack = HiddenMediaIdentity(kind: .track, itemID: "3", sourceCompositeKey: source.compositeKey)
+        let snapshot = HiddenMediaSnapshot(identities: [hiddenArtist, hiddenTrack])
+        let library = ["2": song("i.2", artist: "apple-artist:9")]
+        let visible = AppleMusicReplay.visible(
+            [song("1", artist: nil), song("2", artist: "catalog-artist"), song("3", artist: nil), song("4", artist: nil)],
+            inLibrary: library, hidden: snapshot
+        )
+        XCTAssertEqual(visible.map(\.id), ["1", "4"])
+    }
+}
+
+private actor FailingOnce {
+    private var failed = false
+    func shouldFail() -> Bool { defer { failed = true }; return !failed }
+}
+
+/// Fails the first import it is asked for, like a store that was briefly unavailable.
+private struct FailingHistory: ListeningHistoryRepositoryProtocol {
+    let wrapping: ListeningHistoryRepository
+    let failing: FailingOnce
+    struct Unavailable: Error {}
+
+    func importListens(_ listens: [ListenRecord]) async throws -> Int {
+        if !listens.isEmpty, await failing.shouldFail() { throw Unavailable() }
+        return try await wrapping.importListens(listens)
+    }
+    func record(_ listen: ListenRecord) async throws { try await wrapping.record(listen) }
+    func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int { try await wrapping.upsertSyncedListens(listens) }
+    func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] {
+        try await wrapping.fetchOwnSyncableListens(deviceID: deviceID, from: from, to: to)
+    }
+    func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date> {
+        try await wrapping.ownSyncableDayStarts(deviceID: deviceID, calendar: calendar)
+    }
+    func count() async throws -> Int { try await wrapping.count() }
+    func completedEnsembleListenCounts(sourceCompositeKey: String, trackKeys: Set<String>, since: Date) async throws -> [String: Int] {
+        try await wrapping.completedEnsembleListenCounts(sourceCompositeKey: sourceCompositeKey, trackKeys: trackKeys, since: since)
+    }
+    func fetchListens(limit: Int) async throws -> [ListenRecord] { try await wrapping.fetchListens(limit: limit) }
+    func deleteAll() async throws { try await wrapping.deleteAll() }
 }
 
 private final class FakeCountSource: MusicSourceConnector, MusicSourcePlayCountReporting, @unchecked Sendable {

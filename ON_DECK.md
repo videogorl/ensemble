@@ -1337,16 +1337,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
 - Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.
 
-## Suspected: Apple Music play-count baseline gaps (2026-12-01)
-
-- Evidence: `ListeningPlayCountImporter` reads the previous count from the stored track row and the span start from
-  one per-source cursor. A song MusicKit did not list keeps its old count while the cursor moves on, so when it
-  reappears the Ensemble plays made while it was missing are not subtracted (a few extra rows). A track first
-  stored with no count reads as 0, so its first real count would look like a rise.
-- Impact: rare duplicate plays for songs that drop out of and return to MusicKit's list.
-- Next step: only act on it if real-device sync shows the unread set is non-trivial; a per-track baseline date
-  would fix it but needs storage beyond the existing cursor.
-
 ## Suspected: listening sync needs two-device checks (Stats step 5)
 
 - Listening days reach a device without a push through a direct `recordZoneChanges` read with its own saved change

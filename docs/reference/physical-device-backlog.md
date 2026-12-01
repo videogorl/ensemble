@@ -1581,7 +1581,10 @@ simulator or device.
   use the manual refresh): Stats shows one new play for that song, dated near the time it was played.
 - Play a song inside Ensemble from Apple Music, then sync: still one play, not two.
 - Turn Listening History off, play in Apple's Music app, turn it on and sync: the gap does not appear as plays.
-- Clear Listening History, then sync: plays from before the Clear do not return.
+- Clear Listening History, then sync: plays from before the Clear do not return, and the first sync after it
+  writes nothing for the songs played in between (the window spans the Clear).
+- Two devices: play an Apple Music song in Ensemble on device A and sync Apple Music on device B before A's
+  iCloud day arrives; after it arrives B shows one play, not two.
 - Confirm Apple's play count really rises for a song played through Ensemble's player (the rule assumes it does).
 - Apple Music Replay shelf (iPhone/iPad, Apple Music connected, authorised): Stats shows "Apple Music Replay" with
   the year and four rows (rank, title, artist) above the Insights teaser; tapping a row plays the list from there.
@@ -1590,6 +1593,8 @@ simulator or device.
   airplane mode, and on a Mac. It never shows an error and Stats loads at the same speed without it.
 - Confirm the `filter[year]=latest&views=top-songs` query returns the same ranking as the 2026-11-30 capture and
   that songs missing from the catalog lookup are simply absent.
+- Hide an Apple Music artist whose song is in Replay: the shelf and the list drop it (ranks renumber) and Play and
+  Shuffle skip it.
 
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 

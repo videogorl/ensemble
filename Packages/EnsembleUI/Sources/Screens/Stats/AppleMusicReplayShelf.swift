@@ -8,6 +8,8 @@ struct AppleMusicReplayShelf: View {
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
+    /// What Apple returned, and the part of it left after hidden media is removed.
+    @State private var loaded: AppleMusicReplay?
     @State private var replay: AppleMusicReplay?
 
     private static let previewCount = 4
@@ -29,8 +31,18 @@ struct AppleMusicReplayShelf: View {
         }
         .task(id: appleKey) {
             guard appleKey != nil else { return }
-            replay = await deps.appleMusicReplay.replay()
+            loaded = await deps.appleMusicReplay.replay()
         }
+        .task(id: ReplayKey(loaded: loaded?.tracks.map(\.id), hidden: viewModel.hiddenSnapshot)) {
+            guard let loaded else { replay = nil; return }
+            let visible = await loaded.visible(hidden: viewModel.hiddenSnapshot, library: deps.libraryRepository)
+            if !Task.isCancelled { replay = visible }
+        }
+    }
+
+    private struct ReplayKey: Equatable {
+        let loaded: [String]?
+        let hidden: HiddenMediaSnapshot
     }
 
     private func shelf(_ replay: AppleMusicReplay) -> some View {

@@ -58,6 +58,30 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(total, 3)
     }
 
+    func testCountRowsAreReconciledByWindowNotByTimestamp() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        try await repository.record(listen("local", track: "t1", at: 10_000, origin: .ensemble))
+        // A count row inside the track length of an Ensemble play is not suppressed on import.
+        let added = try await repository.importListens([listen("appleCount:\(source):t1:9000:0", at: 10_050, origin: .appleCountDelta)])
+        XCTAssertEqual(added, 1)
+
+        // Completing a local play does not delete it by proximity either.
+        try await repository.record(listen("local2", track: "t1", at: 10_060, origin: .ensemble))
+        var count = try await repository.count()
+        XCTAssertEqual(count, 3)
+
+        // An Ensemble play from another device inside the row's window removes one count row; one
+        // outside every window (before it started, or after the row's last play) removes none.
+        _ = try await repository.upsertSyncedListens([listen("other:1", track: "t1", at: 8_000, origin: .ensemble)])
+        _ = try await repository.upsertSyncedListens([listen("other:2", track: "t1", at: 11_000, origin: .ensemble)])
+        count = try await repository.count()
+        XCTAssertEqual(count, 5)
+        _ = try await repository.upsertSyncedListens([listen("other:3", track: "t1", at: 9_500, origin: .ensemble)])
+        let rows = try await repository.fetchListens(limit: 10)
+        XCTAssertEqual(rows.filter { $0.origin == .appleCountDelta }.count, 0)
+        XCTAssertEqual(rows.count, 5)
+    }
+
     func testALocalSkipNeverSuppressesAnImportedPlay() async throws {
         let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
         try await repository.record(listen("skip", at: 10_000, completed: false, origin: .ensemble))
