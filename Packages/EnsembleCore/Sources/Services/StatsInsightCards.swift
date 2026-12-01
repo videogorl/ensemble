@@ -79,10 +79,11 @@ extension StatsService {
         case .allTime: ("year", .year)
         }
         let headline: String
+        let recentSpan = recent.count == 1 ? noun : Self.count(recent.count, noun)
         if recentAverage > earlierAverage * 1.05 {
-            headline = "On average, you listened more over the past \(Self.count(recent.count, noun))."
+            headline = "On average, you listened more over the past \(recentSpan)."
         } else if recentAverage < earlierAverage * 0.95 {
-            headline = "On average, you listened less over the past \(Self.count(recent.count, noun))."
+            headline = "On average, you listened less over the past \(recentSpan)."
         } else {
             headline = "You listened about the same throughout this period."
         }
@@ -158,7 +159,7 @@ extension StatsService {
             if let last = days.last, last == today || last == yesterday { current = run }
         }
         let headline = current > 0
-            ? "You are on a \(Self.count(current, "day")) listening streak."
+            ? "Your listening streak is \(Self.count(current, "day"))."
             : "Your longest listening streak was \(Self.count(longest, "day"))."
         var facts = ["Longest in this period: \(Self.count(longest, "day")), ending \(dayName(longestEnd))."]
         facts.append("You listened on \(Self.count(days.count, "day")) in this period.")
@@ -170,7 +171,9 @@ extension StatsService {
         }
         return InsightCard(
             kind: .streak, headline: headline,
-            number: "\(current > 0 ? current : longest)", numberCaption: current > 0 ? "days in a row" : "days, the longest run",
+            number: "\(current > 0 ? current : longest)", numberCaption: current > 0
+                ? (current == 1 ? "day in a row" : "days in a row")
+                : (longest == 1 ? "day, the longest run" : "days, the longest run"),
             facts: facts,
             chart: .series(points: points, unit: snapshot.period.range.barUnit, valueName: "Days listened")
         )
@@ -196,7 +199,7 @@ extension StatsService {
         return InsightCard(
             kind: .discovery,
             headline: "You discovered \(Self.count(newArtists.count, "new artist")), \(Self.percent(fraction)) of your listening time.",
-            number: "\(newArtists.count.formatted())", numberCaption: "artists first heard in this period",
+            number: "\(newArtists.count.formatted())", numberCaption: newArtists.count == 1 ? "artist first heard in this period" : "artists first heard in this period",
             facts: [
                 "New artists took \(Self.minutes(newSeconds)) of \(Self.minutes(snapshot.totalSeconds)).",
                 "A new artist is one you had not played before this period began.",
@@ -343,7 +346,7 @@ extension StatsService {
         }
         return InsightCard(
             kind: .onRepeat,
-            headline: "You played \(entry.title) \(winner.plays) times on \(dayName(winner.day)).",
+            headline: "You played \(entry.title) \(Self.count(winner.plays, "time")) on \(dayName(winner.day)).",
             number: "\(winner.plays)", numberCaption: "plays in one day",
             facts: [
                 "\(entry.title) by \(entry.subtitle ?? StatsService.unknownArtistName).",

@@ -161,7 +161,7 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-21T09:00"),
         ], offset: -1)
 
-        XCTAssertEqual(running[.streak]?.headline, "You are on a 3 days listening streak.")
+        XCTAssertEqual(running[.streak]?.headline, "Your listening streak is 3 days.")
         XCTAssertEqual(broken[.streak]?.headline, "Your longest listening streak was 3 days.")
         XCTAssertEqual(earlierWeek[.streak]?.headline, "Your longest listening streak was 2 days.")
     }
