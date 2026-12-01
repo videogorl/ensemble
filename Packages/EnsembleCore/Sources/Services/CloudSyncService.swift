@@ -147,7 +147,9 @@ public actor CloudSyncService {
             Self.logCloudKitError(error, context: "fetchChanges")
             fetched = false
         }
-        await fetchListeningChanges()
+        // Not awaited: settings callers get their answer from settings alone, however large the
+        // listening backlog is.
+        Task { await self.fetchListeningChanges() }
         return fetched
     }
 

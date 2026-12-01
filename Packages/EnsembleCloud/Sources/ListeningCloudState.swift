@@ -78,10 +78,12 @@ struct ListeningCloudState: Codable, Equatable {
         pendingSaves[name, default: 0] += 1
     }
 
-    /// Clear: no day uploads any more, and every record this device has on the server goes.
+    /// Clear: no day uploads any more, and every record this device has on the server goes. A
+    /// day whose first save is still queued or in flight is deleted too, so it cannot land after.
     mutating func deleteAllOwn() {
-        pendingSaves = [:]
         pendingDeletes.formUnion(systemFields.keys)
+        pendingDeletes.formUnion(pendingSaves.keys)
+        pendingSaves = [:]
     }
 
     /// Returns true when the day changed again while the save was in flight, so it is still unsent.
@@ -104,12 +106,14 @@ struct ListeningCloudState: Codable, Equatable {
         systemFields[name] = fields
     }
 
-    /// The server lost or replaced this device's records (account change, zone deleted).
-    mutating func forgetServerState() {
+    /// The server lost or replaced this device's records (account change, zone deleted). Queued
+    /// deletes survive an account change, so signing back in to the account they were meant for
+    /// still removes the records; a deleted zone has nothing left to delete.
+    mutating func forgetServerState(keepingDeletes: Bool) {
         zoneSaved = false
         changeToken = nil
         systemFields = [:]
-        pendingDeletes = []
+        if !keepingDeletes { pendingDeletes = [] }
         unapplied = []
     }
 }

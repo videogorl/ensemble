@@ -1619,6 +1619,17 @@ Needs two devices on one Apple ID, with the Listening History switch on.
   manual fetch (foreground) reaches the server and does not wait for a push (see ON_DECK: CKSyncEngine manual fetch).
 - No-push arrival: play a song on the phone. A running Mac shows it within about a minute (its 60 s refresh) without
   a push, and a relaunched Mac shows it on launch. Log line: `Listening cloud: read the zone directly, applied N days`.
+- Restore: restore a backup of the phone onto a second device (or an old install that kept its author id in
+  `UserDefaults`), play on both, and confirm neither device's history disappears from the other; the new install's
+  author id is in the Keychain only.
+- Clear while a day is still uploading (play, then Clear within a few seconds): after Clear, no record of that day
+  remains in the CloudKit dashboard, and the other device does not get the day back.
+- Sign out of iCloud right after Clear and sign back in: the deletes still go out.
+- Switch Listening History off, play (nothing is recorded), turn it on: queued days upload without a relaunch.
+- Time zone: change the phone's time zone and play across local midnight; a day's plays stay in one UTC-day record.
+- A very long day (over 1,500 plays) is not realistic by hand; the chunking is covered by unit tests only.
+- Settings: change a setting on the Mac while the listening backlog is still downloading on a new device; the setting
+  arrives without waiting for the backlog.
 - Upgrade: on an install that already has saved settings engine state and unsent settings edits, update to this
   build. Settings still sync both ways (change one on each device), unsent edits upload once without re-downloading
   everything, and listening history syncs both ways (the zone is created on first launch; the log's days upload once).
