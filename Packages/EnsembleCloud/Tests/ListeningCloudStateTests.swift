@@ -55,4 +55,15 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertTrue(state.unapplied.isEmpty)
         XCTAssertNotNil(state.pendingSaves["d.2"])
     }
+
+    func testAStateFileFromTheBuildWithItsOwnEngineStillLoads() throws {
+        // That build stored its own engine's state here; the shared engine ignores it, and the
+        // unsent days and record bookkeeping survive.
+        let old = #"{"engineState":"AAAA","systemFields":{"d.1":"AAAA"},"pendingSaves":{"d.2":3},"pendingDeletes":[],"unapplied":["x.1"]}"#
+        let state = try JSONDecoder().decode(ListeningCloudState.self, from: Data(old.utf8))
+        XCTAssertEqual(state.pendingSaves, ["d.2": 3])
+        XCTAssertEqual(state.systemFields.keys.sorted(), ["d.1"])
+        XCTAssertEqual(state.unapplied, ["x.1"])
+        XCTAssertFalse(state.zoneSaved, "the zone is requested once on the shared engine")
+    }
 }

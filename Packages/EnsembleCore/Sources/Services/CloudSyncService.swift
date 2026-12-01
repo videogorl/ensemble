@@ -51,17 +51,18 @@ public actor CloudSyncService {
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
         isCloudKitEnabled = isAvailable
-        settingsStore = SettingsCloudStore(
+        let settings = SettingsCloudStore(
             containerIdentifier: containerIdentifier,
             directory: directory,
             isEnabled: isAvailable
         )
+        settingsStore = settings
         listeningSync = listeningHistory.flatMap { history in
             isAvailable
                 ? ListeningSyncService(
                     store: ListeningCloudStore(
                         deviceID: ListeningSyncService.deviceID(),
-                        containerIdentifier: containerIdentifier,
+                        host: settings,
                         directory: directory
                     ),
                     repository: history
@@ -96,8 +97,10 @@ public actor CloudSyncService {
         await settingsStore.setChangeHandler { [weak self] names in
             await self?.routeRemoteChanges(names)
         }
-        await settingsStore.start()
+        // The listening zone joins the settings engine before it starts, so no fetched record of
+        // that zone is missed.
         await listeningSync?.start()
+        await settingsStore.start()
     }
 
     public func currentProfileTransportState() -> ProfileTransportState {
@@ -132,21 +135,24 @@ public actor CloudSyncService {
     }
 
     private func performFetch() async -> Bool {
-        await fetchListeningChanges()
+        let fetched: Bool
         do {
             if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }
             try await settingsStore.fetchChanges()
             profileTransportState = .available
             lastSuccessfulFetch = Date()
-            return true
+            fetched = true
         } catch {
             await updateTransportState(for: error)
             Self.logCloudKitError(error, context: "fetchChanges")
-            return false
+            fetched = false
         }
+        await fetchListeningChanges()
+        return fetched
     }
 
-    /// The listening zone is separate: its failure neither blocks nor changes the settings result.
+    /// The engine fetch above covers the listening zone too; this retries days it could not apply.
+    /// Its failure does not change the settings result.
     private func fetchListeningChanges() async {
         guard let listeningSync, !Self.simulatesUnreachableCloudKit else { return }
         do {

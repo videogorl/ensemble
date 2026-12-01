@@ -24,3 +24,12 @@ enum CloudKitSupport {
         return "CKError \(error.code.rawValue)"
     }
 }
+
+extension CKSyncEngine.PendingRecordZoneChange {
+    var recordID: CKRecord.ID {
+        switch self {
+        case .saveRecord(let id), .deleteRecord(let id): return id
+        @unknown default: return CKRecord.ID(recordName: "unknown")
+        }
+    }
+}
