@@ -130,7 +130,7 @@ final class ListeningLogUITests: XCTestCase {
 
         // 2 and 3. Skip after about five seconds: one skipped row. Then move on at once: no row.
         play([tracks[2], tracks[3], tracks[4], tracks[5]])
-        let second = try XCTUnwrap(wait(120, "second track playing") { $0["state"] == "playing" && $0.number("pos") >= 5 })
+        let second = try XCTUnwrap(wait(120, "second track playing") { $0["id"].hasSuffix(tracks[2]) && $0["state"] == "playing" && $0.number("pos") >= 5 })
         let beforeSkip = try XCTUnwrap(read()).ensemble  // the replaced listen of the previous queue is already stored
         transport("next")
         let skipped = try XCTUnwrap(wait(30, "skipped row") { $0.ensemble == beforeSkip + 1 })
@@ -152,7 +152,7 @@ final class ListeningLogUITests: XCTestCase {
         for (kind, id) in [("album", "zz-test-album"), ("playlist", "zz-test-playlist")] {
             let count = try XCTUnwrap(read()).ensemble
             play([tracks[0], tracks[1]], context: (kind, id))
-            _ = try XCTUnwrap(wait(120, "\(kind) track playing") { $0["state"] == "playing" && $0.number("pos") >= 5 })
+            _ = try XCTUnwrap(wait(120, "\(kind) track playing") { $0["id"].hasSuffix(tracks[0]) && $0["state"] == "playing" && $0.number("pos") >= 5 })
             transport("next")
             let row = try XCTUnwrap(wait(30, "\(kind) row") { $0.ensemble == count + 1 })
             log("ITEM 4 \(kind) \(row.text)")
@@ -166,7 +166,7 @@ final class ListeningLogUITests: XCTestCase {
         setListeningHistory(on: false)
         let offCount = try XCTUnwrap(read()).ensemble
         play([tracks[0], tracks[1]])
-        _ = try XCTUnwrap(wait(120, "playing with the switch off") { $0["state"] == "playing" && $0.number("pos") >= 5 })
+        _ = try XCTUnwrap(wait(120, "playing with the switch off") { $0["id"].hasSuffix(tracks[0]) && $0["state"] == "playing" && $0.number("pos") >= 5 })
         transport("next")
         Thread.sleep(forTimeInterval: 8)
         transport("pause")
