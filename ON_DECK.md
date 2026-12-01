@@ -1343,3 +1343,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: rare duplicate plays for songs that drop out of and return to MusicKit's list.
 - Next step: only act on it if real-device sync shows the unread set is non-trivial; a per-track baseline date
   would fix it but needs storage beyond the existing cursor.
+
+## Confirmed: EnsembleTV does not build, Stats ranking view uses a tvOS-unavailable API (2026-12-01)
+
+- Evidence: `build_serial.py -scheme EnsembleTV -destination "generic/platform=tvOS Simulator"` fails with
+  `StatsRankingView.swift:90: 'listRowSeparator(_:edges:)' is unavailable in tvOS`. The file is not part of the Your
+  Week change.
+- Impact: the tvOS target cannot compile until Stats views are excluded from tvOS or the call is guarded.
+- Next step: wrap the Stats screens in `#if !os(tvOS)` (HomeView already skips the card on tvOS) or guard the modifier.

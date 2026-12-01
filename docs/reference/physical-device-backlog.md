@@ -1613,3 +1613,15 @@ Still owed, with disposable "ZZ Test…" playlists of Plex songs:
 - iPad and Mac native menus.
 - `PlaybackDeviceAcceptanceUITests.testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom` has never run. Its
   fixed dismissal tap sits near a destructive menu item; check it before trusting it.
+
+## Stats: Your Week card in the Feed order
+
+- Feed on iPhone, iPad and Mac: Your Week is the first section for an existing install, with the other hubs in
+  their previous order.
+- Edit: a "Your Week" row appears in the Home Screen list like the hubs; drag it between hubs, Done, and the card
+  sits there after a relaunch. Reset puts it back on top.
+- With Listening History off or no history: no gap and no doubled spacing at the top, in the middle or at the end
+  of the order; the card appears once history exists without a relaunch.
+- The card still opens Stats, and `home.yourWeek` is reachable.
+- A build from before this change reading the saved order: it should show the hubs unchanged (the card's id is
+  skipped); its next edit drops the card's position.

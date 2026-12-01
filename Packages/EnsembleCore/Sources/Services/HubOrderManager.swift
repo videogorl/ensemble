@@ -2,6 +2,10 @@ import Foundation
 
 /// Persists hub section ordering by caller-owned scope and applies it to fetched hubs.
 public final class HubOrderManager {
+    /// Id of Home's local "Your Week" section. It is ordered alongside server hubs but is never
+    /// fetched, cached or filtered; builds that predate it skip the unknown id.
+    public static let yourWeekID = "local.yourWeek"
+
     private let userDefaults: UserDefaults
     
     public init(userDefaults: UserDefaults = .standard) {
@@ -80,6 +84,21 @@ public final class HubOrderManager {
         }
         
         return reorderedHubs
+    }
+
+    /// Adds the local "Your Week" section to already-ordered visible hubs: where the saved order
+    /// puts it, otherwise first. An empty Feed stays empty so its empty state still shows.
+    public func insertingYourWeek(into hubs: [Hub], for sourceKey: String) -> [Hub] {
+        #if os(iOS) || os(macOS)
+        guard !hubs.isEmpty else { return hubs }
+        let section = Hub(id: Self.yourWeekID, title: "Your Week", type: "local", items: [])
+        if loadOrder(for: sourceKey)?.contains(Self.yourWeekID) == true {
+            return applyOrder(to: hubs + [section], for: sourceKey)
+        }
+        return [section] + hubs
+        #else
+        return hubs
+        #endif
     }
 
     /// Apply the default (server) order to the current hubs

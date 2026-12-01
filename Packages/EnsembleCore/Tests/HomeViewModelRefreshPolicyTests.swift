@@ -979,6 +979,34 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertTrue(ordered.allSatisfy { $0.id.hasPrefix("plex:feed:global:merged:") })
     }
 
+    #if os(iOS) || os(macOS)
+    func testYourWeekSectionDefaultsToTopAndFollowsSavedOrder() {
+        let suiteName = "HomeViewModelRefreshPolicyTests.your-week.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let manager = HubOrderManager(userDefaults: defaults)
+        let key = "plex:feed:global"
+        let week = HubOrderManager.yourWeekID
+        func hub(_ id: String) -> Hub { Hub(id: id, title: id, type: "album", items: []) }
+        func order(_ hubs: [String]) -> [String] {
+            manager.insertingYourWeek(into: hubs.map(hub), for: key).map(\.id)
+        }
+
+        XCTAssertEqual(order(["a", "b"]), [week, "a", "b"], "no saved order")
+        XCTAssertEqual(order([]), [], "an empty Feed stays empty")
+
+        // An order saved before the card existed leaves the hubs as they were and adds it first.
+        manager.saveOrder(["b", "a"], for: key)
+        let ordered = manager.applyOrder(to: ["a", "b"].map(hub), for: key).map(\.id)
+        XCTAssertEqual(order(ordered), [week, "b", "a"])
+
+        // A saved order that places the card is respected, including new hubs after it.
+        manager.saveOrder(["b", week, "a"], for: key)
+        let moved = manager.applyOrder(to: ["a", "b", "c"].map(hub), for: key).map(\.id)
+        XCTAssertEqual(order(moved), ["b", week, "a", "c"])
+    }
+    #endif
+
     private func makeSourceIdentifier() -> MusicSourceIdentifier {
         MusicSourceIdentifier(
             type: .plex,

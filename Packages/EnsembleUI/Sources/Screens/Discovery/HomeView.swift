@@ -232,19 +232,28 @@ public struct HomeView: View {
         }
     }
 
+    private func hubSection(_ hub: Hub) -> some View {
+        HubSection(
+            hub: hub,
+            nowPlayingVM: nowPlayingVM,
+            playlistActionRequest: $playlistActionRequest,
+            libraryItemInfoRequest: $libraryItemInfoRequest
+        )
+    }
+
     private var hubsScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
-                #if !os(tvOS)
-                YourWeekCard()
-                #endif
                 ForEach(viewModel.hubs) { hub in
-                    HubSection(
-                        hub: hub,
-                        nowPlayingVM: nowPlayingVM,
-                        playlistActionRequest: $playlistActionRequest,
-                        libraryItemInfoRequest: $libraryItemInfoRequest
-                    )
+                    #if !os(tvOS)
+                    if hub.id == HubOrderManager.yourWeekID {
+                        YourWeekCard()
+                    } else {
+                        hubSection(hub)
+                    }
+                    #else
+                    hubSection(hub)
+                    #endif
                 }
             }
             .padding(.vertical)
