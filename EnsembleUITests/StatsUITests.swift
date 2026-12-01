@@ -45,10 +45,7 @@ final class StatsUITests: XCTestCase {
     }
 
     func testStatsScreensWalkthrough() throws {
-        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone layout only")
-        log("report file: \(reportURL.path)")
-        launchApp()
-        try waitForHistory()
+        try startSession()
 
         step("ITEM 1 Stats is reachable under More") { try item1Reachable() }
         step("ITEM 2 Home card opens Stats") { try item2HomeCard() }
@@ -58,6 +55,14 @@ final class StatsUITests: XCTestCase {
         step("ITEM 6 Top Artists and Top Albums pages") { try item6EntryPages() }
         step("ITEM 7 Insights") { try item7Insights() }
         step("ITEM 8 empty state after Clear") { try item8Empty() }
+    }
+
+    /// Skips off-phone, launches signed in and waits for the history import: shared by every walkthrough.
+    private func startSession() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone layout only")
+        log("report file: \(reportURL.path)")
+        launchApp()
+        try waitForHistory()
     }
 
     // MARK: - Items
@@ -290,6 +295,260 @@ final class StatsUITests: XCTestCase {
         check(!el("home.yourWeek").waitForExistence(timeout: 10), "the Home card is gone")
         try openStats()
         check(app.staticTexts["Nothing to Show Yet"].waitForExistence(timeout: 20), "Stats shows its empty state")
+    }
+
+    // MARK: - Extras walkthrough
+
+    /// Walks the newer Stats surfaces (Your Week ordering, highlights reel, insight details, shelf, share) and
+    /// saves a screenshot at each numbered point into `ENSEMBLE_STATS_SHOTS`. A failed section never stops the next.
+    func testStatsExtrasWalkthrough() throws {
+        let shotsPath = ProcessInfo.processInfo.environment["ENSEMBLE_STATS_SHOTS"]
+            ?? NSTemporaryDirectory() + "stats-shots"
+        shotsDirectory = URL(fileURLWithPath: shotsPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: shotsDirectory, withIntermediateDirectories: true)
+        log("screenshots: \(shotsDirectory.path)")
+        try startSession()
+
+        step("EXTRA 1 Feed: Your Week card and its ordering") { try extra1YourWeekOrdering() }
+        step("EXTRA 2 Stats Year: Play Highlights button") { try extra2StatsTop() }
+        step("EXTRA 3 Highlights reel") { try extra3Reel() }
+        step("EXTRA 4 Insights cards and details") { try extra4Insights() }
+        step("EXTRA 5 Apple Music Replay shelf hidden") { try extra5ReplayShelf() }
+        step("EXTRA 6 Stats toolbar share") { try extra6Share() }
+        step("EXTRA 7 Stats Year, top to bottom") { try extra7FullPage() }
+    }
+
+    private func extra1YourWeekOrdering() throws {
+        popToRoot("Feed")
+        let card = el("home.yourWeek")
+        guard card.waitForExistence(timeout: 60) else { throw StepFailure("home.yourWeek not found on the Feed") }
+        Thread.sleep(forTimeInterval: 3)
+        check(isYourWeekFirstOnFeed(), "the Your Week card is the first Feed section (minY \(Int(card.frame.minY)), first text below it at \(firstTextBelow(card).map { String(Int($0)) } ?? "none"))")
+        shot("01-feed-your-week")
+
+        let edit = app.buttons["Edit"]
+        guard edit.waitForExistence(timeout: 20) else { throw StepFailure("the Feed's Edit button not found") }
+        edit.tap()
+        defer { closeOrderingSheet() }
+        guard app.cells.firstMatch.waitForExistence(timeout: 20) else { throw StepFailure("the ordering sheet lists no rows") }
+        Thread.sleep(forTimeInterval: 1)
+        log("ordering rows: \(orderingRows())")
+        check(orderingRowIsYourWeek(0), "the ordering sheet lists Your Week first")
+        shot("02-ordering-sheet-your-week-first")
+
+        guard drag(row: 0, toRow: 1) else {
+            log("SKIP dragging Your Week down: the reorder drag did not change the row order (rows now: \(orderingRows()))")
+            return
+        }
+        check(!orderingRowIsYourWeek(0) && orderingRowIsYourWeek(1), "dragging moved Your Week to the second row")
+        shot("03-ordering-sheet-your-week-second")
+        closeOrderingSheet()
+        Thread.sleep(forTimeInterval: 2)
+        check(el("home.yourWeek").waitForExistence(timeout: 20) && !isYourWeekFirstOnFeed(), "on the Feed the card is no longer first")
+        shot("04-feed-your-week-second")
+
+        app.buttons["Edit"].tap()
+        guard app.cells.firstMatch.waitForExistence(timeout: 20) else { throw StepFailure("the ordering sheet did not reopen") }
+        Thread.sleep(forTimeInterval: 1)
+        guard drag(row: 1, toRow: 0) else { throw StepFailure("could not drag Your Week back to the top (rows: \(orderingRows()))") }
+        check(orderingRowIsYourWeek(0), "dragging moved Your Week back to the first row")
+        closeOrderingSheet()
+        Thread.sleep(forTimeInterval: 2)
+        check(el("home.yourWeek").waitForExistence(timeout: 20) && isYourWeekFirstOnFeed(), "on the Feed the card is first again")
+        shot("05-feed-your-week-restored")
+    }
+
+    private func extra2StatsTop() throws {
+        try openStats()
+        try tapRange(3)
+        Thread.sleep(forTimeInterval: 3)
+        log("Year: period=\"\(label("stats.period.title"))\"")
+        shot("06-stats-year-top")
+        check(waitFor("stats.highlights.open", 30), "the Play Highlights button exists (\(label("stats.highlights.open")))")
+    }
+
+    private func extra3Reel() throws {
+        try openStats()
+        try tapRange(3)
+        Thread.sleep(forTimeInterval: 3)
+        guard scrollTo("stats.highlights.open") else { throw StepFailure("Play Highlights button not found") }
+        el("stats.highlights.open").tap()
+        check(waitFor("stats.highlights.reel", 30), "the highlights reel opens")
+        var seen: [String] = []
+        var current = ""
+        for _ in 0..<24 {
+            guard waitUntil(15, { !self.currentReelPage().isEmpty }) else { break }
+            let page = currentReelPage()
+            if page != current {
+                current = page
+                seen.append(page)
+                let name = page.replacingOccurrences(of: "stats.highlights.page.", with: "")
+                log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
+                shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
+            }
+            if page == "stats.highlights.page.summary" { break }
+            let before = current
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            _ = waitUntil(4) { self.currentReelPage() != before && !self.currentReelPage().isEmpty }
+        }
+        check(seen.count >= 3, "the reel showed at least three pages (\(seen.count))")
+        check(seen.last == "stats.highlights.page.summary", "the reel reached the summary page (\(seen.last ?? "none"))")
+        if seen.last == "stats.highlights.page.summary" {
+            Thread.sleep(forTimeInterval: 7)
+            check(currentReelPage() == "stats.highlights.page.summary", "the reel stays on summary and does not loop (\(currentReelPage()))")
+        }
+        check(el("stats.highlights.share").exists, "the reel has its share button")
+        guard el("stats.highlights.close").exists else { throw StepFailure("the reel's close button not found") }
+        el("stats.highlights.close").tap()
+        check(waitFor("stats.screen", 20) && !el("stats.highlights.reel").exists, "closing the reel returns to Stats")
+    }
+
+    private func extra4Insights() throws {
+        try openStats()
+        try tapRange(3)
+        Thread.sleep(forTimeInterval: 3)
+        _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found") }
+        el("stats.insights.seeAll").tap()
+        check(waitFor("insights.screen", 30), "Insights opens")
+        Thread.sleep(forTimeInterval: 3)
+        var kinds = Set(insightIdentifiers())
+        for _ in 0..<8 {
+            app.swipeUp()
+            kinds.formUnion(insightIdentifiers())
+        }
+        for _ in 0..<8 { app.swipeDown() }
+        log("insight cards present: \(kinds.sorted())")
+        for (number, kind) in ["artistOrbit", "milestones", "playlists"].enumerated() {
+            let id = "insights.card.\(kind)"
+            guard kinds.contains(id) else {
+                log("ABSENT \(id)")
+                if kind != "playlists" { check(false, "\(id) is present for Year") }
+                continue
+            }
+            for _ in 0..<8 { app.swipeDown() }
+            guard scrollTo(id) else { log("FAIL could not scroll to \(id)"); XCTFail("could not scroll to \(id)"); continue }
+            Thread.sleep(forTimeInterval: 1)
+            let prefix = "08-insight-\(number + 1)-\(kind)"
+            shot("\(prefix)-card")
+            log("\(id) label: \(label(id))")
+            el(id).tap()
+            check(waitFor("insights.detail", 20), "\(kind) detail opens")
+            Thread.sleep(forTimeInterval: 2)
+            shot("\(prefix)-detail")
+            if kind != "artistOrbit" {
+                app.swipeUp()
+                Thread.sleep(forTimeInterval: 1)
+                shot("\(prefix)-detail-scrolled")
+            }
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            check(waitFor("insights.screen", 15), "back on Insights from \(kind)")
+        }
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+    }
+
+    private func extra5ReplayShelf() throws {
+        try openStats()
+        try tapRange(3)
+        Thread.sleep(forTimeInterval: 5)
+        var appeared = el("stats.replay").exists
+        for _ in 0..<8 {
+            app.swipeUp()
+            appeared = appeared || el("stats.replay").exists
+        }
+        check(!appeared, "stats.replay is absent (no Apple Music source), so the shelf hides itself")
+    }
+
+    private func extra6Share() throws {
+        try openStats()
+        check(waitFor("stats.share", 20), "the Stats toolbar share button exists (\(label("stats.share")))")
+    }
+
+    private func extra7FullPage() throws {
+        try openStats()
+        try tapRange(3)
+        Thread.sleep(forTimeInterval: 3)
+        _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
+        var previous: Data?
+        for screenful in 1...8 {
+            let png = shot("09-stats-year-page-\(String(format: "%02d", screenful))")
+            if let previous, previous == png {
+                log("page end reached after \(screenful - 1) screens (last two screenshots are identical)")
+                break
+            }
+            previous = png
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
+    // MARK: - Extras helpers
+
+    private var shotsDirectory: URL!
+
+    /// Saves a full-screen PNG named `<name>.png` into the screenshots directory and returns its bytes.
+    @discardableResult
+    private func shot(_ name: String) -> Data {
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        let url = shotsDirectory.appendingPathComponent("\(name).png")
+        do { try png.write(to: url) } catch { log("FAIL could not save \(url.path): \(error)") }
+        log("screenshot \(name).png")
+        return png
+    }
+
+    private func currentReelPage() -> String {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.highlights.page.'"))
+            .firstMatch.identifier
+    }
+
+    /// True when no Feed text sits above the Your Week card (the first section starts below the navigation bar).
+    private func isYourWeekFirstOnFeed() -> Bool {
+        let card = el("home.yourWeek")
+        guard card.exists else { return false }
+        let navBottom = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+        let cardFrame = card.frame
+        let above = app.staticTexts.allElementsBoundByIndex.filter {
+            let frame = $0.frame
+            return $0.exists && frame.minY > navBottom && frame.maxY <= cardFrame.minY + 1 && !cardFrame.contains(frame)
+        }
+        return above.isEmpty
+    }
+
+    private func firstTextBelow(_ card: XCUIElement) -> CGFloat? {
+        let bottom = card.frame.maxY
+        return app.staticTexts.allElementsBoundByIndex.map { $0.frame.minY }.filter { $0 >= bottom }.min()
+    }
+
+    private func orderingRows() -> [String] {
+        app.cells.allElementsBoundByIndex.map(cellText)
+    }
+
+    private func orderingRowIsYourWeek(_ index: Int) -> Bool {
+        let cells = app.cells
+        guard index < cells.count else { return false }
+        return cellText(cells.element(boundBy: index)).contains("Your Week")
+    }
+
+    /// Press-and-drags one ordering row's reorder handle onto another row; true if the order changed.
+    private func drag(row: Int, toRow: Int) -> Bool {
+        let cells = app.cells
+        guard row < cells.count, toRow < cells.count else { return false }
+        let source = cells.element(boundBy: row)
+        let target = cells.element(boundBy: toRow)
+        let handle = source.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Reorder'")).firstMatch
+        let start = handle.exists ? handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            : source.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+        // Aim past the target's centre so the move lands on the far side of it.
+        let end = target.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: toRow > row ? 0.9 : 0.1))
+        let before = orderingRows()
+        start.press(forDuration: 1.0, thenDragTo: end)
+        return waitUntil(5) { self.orderingRows() != before }
+    }
+
+    private func closeOrderingSheet() {
+        let done = app.buttons["Done"]
+        if done.exists { done.tap() }
+        Thread.sleep(forTimeInterval: 1)
     }
 
     // MARK: - Launch and navigation
