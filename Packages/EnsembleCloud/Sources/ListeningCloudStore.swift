@@ -19,6 +19,8 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     /// The most days one batch carries; CloudKit refuses a request over 250 records.
     private static let maximumBatchSize = 100
+    /// The most payload bytes one batch holds, so a backlog never sits in memory at once.
+    static let maximumBatchBytes = 4_000_000
 
     nonisolated var zoneID: CKRecordZone.ID { Self.zoneID }
     public nonisolated let isEnabled: Bool
@@ -32,6 +34,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private var resetHandler: (@Sendable () async -> Void)?
     /// The edit number each save carried when it was built, to tell a stale confirmation.
     private var inFlight: [String: Int] = [:]
+    /// Bumped when the server side is forgotten (account change, deleted zone); a direct read that
+    /// started before the bump must not apply rows or save its token.
+    private var epoch = 0
+    /// One direct read at a time; a refresh that finds one running leaves it to finish.
+    private var isReading = false
 
     /// - Parameter host: the settings store, which owns the private database's engine.
     public init(
@@ -94,6 +101,12 @@ public actor ListeningCloudStore: CloudZoneHandler {
         engine.state.add(pendingRecordZoneChanges: state.pendingDeletes.map { .deleteRecord(Self.recordID($0)) })
     }
 
+    /// Sends what is queued now, for when uploads were held back (the Listening History switch).
+    public func sendPending() async {
+        guard let engine else { return }
+        try? await engine.sendChanges(CKSyncEngine.SendChangesOptions(scope: .zoneIDs([Self.zoneID])))
+    }
+
     // MARK: - Engine
 
     /// Joins the shared engine, starting it if needed. Safe to call repeatedly.
@@ -114,6 +127,9 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// harmless: rows are upserted by id. Run it after the settings store's `fetchChanges`.
     public func fetchChanges() async throws {
         guard let container = host.container else { throw CKError(.notAuthenticated) }
+        guard !isReading else { return }
+        isReading = true
+        defer { isReading = false }
         try await readZoneDirectly(container.privateCloudDatabase)
         let names = state.unapplied
         guard !names.isEmpty else { return }
@@ -138,6 +154,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     private func readZoneDirectly(_ database: CKDatabase) async throws {
         var applied = 0
         var more = true
+        let epochAtStart = epoch
         while more {
             let token = state.changeToken.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
             let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>], deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
@@ -150,6 +167,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 persist()
                 continue
             }
+            guard epoch == epochAtStart else { return } // the account or zone changed meanwhile
             var days: [IncomingListeningDay] = []
             var complete = true
             for (_, result) in page.modificationResultsByID {
@@ -157,16 +175,16 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 let record = modification.record
                 if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
                     state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
-                } else if let day = incomingDay(from: record) {
-                    days.append(day)
                 }
+                if let day = incomingDay(from: record) { days.append(day) }
             }
             if !days.isEmpty {
                 guard let incomingHandler, await incomingHandler(days) else { complete = false; break }
                 applied += days.count
             }
-            // The token moves only past pages that were read and applied in full.
-            guard complete else { break }
+            // The token moves only past pages that were read and applied in full, and only if
+            // nothing was reset since the page was read.
+            guard complete, epoch == epochAtStart else { break }
             state.changeToken = try? NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
             persist()
             more = page.moreComing
@@ -195,7 +213,8 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     func zoneDeleted(engine: CKSyncEngine) async {
         EnsembleCloudLogger.info("Listening cloud: zone deleted on the server; keeping the local log")
-        state.forgetServerState()
+        epoch += 1
+        state.forgetServerState(keepingDeletes: false)
         persist()
         engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
         await resetHandler?()
@@ -206,13 +225,15 @@ public actor ListeningCloudStore: CloudZoneHandler {
         case .signIn, .switchAccounts:
             // A different account has none of this device's records; send every day again.
             EnsembleCloudLogger.info("Listening cloud: iCloud account signed in or switched")
-            state.forgetServerState()
+            epoch += 1
+            state.forgetServerState(keepingDeletes: true)
             persist()
             requeuePending(on: engine)
             await resetHandler?()
         case .signOut:
             EnsembleCloudLogger.info("Listening cloud: iCloud account signed out; keeping the local log")
-            state.forgetServerState()
+            epoch += 1
+            state.forgetServerState(keepingDeletes: true)
             persist()
         @unknown default:
             break
@@ -224,9 +245,10 @@ public actor ListeningCloudStore: CloudZoneHandler {
         for record in modifications {
             if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
                 state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
-            } else if let day = incomingDay(from: record) {
-                days.append(day)
             }
+            // A record under this device's own name is read too: if another install shares the
+            // author id, its rows are merged here by id instead of being skipped.
+            if let day = incomingDay(from: record) { days.append(day) }
         }
         for id in deletions {
             // Another device's deletion never removes rows here. A record of this device's that
@@ -271,31 +293,47 @@ public actor ListeningCloudStore: CloudZoneHandler {
         pending: [CKSyncEngine.PendingRecordZoneChange],
         engine: CKSyncEngine
     ) async -> (changes: [CKSyncEngine.PendingRecordZoneChange], records: [CKRecord.ID: CKRecord]) {
-        var changes = Array(pending.prefix(Self.maximumBatchSize))
+        var changes: [CKSyncEngine.PendingRecordZoneChange] = []
         var records: [CKRecord.ID: CKRecord] = [:]
-        var skipped: Set<CKSyncEngine.PendingRecordZoneChange> = []
-        for case .saveRecord(let id) in changes {
+        var bytes = 0
+        for change in pending {
+            // Count and bytes both bound a batch; what does not fit stays pending for the next one.
+            if changes.count >= Self.maximumBatchSize || bytes >= Self.maximumBatchBytes { break }
+            guard case .saveRecord(let id) = change else {
+                changes.append(change)
+                continue
+            }
             let name = id.recordName
             guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
-                  state.pendingSaves[name] != nil, let payloadProvider else {
+                  let version = state.pendingSaves[name], let payloadProvider else {
                 // Not an unsent day of this device's: a deleted, cleared or foreign entry.
-                engine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
-                skipped.insert(.saveRecord(id))
+                engine.state.remove(pendingRecordZoneChanges: [change])
                 continue
             }
             let payload: Data?
             do {
+                // The edit number is read before the suspension: a payload built from rows at
+                // least this new must never be credited with a later edit.
                 payload = try await payloadProvider(day)
             } catch {
-                EnsembleCloudLogger.error("Listening cloud: could not read a day to upload; will retry")
-                skipped.insert(.saveRecord(id))
+                EnsembleCloudLogger.info("Listening cloud: a day is not ready to upload; will retry")
                 continue
             }
-            guard let payload, payload.count <= ListeningCloudRecord.maximumPayloadBytes else {
-                if payload != nil { EnsembleCloudLogger.error("Listening cloud: a day is too large to upload") }
-                state.pendingSaves[name] = nil
-                engine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
-                skipped.insert(.saveRecord(id))
+            // A Clear while the payload was built removed the day.
+            guard let current = state.pendingSaves[name] else { continue }
+            guard let payload else {
+                if current == version {
+                    state.pendingSaves[name] = nil
+                    engine.state.remove(pendingRecordZoneChanges: [change])
+                }
+                continue
+            }
+            guard payload.count <= ListeningCloudRecord.maximumPayloadBytes else {
+                EnsembleCloudLogger.error("Listening cloud: a day record is too large to upload")
+                if current == version {
+                    state.pendingSaves[name] = nil
+                    engine.state.remove(pendingRecordZoneChanges: [change])
+                }
                 continue
             }
             let record = state.systemFields[name].flatMap(CloudKitSupport.record(fromSystemFields:))
@@ -305,10 +343,11 @@ public actor ListeningCloudStore: CloudZoneHandler {
             record["schemaVersion"] = ListeningCloudRecord.schemaVersion
             record["payload"] = payload
             records[id] = record
-            inFlight[name] = state.pendingSaves[name]
+            inFlight[name] = version
+            bytes += payload.count
+            changes.append(change)
         }
         persist()
-        changes.removeAll { skipped.contains($0) }
         return (changes, records)
     }
 
@@ -321,7 +360,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
     /// Another device's day record, or nil when it is unreadable or from a newer schema.
     private func incomingDay(from record: CKRecord) -> IncomingListeningDay? {
         guard record.recordType == ListeningCloudRecord.recordType,
-              let author = record["deviceID"] as? String, author != deviceID,
+              let author = record["deviceID"] as? String,
               let day = record["day"] as? String,
               let payload = record["payload"] as? Data else { return nil }
         guard (record["schemaVersion"] as? Int64 ?? 1) <= ListeningCloudRecord.schemaVersion else {
@@ -347,13 +386,17 @@ public actor ListeningCloudStore: CloudZoneHandler {
         inFlight[name] = nil
         switch error.code {
         case .serverRecordChanged:
-            // Only this device writes the record, so the server's copy is an earlier save of ours.
+            // Normally the server's copy is an earlier save of ours. If another install shares this
+            // author id it holds rows this one lacks: merge them in by row id first, so the
+            // resend (built from the local rows) is a union and replaces nothing.
             if let server = error.serverRecord {
                 state.systemFields[name] = CloudKitSupport.systemFields(of: server)
+                if let day = incomingDay(from: server) { await apply([day]) }
             }
         case .zoneNotFound:
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")
-            state.forgetServerState()
+            epoch += 1
+            state.forgetServerState(keepingDeletes: false)
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
             await resetHandler?()
         case .unknownItem:

@@ -138,7 +138,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         engine.state.add(pendingRecordZoneChanges: [.saveRecord(Self.recordID(name))])
         Task { [engine] in
             // A partial failure also arrives as `sentRecordZoneChanges`; it is handled there.
-            do { try await engine.sendChanges() } catch {
+            // Only this zone: settings never wait for another zone's payloads.
+            do { try await engine.sendChanges(CKSyncEngine.SendChangesOptions(scope: .zoneIDs([Self.zoneID]))) } catch {
                 EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(CloudKitSupport.describe(error))")
             }
         }
@@ -150,7 +151,44 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     /// zone is missed; a handler registered later is told the engine already exists.
     func register(_ handler: any CloudZoneHandler) async {
         zoneHandlers[handler.zoneID] = handler
-        if let engine { await handler.engineStarted(engine) }
+        if let engine {
+            await handler.engineStarted(engine)
+            dropForeignDatabaseChanges(on: engine)
+        }
+    }
+
+    /// The zones this engine owns: settings and every registered handler's.
+    private var hostedZoneIDs: [CKRecordZone.ID] { [Self.zoneID] + zoneHandlers.keys }
+
+    /// A zone this engine does not own is never fetched, and no queued save or delete of one is
+    /// sent: the engine is shared with code that reads other zones with its own tokens.
+    private func dropForeignDatabaseChanges(on engine: CKSyncEngine) {
+        let hosted = Set(hostedZoneIDs)
+        let foreign = engine.state.pendingDatabaseChanges.filter {
+            switch $0 {
+            case .saveZone(let zone): return !hosted.contains(zone.zoneID)
+            case .deleteZone(let id): return !hosted.contains(id)
+            @unknown default: return false
+            }
+        }
+        if !foreign.isEmpty {
+            engine.state.remove(pendingDatabaseChanges: foreign)
+            EnsembleCloudLogger.info("Settings cloud: dropped \(foreign.count) queued changes for zones it does not own")
+        }
+    }
+
+    public func nextFetchChangesOptions(
+        _ context: CKSyncEngine.FetchChangesContext,
+        syncEngine: CKSyncEngine
+    ) async -> CKSyncEngine.FetchChangesOptions {
+        var options = context.options
+        let hosted = hostedZoneIDs
+        switch options.scope {
+        case .zoneIDs(let requested): options.scope = .zoneIDs(requested.filter(hosted.contains))
+        case .all, .allExcluding: options.scope = .zoneIDs(hosted)
+        @unknown default: options.scope = .zoneIDs(hosted)
+        }
+        return options
     }
 
     /// Creates the engine on first use. Safe to call repeatedly.
@@ -171,6 +209,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         }
         requeuePending(on: engine)
         for handler in zoneHandlers.values { await handler.engineStarted(engine) }
+        dropForeignDatabaseChanges(on: engine)
         EnsembleCloudLogger.info(
             "Settings cloud: engine started savedState=\(serialization != nil) records=\(state.entries.count) pending=\(state.pending.count)"
         )
@@ -186,7 +225,15 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     public func fetchChanges() async throws {
         await start()
         guard let engine, let container else { throw CKError(.notAuthenticated) }
-        try await engine.fetchChanges()
+        // Only this zone, and a failure of the engine's fetch never skips the by-ID read below: the
+        // read decides whether the settings are known. Another zone's fetch cannot hold this up.
+        var engineError: (any Error)?
+        do {
+            try await engine.fetchChanges(CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([Self.zoneID])))
+        } catch {
+            engineError = error
+            EnsembleCloudLogger.debug("Settings cloud: engine fetch returned \(CloudKitSupport.describe(error))")
+        }
         let names = SettingsCloudRecord.settingNames.union([SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName])
         let results: [CKRecord.ID: Result<CKRecord, any Error>]
         do {
@@ -355,10 +402,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         // Changes in a zone nobody hosts are left alone.
         var changes = scoped.filter { $0.recordID.zoneID == Self.zoneID }
         var records: [CKRecord.ID: CKRecord] = [:]
-        for (zoneID, handler) in zoneHandlers {
-            let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
-            changes += part.changes
-            records.merge(part.records) { current, _ in current }
+        // Settings go out first and alone: another zone's payloads are built in a later batch, so
+        // they never delay a settings send.
+        if changes.isEmpty {
+            for (zoneID, handler) in zoneHandlers {
+                let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
+                changes += part.changes
+                records.merge(part.records) { current, _ in current }
+            }
         }
         for case .saveRecord(let id) in changes where id.zoneID == Self.zoneID {
             let name = id.recordName

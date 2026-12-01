@@ -30,15 +30,16 @@ final class ListeningCloudStateTests: XCTestCase {
         state.markDirty("d.2") // never reached the server
 
         state.deleteAllOwn()
-        XCTAssertEqual(state.pendingDeletes, ["d.1"])
+        XCTAssertEqual(state.pendingDeletes, ["d.1", "d.2"], "a day whose first save is queued is deleted too")
         XCTAssertTrue(state.pendingSaves.isEmpty)
 
         // A day played again after the Clear is saved over its record, not deleted.
         state.markDirty("d.1")
-        XCTAssertTrue(state.pendingDeletes.isEmpty)
+        XCTAssertEqual(state.pendingDeletes, ["d.2"])
 
         state.deleteAllOwn()
         state.confirmDeleted("d.1")
+        state.confirmDeleted("d.2")
         XCTAssertTrue(state.pendingDeletes.isEmpty)
         XCTAssertNil(state.systemFields["d.1"])
     }
@@ -50,10 +51,18 @@ final class ListeningCloudStateTests: XCTestCase {
         state.markDirty("d.2")
         state.unapplied = ["other.1"]
 
-        state.forgetServerState()
+        state.pendingDeletes = ["d.0"]
+        state.changeToken = Data("token".utf8)
+
+        state.forgetServerState(keepingDeletes: true)
         XCTAssertTrue(state.systemFields.isEmpty)
         XCTAssertTrue(state.unapplied.isEmpty)
+        XCTAssertNil(state.changeToken)
         XCTAssertNotNil(state.pendingSaves["d.2"])
+        XCTAssertEqual(state.pendingDeletes, ["d.0"], "queued deletes survive a sign-out")
+
+        state.forgetServerState(keepingDeletes: false)
+        XCTAssertTrue(state.pendingDeletes.isEmpty, "a deleted zone has nothing left to delete")
     }
 
     func testAStateFileFromTheBuildWithItsOwnEngineStillLoads() throws {

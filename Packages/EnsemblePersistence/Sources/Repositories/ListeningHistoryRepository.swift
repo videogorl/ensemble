@@ -148,8 +148,12 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// Stores rows another device uploaded: inserts, or replaces the stored row with the same id
     /// (a device rewrites a row as more is heard). Rows that are not of a synced origin are
     /// ignored. A row that arrives completed removes the one imported play it duplicates, the same
-    /// as a locally recorded row. Returns how many rows were stored or changed.
-    func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int
+    /// as a locally recorded row. A stored row never goes backwards: an incoming row with the same id
+    /// that heard less, or is not completed while the stored one is, is dropped, so two deliveries
+    /// of one day in either order end the same. `clearedAt` is read inside the write, and rows that
+    /// started at or before it are dropped, so a Clear that lands while rows are being written wins.
+    /// Returns how many rows were stored or changed.
+    func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int
     /// The synced-origin rows this device wrote that started in `from..<to`, oldest first. Rows
     /// that arrived from another device are excluded.
     func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord]
@@ -166,6 +170,13 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// Listens in start order, oldest first.
     func fetchListens(limit: Int) async throws -> [ListenRecord]
     func deleteAll() async throws
+}
+
+extension ListeningHistoryRepositoryProtocol {
+    /// Stores rows from another device with no Clear cutoff.
+    public func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int {
+        try await upsertSyncedListens(listens, clearedAt: { nil })
+    }
 }
 
 public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtocol, @unchecked Sendable {
@@ -208,12 +219,21 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
     }
 
-    public func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int {
+    public func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
         let synced = listens.filter { ListenOrigin.synced.contains($0.origin) }
         guard !synced.isEmpty else { return 0 }
         return try await coreDataStack.performBackgroundContext { context in
             var changed = 0
-            for listen in synced where try Self.upsert(listen, in: context) { changed += 1 }
+            // A Clear can move the cutoff while rows are being written; redo against the new one.
+            for _ in 0..<3 {
+                context.rollback()
+                changed = 0
+                let cutoff = clearedAt()
+                for listen in synced where cutoff.map({ listen.startedAt > $0 }) ?? true {
+                    if try Self.upsert(listen, in: context, neverGoesBackwards: true) { changed += 1 }
+                }
+                if clearedAt() == cutoff { break }
+            }
             if context.hasChanges {
                 try context.save()
                 Self.didChange()
@@ -224,12 +244,19 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
 
     /// Inserts or updates the row with this id. Returns whether anything differed.
     @discardableResult
-    private static func upsert(_ listen: ListenRecord, in context: NSManagedObjectContext) throws -> Bool {
+    private static func upsert(_ listen: ListenRecord, in context: NSManagedObjectContext, neverGoesBackwards: Bool = false) throws -> Bool {
         let request = CDListen.fetchRequest()
-        request.predicate = NSPredicate(format: "id == %@", listen.id)
-        request.fetchLimit = 1
-        let stored = try context.fetch(request).first
+        // A synced row's id is `<author>:<uuid>`; this device's rows from before ids named an author
+        // are stored under the bare `<uuid>`, and are the same row.
+        let alias = listen.id.split(separator: ListenRecord.authorSeparator.first!, maxSplits: 1).last.map(String.init)
+        request.predicate = NSPredicate(format: "id IN %@", [listen.id] + (alias.map { [$0] } ?? []))
+        let found = try context.fetch(request)
+        let stored = found.first { $0.id == listen.id } ?? found.first
         if let stored, ListenRecord(stored) == listen { return false }
+        if neverGoesBackwards, let stored,
+           listen.secondsListened < stored.secondsListened || (stored.completed && !listen.completed) {
+            return false
+        }
         let wasCompleted = stored?.completed ?? false
         let row = stored ?? CDListen(context: context)
         fill(row, from: listen)
