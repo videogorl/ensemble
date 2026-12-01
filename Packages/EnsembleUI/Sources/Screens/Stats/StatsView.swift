@@ -11,6 +11,9 @@ public struct StatsView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var deps
     @State private var items = StatsLibraryItems()
+    #if !os(tvOS)
+    @State private var highlights: HighlightsSession?
+    #endif
 
     private static let overviewSongCount = 4
     private static let overviewCardCount = 10
@@ -34,6 +37,19 @@ public struct StatsView: View {
     private var itemsKey: String { "\(viewModel.revision)" }
     private var currentItems: StatsLibraryItems { items.key == itemsKey ? items : StatsLibraryItems() }
 
+    #if !os(tvOS)
+    /// The reel for what is on screen, once its artwork rows are resolved (so hidden media is known).
+    private var highlightReel: HighlightReel? {
+        guard let snapshot, items.key == itemsKey else { return nil }
+        return HighlightReel.make(
+            snapshot: snapshot,
+            candidates: viewModel.overviewCandidates,
+            items: items,
+            insights: deps.settingsManager.insightsLayout.arranged(viewModel.insights)
+        )
+    }
+    #endif
+
     public var body: some View {
         ZStack(alignment: .top) {
             StatsHeroBackdrop()
@@ -56,6 +72,20 @@ public struct StatsView: View {
         }
         .navigationTitle("Stats")
         .accessibilityIdentifier(StatsIdentifiers.screen)
+        #if !os(tvOS)
+        .toolbar {
+            if let reel = highlightReel {
+                ToolbarItem {
+                    ShareLink(
+                        item: HighlightsShareImage(reel: reel, deps: deps),
+                        preview: SharePreview("My Ensemble Highlights")
+                    )
+                    .accessibilityIdentifier(StatsIdentifiers.share)
+                }
+            }
+        }
+        .modifier(HighlightsPresentation(session: $highlights))
+        #endif
         .task {
             viewModel.sourceLabels = Dictionary(uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
             await viewModel.reloadIfNeeded(includingInsights: true)
@@ -114,6 +144,20 @@ public struct StatsView: View {
                     .font(EnsembleDesign.Typography.stateMessage)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
+
+            #if !os(tvOS)
+            if let reel = highlightReel {
+                Button {
+                    highlights = HighlightsSession(reel: reel, backdrop: StatsProfilePhoto.load(in: deps))
+                } label: {
+                    Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
+                        .font(EnsembleDesign.Typography.chipLabel)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(EnsembleDesign.Color.accent)
+                .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
+            }
+            #endif
 
             StatsBarChart(snapshot: snapshot)
                 .frame(height: 170)

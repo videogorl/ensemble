@@ -1326,6 +1326,9 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   profile photo, look up the cached blur and ask `artworkLoader.blurredImage`.
 - Impact: two copies of about 25 lines drift apart. Not a defect.
 - Next step: extract one `ProfilePhotoBackdrop` view and use it in both, when Home is next touched.
+- Update 2026-12-01: the highlight reel and share card add a third, simpler use (`StatsProfilePhoto.load` plus a
+  `blur(radius:)` in `HighlightsBackdrop`, Screens/Stats/HighlightsReelView.swift). `StatsHeroBackdrop` still reads the
+  file itself; the shared view should cover all three.
 
 ## Suspected: Most Skipped only sees skips Ensemble recorded (2026-11-30)
 
