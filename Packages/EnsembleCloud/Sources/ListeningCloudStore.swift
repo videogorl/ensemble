@@ -2,13 +2,13 @@ import CloudKit
 import EnsembleSupport
 import Foundation
 
-/// Syncs the `EnsembleListening` zone of the private database with `CKSyncEngine`, beside the
-/// settings zone and on the same pattern. The store moves opaque day payloads; what a payload holds
-/// and which rows it covers belong to the caller.
+/// The `EnsembleListening` zone of the private database, hosted on the settings store's engine
+/// (see `CloudZoneHandler`). The store moves opaque day payloads; what a payload holds and which
+/// rows it covers belong to the caller.
 ///
 /// This device writes only its own `<deviceID>.<day>` records. Other devices' records are handed
 /// to the incoming handler, and only a handler that reports success marks them applied.
-public actor ListeningCloudStore: CKSyncEngineDelegate {
+public actor ListeningCloudStore: CloudZoneHandler {
     public static let zoneID = CKRecordZone.ID(
         zoneName: ListeningCloudRecord.zoneName,
         ownerName: CKCurrentUserDefaultName
@@ -17,9 +17,13 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
     public typealias PayloadProvider = @Sendable (_ day: String) async throws -> Data?
     public typealias IncomingHandler = @Sendable (_ days: [IncomingListeningDay]) async -> Bool
 
-    public let isEnabled: Bool
+    /// The most days one batch carries; CloudKit refuses a request over 250 records.
+    private static let maximumBatchSize = 100
+
+    nonisolated var zoneID: CKRecordZone.ID { Self.zoneID }
+    public nonisolated let isEnabled: Bool
     private let deviceID: String
-    private let container: CKContainer?
+    private let host: SettingsCloudStore
     private let snapshotURL: URL
     private var state = ListeningCloudState()
     private var engine: CKSyncEngine?
@@ -29,18 +33,18 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
     /// The edit number each save carried when it was built, to tell a stale confirmation.
     private var inFlight: [String: Int] = [:]
 
-    /// - Parameter isEnabled: false when the build lacks the container entitlement.
+    /// - Parameter host: the settings store, which owns the private database's engine.
     public init(
         deviceID: String,
-        containerIdentifier: String = "iCloud.com.videogorl.ensemble",
-        directory: URL = SettingsCloudStore.defaultDirectory,
-        isEnabled: Bool = true
+        host: SettingsCloudStore,
+        directory: URL = SettingsCloudStore.defaultDirectory
     ) {
         self.deviceID = deviceID
-        self.isEnabled = isEnabled
-        container = isEnabled ? CKContainer(identifier: containerIdentifier) : nil
+        self.host = host
+        isEnabled = host.isEnabled
         snapshotURL = directory.appendingPathComponent("listening-cloud.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // An older build kept its own engine state here; it is ignored and dropped on the next save.
         if let data = try? Data(contentsOf: snapshotURL),
            let saved = try? JSONDecoder().decode(ListeningCloudState.self, from: data) {
             state = saved
@@ -83,7 +87,7 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
         persist()
         guard let engine else { return }
         let unsent = engine.state.pendingRecordZoneChanges.filter {
-            if case .saveRecord = $0 { return true }
+            if case .saveRecord(let id) = $0 { return id.zoneID == Self.zoneID }
             return false
         }
         engine.state.remove(pendingRecordZoneChanges: unsent)
@@ -92,34 +96,25 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
 
     // MARK: - Engine
 
-    /// Creates the engine on first use. Safe to call repeatedly.
-    public func start() {
-        guard engine == nil, let container, payloadProvider != nil else { return }
-        let serialization = state.engineState.flatMap {
-            try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0)
-        }
-        let configuration = CKSyncEngine.Configuration(
-            database: container.privateCloudDatabase,
-            stateSerialization: serialization,
-            delegate: self
-        )
-        let engine = CKSyncEngine(configuration)
-        self.engine = engine
-        if serialization == nil {
-            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
-        }
-        requeuePending(on: engine)
-        EnsembleCloudLogger.info(
-            "Listening cloud: engine started savedState=\(serialization != nil) pendingSaves=\(state.pendingSaves.count) pendingDeletes=\(state.pendingDeletes.count)"
-        )
+    /// Joins the shared engine, starting it if needed. Safe to call repeatedly.
+    public func start() async {
+        guard payloadProvider != nil else { return }
+        await host.register(self)
+        await host.start()
     }
 
-    /// Fetches zone changes, then retries records that were downloaded but not applied. Throws when
-    /// the result is unknown; callers must not treat a throw as "no records".
+    /// Brings in other devices' days without waiting for a push, then retries days that were
+    /// downloaded but not applied. Throws when the result is unknown; never read a throw, an empty
+    /// answer or a missing zone as a deletion.
+    ///
+    /// A manual `CKSyncEngine` fetch only reaches the server when the engine already knows of
+    /// changes from a push, and pushes can reach the Mac up to 30 minutes late (see the settings
+    /// store's `fetchChanges`). The zone's records are an open set, so rather than reading names it
+    /// reads the zone's changes with its own saved token. Overlap with what the engine delivered is
+    /// harmless: rows are upserted by id. Run it after the settings store's `fetchChanges`.
     public func fetchChanges() async throws {
-        start()
-        guard let engine, let container else { throw CKError(.notAuthenticated) }
-        try await engine.fetchChanges()
+        guard let container = host.container else { throw CKError(.notAuthenticated) }
+        try await readZoneDirectly(container.privateCloudDatabase)
         let names = state.unapplied
         guard !names.isEmpty else { return }
         let results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
@@ -138,38 +133,27 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
         persist()
     }
 
-    public func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
-        switch event {
-        case .stateUpdate(let update):
-            state.engineState = try? JSONEncoder().encode(update.stateSerialization)
-            persist()
-        case .accountChange(let change):
-            switch change.changeType {
-            case .signIn, .switchAccounts:
-                // A different account has none of this device's records; send every day again.
-                EnsembleCloudLogger.info("Listening cloud: iCloud account signed in or switched")
-                state.forgetServerState()
+    /// Reads the zone's changes since the saved token in small pages, applying each page before
+    /// the token moves past it. Deletions are ignored.
+    private func readZoneDirectly(_ database: CKDatabase) async throws {
+        var applied = 0
+        var more = true
+        while more {
+            let token = state.changeToken.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+            let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>], deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token, resultsLimit: 50)
+            } catch let error as CKError where error.code == .zoneNotFound {
+                return // Nothing uploaded anywhere yet.
+            } catch let error as CKError where error.code == .changeTokenExpired {
+                state.changeToken = nil // Read the zone again from the start; upserts make that safe.
                 persist()
-                requeuePending(on: syncEngine)
-                await resetHandler?()
-            case .signOut:
-                EnsembleCloudLogger.info("Listening cloud: iCloud account signed out; keeping the local log")
-                state.forgetServerState()
-                persist()
-            @unknown default:
-                break
+                continue
             }
-        case .fetchedDatabaseChanges(let changes):
-            if changes.deletions.contains(where: { $0.zoneID == Self.zoneID }) {
-                EnsembleCloudLogger.info("Listening cloud: zone deleted on the server; keeping the local log")
-                state.forgetServerState()
-                persist()
-                syncEngine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
-                await resetHandler?()
-            }
-        case .fetchedRecordZoneChanges(let changes):
             var days: [IncomingListeningDay] = []
-            for modification in changes.modifications where modification.record.recordID.zoneID == Self.zoneID {
+            var complete = true
+            for (_, result) in page.modificationResultsByID {
+                guard case let .success(modification) = result else { complete = false; continue }
                 let record = modification.record
                 if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
                     state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
@@ -177,63 +161,126 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
                     days.append(day)
                 }
             }
-            for deletion in changes.deletions where deletion.recordID.zoneID == Self.zoneID {
-                // Another device's deletion never removes rows here. A record of this device's that
-                // is gone only forgets its system fields.
-                state.systemFields[deletion.recordID.recordName] = nil
-                state.unapplied.remove(deletion.recordID.recordName)
+            if !days.isEmpty {
+                guard let incomingHandler, await incomingHandler(days) else { complete = false; break }
+                applied += days.count
             }
-            EnsembleCloudLogger.info("Listening cloud: fetched \(changes.modifications.count) changes, \(changes.deletions.count) deletions")
-            await apply(days)
+            // The token moves only past pages that were read and applied in full.
+            guard complete else { break }
+            state.changeToken = try? NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
             persist()
-        case .sentRecordZoneChanges(let sent):
-            for record in sent.savedRecords {
-                let name = record.recordID.recordName
-                state.confirmSaved(name, systemFields: CloudKitSupport.systemFields(of: record), sentVersion: inFlight[name])
-                inFlight[name] = nil
-            }
-            for id in sent.deletedRecordIDs { state.confirmDeleted(id.recordName) }
-            for failure in sent.failedRecordSaves {
-                await handleFailedSave(failure.record, error: failure.error, engine: syncEngine)
-            }
-            for failure in sent.failedRecordDeletes where failure.value.code == .unknownItem {
-                state.confirmDeleted(failure.key.recordName)
-            }
-            // A day edited while an older save was in flight is still unsent.
-            requeuePending(on: syncEngine)
+            more = page.moreComing
+        }
+        if applied > 0 { EnsembleCloudLogger.info("Listening cloud: read the zone directly, applied \(applied) days") }
+    }
+
+    // MARK: - CloudZoneHandler
+
+    func engineStarted(_ engine: CKSyncEngine) async {
+        self.engine = engine
+        requeuePending(on: engine)
+        // The zone is new to an install whose engine already had state: ask for it once.
+        if !state.zoneSaved {
+            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+        }
+        EnsembleCloudLogger.info(
+            "Listening cloud: joined the engine pendingSaves=\(state.pendingSaves.count) pendingDeletes=\(state.pendingDeletes.count)"
+        )
+    }
+
+    func zoneSaved() async {
+        state.zoneSaved = true
+        persist()
+    }
+
+    func zoneDeleted(engine: CKSyncEngine) async {
+        EnsembleCloudLogger.info("Listening cloud: zone deleted on the server; keeping the local log")
+        state.forgetServerState()
+        persist()
+        engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
+        await resetHandler?()
+    }
+
+    func accountChanged(_ type: CKSyncEngine.Event.AccountChange.ChangeType, engine: CKSyncEngine) async {
+        switch type {
+        case .signIn, .switchAccounts:
+            // A different account has none of this device's records; send every day again.
+            EnsembleCloudLogger.info("Listening cloud: iCloud account signed in or switched")
+            state.forgetServerState()
             persist()
-            EnsembleCloudLogger.info(
-                "Listening cloud: sent \(sent.savedRecords.count) saved, \(sent.deletedRecordIDs.count) deleted, \(sent.failedRecordSaves.count) failed saves"
-            )
-        case .sentDatabaseChanges(let sent):
-            for failure in sent.failedZoneSaves {
-                EnsembleCloudLogger.error("Listening cloud: zone save failed: \(CloudKitSupport.describe(failure.error))")
-            }
-        case .didFetchRecordZoneChanges(let fetch):
-            if let error = fetch.error {
-                EnsembleCloudLogger.error("Listening cloud: zone fetch failed: \(CloudKitSupport.describe(error))")
-            }
-        case .willFetchChanges, .didFetchChanges, .willFetchRecordZoneChanges, .willSendChanges, .didSendChanges:
-            break
+            requeuePending(on: engine)
+            await resetHandler?()
+        case .signOut:
+            EnsembleCloudLogger.info("Listening cloud: iCloud account signed out; keeping the local log")
+            state.forgetServerState()
+            persist()
         @unknown default:
             break
         }
     }
 
-    public func nextRecordZoneChangeBatch(
-        _ context: CKSyncEngine.SendChangesContext,
-        syncEngine: CKSyncEngine
-    ) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        var changes = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
+    func fetched(modifications: [CKRecord], deletions: [CKRecord.ID]) async {
+        var days: [IncomingListeningDay] = []
+        for record in modifications {
+            if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
+                state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
+            } else if let day = incomingDay(from: record) {
+                days.append(day)
+            }
+        }
+        for id in deletions {
+            // Another device's deletion never removes rows here. A record of this device's that
+            // is gone only forgets its system fields.
+            state.systemFields[id.recordName] = nil
+            state.unapplied.remove(id.recordName)
+        }
+        guard !modifications.isEmpty || !deletions.isEmpty else { return }
+        EnsembleCloudLogger.info("Listening cloud: fetched \(modifications.count) changes, \(deletions.count) deletions")
+        await apply(days)
+        persist()
+    }
+
+    func sent(
+        saved: [CKRecord],
+        deleted: [CKRecord.ID],
+        failedSaves: [CKSyncEngine.Event.SentRecordZoneChanges.FailedRecordSave],
+        failedDeletes: [CKRecord.ID: CKError],
+        engine: CKSyncEngine
+    ) async {
+        for record in saved {
+            let name = record.recordID.recordName
+            state.confirmSaved(name, systemFields: CloudKitSupport.systemFields(of: record), sentVersion: inFlight[name])
+            inFlight[name] = nil
+        }
+        for id in deleted { state.confirmDeleted(id.recordName) }
+        for failure in failedSaves {
+            await handleFailedSave(failure.record, error: failure.error, engine: engine)
+        }
+        for failure in failedDeletes where failure.value.code == .unknownItem {
+            state.confirmDeleted(failure.key.recordName)
+        }
+        // A day edited while an older save was in flight is still unsent.
+        requeuePending(on: engine)
+        persist()
+        EnsembleCloudLogger.info(
+            "Listening cloud: sent \(saved.count) saved, \(deleted.count) deleted, \(failedSaves.count) failed saves"
+        )
+    }
+
+    func nextBatch(
+        pending: [CKSyncEngine.PendingRecordZoneChange],
+        engine: CKSyncEngine
+    ) async -> (changes: [CKSyncEngine.PendingRecordZoneChange], records: [CKRecord.ID: CKRecord]) {
+        var changes = Array(pending.prefix(Self.maximumBatchSize))
         var records: [CKRecord.ID: CKRecord] = [:]
-        var deferred: Set<CKSyncEngine.PendingRecordZoneChange> = []
+        var skipped: Set<CKSyncEngine.PendingRecordZoneChange> = []
         for case .saveRecord(let id) in changes {
             let name = id.recordName
             guard let day = ListeningCloudRecord.day(ofRecordNamed: name, deviceID: deviceID),
                   state.pendingSaves[name] != nil, let payloadProvider else {
                 // Not an unsent day of this device's: a deleted, cleared or foreign entry.
-                syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
-                deferred.insert(.saveRecord(id))
+                engine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+                skipped.insert(.saveRecord(id))
                 continue
             }
             let payload: Data?
@@ -241,14 +288,14 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
                 payload = try await payloadProvider(day)
             } catch {
                 EnsembleCloudLogger.error("Listening cloud: could not read a day to upload; will retry")
-                deferred.insert(.saveRecord(id))
+                skipped.insert(.saveRecord(id))
                 continue
             }
             guard let payload, payload.count <= ListeningCloudRecord.maximumPayloadBytes else {
                 if payload != nil { EnsembleCloudLogger.error("Listening cloud: a day is too large to upload") }
                 state.pendingSaves[name] = nil
-                syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
-                deferred.insert(.saveRecord(id))
+                engine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+                skipped.insert(.saveRecord(id))
                 continue
             }
             let record = state.systemFields[name].flatMap(CloudKitSupport.record(fromSystemFields:))
@@ -261,10 +308,8 @@ public actor ListeningCloudStore: CKSyncEngineDelegate {
             inFlight[name] = state.pendingSaves[name]
         }
         persist()
-        changes.removeAll { deferred.contains($0) }
-        guard !changes.isEmpty else { return nil }
-        let built = records
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { built[$0] }
+        changes.removeAll { skipped.contains($0) }
+        return (changes, records)
     }
 
     // MARK: - Helpers

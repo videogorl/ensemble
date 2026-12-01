@@ -34,8 +34,8 @@ Listening history is personal data about what the user plays.
   writes nothing, and a pass only moves the baseline after it was applied. Plays at or before the Clear are dropped.
 
 - History stays in the app's own store and is sent to no third party. The one exception is the user's private
-  iCloud database (the `EnsembleListening` zone), which carries only rows of a synced origin (`ensemble`, later
-  `appleCountDelta`), never rows imported from Plex.
+  iCloud database (the `EnsembleListening` zone), which carries only rows of origin `ensemble`. Rows imported from Plex and Apple
+  play-count rows (`appleCountDelta`) are derived on each device from its source and never uploaded.
 - Each device writes only its own iCloud day records. A row names its author in its id, a device uploads only the
   rows it wrote, and a row from another device is never uploaded again or accepted under this device's name.
 - A downloaded row counts like a local one for the double-count rule, in either arrival order.

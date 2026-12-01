@@ -35,7 +35,7 @@ Dependency flow is one-way:
 | `EnsemblePersistence` | CoreData model/stack, repositories, download/artwork persistence, SwiftPM compiled model bundle. |
 | `EnsembleSiriShared` | Pure Siri/system-media identity, index models, payload codecs, phrase normalization/scoring, query variants, resolver logic, App Group constants. |
 | `EnsembleDomain` | Cross-client hidden-media wire identity plus Watch-portable account, media, category, and playback-status models. |
-| `EnsembleCloud` | The `EnsembleSettings` CloudKit zone: `CKSyncEngine`, its local snapshot and unsent edits, record conflict merges. Shared by the app and the watch; feature switches and seeding stay with their callers. |
+| `EnsembleCloud` | The private database's single `CKSyncEngine` (Apple: one engine per database), owned by `SettingsCloudStore`, plus the `EnsembleSettings` zone's local snapshot, unsent edits and conflict merges. Other zones plug in as a `CloudZoneHandler` the owner registers and routes events to by zone ID (`ListeningCloudStore` hosts `EnsembleListening`); zones nobody hosts are ignored. Shared by the app and the watch; feature switches and seeding stay with their callers. |
 | `EnsemblePlex` | Watch-portable Plex discovery/catalog/detail/stream facade using `EnsembleAPI`. |
 | `EnsembleWatchCore` | Watch bootstrap, Plex Link fallback, credential restore, synced preferences, catalog cache, local playback, local/remote Now Playing target state. |
 | `EnsembleCore` | ViewModels, services, DI, domain models, sync, playback, offline downloads, metadata mutations, profile/cloud, navigation state. |
