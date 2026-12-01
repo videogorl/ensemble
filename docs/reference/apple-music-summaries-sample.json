@@ -1,0 +1,367 @@
+{
+ "data": [
+  {
+   "id": "year-2026",
+   "type": "music-summaries",
+   "href": "/v1/me/music-summaries/year-2026",
+   "attributes": {
+    "name": "2026",
+    "period": "year",
+    "year": 2026
+   },
+   "views": {
+    "top-albums": {
+     "href": "/v1/me/music-summaries/year-2026/view/top-albums",
+     "attributes": {
+      "highlights": [
+       {
+        "currentYear": 2026,
+        "kind": "discovery",
+        "pastYear": 0
+       }
+      ],
+      "shortTitle": "Top Albums of 2026",
+      "subtitle": "15 total albums",
+      "title": "Your Top Albums of 2026"
+     },
+     "data": [
+      {
+       "id": "eWVhci0yMDI2LWFsYnVtLTE1ODE4Nzg5Mzc",
+       "type": "album-period-summaries",
+       "relationships": {
+        "album": {
+         "data": [
+          {
+           "id": "1581878937",
+           "type": "albums",
+           "href": "/v1/catalog/us/albums/1581878937",
+           "attributes": {
+            "artistName": "Example artistName 1",
+            "genreNames": [
+             "Example genre",
+             "Example genre",
+             "Example genre"
+            ],
+            "isCompilation": false,
+            "isComplete": true,
+            "isMasteredForItunes": false,
+            "isSingle": false,
+            "name": "Example name 2",
+            "playParams": {
+             "id": "1581878937",
+             "kind": "album"
+            },
+            "releaseDate": "2020-01-01",
+            "trackCount": 23,
+            "upc": "5060899077335"
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LWFsYnVtLTU5NzkzNjg5OQ",
+       "type": "album-period-summaries",
+       "relationships": {
+        "album": {
+         "data": [
+          {
+           "id": "597936899",
+           "type": "albums",
+           "href": "/v1/catalog/us/albums/597936899",
+           "attributes": {
+            "artistName": "Example artistName 3",
+            "genreNames": [
+             "Example genre",
+             "Example genre",
+             "Example genre"
+            ],
+            "isCompilation": false,
+            "isComplete": true,
+            "isMasteredForItunes": true,
+            "isSingle": false,
+            "name": "Example name 4",
+            "playParams": {
+             "id": "597936899",
+             "kind": "album"
+            },
+            "releaseDate": "2020-01-01",
+            "trackCount": 25,
+            "upc": "098787104561"
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LWFsYnVtLTQwMjI5ODg4Nw",
+       "type": "album-period-summaries",
+       "relationships": {
+        "album": {
+         "data": [
+          {
+           "id": "402298887",
+           "type": "albums",
+           "href": "/v1/catalog/us/albums/402298887",
+           "attributes": {
+            "artistName": "Example artistName 5",
+            "genreNames": [
+             "Example genre",
+             "Example genre",
+             "Example genre"
+            ],
+            "isCompilation": false,
+            "isComplete": true,
+            "isMasteredForItunes": false,
+            "isSingle": false,
+            "name": "Example name 6",
+            "playParams": {
+             "id": "402298887",
+             "kind": "album"
+            },
+            "releaseDate": "2020-01-01",
+            "trackCount": 22,
+            "upc": "884977781328"
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "top-artists": {
+     "href": "/v1/me/music-summaries/year-2026/view/top-artists",
+     "next": "/v1/me/music-summaries/year-2026/view/top-artists?offset=15",
+     "attributes": {
+      "highlights": [
+       {
+        "currentYear": 2026,
+        "kind": "discovery",
+        "pastYear": 0
+       }
+      ],
+      "shortTitle": "Top Artists of 2026",
+      "subtitle": "20 total artists",
+      "title": "Your Top Artists of 2026"
+     },
+     "data": [
+      {
+       "id": "eWVhci0yMDI2LWFydGlzdC0xMTQ4MDk0MzEy",
+       "type": "artist-period-summaries",
+       "relationships": {
+        "artist": {
+         "data": [
+          {
+           "id": "1148094312",
+           "type": "artists",
+           "href": "/v1/catalog/us/artists/1148094312",
+           "attributes": {
+            "genreNames": [
+             "Example genre"
+            ],
+            "name": "Example name 7"
+           },
+           "relationships": {
+            "albums": {
+             "href": "/v1/catalog/us/artists/1148094312/albums",
+             "next": "/v1/catalog/us/artists/1148094312/albums?offset=25",
+             "data": [
+              {
+               "id": "1368544993",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1368544993"
+              },
+              {
+               "id": "1420157166",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1420157166"
+              },
+              {
+               "id": "1484102924",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1484102924"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LWFydGlzdC0xMDY1OTgxMDU0",
+       "type": "artist-period-summaries",
+       "relationships": {
+        "artist": {
+         "data": [
+          {
+           "id": "1065981054",
+           "type": "artists",
+           "href": "/v1/catalog/us/artists/1065981054",
+           "attributes": {
+            "genreNames": [
+             "Example genre"
+            ],
+            "name": "Example name 8"
+           },
+           "relationships": {
+            "albums": {
+             "href": "/v1/catalog/us/artists/1065981054/albums",
+             "next": "/v1/catalog/us/artists/1065981054/albums?offset=25",
+             "data": [
+              {
+               "id": "1739659134",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1739659134"
+              },
+              {
+               "id": "1369379667",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1369379667"
+              },
+              {
+               "id": "1487502456",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1487502456"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LWFydGlzdC0yNTIyMzEy",
+       "type": "artist-period-summaries",
+       "relationships": {
+        "artist": {
+         "data": [
+          {
+           "id": "2522312",
+           "type": "artists",
+           "href": "/v1/catalog/us/artists/2522312",
+           "attributes": {
+            "genreNames": [
+             "Example genre"
+            ],
+            "name": "Example name 9"
+           },
+           "relationships": {
+            "albums": {
+             "href": "/v1/catalog/us/artists/2522312/albums",
+             "data": [
+              {
+               "id": "597936899",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/597936899"
+              },
+              {
+               "id": "20922902",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/20922902"
+              },
+              {
+               "id": "1538680371",
+               "type": "albums",
+               "href": "/v1/catalog/us/albums/1538680371"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    "top-songs": {
+     "href": "/v1/me/music-summaries/year-2026/view/top-songs",
+     "attributes": {
+      "highlights": [
+       {
+        "currentYear": 2026,
+        "kind": "discovery",
+        "pastYear": 0
+       }
+      ],
+      "shortTitle": "Top Songs of 2026",
+      "subtitle": "100 total songs",
+      "title": "Your Top Songs of 2026"
+     },
+     "data": [
+      {
+       "id": "eWVhci0yMDI2LXNvbmctMTA3MzUxMjA5Nw",
+       "type": "song-period-summaries",
+       "relationships": {
+        "song": {
+         "data": [
+          {
+           "id": "1073512097",
+           "type": "songs",
+           "href": "/v1/catalog/us/songs/1073512097"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LXNvbmctMTc0NDI1MzU1OA",
+       "type": "song-period-summaries",
+       "relationships": {
+        "song": {
+         "data": [
+          {
+           "id": "1744253558",
+           "type": "songs",
+           "href": "/v1/catalog/us/songs/1744253558"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "id": "eWVhci0yMDI2LXNvbmctNjc5MzY5MjkzNg",
+       "type": "song-period-summaries",
+       "relationships": {
+        "song": {
+         "data": [
+          {
+           "id": "6793692936",
+           "type": "songs",
+           "href": "/v1/catalog/us/songs/6793692936"
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   "meta": {
+    "views": {
+     "order": []
+    }
+   }
+  }
+ ],
+ "meta": {
+  "filters": {
+   "year": {
+    "latest": [
+     {
+      "id": "year-2026",
+      "type": "music-summaries",
+      "href": "/v1/me/music-summaries/year-2026"
+     }
+    ]
+   }
+  }
+ }
+}
