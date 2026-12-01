@@ -154,7 +154,13 @@ check. Physical iPhone checks owed by each step go in
 2. **Imported Plex history is not saved to iCloud.** It is fetched again
    from the server.
 3. **Shared Plex libraries.** On a server you own, other people's plays are
-   excluded (proposed default, not yet confirmed).
+   excluded. A household view of everyone on the server may come later;
+   nothing is built for it now.
+4. **Libraries.** Stats follows the libraries connected as sources in
+   Ensemble, nothing more.
+5. **Simulator sign-in.** A Debug-only launch option signs a simulator in to
+   Plex from a token passed at launch, so runtime checks can be scripted.
+6. **Steps 3 and 4 are approved to build** once steps 1 and 2 pass review.
 
 ## 7. Risks
 
