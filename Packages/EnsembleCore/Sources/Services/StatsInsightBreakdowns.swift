@@ -1,0 +1,327 @@
+import EnsembleDomain
+import EnsemblePersistence
+import Foundation
+
+/// Time, plays and the artists behind one row of a breakdown (a device, a genre, a decade or a source).
+private struct BreakdownTally {
+    var seconds: TimeInterval = 0
+    var plays = 0
+    var artists: [String: (name: String, seconds: TimeInterval)] = [:]
+
+    /// Adds a group's listening; `scale` splits a listen that counts toward several rows.
+    mutating func add(_ group: ListenGroup, scale: Double = 1) {
+        seconds += group.seconds * scale
+        plays += group.plays
+        let name = StatsService.artistLabel(group.values["artistName"])
+        guard name != StatsService.unknownArtistName else { return }
+        let key = EnsembleMergeIdentity.normalizedArtist(name) ?? name
+        artists[key] = (name, (artists[key]?.seconds ?? 0) + group.seconds * scale)
+    }
+
+    func topArtists(_ count: Int) -> [String] {
+        artists.values.sorted { ($0.seconds, $1.name) > ($1.seconds, $0.name) }.prefix(count).map(\.name)
+    }
+}
+
+extension StatsService {
+    /// What made up a card's number, for its detail page. Computed when the page opens, from grouped
+    /// fetches over the period, so the card list itself stays as quick as before. Cards whose own rows
+    /// already list their contents (Artist Orbit, Milestones, Playlists & Stations) have no breakdown.
+    public func breakdown(
+        for kind: InsightKind,
+        snapshot: StatsSnapshot,
+        sources: Set<String>? = nil,
+        sourceLabels: [String: String] = [:],
+        now: Date = Date(),
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
+    ) async throws -> InsightBreakdown {
+        guard let interval = snapshot.interval, !snapshot.isEmpty else { return InsightBreakdown() }
+        switch kind {
+        case .listeningTime: return try await timeBreakdown(snapshot, interval: interval, sources: sources, now: now)
+        case .listeningClock: return try await clockBreakdown(interval: interval, sources: sources)
+        case .discovery: return try await discoveryBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
+        case .devices: return try await devicesBreakdown(interval: interval, sources: sources)
+        case .genres: return try await genresBreakdown(interval: interval, sources: sources)
+        case .decades: return try await decadesBreakdown(interval: interval, sources: sources)
+        case .sources: return try await sourcesBreakdown(interval: interval, sources: sources, labels: sourceLabels)
+        case .onRepeat: return try await repeatBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
+        case .mostSkipped: return try await skippedBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
+        case .topAlbum: return try await albumBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
+        case .streak, .artistOrbit, .milestones, .playlists: return InsightBreakdown()
+        }
+    }
+
+    // MARK: - Time and clock
+
+    private func timeBreakdown(
+        _ snapshot: StatsSnapshot,
+        interval: DateInterval,
+        sources: Set<String>?,
+        now: Date
+    ) async throws -> InsightBreakdown {
+        let profile = try await reader.timeProfile(in: interval, sources: sources, calendar: calendar)
+        let unit = snapshot.period.range.barUnit
+        let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+        let (section, format): (String, (Date) -> String) = switch unit {
+        case .day: ("By Day", { $0.formatted(style.weekday(.abbreviated).month(.abbreviated).day()) })
+        case .weekOfYear: ("By Week", { "Week of \($0.formatted(style.month(.abbreviated).day()))" })
+        case .month: ("By Month", { $0.formatted(style.month(.wide)) })
+        default: ("By Year", { $0.formatted(style.year()) })
+        }
+        let rows = snapshot.buckets.enumerated().map { index, bucket in
+            InsightRow(title: format(bucket.start), detail: Self.minutes(bucket.seconds), section: index == 0 ? section : nil)
+        }
+
+        // The grid stops at today, and all time shows only the last 53 weeks.
+        let today = calendar.startOfDay(for: now)
+        var span = DateInterval(start: interval.start, end: max(min(interval.end, shifted(today, .day, 1) ?? interval.end), interval.start))
+        var note: String?
+        if snapshot.period.range == .allTime,
+           let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start,
+           let start = shifted(weekStart, .weekOfYear, -52), start > span.start, start < span.end {
+            span = DateInterval(start: start, end: span.end)
+            note = "Showing the last 53 weeks."
+        }
+        let streak = streakSummary(interval: interval, profile: profile, now: now)
+        return InsightBreakdown(
+            rows: rows,
+            calendar: InsightCalendar(
+                minutes: profile.daySeconds.filter { $0.value > 0 }.mapValues { $0 / 60 },
+                span: span,
+                firstWeekday: calendar.firstWeekday,
+                currentStreak: streak?.current ?? 0,
+                longestStreak: streak?.longest ?? 0,
+                note: note
+            )
+        )
+    }
+
+    private func clockBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
+        let profile = try await reader.timeProfile(in: interval, sources: sources, calendar: calendar)
+        let top = profile.clockSeconds.enumerated()
+            .filter { $0.element > 0 }
+            .sorted { ($0.element, $1.offset) > ($1.element, $0.offset) }
+            .prefix(8)
+        var rows = top.enumerated().map { index, slot in
+            InsightRow(
+                title: "\(hourName(slot.offset % 24)), \(calendar.weekdaySymbols[slot.offset / 24])s",
+                detail: Self.minutes(slot.element),
+                section: index == 0 ? "Top Hours" : nil
+            )
+        }
+        for position in 0..<7 {
+            let weekday = (calendar.firstWeekday - 1 + position) % 7
+            let seconds = (0..<24).reduce(0.0) { $0 + profile.clockSeconds[weekday * 24 + $1] }
+            rows.append(InsightRow(
+                title: calendar.weekdaySymbols[weekday], detail: Self.minutes(seconds),
+                section: position == 0 ? "By Weekday" : nil
+            ))
+        }
+        return InsightBreakdown(rows: rows)
+    }
+
+    // MARK: - Discovery
+
+    private func discoveryBreakdown(
+        _ snapshot: StatsSnapshot,
+        interval: DateInterval,
+        sources: Set<String>?,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async throws -> InsightBreakdown {
+        guard let found = try await firstHeard(snapshot, interval: interval, sources: sources) else { return InsightBreakdown() }
+        func byTime(_ entries: [StatsEntry]) -> [StatsEntry] {
+            entries.filter { $0.title != Self.unknownArtistName }
+                .sorted { ($0.seconds, $1.title) > ($1.seconds, $0.title) }
+        }
+        let newIDs = Set(found.newArtists.map(\.id))
+        let newCandidates = Array(byTime(found.newArtists).prefix(120))
+        let familiarCandidates = Array(byTime(snapshot.artists.filter { !newIDs.contains($0.id) }).prefix(40))
+        let hidden = await hiddenIDs(newCandidates + familiarCandidates)
+        let newArtists = newCandidates.filter { !hidden.contains($0.id) }.prefix(100)
+        let familiar = familiarCandidates.filter { !hidden.contains($0.id) }.prefix(20)
+
+        let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).year()
+        var rows: [InsightRow] = []
+        for (index, artist) in newArtists.enumerated() {
+            rows.append(InsightRow(
+                title: artist.title,
+                detail: Self.minutes(artist.seconds),
+                subtitle: found.firstByEntry[artist.id].map { "First heard \(dayName($0))" },
+                entryID: artist.id,
+                section: index == 0 ? "New Artists" : nil
+            ))
+        }
+        for (index, artist) in familiar.enumerated() {
+            rows.append(InsightRow(
+                title: artist.title,
+                detail: Self.minutes(artist.seconds),
+                subtitle: found.firstByEntry[artist.id].map { "Since \($0.formatted(style))" },
+                entryID: artist.id,
+                section: index == 0 ? "Familiar Artists" : nil
+            ))
+        }
+        return InsightBreakdown(rows: rows, entries: Array(newArtists) + Array(familiar))
+    }
+
+    // MARK: - Shares
+
+    private func shareRow(_ title: String, tally: BreakdownTally, total: TimeInterval, showsPlays: Bool) -> InsightRow {
+        let top = tally.topArtists(showsPlays ? 1 : 3)
+        let measures = [Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
+            + [Self.percent(tally.seconds / max(total, 1))]
+        return InsightRow(
+            title: title,
+            detail: measures.joined(separator: " · "),
+            subtitle: top.isEmpty ? nil : (showsPlays ? "Top artist: \(top[0])" : top.joined(separator: ", "))
+        )
+    }
+
+    private func devicesBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
+        let groups = try await reader.groups(by: ["devicePlatform", "deviceName", "artistName"], matching: .all, in: interval, sources: sources)
+        var byDevice: [String: BreakdownTally] = [:]
+        for group in groups {
+            guard let label = group.values["deviceName"] ?? group.values["devicePlatform"], !label.isEmpty else { continue }
+            byDevice[label, default: BreakdownTally()].add(group)
+        }
+        let total = byDevice.values.reduce(0) { $0 + $1.seconds }
+        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(12)
+        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: true) })
+    }
+
+    private func genresBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
+        let groups = try await reader.groups(by: ["genreNames", "artistName"], matching: .all, in: interval, sources: sources)
+        var byGenre: [String: BreakdownTally] = [:]
+        for group in groups {
+            let names = (group.values["genreNames"] ?? "").components(separatedBy: ", ").filter { !$0.isEmpty }
+            // A listen with several genres splits its time between them.
+            for name in names { byGenre[name, default: BreakdownTally()].add(group, scale: 1 / Double(names.count)) }
+        }
+        let total = byGenre.values.reduce(0) { $0 + $1.seconds }
+        let ranked = byGenre.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(30)
+        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: false) })
+    }
+
+    private func decadesBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
+        let groups = try await reader.groups(by: ["year", "artistName"], matching: .withYear, in: interval, sources: sources)
+        var byDecade: [Int: BreakdownTally] = [:]
+        for group in groups {
+            guard let year = group.values["year"].flatMap(Int.init), year > 0 else { continue }
+            byDecade[year / 10 * 10, default: BreakdownTally()].add(group)
+        }
+        let total = byDecade.values.reduce(0) { $0 + $1.seconds }
+        return InsightBreakdown(rows: byDecade.sorted { $0.key < $1.key }.map {
+            shareRow("\($0.key)s", tally: $0.value, total: total, showsPlays: false)
+        })
+    }
+
+    private func sourcesBreakdown(
+        interval: DateInterval,
+        sources: Set<String>?,
+        labels: [String: String]
+    ) async throws -> InsightBreakdown {
+        let groups = try await reader.groups(by: ["sourceCompositeKey", "artistName"], matching: .all, in: interval, sources: sources)
+        var bySource: [String: BreakdownTally] = [:]
+        for group in groups {
+            guard let key = group.values["sourceCompositeKey"] else { continue }
+            bySource[labels[key] ?? key, default: BreakdownTally()].add(group)
+        }
+        let total = bySource.values.reduce(0) { $0 + $1.seconds }
+        let ranked = bySource.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }
+        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: true) })
+    }
+
+    // MARK: - Songs
+
+    private struct RepeatPair: Sendable {
+        let key: String
+        let day: Date
+        let plays: Int
+    }
+
+    private func repeatBreakdown(
+        _ snapshot: StatsSnapshot,
+        interval: DateInterval,
+        sources: Set<String>?,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async throws -> InsightBreakdown {
+        // One paged pass; only the best few hundred song-days are kept while it runs.
+        let pairs = try await reader.reduceCompletedDays(
+            in: interval, sources: sources, calendar: calendar, initial: [RepeatPair]()
+        ) { pairs, day, counts in
+            var plays: [String: Int] = [:]
+            for count in counts {
+                let key = Self.songKey(title: count.key.title, artist: count.key.artistName, album: count.key.albumName)
+                    ?? "unknown|\(count.key.sourceCompositeKey)|\(count.key.trackKey)"
+                plays[key, default: 0] += count.plays
+            }
+            for (key, total) in plays where total >= 2 { pairs.append(RepeatPair(key: key, day: day, plays: total)) }
+            if pairs.count > 400 {
+                pairs.sort { ($0.plays, $1.day) > ($1.plays, $0.day) }
+                pairs.removeLast(pairs.count - 100)
+            }
+        }
+        let entries = Dictionary(uniqueKeysWithValues: snapshot.songs.map { ($0.id, $0) })
+        let ranked = pairs.sorted { ($0.plays, $1.day) > ($1.plays, $0.day) }
+            .compactMap { pair in entries["\(StatsEntry.Kind.song.rawValue):\(pair.key)"].map { (pair, $0) } }
+            .prefix(60)
+        let hidden = await hiddenIDs(ranked.map(\.1))
+        let shown = ranked.filter { !hidden.contains($0.1.id) }.prefix(20)
+        let rows = shown.enumerated().map { index, item in
+            InsightRow(
+                title: item.1.title,
+                detail: Self.count(item.0.plays, "play"),
+                subtitle: "\(item.1.subtitle ?? Self.unknownArtistName) · \(dayName(item.0.day))",
+                entryID: item.1.id,
+                section: index == 0 ? "Biggest Repeat Days" : nil
+            )
+        }
+        return InsightBreakdown(rows: rows, entries: shown.map(\.1))
+    }
+
+    private func skippedBreakdown(
+        _ snapshot: StatsSnapshot,
+        interval: DateInterval,
+        sources: Set<String>?,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async throws -> InsightBreakdown {
+        let skipped = try await skippedSongs(interval: interval, sources: sources, limit: 40, hiddenIDs: hiddenIDs)
+        let plays = Dictionary(uniqueKeysWithValues: snapshot.songs.map { ($0.id, $0.plays) })
+        let rows = skipped.enumerated().map { index, item in
+            InsightRow(
+                title: item.entry.title,
+                detail: [Self.count(item.skips, "skip"), plays[item.entry.id].map { Self.count($0, "play") }]
+                    .compactMap { $0 }.joined(separator: " · "),
+                subtitle: item.entry.subtitle,
+                entryID: item.entry.id,
+                section: index == 0 ? "Most Skipped" : nil
+            )
+        }
+        return InsightBreakdown(rows: rows, entries: skipped.map(\.entry))
+    }
+
+    private func albumBreakdown(
+        _ snapshot: StatsSnapshot,
+        interval: DateInterval,
+        sources: Set<String>?,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async throws -> InsightBreakdown {
+        guard let album = await visibleTopAlbums(snapshot, hiddenIDs: hiddenIDs).first else { return InsightBreakdown() }
+        let albumKey = String(album.id.dropFirst("\(StatsEntry.Kind.album.rawValue):".count))
+        let totals = try await reader.trackTotals(in: interval, sources: sources).filter { total in
+            guard let name = EnsembleMergeIdentity.normalized(total.albumName) else { return false }
+            return "\(name)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")" == albumKey
+        }
+        let songs = Self.songs(from: totals).sorted { ($0.seconds, $1.title) > ($1.seconds, $0.title) }
+        let hidden = await hiddenIDs(songs)
+        let shown = songs.filter { !hidden.contains($0.id) }
+        let rows = shown.enumerated().map { index, song in
+            InsightRow(
+                title: song.title,
+                detail: "\(Self.count(song.plays, "play")) · \(Self.minutes(song.seconds))",
+                entryID: song.id,
+                section: index == 0 ? "Songs on \(album.title)" : nil
+            )
+        }
+        return InsightBreakdown(rows: rows, entries: shown)
+    }
+}

@@ -53,6 +53,10 @@ public final class StatsViewModel {
     /// The entries the overview draws from, ranked by minutes; a few extra so hiding one leaves sections full.
     public private(set) var overviewCandidates: [StatsEntry] = []
 
+    /// The period before the one on screen, ranked, for the movement markers. Loaded on request after the
+    /// snapshot, so the lists never wait for it; nil until then, for all time, and for a first period.
+    public private(set) var previousRanking: StatsPreviousRanking?
+
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
     @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
@@ -61,6 +65,7 @@ public final class StatsViewModel {
     @ObservationIgnored private var loadsInsights = false
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var rankings: [String: [StatsEntry]] = [:]
+    @ObservationIgnored private var movementsRevision = -1
 
     /// What the snapshot on screen was built from.
     private struct Loaded {
@@ -129,6 +134,33 @@ public final class StatsViewModel {
         return entries
     }
 
+    /// How `entry`, now at `rank`, moved against the previous period; `.same` until that ranking has loaded.
+    public func movement(of entry: StatsEntry, rank: Int, by metric: StatsMetric) -> RankMovement {
+        previousRanking?.movement(of: entry, rank: rank, by: metric) ?? .same
+    }
+
+    /// Loads the previous period's ranking for the snapshot on screen, once per snapshot. Only the Stats
+    /// screens ask; the Home card never does.
+    public func loadMovements() async {
+        guard let snapshot, movementsRevision != revision else { return }
+        let revision = revision
+        movementsRevision = revision
+        let scope = sourceCompositeKey.map { [$0] } ?? connectedSources()
+        let ranking = try? await service.previousRanking(for: snapshot, sources: scope)
+        // A newer snapshot replaced this one while the fetch ran.
+        if revision == self.revision { previousRanking = ranking }
+    }
+
+    /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
+    public func breakdown(for kind: InsightKind) async -> InsightBreakdown? {
+        guard let snapshot else { return nil }
+        let scope = sourceCompositeKey.map { [$0] } ?? connectedSources()
+        return try? await service.breakdown(
+            for: kind, snapshot: snapshot, sources: scope, sourceLabels: sourceLabels,
+            hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+        )
+    }
+
     /// Loads again only when something the numbers depend on changed: a listen was stored, the day
     /// rolled over, a source was connected or removed, or media was hidden or unhidden.
     public func reloadIfNeeded(includingInsights: Bool? = nil) async {
@@ -182,6 +214,8 @@ public final class StatsViewModel {
             self.snapshot = snapshot
             self.insights = insights
             rankings = [:]
+            previousRanking = nil
+            movementsRevision = -1
             overviewCandidates = snapshot.map {
                 $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
             } ?? []

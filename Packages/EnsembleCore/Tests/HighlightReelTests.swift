@@ -21,11 +21,11 @@ final class HighlightReelTests: XCTestCase {
 
     func testPagesFollowTheDataAndInsightPreference() {
         let candidates = [entry(.artist, "a1"), entry(.song, "s1"), entry(.album, "b1")]
-        let insights = [card(.genres), card(.discovery), card(.streak), card(.listeningClock), card(.onRepeat)]
+        let insights = [card(.genres), card(.discovery), card(.listeningTime), card(.listeningClock), card(.onRepeat)]
         let reel = HighlightReel.make(snapshot: snapshot(), candidates: candidates, items: StatsLibraryItems(), insights: insights)
         XCTAssertEqual(
             names(reel),
-            ["total", "artist", "song", "album", "insight.listeningClock", "insight.streak", "summary"]
+            ["total", "artist", "song", "album", "insight.listeningClock", "insight.onRepeat", "summary"]
         )
     }
 
@@ -40,7 +40,7 @@ final class HighlightReelTests: XCTestCase {
         items.hidden = ["a1", "a2", "s1", "b1"]
         XCTAssertNil(HighlightReel.make(snapshot: snapshot(), candidates: candidates, items: items, insights: []))
         // A total page and one more is still too few.
-        XCTAssertNil(HighlightReel.make(snapshot: snapshot(), candidates: [], items: StatsLibraryItems(), insights: [card(.streak)]))
+        XCTAssertNil(HighlightReel.make(snapshot: snapshot(), candidates: [], items: StatsLibraryItems(), insights: [card(.onRepeat)]))
     }
 
     func testAnEmptyPeriodHasNoReelAndEachListIsCapped() {
