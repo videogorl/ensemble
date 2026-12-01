@@ -3,14 +3,16 @@ import Foundation
 
 /// Turns a source's running play counts into listens, for sources that keep no play history (Apple
 /// Music). A song whose count rose since the pass that last observed it gets one listen per added
-/// play, less the plays Ensemble recorded itself since then, dated at the song's last-played date.
+/// play, less the plays Ensemble recorded itself that finished in that window, dated at the song's
+/// last-played date.
 ///
 /// The importer keeps its own baseline per song: the count it last observed and when. A song with no
 /// baseline (the first pass for the source, a song added later, one whose first real count only now
 /// arrived) is only baselined, so counts that predate the feature never become plays. A baseline moves
 /// only for songs a pass actually read, and only after that song's rows are stored, so a failed
 /// import is retried from the same baseline and ids. Nothing is imported for a window that spans a
-/// Clear or a period with the switch off: the song is re-baselined. A lower count re-baselines too.
+/// Clear or a switch-off: the song is re-baselined. A lower count re-baselines too. A baseline is
+/// dropped only when the pass carried a complete library inventory that lacks the song.
 public actor ListeningPlayCountImporter {
     private static let chunkSize = 500
 
@@ -22,6 +24,8 @@ public actor ListeningPlayCountImporter {
     private let history: ListeningHistoryRepositoryProtocol
     private let directory: URL
     private let defaults: UserDefaults
+    /// Sources with a pass in progress; an overlapping pass would save older baselines over newer ones.
+    private var running: Set<String> = []
 
     public init(history: ListeningHistoryRepositoryProtocol, directory: URL, defaults: UserDefaults = .standard) {
         self.history = history
@@ -33,8 +37,10 @@ public actor ListeningPlayCountImporter {
     func recordChanges(in batch: LibraryBatch, source: MusicSourceIdentifier, provider: MusicSourceConnector) async {
         guard provider is MusicSourcePlayCountReporting else { return }
         let observations = batch.playCountObservations
-        guard !observations.isEmpty else { return }
         let sourceKey = source.compositeKey
+        guard !observations.isEmpty, running.insert(sourceKey).inserted else { return }
+        defer { running.remove(sourceKey) }
+
         let now = batch.queryStartedAt
         let enabled = SettingsManager.isListeningHistoryEnabled(in: defaults)
         // A window that contains one of these moments mixes plays that may and may not be recorded.
@@ -42,61 +48,42 @@ public actor ListeningPlayCountImporter {
             SettingsManager.listeningHistoryClearedAt(in: defaults),
             SettingsManager.listeningHistoryDisabledAt(in: defaults)
         ].compactMap { $0 }.max() ?? .distantPast
+        let defaults = self.defaults
 
-        var baselines = load(sourceKey)
-        defer { save(baselines, sourceKey) }
+        let stored = load(sourceKey)
+        var baselines = stored
         var added = 0
         do {
             for start in stride(from: 0, to: observations.count, by: Self.chunkSize) {
                 try Task.checkCancellation()
-                let chunk = Array(observations[start..<min(start + Self.chunkSize, observations.count)])
+                let chunk = observations[start..<min(start + Self.chunkSize, observations.count)]
                 var updates: [String: Baseline] = [:]
-                var risen: [(observation: PlayCountObservation, since: Date, added: Int)] = []
+                var deltas: [CountDelta] = []
                 for observation in chunk {
                     updates[observation.trackKey] = Baseline(count: observation.playCount, observedAt: now)
                     guard enabled, let old = baselines[observation.trackKey],
                           observation.playCount > old.count, old.observedAt >= blockedUntil else { continue }
-                    risen.append((observation, old.observedAt, observation.playCount - old.count))
+                    deltas.append(CountDelta(
+                        trackKey: observation.trackKey, title: observation.title, artistName: observation.artistName,
+                        albumName: observation.albumName, added: observation.playCount - old.count,
+                        since: old.observedAt, until: now, playedAt: observation.lastPlayedAt ?? now
+                    ))
                 }
-                var records: [ListenRecord] = []
-                // Songs share a window start in practice, so this is one read per chunk.
-                for (since, group) in Dictionary(grouping: risen, by: \.since) {
-                    let ensemblePlays = try await history.completedEnsembleListenCounts(
-                        sourceCompositeKey: sourceKey, trackKeys: Set(group.map(\.observation.trackKey)), since: since
-                    )
-                    for item in group {
-                        let outside = item.added - (ensemblePlays[item.observation.trackKey] ?? 0)
-                        guard outside > 0 else { continue }
-                        records += (0..<outside).map { index in
-                            Self.record(item.observation, sourceKey: sourceKey, since: since, index: index, fallback: now)
-                        }
-                    }
-                }
-                added += try await history.importListens(records)
+                added += try await history.importCountDeltas(
+                    sourceCompositeKey: sourceKey, deltas,
+                    clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) }
+                )
                 baselines.merge(updates) { _, new in new }
             }
         } catch {
             // Songs from the failed chunk on keep their baseline, so the next pass retries them.
             EnsembleLogger.error("Play count changes of a \(source.type.rawValue) source stopped: \(error.localizedDescription)")
         }
+        if let inventory = batch.inventory, !inventory.cannotProveDeletion {
+            baselines = baselines.filter { inventory.trackParents[$0.key] != nil }
+        }
+        if baselines != stored { save(baselines, sourceKey) }
         if added > 0 { EnsembleLogger.info("Apple count changes added \(added) plays for a \(source.type.rawValue) source") }
-    }
-
-    /// One id per play and window, so a retried window adds nothing twice.
-    private static func record(
-        _ observation: PlayCountObservation, sourceKey: String, since: Date, index: Int, fallback: Date
-    ) -> ListenRecord {
-        ListenRecord(
-            id: "appleCount:\(sourceKey):\(observation.trackKey):\(Int(since.timeIntervalSince1970)):\(index)",
-            sourceCompositeKey: sourceKey,
-            trackKey: observation.trackKey,
-            title: observation.title,
-            artistName: observation.artistName,
-            albumName: observation.albumName,
-            startedAt: observation.lastPlayedAt ?? fallback,
-            completed: true,
-            origin: .appleCountDelta
-        )
     }
 
     // MARK: - Baseline file

@@ -175,9 +175,12 @@ private struct FailingHistory: ListeningHistoryRepositoryProtocol {
     let failing: FailingOnce
     struct Unavailable: Error {}
 
-    func importListens(_ listens: [ListenRecord]) async throws -> Int {
-        if !listens.isEmpty, await failing.shouldFail() { throw Unavailable() }
-        return try await wrapping.importListens(listens)
+    func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
+        try await wrapping.importListens(listens, clearedAt: clearedAt)
+    }
+    func importCountDeltas(sourceCompositeKey: String, _ deltas: [CountDelta], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
+        if !deltas.isEmpty, await failing.shouldFail() { throw Unavailable() }
+        return try await wrapping.importCountDeltas(sourceCompositeKey: sourceCompositeKey, deltas, clearedAt: clearedAt)
     }
     func record(_ listen: ListenRecord) async throws { try await wrapping.record(listen) }
     func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
@@ -190,11 +193,9 @@ private struct FailingHistory: ListeningHistoryRepositoryProtocol {
         try await wrapping.ownSyncableDayStarts(deviceID: deviceID, calendar: calendar)
     }
     func count() async throws -> Int { try await wrapping.count() }
-    func completedEnsembleListenCounts(sourceCompositeKey: String, trackKeys: Set<String>, since: Date) async throws -> [String: Int] {
-        try await wrapping.completedEnsembleListenCounts(sourceCompositeKey: sourceCompositeKey, trackKeys: trackKeys, since: since)
-    }
     func fetchListens(limit: Int) async throws -> [ListenRecord] { try await wrapping.fetchListens(limit: limit) }
     func deleteAll() async throws { try await wrapping.deleteAll() }
+    func deleteListens(startedThrough cutoff: Date) async throws { try await wrapping.deleteListens(startedThrough: cutoff) }
 }
 
 private final class FakeCountSource: MusicSourceConnector, MusicSourcePlayCountReporting, @unchecked Sendable {

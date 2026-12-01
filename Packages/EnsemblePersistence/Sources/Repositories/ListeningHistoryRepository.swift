@@ -144,7 +144,9 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// and year from the library row with the same source and track key, when there is one. Skips
     /// ids already stored and any play an `ensemble` row already covers (same source and track,
     /// started within the track's length of the imported time). Returns how many rows were added.
-    func importListens(_ listens: [ListenRecord]) async throws -> Int
+    /// `clearedAt` is read inside the write, and listens that started at or before it are dropped, so a
+    /// Clear ahead of this write in the queue wins.
+    func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int
     /// Stores rows another device uploaded: inserts, or replaces the stored row with the same id
     /// (a device rewrites a row as more is heard). Rows that are not of a synced origin are
     /// ignored. A row that arrives completed removes the one imported play it duplicates, the same
@@ -160,19 +162,58 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// The start of every calendar day holding a row this device wrote, read in pages.
     func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date>
     func count() async throws -> Int
-    /// How many completed plays Ensemble itself recorded for each listed track of the source since
-    /// `since`. Tracks with none are absent.
-    func completedEnsembleListenCounts(
+    /// Stores the listens for plays a running play count gained in each window (see `CountDelta`):
+    /// one row per added play, less the completed Ensemble plays that finished in that window, counted
+    /// in the same write. Rows dated at or before `clearedAt` are dropped. Returns how many rows were added.
+    func importCountDeltas(
         sourceCompositeKey: String,
-        trackKeys: Set<String>,
-        since: Date
-    ) async throws -> [String: Int]
+        _ deltas: [CountDelta],
+        clearedAt: @escaping @Sendable () -> Date?
+    ) async throws -> Int
     /// Listens in start order, oldest first.
     func fetchListens(limit: Int) async throws -> [ListenRecord]
     func deleteAll() async throws
+    /// Removes the listens that started at or before `cutoff`, leaving ones a new listen began meanwhile.
+    func deleteListens(startedThrough cutoff: Date) async throws
+}
+
+/// A running play count's gain for one track over one window, in plays.
+public struct CountDelta: Sendable, Equatable {
+    public let trackKey: String
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
+    /// How many plays the count gained.
+    public let added: Int
+    /// When the count was last read, and when it was read now.
+    public let since: Date
+    public let until: Date
+    /// The source's last-played date, or the read time when it gave none.
+    public let playedAt: Date
+
+    public init(
+        trackKey: String, title: String, artistName: String?, albumName: String?,
+        added: Int, since: Date, until: Date, playedAt: Date
+    ) {
+        self.trackKey = trackKey
+        self.title = title
+        self.artistName = artistName
+        self.albumName = albumName
+        self.added = added
+        self.since = since
+        self.until = until
+        self.playedAt = playedAt
+    }
 }
 
 extension ListeningHistoryRepositoryProtocol {
+    public func deleteListens(startedThrough cutoff: Date) async throws { try await deleteAll() }
+
+    /// Stores imported listens with no Clear cutoff.
+    public func importListens(_ listens: [ListenRecord]) async throws -> Int {
+        try await importListens(listens, clearedAt: { nil })
+    }
+
     /// Stores rows from another device with no Clear cutoff.
     public func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int {
         try await upsertSyncedListens(listens, clearedAt: { nil })
@@ -181,6 +222,8 @@ extension ListeningHistoryRepositoryProtocol {
 
 public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtocol, @unchecked Sendable {
     let coreDataStack: CoreDataStack
+    /// Every write runs on this one context; see `write`.
+    private let writer: NSManagedObjectContext
     /// Counts stored changes across every instance; see `ListeningTotalsReading.changeGeneration`.
     static let generation = OSAllocatedUnfairLock(initialState: 0)
     static func didChange() {
@@ -190,10 +233,11 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
 
     public init(coreDataStack: CoreDataStack = .shared) {
         self.coreDataStack = coreDataStack
+        self.writer = coreDataStack.newBackgroundContext()
     }
 
     public func record(_ listen: ListenRecord) async throws {
-        try await coreDataStack.performBackgroundContext { context in
+        try await write { context in
             try Self.upsert(listen, in: context)
             if context.hasChanges {
                 try context.save()
@@ -202,30 +246,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
     }
 
-    public func completedEnsembleListenCounts(
-        sourceCompositeKey: String,
-        trackKeys: Set<String>,
-        since: Date
-    ) async throws -> [String: Int] {
-        guard !trackKeys.isEmpty else { return [:] }
-        return try await coreDataStack.performBackgroundContext { context in
-            let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
-            request.resultType = .dictionaryResultType
-            request.propertiesToFetch = ["trackKey"]
-            request.predicate = NSPredicate(
-                format: "origin == %@ AND completed == YES AND sourceCompositeKey == %@ AND trackKey IN %@ AND startedAt >= %@",
-                ListenOrigin.ensemble.rawValue, sourceCompositeKey, trackKeys, since as NSDate
-            )
-            return try context.fetch(request).reduce(into: [:]) { counts, row in
-                if let key = row["trackKey"] as? String { counts[key, default: 0] += 1 }
-            }
-        }
-    }
-
     public func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
         let synced = listens.filter { ListenOrigin.synced.contains($0.origin) }
         guard !synced.isEmpty else { return 0 }
-        return try await coreDataStack.performBackgroundContext { context in
+        return try await write { context in
             var changed = 0
             // A Clear can move the cutoff while rows are being written; redo against the new one.
             for _ in 0..<3 {
@@ -332,10 +356,15 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     }
 
     public func deleteAll() async throws {
-        try await coreDataStack.performBackgroundContext { context in
+        try await deleteListens(startedThrough: .distantFuture)
+    }
+
+    public func deleteListens(startedThrough cutoff: Date) async throws {
+        try await write { context in
             // In batches so the context never holds the whole history.
             while true {
                 let request = CDListen.fetchRequest()
+                request.predicate = NSPredicate(format: "startedAt <= %@", cutoff as NSDate)
                 request.includesPropertyValues = false
                 request.fetchLimit = 2_000
                 let batch = try context.fetch(request)
@@ -348,30 +377,100 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
     }
 
-    public func importListens(_ listens: [ListenRecord]) async throws -> Int {
+    public func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
         guard !listens.isEmpty else { return 0 }
-        return try await coreDataStack.performBackgroundContext { context in
-            let existingIDs = try Self.existingIDs(of: listens, in: context)
-            let fresh = listens.filter { !existingIDs.contains($0.id) }
-            let library = try Self.libraryDetails(for: fresh, in: context)
-            var added = 0
-            for var listen in fresh {
-                if listen.duration == 0, let details = library["\(listen.sourceCompositeKey)|\(listen.trackKey)"] {
-                    listen.duration = details.duration
-                    listen.year = details.year
-                    if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
+        return try await write { context in
+            // Read inside the write: a Clear ahead of this block in the queue has already run.
+            let cutoff = clearedAt()
+            return try Self.insert(listens.filter { listen in cutoff.map { listen.startedAt > $0 } ?? true }, in: context)
+        }
+    }
+
+    public func importCountDeltas(
+        sourceCompositeKey: String,
+        _ deltas: [CountDelta],
+        clearedAt: @escaping @Sendable () -> Date?
+    ) async throws -> Int {
+        guard !deltas.isEmpty else { return 0 }
+        return try await write { context in
+            let cutoff = clearedAt()
+            // Plays Ensemble recorded that finished inside a window are already in Apple's rise.
+            // Counted in the same block that writes, so a play stored meanwhile cannot be missed.
+            let earliest = deltas.map(\.since).min()!.addingTimeInterval(-Self.longestTrack)
+            let request = CDListen.fetchRequest()
+            request.predicate = NSPredicate(
+                format: "origin == %@ AND completed == YES AND sourceCompositeKey == %@ AND trackKey IN %@ AND startedAt >= %@",
+                ListenOrigin.ensemble.rawValue, sourceCompositeKey, Set(deltas.map(\.trackKey)), earliest as NSDate
+            )
+            let plays = Dictionary(grouping: try context.fetch(request), by: \.trackKey)
+            var records: [ListenRecord] = []
+            for delta in deltas where cutoff.map({ delta.playedAt > $0 }) ?? true {
+                let own = (plays[delta.trackKey] ?? []).filter { play in
+                    let finished = play.startedAt.addingTimeInterval(max(play.secondsListened, 0))
+                    return finished >= delta.since && finished <= delta.until
+                }.count
+                let outside = delta.added - own
+                guard outside > 0 else { continue }
+                records += (0..<outside).map { index in
+                    ListenRecord(
+                        id: "appleCount:\(sourceCompositeKey):\(delta.trackKey):\(Int(delta.since.timeIntervalSince1970)):\(index)",
+                        sourceCompositeKey: sourceCompositeKey,
+                        trackKey: delta.trackKey,
+                        title: delta.title,
+                        artistName: delta.artistName,
+                        albumName: delta.albumName,
+                        startedAt: delta.playedAt,
+                        completed: true,
+                        origin: .appleCountDelta
+                    )
                 }
-                // Count-derived rows were already reconciled against Ensemble's plays by count.
-                if listen.origin != .appleCountDelta,
-                   try Self.hasCompletedEnsembleListen(covering: listen, in: context) { continue }
-                Self.fill(CDListen(context: context), from: listen)
-                added += 1
             }
-            if context.hasChanges {
-                try context.save()
-                Self.didChange()
+            return try Self.insert(records, in: context)
+        }
+    }
+
+    /// Stores listens not already stored, in one save. Count rows are exempt from the nearby-play rule:
+    /// they were reconciled against Ensemble's plays by count.
+    private static func insert(_ listens: [ListenRecord], in context: NSManagedObjectContext) throws -> Int {
+        guard !listens.isEmpty else { return 0 }
+        let existingIDs = try existingIDs(of: listens, in: context)
+        let fresh = listens.filter { !existingIDs.contains($0.id) }
+        let library = try libraryDetails(for: fresh, in: context)
+        var added = 0
+        for var listen in fresh {
+            if listen.duration == 0, let details = library["\(listen.sourceCompositeKey)|\(listen.trackKey)"] {
+                listen.duration = details.duration
+                listen.year = details.year
+                if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
             }
-            return added
+            if listen.origin != .appleCountDelta, try hasCompletedEnsembleListen(covering: listen, in: context) { continue }
+            fill(CDListen(context: context), from: listen)
+            added += 1
+        }
+        if context.hasChanges {
+            try context.save()
+            didChange()
+        }
+        return added
+    }
+
+    /// The longest track a play can belong to when looking back from a window's start.
+    private static let longestTrack: TimeInterval = 4 * 3600
+
+    /// Runs on the one writing context. Its queue runs one block at a time, so a check and the write
+    /// it guards are never interleaved with another write, and a Clear is ordered against them.
+    private func write<T>(_ block: @escaping (NSManagedObjectContext) throws -> T) async throws -> T {
+        let context = writer
+        return try await withCheckedThrowingContinuation { continuation in
+            context.perform {
+                defer { context.reset() }
+                do {
+                    continuation.resume(returning: try block(context))
+                } catch {
+                    context.rollback()
+                    continuation.resume(throwing: error)
+                }
+            }
         }
     }
 
@@ -474,21 +573,26 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     }
 
     /// An Ensemble play from another device can reach this device after Apple's count already
-    /// included it and produced a count row. Count rows are matched by window, not by proximity: the
-    /// row's id names the window's start and the row is dated at its last play, so one row of a window
-    /// that holds this play is removed. A window that already subtracted the play had no row for it.
+    /// included it and produced a count row. The row is dated at the source's last play, which marks the
+    /// end of a play on another clock in whole seconds, so it is matched by the play's span (start to
+    /// end) with a small skew allowance, and by window: the row's id names the window's start, which
+    /// must not come after the play ended. One row is removed; a window that already subtracted the
+    /// play had no row for it.
     private static func deleteCountRow(coveredBy listen: ListenRecord, in context: NSManagedObjectContext) throws {
+        let skew: TimeInterval = 5
+        let end = listen.startedAt.addingTimeInterval(max(listen.duration, listen.secondsListened))
         let request = CDListen.fetchRequest()
         request.predicate = NSPredicate(
-            format: "origin == %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@",
-            ListenOrigin.appleCountDelta.rawValue, listen.sourceCompositeKey, listen.trackKey, listen.startedAt as NSDate
+            format: "origin == %@ AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
+            ListenOrigin.appleCountDelta.rawValue, listen.sourceCompositeKey, listen.trackKey,
+            listen.startedAt.addingTimeInterval(-skew) as NSDate, end.addingTimeInterval(skew) as NSDate
         )
         request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
         // "appleCount:<source>:<track>:<window start seconds>:<index>"
         let covering = try context.fetch(request).first { row in
             let parts = row.id.split(separator: ":")
             return parts.count >= 2
-                && Double(parts[parts.count - 2]).map { $0 <= listen.startedAt.timeIntervalSince1970 } == true
+                && Double(parts[parts.count - 2]).map { $0 <= end.timeIntervalSince1970 + skew } == true
         }
         if let covering { context.delete(covering) }
     }

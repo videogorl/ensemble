@@ -1345,9 +1345,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   whether the token read returns other devices' days promptly, and the cost of the read on the 60 s Mac refresh.
 - The engine now fetches and sends only the zones it hosts (`nextFetchChangesOptions`, and queued database changes for
   other zones are dropped at start), so another feature's zones are neither read nor repaired by it.
-- A Clear that lands while a download is being written is handled by re-checking the cutoff inside the write, not by a
-  lock across the two Core Data contexts; a save that slips between the final check and the commit would survive
-  until the next Clear. Suspected, narrow; fix only if seen.
 - The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so
   both would write the same `<deviceID>.<day>` records and overwrite each other. Next step: decide whether to move
   it to the Keychain with `ThisDeviceOnly` or to regenerate it when a restore is detected.

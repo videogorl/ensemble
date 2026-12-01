@@ -50,3 +50,8 @@ Listening history is personal data about what the user plays.
   written, so a late or reordered download cannot bring back what a Clear removed or lower a finished play.
 - The author id is device-bound (Keychain, this device only). Records under this device's own name are merged by row
   id, never replaced, in case an id was copied by a restore.
+- Every write to the log (record, import, synced upsert, count rows, delete) runs on one serial writer, and each
+  import re-reads the Clear time inside its write, so a Clear is ordered against writes already queued. Clear
+  deletes the listens that began at or before it and keeps one that began while the delete ran. A play whose
+  completion falls in a count window counts against that window by completion time, and a synced Ensemble play is
+  matched to a count row by its span with a few seconds of clock skew.

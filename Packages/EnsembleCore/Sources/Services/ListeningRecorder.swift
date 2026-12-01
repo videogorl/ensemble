@@ -6,7 +6,8 @@ import UIKit
 
 /// Writes one `CDListen` row for each track the user plays, when it ends, is skipped or is
 /// replaced. It sits above the engines and sees only progress ticks, so every provider shares it.
-/// Not isolated; like `PlaybackReportingController`, it is driven from the playback owner.
+/// Not isolated as a type, because its tests drive it from anywhere; in the app every call comes from the
+/// main-actor playback owner, and `clearHistory` is main-actor isolated so it touches `active` there too.
 final class ListeningRecorder {
     struct Context: Equatable {
         let kind: String
@@ -107,12 +108,15 @@ final class ListeningRecorder {
     /// Starts the log over from now: the listen in progress is dropped (the next tick begins a new
     /// one), writes already queued land first, then every row goes. Plays at or before this moment
     /// are never imported again.
+    @MainActor
     func clearHistory() async throws {
         active = nil
         await lastWrite?.value
-        // Before the delete, so an import page arriving meanwhile is already filtered.
-        SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
-        try await repository.deleteAll()
+        // Before the delete, so an import page arriving meanwhile is already filtered. Only listens that
+        // began at or before it go, so one that starts while the delete runs is kept.
+        let cutoff = now()
+        SettingsManager.setListeningHistoryClearedAt(cutoff, in: defaults)
+        try await repository.deleteListens(startedThrough: cutoff)
         await sync?.cleared()
     }
 

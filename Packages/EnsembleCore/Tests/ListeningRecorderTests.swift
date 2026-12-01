@@ -254,12 +254,12 @@ private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unc
     }
 
     func record(_ listen: ListenRecord) async throws { lock.withLock { stored.append(listen) } }
-    func importListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
+    func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
+    func importCountDeltas(sourceCompositeKey: String, _ deltas: [CountDelta], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
     func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
     func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] { [] }
     func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date> { [] }
     func count() async throws -> Int { rows.count }
-    func completedEnsembleListenCounts(sourceCompositeKey: String, trackKeys: Set<String>, since: Date) async throws -> [String: Int] { [:] }
     func fetchListens(limit: Int) async throws -> [ListenRecord] { rows }
     func deleteAll() async throws {}
 }
