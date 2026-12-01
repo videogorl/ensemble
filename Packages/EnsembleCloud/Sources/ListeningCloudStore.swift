@@ -103,10 +103,18 @@ public actor ListeningCloudStore: CloudZoneHandler {
         await host.start()
     }
 
-    /// Retries records that were downloaded but not applied. The engine's own fetch is the settings
-    /// store's `fetchChanges`; call this after it. Throws when the result is unknown.
+    /// Brings in other devices' days without waiting for a push, then retries days that were
+    /// downloaded but not applied. Throws when the result is unknown; never read a throw, an empty
+    /// answer or a missing zone as a deletion.
+    ///
+    /// A manual `CKSyncEngine` fetch only reaches the server when the engine already knows of
+    /// changes from a push, and pushes can reach the Mac up to 30 minutes late (see the settings
+    /// store's `fetchChanges`). The zone's records are an open set, so rather than reading names it
+    /// reads the zone's changes with its own saved token. Overlap with what the engine delivered is
+    /// harmless: rows are upserted by id. Run it after the settings store's `fetchChanges`.
     public func fetchChanges() async throws {
         guard let container = host.container else { throw CKError(.notAuthenticated) }
+        try await readZoneDirectly(container.privateCloudDatabase)
         let names = state.unapplied
         guard !names.isEmpty else { return }
         let results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
@@ -123,6 +131,47 @@ public actor ListeningCloudStore: CloudZoneHandler {
         }
         await apply(days)
         persist()
+    }
+
+    /// Reads the zone's changes since the saved token in small pages, applying each page before
+    /// the token moves past it. Deletions are ignored.
+    private func readZoneDirectly(_ database: CKDatabase) async throws {
+        var applied = 0
+        var more = true
+        while more {
+            let token = state.changeToken.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+            let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>], deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token, resultsLimit: 50)
+            } catch let error as CKError where error.code == .zoneNotFound {
+                return // Nothing uploaded anywhere yet.
+            } catch let error as CKError where error.code == .changeTokenExpired {
+                state.changeToken = nil // Read the zone again from the start; upserts make that safe.
+                persist()
+                continue
+            }
+            var days: [IncomingListeningDay] = []
+            var complete = true
+            for (_, result) in page.modificationResultsByID {
+                guard case let .success(modification) = result else { complete = false; continue }
+                let record = modification.record
+                if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
+                    state.receiveOwn(record.recordID.recordName, systemFields: CloudKitSupport.systemFields(of: record))
+                } else if let day = incomingDay(from: record) {
+                    days.append(day)
+                }
+            }
+            if !days.isEmpty {
+                guard let incomingHandler, await incomingHandler(days) else { complete = false; break }
+                applied += days.count
+            }
+            // The token moves only past pages that were read and applied in full.
+            guard complete else { break }
+            state.changeToken = try? NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+            persist()
+            more = page.moreComing
+        }
+        if applied > 0 { EnsembleCloudLogger.info("Listening cloud: read the zone directly, applied \(applied) days") }
     }
 
     // MARK: - CloudZoneHandler

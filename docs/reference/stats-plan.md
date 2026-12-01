@@ -123,6 +123,9 @@ hundred records per device instead of ten thousand. Other devices' days are upse
   is never uploaded again. A downloaded row must carry the uploader's prefix, or it is refused.
 - The double-count rule applies to synced rows: a row that arrives completed removes the imported play it
   duplicates, and a later import is dropped because a completed `ensemble` row covers it.
+- Other devices' days arrive without a push: `fetchChanges` also reads the zone's changes with its own saved
+  change token (applied by row id, so overlap with the engine's delivery is harmless; the token moves only past
+  pages that were applied, and deletions are ignored). It runs with the settings refresh, not more often.
 - Listening History off: nothing is recorded, so nothing new uploads; downloads are still applied.
 - Clear: deletes this device's day records from iCloud and its local rows. Other devices' records stay. Downloaded
   rows dated at or before the cleared-at time are not applied. Nothing is ever deleted or cleared from an

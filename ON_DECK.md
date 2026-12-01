@@ -1344,13 +1344,12 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: only act on it if real-device sync shows the unread set is non-trivial; a per-track baseline date
   would fix it but needs storage beyond the existing cursor.
 
-## Suspected: listening sync gaps to check on two devices (Stats step 5)
+## Suspected: listening sync needs two-device checks (Stats step 5)
 
-- A manual `CKSyncEngine.fetchChanges()` may reach the server only when the engine already knows of changes (the
-  settings store's own comment says so, and works around it by reading its fixed record names). The listening zone has
-  unbounded record names, so a missed push could leave a device stale until the engine's next scheduled fetch.
-  Next step: on two real devices, foreground B after A plays and see whether B catches up without a push; if not,
-  add a zone-level fetch of its own (not a second engine: the private database has exactly one).
+- Listening days reach a device without a push through a direct `recordZoneChanges` read with its own saved change
+  token (`ListeningCloudStore.fetchChanges`), run on launch, foreground and the Mac's 60 s refresh. Sharing the engine
+  does not make the engine's own manual fetch reach the server (commit 8580723c). Unverified against real CloudKit:
+  whether the token read returns other devices' days promptly, and the cost of the read on the 60 s Mac refresh.
 - The one private-database engine also fetches zones nobody hosts (it ignores their records and never changes them),
   such as the per-playlist zones planned for cross-source playlists. That costs fetch traffic only.
 - The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so

@@ -1612,6 +1612,12 @@ Needs two devices on one Apple ID, with the Listening History switch on.
 - Airplane mode while playing, then online: the day uploads.
 - A new device (fresh install) on the same account downloads the older days after its first fetch. Check that a
   manual fetch (foreground) reaches the server and does not wait for a push (see ON_DECK: CKSyncEngine manual fetch).
+- No-push arrival: play a song on the phone. A running Mac shows it within about a minute (its 60 s refresh) without
+  a push, and a relaunched Mac shows it on launch. Log line: `Listening cloud: read the zone directly, applied N days`.
+- Upgrade: on an install that already has saved settings engine state and unsent settings edits, update to this
+  build. Settings still sync both ways (change one on each device), unsent edits upload once without re-downloading
+  everything, and listening history syncs both ways (the zone is created on first launch; the log's days upload once).
+  An install that ran the earlier build with its own listening engine behaves the same.
 
 ## Remove from the playlist a queued song came from, 2026-11-30
 

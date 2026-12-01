@@ -46,6 +46,9 @@ public struct IncomingListeningDay: Equatable, Sendable {
 struct ListeningCloudState: Codable, Equatable {
     /// The zone has been created on the server by the shared engine.
     var zoneSaved = false
+    /// Where the direct zone read (`ListeningCloudStore.fetchChanges`) stopped: an archived
+    /// `CKServerChangeToken`, moved only after the days it covered were applied.
+    var changeToken: Data?
     /// This device's records the server holds, with their system fields.
     var systemFields: [String: Data] = [:]
     /// This device's days with an edit the server has not confirmed. The number grows with each
@@ -63,6 +66,7 @@ struct ListeningCloudState: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         zoneSaved = try container.decodeIfPresent(Bool.self, forKey: .zoneSaved) ?? false
+        changeToken = try container.decodeIfPresent(Data.self, forKey: .changeToken)
         systemFields = try container.decodeIfPresent([String: Data].self, forKey: .systemFields) ?? [:]
         pendingSaves = try container.decodeIfPresent([String: Int].self, forKey: .pendingSaves) ?? [:]
         pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
@@ -103,6 +107,7 @@ struct ListeningCloudState: Codable, Equatable {
     /// The server lost or replaced this device's records (account change, zone deleted).
     mutating func forgetServerState() {
         zoneSaved = false
+        changeToken = nil
         systemFields = [:]
         pendingDeletes = []
         unapplied = []
