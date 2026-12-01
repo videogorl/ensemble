@@ -125,9 +125,13 @@ struct InsightCardView: View {
                 .foregroundColor(EnsembleDesign.Color.primaryText)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-            InsightChart(data: card.chart, isCompact: isCompact)
-                .frame(height: isCompact ? 96 : 240)
-                .allowsHitTesting(false)
+            if isCompact, card.compactRowCount > 0 {
+                InsightRowsList(rows: Array(card.rows.prefix(card.compactRowCount)), openPlaylists: false)
+            } else {
+                InsightChart(data: card.chart, isCompact: isCompact)
+                    .frame(height: isCompact ? 96 : 240)
+                    .allowsHitTesting(false)
+            }
         }
         .padding(EnsembleDesign.Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -146,6 +150,8 @@ struct InsightCardView: View {
 struct InsightDetailView: View {
     let kind: InsightKind
     let viewModel: StatsViewModel
+
+    @State private var orbitArtwork: OrbitArtwork?
 
     private var card: InsightCard? { viewModel.insights.first { $0.kind == kind } }
 
@@ -166,9 +172,12 @@ struct InsightDetailView: View {
                     Text(card.headline)
                         .font(EnsembleDesign.Typography.detailSubtitle.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
-                    InsightChart(data: card.chart, isCompact: false)
-                        .frame(height: 260)
+                    InsightChart(data: card.chart, isCompact: false, orbitArtwork: orbitArtwork)
+                        .frame(height: kind == .artistOrbit ? 360 : 260)
                         .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
+                    if !card.rows.isEmpty {
+                        InsightRowsList(rows: card.rows, openPlaylists: true)
+                    }
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
                         ForEach(card.facts, id: \.self) { fact in
                             Text(fact)
@@ -191,6 +200,59 @@ struct InsightDetailView: View {
         .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
+        .task(id: card?.chart) { await loadOrbitArtwork() }
+    }
+
+    /// The artists' library rows, for the artwork in the orbit.
+    private func loadOrbitArtwork() async {
+        guard kind == .artistOrbit, case let .orbit(shares)? = card?.chart else { return }
+        let ids = Set(shares.compactMap(\.entryID))
+        let entries = viewModel.ranked(.artist, by: .minutes).filter { ids.contains($0.id) }
+        let items = await viewModel.libraryItems(for: entries, key: "")
+        orbitArtwork = OrbitArtwork(entries: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) }), items: items)
+    }
+}
+
+// MARK: - Rows
+
+/// A card's list of facts. On the detail page a playlist still in the library opens its page.
+struct InsightRowsList: View {
+    let rows: [InsightRow]
+    let openPlaylists: Bool
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
+            ForEach(rows) { row in
+                if openPlaylists, let playlist = row.playlist {
+                    navigationCoordinator.routeLink(to: .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)) {
+                        label(row, opensPage: true)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    label(row, opensPage: false)
+                }
+            }
+        }
+    }
+
+    private func label(_ row: InsightRow, opensPage: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: EnsembleDesign.Spacing.md) {
+            Text(row.title)
+                .font(EnsembleDesign.Typography.rowPrimary)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+            Spacer(minLength: EnsembleDesign.Spacing.sm)
+            Text(row.detail)
+                .font(EnsembleDesign.Typography.cardSubtitle)
+                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                .multilineTextAlignment(.trailing)
+            if opensPage {
+                Image(systemName: EnsembleDesign.Icon.chevronRight)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -200,6 +262,7 @@ struct InsightDetailView: View {
 struct InsightChart: View {
     let data: InsightChartData
     let isCompact: Bool
+    var orbitArtwork: OrbitArtwork?
 
     var body: some View {
         switch data {
@@ -214,6 +277,22 @@ struct InsightChart: View {
             .chartYAxis(isCompact ? .hidden : .automatic)
         case let .clock(minutes, firstWeekday):
             clock(minutes, firstWeekday: firstWeekday)
+        case let .cumulative(points, marks):
+            Chart {
+                ForEach(points) { point in
+                    LineMark(x: .value("Day", point.date), y: .value("Minutes", point.value))
+                        .foregroundStyle(EnsembleDesign.Color.accent)
+                        .interpolationMethod(.stepEnd)
+                }
+                ForEach(marks) { mark in
+                    PointMark(x: .value("Day", mark.date), y: .value("Minutes", mark.value))
+                        .foregroundStyle(EnsembleDesign.Color.accent)
+                        .symbolSize(isCompact ? 30 : 90)
+                }
+            }
+            .chartYAxis(isCompact ? .hidden : .automatic)
+        case let .orbit(shares):
+            ArtistOrbitView(shares: shares, artwork: orbitArtwork, isCompact: isCompact)
         case let .shares(valueName, shares):
             Chart(shares) { share in
                 BarMark(x: .value(valueName, share.value), y: .value("Name", share.label))
