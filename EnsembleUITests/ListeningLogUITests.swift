@@ -261,8 +261,15 @@ final class ListeningLogUITests: XCTestCase {
             for _ in 0..<6 where !toggle.exists { app.swipeUp() }
         }
         XCTAssertTrue(toggle.exists, "Listening History switch not found")
-        if (toggle.value as? String == "1") != wanted { toggle.tap() }
-        XCTAssertNotNil(wait(10, "switch \(wanted ? "on" : "off")") { $0["enabled"] == (wanted ? "1" : "0") })
+        // A tap on the centre of a SwiftUI Toggle row can land on its label; tap the switch end.
+        if (toggle.value as? String == "1") != wanted {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(toggle.value as? String, wanted ? "1" : "0", "The switch did not move")
+        XCTAssertNotNil(
+            wait(10, "switch \(wanted ? "on" : "off")") { $0["enabled"] == (wanted ? "1" : "0") },
+            "The setting did not follow the switch: switch=\(String(describing: toggle.value)) \(currentText)"
+        )
     }
 
     private func log(_ message: String) {
