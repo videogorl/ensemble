@@ -249,20 +249,20 @@ public final class SiriPlaybackCoordinator {
     /// a merged album in album order, a merged playlist interleaved, Songs and Favorites from the members'
     /// libraries; then the Watch's filter and sort. Throws when a member is not in this library.
     ///
-    /// A playlist's entries come with the tracks, but only for the songs whose copies match them exactly.
+    /// A playlist's origins come with the tracks.
     public func companionPlayback(
         for collection: EnsembleCompanionCollection
     ) async throws -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
         let preferences = mergingPreferences()
         let enabledSourceKeys = visibleLibrarySourceKeys()
         guard !enabledSourceKeys.isEmpty else { throw SiriPlaybackCoordinatorError.noEnabledSources }
-        var playlistOrigins = PlaylistQueueOrigins()
+        var memberOrigins: [PlaylistQueueOrigins] = []
         func memberTracks(_ kind: SiriMediaKind) async throws -> [[Track]] {
             var sets: [[Track]] = []
             for member in collection.members {
                 let request = SiriPlaybackRequest(entityID: member.id, sourceCompositeKey: member.sourceKey)
                 let media = try await resolveMedia(kind: kind, request: request)
-                playlistOrigins = playlistOrigins.merging(media.context.playlistOrigins)
+                memberOrigins.append(media.context.playlistOrigins)
                 sets.append(media.tracks)
             }
             return sets
@@ -314,7 +314,7 @@ public final class SiriPlaybackCoordinator {
             artist: \.artistName,
             isFavorite: \.isFavorite
         )
-        return (arranged, collection.kind == .playlist ? playlistOrigins.matching(arranged) : PlaylistQueueOrigins())
+        return (arranged, collection.kind == .playlist ? PlaylistQueueOrigins(combining: memberOrigins) : PlaylistQueueOrigins())
     }
 
     /// Songs, albums and artists (or only `kind`) in enabled, visible sources whose names match `query`, read from the
@@ -538,9 +538,9 @@ public final class SiriPlaybackCoordinator {
             let requestSource = constituents.count == 1 && constituents[0] === playlist ? request.sourceCompositeKey : nil
             // Memberships, as the playlist screen reads them: an Apple Music playlist can hold catalog songs
             // that are not library rows, and those still play.
-            tracks = PlexPlaylistMergeRules.interleaved(constituents.map { constituent in
-                constituent.playlistItemsArray
-                    .map { PlaylistItem(from: $0) }
+            let itemSets = constituents.map { $0.playlistItemsArray.map(PlaylistItem.init(from:)) }
+            tracks = PlexPlaylistMergeRules.interleaved(itemSets.map { items in
+                items
                     .filter(\.isAvailable)
                     .map(\.track)
                     .filter { sourceMatches(requestSource: requestSource, candidateSource: $0.sourceCompositeKey) }
@@ -554,7 +554,7 @@ public final class SiriPlaybackCoordinator {
                 secondaryText: nil,
                 playlistOrigins: PlaylistQueueOrigins(
                     title: playlist.title,
-                    playlists: constituents.map { (Playlist(from: $0), $0.playlistItemsArray.map(PlaylistItem.init(from:))) }
+                    playlists: zip(constituents, itemSets).map { (Playlist(from: $0), $1) }
                 )
             )
         }

@@ -515,28 +515,35 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertFalse(fixture.playbackService.lastShufflePlayRequested)
     }
 
-    /// A playlist started by voice or Shortcuts carries its entries, so a queued song can offer Remove from the playlist.
-    func testPlaylistStartedBySiriCarriesItsEntriesWhetherShuffledOrNot() async throws {
+    /// A playlist started by voice or Shortcuts carries the playlist each song came from, shuffled or not, and
+    /// a song the playlist holds twice has none.
+    func testPlaylistStartedBySiriCarriesItsOriginsWhetherShuffledOrNot() async throws {
         let fixture = try await makeFixture()
-        try await fixture.playlistRepository.setPlaylistTrackSnapshots(
-            [("track-2", "i1"), ("track-1", "i2")].map {
-                PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: fixture.librarySourceKey)
-            },
-            forPlaylist: "playlist-1",
-            sourceCompositeKey: fixture.serverSourceKey
-        )
-        for shuffle in [false, true] {
-            try await fixture.coordinator.executePlayPlaylist(
-                request: SiriPlaybackRequest(
-                    entityID: "playlist-1", sourceCompositeKey: fixture.serverSourceKey,
-                    displayName: "Playlist One", shuffle: shuffle
+        let cases: [(name: String, entries: [(String, String)], expected: [String: Bool])] = [
+            ("each song once", [("track-2", "i1"), ("track-1", "i2")], ["track-2": true, "track-1": true]),
+            ("a repeated song", [("track-2", "i1"), ("track-1", "i2"), ("track-2", "i3")], ["track-2": false, "track-1": true]),
+        ]
+        for testCase in cases {
+            try await fixture.playlistRepository.setPlaylistTrackSnapshots(
+                testCase.entries.map {
+                    PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: fixture.librarySourceKey)
+                },
+                forPlaylist: "playlist-1",
+                sourceCompositeKey: fixture.serverSourceKey
+            )
+            for shuffle in [false, true] {
+                try await fixture.coordinator.executePlayPlaylist(
+                    request: SiriPlaybackRequest(
+                        entityID: "playlist-1", sourceCompositeKey: fixture.serverSourceKey,
+                        displayName: "Playlist One", shuffle: shuffle
+                    )
                 )
-            )
-            let origins = try XCTUnwrap(fixture.playbackService.lastContext).playlistOrigins
-            XCTAssertEqual(
-                origins.origins(for: fixture.playbackService.lastQueuedTracks).map { $0?.playlistItemID },
-                ["i1", "i2"], "shuffle \(shuffle)"
-            )
+                let origins = try XCTUnwrap(fixture.playbackService.lastContext).playlistOrigins
+                for track in fixture.playbackService.lastQueuedTracks {
+                    XCTAssertEqual(origins.origin(for: track)?.playlistID, testCase.expected[track.id] == true ? "playlist-1" : nil,
+                                   "\(testCase.name), shuffle \(shuffle), \(track.id)")
+                }
+            }
         }
     }
 

@@ -146,8 +146,6 @@ public final class MutationCoordinator {
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var isDraining = false
-    /// The latest queued playlist-entry removal; the next one starts after it.
-    @ObservationIgnored private var playlistEntryRemovalTail: Task<Void, Never>?
     private var recoveryTask: Task<Void, Never>?
     private var recoveryDelay: TimeInterval = 30
 
@@ -597,8 +595,7 @@ public final class MutationCoordinator {
     public func editPlaylistItems(
         _ playlist: Playlist,
         originalItems: [PlaylistItem],
-        editedItems: [PlaylistItem],
-        afterAccepted: (() async -> Void)? = nil
+        editedItems: [PlaylistItem]
     ) async throws {
         _ = try requireSourceKey(for: playlist)
         guard playlist.supportsPlaylistEditing else {
@@ -611,28 +608,21 @@ public final class MutationCoordinator {
             try await syncCoordinator.editPlaylistItems(
                 playlist,
                 originalItems: originalItems,
-                editedItems: editedItems,
-                afterAccepted: afterAccepted
+                editedItems: editedItems
             )
         } catch where isConnectionFailure(error) {
             throw MutationError.unavailableOffline("Edit playlist tracks")
         }
     }
 
-    /// Removes one entry from its playlist by the entry's own identifier, never another copy of the song.
-    /// Online only, and never queued. Removals run one at a time, each reading the stored body the previous
-    /// one left, so a stale or partial body cannot bring back an entry an earlier removal took out.
-    public func removePlaylistEntry(_ origin: PlaylistQueueOrigin, track: Track) async throws {
-        let previous = playlistEntryRemovalTail
-        let removal = Task { @MainActor in
-            await previous?.value
-            try await self.removeStoredPlaylistEntry(origin, track: track)
-        }
-        playlistEntryRemovalTail = Task { _ = await removal.result }
-        try await removal.value
-    }
-
-    private func removeStoredPlaylistEntry(_ origin: PlaylistQueueOrigin, track: Track) async throws {
+    /// Removes `track` from the stored playlist `origin` names, only when the playlist holds it exactly once,
+    /// by that entry's own identifier. Online only, never queued, and the queue and history are untouched.
+    ///
+    /// The whole stored list is sent as the original and the same list without that entry as the edit, so
+    /// the provider can only compute the removal of that one identifier, however stale the stored list is.
+    /// Only a source that removes by identifier is accepted; one that rewrites the whole body would receive
+    /// the stored list as the playlist's new contents.
+    public func removePlaylistEntry(from origin: PlaylistQueueOrigin, track: Track) async throws {
         guard let cached = try await playlistRepository?.fetchPlaylist(
             ratingKey: origin.playlistID,
             sourceCompositeKey: origin.sourceCompositeKey
@@ -641,19 +631,22 @@ public final class MutationCoordinator {
         }
         let playlist = Playlist(from: cached)
         guard playlist.supportsPlaylistEditing else { throw PlaylistMutationError.smartPlaylistReadOnly }
-        // The provider must remove by item identifier; one that rewrites the whole body could undo an earlier removal.
         guard playlist.sourceType?.capabilities.playlistEditsRequireItemIdentifiers == true else {
             throw PlaylistMutationError.invalidSource
         }
-        // Only the named entry is sent, so the rest of the stored body, however stale, cannot affect the edit.
-        guard let item = cached.playlistItemsArray.map(PlaylistItem.init(from:)).first(where: {
-            $0.playlistItemID == origin.playlistItemID && $0.track.id == track.id
-        }) else {
-            throw PlaylistMutationError.trackNotInPlaylist
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        let identity = PlaylistQueueOrigins.songIdentity(track)
+        let matches = items.indices.filter { PlaylistQueueOrigins.songIdentity(items[$0].track) == identity }
+        guard let index = matches.first else { throw PlaylistMutationError.trackNotInPlaylist }
+        guard matches.count == 1,
+              let itemID = items[index].playlistItemID,
+              !itemID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              items.filter({ $0.playlistItemID == itemID }).count == 1 else {
+            throw PlaylistMutationError.trackNeedsPlaylistPage
         }
-        try await editPlaylistItems(playlist, originalItems: [item], editedItems: []) {
-            await self.syncCoordinator.persistPlaylistEntryRemoval(playlistItemID: origin.playlistItemID, from: playlist)
-        }
+        var edited = items
+        edited.remove(at: index)
+        try await editPlaylistItems(playlist, originalItems: items, editedItems: edited)
     }
 
     private func requireSourceKey(for playlist: Playlist) throws -> String {

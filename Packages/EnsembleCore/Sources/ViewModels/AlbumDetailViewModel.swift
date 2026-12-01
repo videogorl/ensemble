@@ -22,7 +22,7 @@ public protocol MediaDetailViewModelProtocol: AnyObject, Observable {
     func start()
     var playableTracks: [Track] { get }
     func mutationCandidates(for track: Track) -> [Track]
-    /// The playlist entries behind `tracks`, so queued songs can offer to leave their playlist; empty off a playlist.
+    /// The playlists the songs came from, so queued songs can offer to leave them; empty off a playlist.
     var playlistOrigins: PlaylistQueueOrigins { get }
 }
 
@@ -31,17 +31,9 @@ public extension MediaDetailViewModelProtocol {
         filteredTracks.filter(\.isLibraryAvailable)
     }
 
-    /// The playable list and the start position for a tapped row. `displayIndex` is the row's position in
-    /// `filteredTracks`; it picks the tapped copy of a repeated song.
-    func playbackSelection(for track: Track, displayIndex: Int? = nil) -> (tracks: [Track], index: Int)? {
+    func playbackSelection(for track: Track) -> (tracks: [Track], index: Int)? {
         guard track.isLibraryAvailable else { return nil }
         let tracks = playableTracks
-        if let displayIndex,
-           filteredTracks.indices.contains(displayIndex),
-           filteredTracks[displayIndex].sourceScopedID == track.sourceScopedID,
-           let index = tracks.indexOfCopy(at: displayIndex, in: filteredTracks) {
-            return (tracks, index)
-        }
         guard let index = tracks.firstIndex(where: { $0.playbackIdentity == track.playbackIdentity }) else {
             return nil
         }

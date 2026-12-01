@@ -34,8 +34,8 @@ final class PlaylistQueueOriginTests: XCTestCase {
 
     // MARK: Persistence and rebuilds
 
-    func testOriginSurvivesSavesRebuildsAndOldPayloadsDecode() throws {
-        let origin = PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: serverKey, title: "Mix", playlistItemID: "i1")
+    func testOriginSurvivesSavesRebuildsAndOlderPayloadsDecode() throws {
+        let origin = PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: serverKey, title: "Mix")
         let item = QueueItem(id: "q1", track: track("a"), source: .upNext, streamingQuality: "high", playlistOrigin: origin)
 
         // A saved queue keeps it, and an item rebuilt around a refreshed track keeps it.
@@ -46,74 +46,71 @@ final class PlaylistQueueOriginTests: XCTestCase {
         XCTAssertEqual(restored.originalQueue?.first?.playlistOrigin, origin)
         XCTAssertEqual(item.withTrack(track("a").withRating(10), streamingQuality: nil).playlistOrigin, origin)
 
-        // An item saved before the field existed decodes without one.
+        // An item saved before the field existed decodes without one, and one saved by the unmerged
+        // entry-based version (an extra key in the origin) still loads.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as? [String: Any])
         json.removeValue(forKey: "playlistOrigin")
         let legacy = try JSONDecoder().decode(QueueItem.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(legacy.playlistOrigin)
         XCTAssertEqual(legacy.id, "q1")
+        json["playlistOrigin"] = ["playlistID": "p1", "sourceCompositeKey": serverKey, "title": "Mix", "playlistItemID": "i1"]
+        let entryBased = try JSONDecoder().decode(QueueItem.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(entryBased.playlistOrigin, origin)
     }
 
-    // MARK: Which entries are offered
+    // MARK: Which songs get an origin
 
-    func testOnlyRemovableEntriesAreOfferedAndDuplicatesTakeTheirOwnEntry() {
-        let mixed = items([("a", "i1"), ("b", "i2"), ("a", "i3")])
+    func testOnlySongsWithOneEntryInAnEditablePlaylistGetAnOrigin() {
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
-        let cases: [(name: String, origins: PlaylistQueueOrigins, queued: [String], expected: [String?])] = [
-            ("duplicates take entries in playlist order", PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(), mixed)]),
-             ["a", "a", "b"], ["i1", "i3", "i2"]),
-            ("a song hidden everywhere leaves the rest in place", PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(), mixed)]),
-             ["a", "a"], ["i1", "i3"]),
-            ("a third copy has no entry", PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(), mixed)]),
-             ["b", "b"], ["i2", nil]),
-            ("smart playlists offer none", PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(isSmart: true), mixed)]),
-             ["a"], [nil]),
-            ("entries without identifiers offer none", PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(), items([("a", nil), ("b", "i2")]))]),
-             ["a", "b"], [nil, nil]),
-            ("Apple Music rewrites its whole body, so offers none",
-             PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(source: appleKey), items([("a", "i1")], source: appleKey))]),
-             ["a"], [nil]),
-            ("two playlists on one server leave the owner ambiguous",
-             PlaylistQueueOrigins(title: "Mix", playlists: [(playlist("p1"), mixed), (playlist("p2"), items([("a", "j1")]))]),
-             ["a"], [nil]),
+        let otherServer = "plex:account-1:server-2"
+        func lookup(_ playlists: [(playlist: Playlist, items: [PlaylistItem])]) -> PlaylistQueueOrigins {
+            PlaylistQueueOrigins(title: "Mix", playlists: playlists)
+        }
+        // "a" is in the playlist twice, "b" once; the same list is what a filtered view would show less of.
+        let repeated = items([("a", "i1"), ("b", "i2"), ("a", "i3")])
+        // One copy linked to a library, one only stored under the server (its library is not synced).
+        let unlinkedCopy = [
+            PlaylistItem(id: "i1", playlistItemID: "i1", track: track("a")),
+            PlaylistItem(id: "i2", playlistItemID: "i2", track: track("b")),
+            PlaylistItem(id: "i3", playlistItemID: "i3", track: track("a", source: serverKey)),
+        ]
+        let cases: [(name: String, origins: PlaylistQueueOrigins, a: String?, b: String?)] = [
+            ("each song once", lookup([(playlist(), items([("a", "i1"), ("b", "i2")]))]), "p1", "p1"),
+            ("a repeated song has none, the other keeps its own", lookup([(playlist(), repeated)]), nil, "p1"),
+            ("a linked and an unlinked copy", lookup([(playlist(), unlinkedCopy)]), nil, "p1"),
+            ("smart playlists", lookup([(playlist(isSmart: true), items([("a", "i1"), ("b", "i2")]))]), nil, nil),
+            ("entries without identifiers", lookup([(playlist(), items([("a", nil), ("b", "i2")]))]), nil, nil),
+            ("Apple Music rewrites its whole body",
+             lookup([(playlist(source: appleKey), items([("a", "i1"), ("b", "i2")], source: appleKey))]), nil, nil),
+            ("a merged playlist uses each song's own server",
+             lookup([(playlist("p1"), items([("a", "i1")])), (playlist("p2", source: otherServer), items([("b", "j1")], source: "\(otherServer):lib-1"))]),
+             "p1", "p2"),
+            ("two constituents on one server leave the owner ambiguous",
+             lookup([(playlist("p1"), items([("a", "i1")])), (playlist("p2"), items([("a", "j1"), ("b", "j2")]))]), nil, nil),
+            ("a song in two reads of one list",
+             PlaylistQueueOrigins(combining: [
+                lookup([(playlist("p1"), items([("a", "i1"), ("b", "i2")]))]),
+                lookup([(playlist("p2"), items([("a", "j1")]))]),
+             ]), nil, "p1"),
         ]
         for testCase in cases {
-            let tracks = testCase.queued.map { track($0) }
-            XCTAssertEqual(
-                testCase.origins.origins(for: tracks).map { $0?.playlistItemID },
-                testCase.expected,
-                testCase.name
-            )
+            XCTAssertEqual(testCase.origins.origin(for: track("a"))?.playlistID, testCase.a, "\(testCase.name): a")
+            let b = testCase.name.contains("merged") ? track("b", source: "\(otherServer):lib-1") : track("b")
+            XCTAssertEqual(testCase.origins.origin(for: b)?.playlistID, testCase.b, "\(testCase.name): b")
         }
-        XCTAssertEqual(
-            PlaylistQueueOrigins(title: "Mix", playlists: [(playlist(), mixed)]).origins(for: [track("a")]).first??.title,
-            "Mix"
-        )
-    }
-
-    // MARK: Choosing a copy
-
-    func testACopyIsChosenByItsOccurrenceNotByTheFirstMatch() {
-        let source = ["a", "b", "a", "c", "a"].map { track($0) }
-        let withoutC = source.filter { $0.id != "c" }
-        let cases: [(name: String, index: Int, list: [Track], expected: Int?)] = [
-            ("the second copy", 2, source, 2),
-            ("the third copy", 4, source, 4),
-            ("the first copy", 0, source, 0),
-            ("a second copy after a filtered row", 4, withoutC, 3),
-            ("a row filtered out entirely", 3, withoutC, nil),
-            ("an index outside the list", 9, source, nil),
-        ]
-        for testCase in cases {
-            XCTAssertEqual(testCase.list.indexOfCopy(at: testCase.index, in: source), testCase.expected, testCase.name)
-        }
+        XCTAssertEqual(lookup([(playlist(), items([("a", "i1")]))]).origin(for: track("a"))?.title, "Mix")
+        XCTAssertNil(PlaylistQueueOrigins().origin(for: track("a")))
     }
 
     // MARK: Removal
 
+    /// What each edit asked the provider to change: the identifiers it removed from the list it was given.
     private actor EditRecorder {
-        private(set) var edits: [[String?]] = []
-        func record(_ ids: [String?]) { edits.append(ids) }
+        private(set) var removals: [[String]] = []
+        func record(original: [PlaylistItem], edited: [PlaylistItem]) {
+            let kept = Set(edited.compactMap(\.playlistItemID))
+            removals.append(original.compactMap(\.playlistItemID).filter { !kept.contains($0) })
+        }
     }
 
     private struct RecordingProvider: MusicSourceConnector, MusicSourcePlaylistMutating {
@@ -124,10 +121,11 @@ final class PlaylistQueueOriginTests: XCTestCase {
         func addTracks(_ tracks: [Track], to playlistID: String) async throws -> Int { 0 }
         func renamePlaylist(_ playlistID: String, title: String) async throws {}
         func deletePlaylist(_ playlistID: String) async throws {}
-        func replacePlaylistContents(_ playlistID: String, tracks: [Track]) async throws {}
+        func replacePlaylistContents(_ playlistID: String, tracks: [Track]) async throws {
+            XCTFail("a whole-playlist rewrite must never be sent")
+        }
         func editPlaylistItems(_ playlistID: String, originalItems: [PlaylistItem], editedItems: [PlaylistItem]) async throws {
-            XCTAssertTrue(editedItems.isEmpty, "only the named entry is sent")
-            await recorder.record(originalItems.map(\.playlistItemID))
+            await recorder.record(original: originalItems, edited: editedItems)
         }
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
@@ -156,18 +154,6 @@ final class PlaylistQueueOriginTests: XCTestCase {
     ) {
         let stack = CoreDataStack.inMemory()
         let repository = PlaylistRepository(coreDataStack: stack)
-        _ = try await repository.upsertPlaylist(
-            ratingKey: "p1", key: "/playlists/p1", title: "Mix", summary: nil, compositePath: nil, isSmart: false,
-            duration: nil, trackCount: 3, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: serverKey
-        )
-        try await repository.setPlaylistTrackSnapshots(
-            [("a", "i1"), ("b", "i2"), ("a", "i3")].map {
-                PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: libraryKey)
-            },
-            forPlaylist: "p1",
-            sourceCompositeKey: serverKey
-        )
-
         let accountManager = AccountManager(keychain: TestKeychain())
         let networkMonitor = NetworkMonitor()
         networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
@@ -194,76 +180,101 @@ final class PlaylistQueueOriginTests: XCTestCase {
         return (coordinator, repository, recorder)
     }
 
-    private func origin(_ itemID: String) -> PlaylistQueueOrigin {
-        PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: serverKey, title: "Mix", playlistItemID: itemID)
+    private func store(
+        _ rows: [(song: String, item: String?)],
+        in repository: PlaylistRepository,
+        source: String? = nil
+    ) async throws {
+        let scope = source ?? serverKey
+        _ = try await repository.upsertPlaylist(
+            ratingKey: "p1", key: "/playlists/p1", title: "Mix", summary: nil, compositePath: nil, isSmart: false,
+            duration: nil, trackCount: rows.count, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: scope
+        )
+        try await repository.setPlaylistTrackSnapshots(
+            rows.map { PlaylistTrackSnapshot(ratingKey: $0.song, playlistItemID: $0.item, title: $0.song, sourceCompositeKey: libraryKey) },
+            forPlaylist: "p1",
+            sourceCompositeKey: scope
+        )
     }
 
-    /// The second copy of a song is removed by its own entry, and the first copy stays.
-    func testRemovalSendsTheExactEntryAndKeepsTheOtherCopy() async throws {
+    private func origin(source: String? = nil) -> PlaylistQueueOrigin {
+        PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: source ?? serverKey, title: "Mix")
+    }
+
+    /// The provider is sent the whole stored list and the list without the one entry, so the only change
+    /// it can compute is that entry's removal; and Plex computes nothing else from them.
+    func testRemovalChangesOnlyTheOneEntryOfTheSong() async throws {
         let fixture = try await makeRemovalFixture()
+        try await store([("a", "i1"), ("b", "i2"), ("c", "i3")], in: fixture.repository)
 
-        try await fixture.coordinator.removePlaylistEntry(origin("i3"), track: track("a"))
+        try await fixture.coordinator.removePlaylistEntry(from: origin(), track: track("b"))
 
-        let edits = await fixture.recorder.edits
-        XCTAssertEqual(edits, [["i3"]])
+        let removals = await fixture.recorder.removals
+        XCTAssertEqual(removals, [["i2"]])
         let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
-        XCTAssertEqual(stored?.playlistItemsArray.map(\.playlistItemID), ["i1", "i2"])
+        let original = try XCTUnwrap(stored).playlistItemsArray.map(PlaylistItem.init(from:))
+        XCTAssertEqual(
+            try PlexConnector.playlistEditOperations(originalItems: original, editedItems: original.filter { $0.playlistItemID != "i2" }),
+            [.remove(itemID: "i2")]
+        )
+        // A list with a row that has no identifier is refused by the same validation, so nothing is sent.
+        let incomplete = [
+            PlaylistItem(id: "i1", playlistItemID: "i1", track: track("a")),
+            PlaylistItem(id: "x", playlistItemID: nil, track: track("b")),
+        ]
+        XCTAssertThrowsError(try PlexConnector.playlistEditOperations(originalItems: incomplete, editedItems: [incomplete[1]]))
     }
 
-    /// Removals started together run one at a time, each sending its own entry, and both leave the store.
-    func testOverlappingRemovalsEachSendTheirOwnEntry() async throws {
+    /// Two removals made from the same outdated stored list each remove only their own entry.
+    func testTwoRemovalsFromTheSameOutdatedListEachDeleteOnlyTheirOwnEntry() async throws {
         let fixture = try await makeRemovalFixture()
+        try await store([("a", "i1"), ("b", "i2"), ("c", "i3")], in: fixture.repository)
 
-        async let first: Void = fixture.coordinator.removePlaylistEntry(origin("i3"), track: track("a"))
-        async let second: Void = fixture.coordinator.removePlaylistEntry(origin("i1"), track: track("a"))
+        async let first: Void = fixture.coordinator.removePlaylistEntry(from: origin(), track: track("a"))
+        async let second: Void = fixture.coordinator.removePlaylistEntry(from: origin(), track: track("c"))
         try await first
         try await second
 
-        let edits = await fixture.recorder.edits
-        XCTAssertEqual(Set(edits.flatMap { $0 }), ["i1", "i3"])
-        XCTAssertEqual(edits.count, 2)
-        let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
-        XCTAssertEqual(stored?.playlistItemsArray.map(\.playlistItemID), ["i2"])
+        let removals = await fixture.recorder.removals
+        XCTAssertEqual(Set(removals.map { $0.joined() }), ["i1", "i3"])
+        XCTAssertEqual(removals.count, 2)
+        XCTAssertTrue(removals.allSatisfy { $0.count == 1 })
     }
 
-    func testRemovalRefusesAMissingEntryOrAnotherSongAndChangesNothing() async throws {
-        let fixture = try await makeRemovalFixture()
-        let refusals: [(name: String, origin: PlaylistQueueOrigin, track: Track)] = [
-            ("entry no longer in the playlist", origin("gone"), track("a")),
-            ("entry belongs to another song", origin("i2"), track("a")),
+    func testRemovalRefusesWhatItCannotNameExactlyAndSendsNothing() async throws {
+        let cases: [(name: String, rows: [(song: String, item: String?)], song: String, expected: PlaylistMutationError)] = [
+            ("the song is not in the playlist", [("a", "i1"), ("b", "i2")], "z", .trackNotInPlaylist),
+            ("the song is in the playlist twice", [("a", "i1"), ("b", "i2"), ("a", "i3")], "a", .trackNeedsPlaylistPage),
+            ("the song's entry has a blank identifier", [("a", "  "), ("b", "i2")], "a", .trackNeedsPlaylistPage),
+            ("the song's identifier is on another row too", [("a", "i1"), ("b", "i1")], "a", .trackNeedsPlaylistPage),
         ]
-        for refusal in refusals {
+        for testCase in cases {
+            let fixture = try await makeRemovalFixture()
+            try await store(testCase.rows, in: fixture.repository)
             do {
-                try await fixture.coordinator.removePlaylistEntry(refusal.origin, track: refusal.track)
-                XCTFail("\(refusal.name) must fail")
+                try await fixture.coordinator.removePlaylistEntry(from: origin(), track: track(testCase.song))
+                XCTFail("\(testCase.name) must fail")
             } catch {
-                XCTAssertEqual(error as? PlaylistMutationError, .trackNotInPlaylist, refusal.name)
+                XCTAssertEqual(error as? PlaylistMutationError, testCase.expected, testCase.name)
             }
+            let removals = await fixture.recorder.removals
+            XCTAssertTrue(removals.isEmpty, testCase.name)
         }
-        let edits = await fixture.recorder.edits
-        XCTAssertTrue(edits.isEmpty)
-        let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
-        XCTAssertEqual(stored?.playlistItemsArray.count, 3)
     }
 
-    /// A stored body that lags the server (a shorter count, a row with no entry ID) cannot block removing a named entry.
-    func testRemovalIgnoresTheRestOfALaggingStoredBody() async throws {
+    /// A source that rewrites the whole playlist is never sent this edit.
+    func testRemovalRefusesASourceThatRewritesTheWholePlaylist() async throws {
         let fixture = try await makeRemovalFixture()
-        _ = try await fixture.repository.upsertPlaylist(
-            ratingKey: "p1", key: "/playlists/p1", title: "Mix", summary: nil, compositePath: nil, isSmart: false,
-            duration: nil, trackCount: 5, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: serverKey
-        )
-        try await fixture.repository.setPlaylistTrackSnapshots(
-            [("a", "i1"), ("b", nil)].map {
-                PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: libraryKey)
-            },
-            forPlaylist: "p1",
-            sourceCompositeKey: serverKey
-        )
-
-        try await fixture.coordinator.removePlaylistEntry(origin("i1"), track: track("a"))
-
-        let edits = await fixture.recorder.edits
-        XCTAssertEqual(edits, [["i1"]])
+        let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
+        try await store([("a", "i1"), ("b", "i2")], in: fixture.repository, source: appleKey)
+        do {
+            try await fixture.coordinator.removePlaylistEntry(from: origin(source: appleKey), track: track("a", source: appleKey))
+            XCTFail("a whole-playlist source must be refused")
+        } catch {
+            // Refused as read-only (the stored copy carries no edit permission) or as a source that rewrites the body.
+            XCTAssertTrue([.smartPlaylistReadOnly, .invalidSource].contains(error as? PlaylistMutationError), "\(error)")
+        }
+        let removals = await fixture.recorder.removals
+        XCTAssertTrue(removals.isEmpty)
     }
 }

@@ -100,7 +100,8 @@ public struct QueueItem: Identifiable, Equatable, Sendable, Codable {
     public var source: QueueItemSource
     /// The streaming quality active when this item was queued (nil for downloaded tracks)
     public var streamingQuality: String?
-    /// The playlist entry this item was queued from; nil for songs added individually and for autoplay.
+    /// The playlist this item was queued from; nil for songs added individually, for autoplay, and for songs
+    /// the playlist holds more than once.
     /// Optional so queues saved before it existed still decode.
     public var playlistOrigin: PlaylistQueueOrigin?
 
@@ -178,8 +179,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     func playLast(_ tracks: [Track])
     func playLast(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins)
     @MainActor func removeFromQueue(at index: Int)
-    /// Forgets a playlist entry that was removed from its playlist, on every queue and history item holding it.
-    @MainActor func clearPlaylistOrigin(_ origin: PlaylistQueueOrigin)
+    /// Forgets that `track` came from `origin`'s playlist, on every queue and history item holding that pair.
+    @MainActor func clearPlaylistOrigin(_ origin: PlaylistQueueOrigin, for track: Track)
     @MainActor func clearQueue()
     func moveQueueItem(byId itemId: String, from sourceIndex: Int, to destinationIndex: Int, destinationSource: QueueItemSource?)
     func toggleShuffle()
@@ -221,7 +222,7 @@ public extension PlaybackServiceProtocol {
         playLast(tracks)
     }
 
-    @MainActor func clearPlaylistOrigin(_: PlaylistQueueOrigin) {}
+    @MainActor func clearPlaylistOrigin(_: PlaylistQueueOrigin, for _: Track) {}
 
 }
 
@@ -302,8 +303,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         get { snapshot.currentTrack }
         set {
             snapshot.currentTrack = newValue
-            let item = queue.indices.contains(currentQueueIndex) ? queue[currentQueueIndex] : nil
-            snapshot.currentQueueItemID = item?.track.playbackIdentity == newValue?.playbackIdentity ? item?.id : nil
             // Every path that makes another item current sets its track after its index.
             reconcileItemFailureMarkers()
         }
@@ -622,9 +621,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     /// Fetches the sources' similar songs for a Smart Shuffle and re-chains the unplayed queue with them.
     var smartShuffleRefinement: Task<Void, Never>?
     var isApplyingSmartShuffleRefinement = false
-    /// Playlist entries removed this session. Plex entry identifiers name one membership, so a start or restore
-    /// that was already under way cannot put an entry back on a new queue item.
-    var removedPlaylistEntryKeys = Set<String>()
     let smartShuffleNeighbourStore = SmartShuffleNeighbourStore()
     /// A seek made while an item was loading, applied when that item starts.
     var pendingSeek: (itemID: String, time: TimeInterval)?

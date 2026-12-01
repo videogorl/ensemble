@@ -144,20 +144,15 @@ public final class NowPlayingQueueProjection {
     public private(set) var isSmartShuffleRefining = false
     @ObservationIgnored private var snapshotSubscription: StreamSubscription?
 
-    /// The queue item the displayed track came from; nil when no queue item is known to match it.
-    public private(set) var displayedQueueItemID: String?
-
     public var currentQueueItem: QueueItem? {
-        displayedQueueItemID.flatMap { id in queue.first { $0.id == id } }
+        guard currentQueueIndex >= 0, currentQueueIndex < queue.count else { return nil }
+        return queue[currentQueueIndex]
     }
 
     func bind(to playbackService: PlaybackServiceProtocol) {
         snapshotSubscription = playbackService.snapshots().observe(self) { projection, snapshot in
             projection.updateQueue(snapshot.queue)
             projection.updateCurrentQueueIndex(snapshot.currentQueueIndex)
-            if projection.displayedQueueItemID != snapshot.currentQueueItemID {
-                projection.displayedQueueItemID = snapshot.currentQueueItemID
-            }
             projection.updatePlaybackHistory(snapshot.history)
             if projection.isSmartShuffleRefining != snapshot.isSmartShuffleRefining {
                 projection.isSmartShuffleRefining = snapshot.isSmartShuffleRefining

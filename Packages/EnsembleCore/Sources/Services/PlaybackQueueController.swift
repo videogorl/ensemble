@@ -92,16 +92,8 @@ final class PlaybackQueueController {
         guard playbackHistory.indices.contains(historyIndex) else { return nil }
 
         let historyItem = playbackHistory[historyIndex]
-        // The same queue item, or the same song for the same playlist entry (both without one counts).
-        let existingIndex = queue.firstIndex { $0.id == historyItem.id }
-            ?? queue.firstIndex {
-                guard $0.track.playbackIdentity == historyItem.track.playbackIdentity else { return false }
-                guard let origin = $0.playlistOrigin, let historyOrigin = historyItem.playlistOrigin else {
-                    return $0.playlistOrigin == nil && historyItem.playlistOrigin == nil
-                }
-                return origin.isSameEntry(as: historyOrigin)
-            }
-        if let existingIndex {
+        let trackIdentity = historyItem.track.playbackIdentity
+        if let existingIndex = queue.firstIndex(where: { $0.track.playbackIdentity == trackIdentity }) {
             playbackHistory.removeSubrange(historyIndex...)
             return existingIndex
         }

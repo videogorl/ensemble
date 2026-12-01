@@ -79,6 +79,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
     case duplicateName
     case incompletePlaylistContents
     case trackNotInPlaylist
+    case trackNeedsPlaylistPage
 
     public var errorDescription: String? {
         switch self {
@@ -98,6 +99,8 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
             return "This playlist contains tracks from disabled libraries. Re-enable them before editing the playlist."
         case .trackNotInPlaylist:
             return "Track is no longer in this playlist."
+        case .trackNeedsPlaylistPage:
+            return "This song can’t be told apart from another entry in the playlist. Remove it on the playlist page."
         }
     }
 }
@@ -1292,22 +1295,6 @@ public final class SyncCoordinator {
         return count
     }
 
-    /// Stores a removal the provider accepted, so the cached body, and the next removal, start from it. The
-    /// provider already removed the entry, so a failed local save is logged and never turns it into a failure.
-    internal func persistPlaylistEntryRemoval(playlistItemID: String, from playlist: Playlist) async {
-        guard let sourceKey = playlist.sourceCompositeKey else { return }
-        do {
-            guard try await libraryWriter.removeLocally(playlistItemID: playlistItemID, fromPlaylist: playlist.id, for: sourceKey) else {
-                return
-            }
-            notifyPlaylistRefreshCompleted(serverSourceKey: sourceKey)
-        } catch {
-            EnsembleLogger.error(
-                "Playlist removal cache update failed source=\(sourceKey) playlist=\(playlist.id): \(type(of: error))"
-            )
-        }
-    }
-
     private func refreshProviderPlaylists(
         _ provider: MusicSourceConnector,
         sourceKey: String,
@@ -1586,8 +1573,7 @@ public final class SyncCoordinator {
     public func editPlaylistItems(
         _ playlist: Playlist,
         originalItems: [PlaylistItem],
-        editedItems: [PlaylistItem],
-        afterAccepted: (() async -> Void)? = nil
+        editedItems: [PlaylistItem]
     ) async throws {
         guard playlist.supportsPlaylistEditing else {
             throw PlaylistMutationError.smartPlaylistReadOnly
@@ -1603,8 +1589,6 @@ public final class SyncCoordinator {
         let provider = try playlistMutationProvider(for: sourceKey)
         guard !playlist.isSmart else { throw PlaylistMutationError.smartPlaylistReadOnly }
         try await provider.capability.editPlaylistItems(playlist.id, originalItems: originalItems, editedItems: editedItems)
-        // Still holding the source's lease, and before any refresh can read the playlist.
-        await afterAccepted?()
         Task { [weak self] in
             await self?.refreshPlaylistsAfterMutation(sourceKey: sourceKey, requiredTracks: [])
         }

@@ -147,7 +147,7 @@ public final class DownloadTargetDetailViewModel {
         didSet { trackStats = TrackDownloadRowStats(rows: tracks) }
     }
     public private(set) var playableTracks: [Track] = []
-    /// The playlist entries behind `playableTracks` of a playlist target, for the songs they match exactly.
+    /// The playlist the songs of a playlist target came from.
     public private(set) var playlistOrigins = PlaylistQueueOrigins()
     public private(set) var isLoading = false
     /// Resolved thumb path for the target entity (album/artist/playlist artwork)
@@ -347,19 +347,20 @@ public final class DownloadTargetDetailViewModel {
                 if $0.discNumber != $1.discNumber { return $0.discNumber < $1.discNumber }
                 return $0.trackNumber < $1.trackNumber
             }
-            playlistOrigins = await loadPlaylistOrigins(for: playableTracks)
+            playlistOrigins = await loadPlaylistOrigins()
         } catch {
             EnsembleLogger.debug("❌ DownloadTargetDetailViewModel: Failed to load tracks: \(error)")
         }
     }
 
-    private func loadPlaylistOrigins(for tracks: [Track]) async -> PlaylistQueueOrigins {
+    private func loadPlaylistOrigins() async -> PlaylistQueueOrigins {
         guard summary.kind == .playlist, let ratingKey = summary.ratingKey,
               let cached = try? await playlistRepository.fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: summary.sourceCompositeKey)
         else { return PlaylistQueueOrigins() }
         let playlist = Playlist(from: cached)
-        let items = cached.playlistItemsArray.filter { $0.track != nil }.map(PlaylistItem.init(from:))
-        return PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)]).matching(tracks)
+        // Every stored row counts, including those whose track is not downloaded or not in a synced library.
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        return PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)])
     }
 
     /// Sort by metadata order: playlist targets use index, album/artist use disc+track number

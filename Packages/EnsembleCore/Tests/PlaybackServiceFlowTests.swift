@@ -72,102 +72,45 @@ final class PlaybackServiceFlowTests: XCTestCase {
         if case .notAttempted = service.startupRestoreStatus { XCTFail("restoration never finished") }
     }
 
-    /// The nth copy of a song takes the nth playlist entry, in play order, in the shuffled queue and in the
-    /// original order; songs added individually or by autoplay carry none.
-    func testPlaylistEntriesStayWithTheirCopiesThroughPlayShuffleAndAdds() async throws {
+    /// Starting, shuffling and adding a playlist's songs keep the playlist each came from; songs added on
+    /// their own carry none; and clearing one playlist's origin for a song leaves another playlist's.
+    func testPlaylistOriginsStayWithTheirSongsThroughPlayShuffleAndAdds() async throws {
         let service = await makeService()
         let a = try makeTrack("a", seconds: 1)
         let b = try makeTrack("b", seconds: 1)
-        let playlist = Playlist(
-            id: "p1", key: "/playlists/p1", title: "Mix", trackCount: 3,
-            sourceCompositeKey: "plex:account-1:server-1"
-        )
-        let origins = PlaylistQueueOrigins(title: "Mix", playlists: [(playlist, [
-            PlaylistItem(id: "i1", playlistItemID: "i1", track: a),
-            PlaylistItem(id: "i2", playlistItemID: "i2", track: b),
-            PlaylistItem(id: "i3", playlistItemID: "i3", track: a),
-        ])])
-        func entries(_ items: [QueueItem]) -> [String] {
-            items.map { "\($0.track.id):\($0.playlistOrigin?.playlistItemID ?? "-")" }
+        let key = "plex:account-1:server-1"
+        func playlist(_ id: String) -> Playlist {
+            Playlist(id: id, key: "/playlists/\(id)", title: id, trackCount: 2, sourceCompositeKey: key)
         }
+        func origins(_ id: String) -> PlaylistQueueOrigins {
+            PlaylistQueueOrigins(title: id, playlists: [(playlist(id), [
+                PlaylistItem(id: "\(id)1", playlistItemID: "\(id)1", track: a),
+                PlaylistItem(id: "\(id)2", playlistItemID: "\(id)2", track: b),
+            ])])
+        }
+        func playlists(_ items: [QueueItem]) -> [String] { items.map { "\($0.track.id):\($0.playlistOrigin?.playlistID ?? "-")" } }
 
-        await service.play(tracks: [a, b, a], startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins))
-        XCTAssertEqual(entries(service.queue), ["a:i1", "b:i2", "a:i3"])
+        await service.play(tracks: [a, b], startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins("p1")))
+        XCTAssertEqual(playlists(service.queue), ["a:p1", "b:p1"])
 
-        await service.shufflePlay(tracks: [a, b, a], context: PlaybackStartContext(playlistOrigins: origins))
-        XCTAssertEqual(Set(entries(service.queue)), ["a:i1", "b:i2", "a:i3"])
-        XCTAssertEqual(entries(service.originalQueue), ["a:i1", "b:i2", "a:i3"])
+        await service.shufflePlay(tracks: [a, b], context: PlaybackStartContext(playlistOrigins: origins("p1")))
+        XCTAssertEqual(Set(playlists(service.queue)), ["a:p1", "b:p1"])
+        XCTAssertEqual(playlists(service.originalQueue), ["a:p1", "b:p1"])
 
-        service.playLast([b])
-        service.playNext([a, a], playlistOrigins: origins)
-        XCTAssertEqual(service.queue.filter { $0.source == .upNext }.map { $0.playlistOrigin?.playlistItemID }, ["i1", "i3"])
+        service.playLast([a])
+        service.playNext([a], playlistOrigins: origins("p2"))
+        XCTAssertEqual(service.queue.filter { $0.source == .upNext }.map { $0.playlistOrigin?.playlistID }, ["p2"])
         XCTAssertNil(service.queue.last?.playlistOrigin, "a song added on its own has none")
 
-        // Removing the entry from its playlist ends the offer everywhere, and touches nothing else.
+        // Removing `a` from p1 ends only p1's offer for `a`: the queue, its order and p2's origin stay.
         let before = service.queue.map(\.id)
-        service.clearPlaylistOrigin(try XCTUnwrap(service.queue.first { $0.playlistOrigin?.playlistItemID == "i1" }?.playlistOrigin))
+        let p1Origin = try XCTUnwrap(origins("p1").origin(for: a))
+        service.clearPlaylistOrigin(p1Origin, for: a)
         XCTAssertEqual(service.queue.map(\.id), before)
-        XCTAssertFalse((service.queue + service.originalQueue).contains { $0.playlistOrigin?.playlistItemID == "i1" })
-        XCTAssertTrue(service.queue.contains { $0.playlistOrigin?.playlistItemID == "i3" })
+        XCTAssertEqual(Set(playlists(service.queue)), ["a:p2", "a:-", "b:p1"])
+        XCTAssertFalse(playlists(service.originalQueue).contains("a:p1"))
+        XCTAssertTrue(playlists(service.originalQueue).contains("b:p1"))
         service.audioEngine?.stop()
-    }
-
-    /// An entry removed while a start was still under way does not come back on the new queue.
-    func testARemovedPlaylistEntryIsNotOfferedAgainByALaterStart() async throws {
-        let service = await makeService()
-        let a = try makeTrack("a", seconds: 1)
-        let b = try makeTrack("b", seconds: 1)
-        let playlist = Playlist(id: "p1", key: "/playlists/p1", title: "Mix", trackCount: 3, sourceCompositeKey: "plex:account-1:server-1")
-        let origins = PlaylistQueueOrigins(title: "Mix", playlists: [(playlist, [
-            PlaylistItem(id: "i1", playlistItemID: "i1", track: a),
-            PlaylistItem(id: "i2", playlistItemID: "i2", track: b),
-            PlaylistItem(id: "i3", playlistItemID: "i3", track: a),
-        ])])
-        service.clearPlaylistOrigin(PlaylistQueueOrigin(playlistID: "p1", sourceCompositeKey: "plex:account-1:server-1", title: "Mix", playlistItemID: "i1"))
-
-        await service.play(tracks: [a, b, a], startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins))
-
-        XCTAssertEqual(service.queue.map { $0.playlistOrigin?.playlistItemID }, [nil, "i2", "i3"])
-        service.audioEngine?.stop()
-    }
-
-    /// Playing a history row finds the same queue item, or the same song from the same playlist entry; the same
-    /// song from another playlist is its own row and is inserted.
-    func testPlayingFromHistoryKeepsTheSameSongFromTwoPlaylistsApart() async throws {
-        let service = await makeService()
-        let a = try makeTrack("a", seconds: 1)
-        func origin(_ playlist: String, _ item: String) -> PlaylistQueueOrigin {
-            PlaylistQueueOrigin(playlistID: playlist, sourceCompositeKey: "plex:account-1:server-1", title: playlist, playlistItemID: item)
-        }
-        let queued = QueueItem(id: "q1", track: a, source: .continuePlaying, playlistOrigin: origin("p1", "i1"))
-        let played = QueueItem(id: "h1", track: a, source: .continuePlaying, playlistOrigin: origin("p2", "j1"))
-        service.queue = [queued]
-        service.currentQueueIndex = 0
-        service.playbackHistory = [played]
-
-        await service.playFromHistory(at: 0)
-
-        XCTAssertEqual(service.queue.map(\.id), ["h1", "q1"])
-        XCTAssertEqual(service.queue[service.currentQueueIndex].playlistOrigin?.playlistID, "p2")
-        service.audioEngine?.stop()
-    }
-
-    /// The displayed item is the one the shown track came from, not whatever the index points at mid-transition.
-    func testTheDisplayedQueueItemFollowsTheShownTrackNotTheIndex() async throws {
-        let service = await makeService()
-        let a = try makeTrack("a", seconds: 1)
-        let b = try makeTrack("b", seconds: 1)
-        service.queue = [QueueItem(id: "qa", track: a), QueueItem(id: "qb", track: b)]
-        let cases: [(name: String, index: Int, shown: Track, expected: String?)] = [
-            ("the index already moved on", 1, a, nil),
-            ("the index matches the shown track", 0, a, "qa"),
-            ("the next item is shown", 1, b, "qb"),
-        ]
-        for testCase in cases {
-            service.currentQueueIndex = testCase.index
-            service.currentTrack = testCase.shown
-            XCTAssertEqual(service.snapshot.currentQueueItemID, testCase.expected, testCase.name)
-        }
     }
 
     /// Removing items before the current one must keep the index on the current item.

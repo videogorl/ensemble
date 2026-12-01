@@ -573,8 +573,8 @@ final class WatchCompanionBridge: NSObject, WCSessionDelegate {
         await requestedPlayback(for: command)?.tracks
     }
 
-    /// The command's tracks with the playlist entries behind them, when the Watch sent a playlist whose
-    /// copies match its entries exactly; the Watch itself shows nothing of them.
+    /// The command's tracks with the playlists they came from, when the Watch sent a playlist; the Watch
+    /// itself shows nothing of them.
     private func requestedPlayback(
         for command: WatchCompanionCommand
     ) async -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins)? {

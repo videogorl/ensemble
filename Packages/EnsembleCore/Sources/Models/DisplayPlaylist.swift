@@ -179,7 +179,8 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracks(for: playlists, using: playlistRepository)
     }
 
-    /// Like `resolvedTracks`, with the playlist entries behind them, from one read of the cached bodies.
+    /// Like `resolvedTracks`, with the playlist each song came from. One read of the cached bodies gives both:
+    /// the tracks are the rows linked to a track, the origins come from every row.
     public func resolvedTracksWithOrigins(
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
@@ -192,12 +193,23 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
         let bodies = try await cachedBodies(for: playlists, using: playlistRepository)
-        // Entries come from the very rows the tracks do (those linked to a track), so counts line up.
-        let rows = bodies.map { body in
-            (playlist: Playlist(from: body), items: body.playlistItemsArray.filter { $0.track != nil }.map(PlaylistItem.init(from:)))
+        return resolvedTracksWithOrigins(from: bodies, title: title)
+    }
+
+    /// The same from bodies a caller already read.
+    public static func resolvedTracksWithOrigins(
+        from bodies: [CDPlaylist],
+        title: String
+    ) -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        var trackSets: [[Track]] = []
+        var stored: [(playlist: Playlist, items: [PlaylistItem])] = []
+        for body in bodies {
+            let memberships = body.playlistItemsArray
+            let items = memberships.map(PlaylistItem.init(from:))
+            trackSets.append(zip(memberships, items).filter { $0.0.track != nil }.map { $0.1.track })
+            stored.append((Playlist(from: body), items))
         }
-        let tracks = interleave(rows.map { $0.items.map(\.track) })
-        return (tracks, PlaylistQueueOrigins(title: title, playlists: rows.map { ($0.playlist, $0.items) }))
+        return (interleave(trackSets), PlaylistQueueOrigins(title: title, playlists: stored))
     }
 
     /// Resolves every cached membership, including tracks whose library is not synced
