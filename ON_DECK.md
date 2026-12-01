@@ -1365,3 +1365,16 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: if per-station names matter, give radio starts a reference (name and id) and store the playlist's
   source with the context; that touches the `CDListen` model, which step 7 left alone.
 
+
+## Suspected: the system Now Playing surfaces are occasionally empty while Ensemble plays (2026-12-01)
+
+- Evidence: Felicity saw the Lock Screen, Control Center and Dynamic Island show nothing for Ensemble on the
+  iPhone 16 Pro (build 0.4.0 `202612010615.1895`), and says she has seen it on very rare occasions before. The
+  session log for that morning shows `[NowPlaying] Updated … state=playing` for every track and
+  `[AudioSession] Active`. A reproduction attempt the same day (play from a foreground launch) showed the song
+  and working controls in Control Center.
+- Impact: no system controls for that playback session; rare.
+- Next step: when it recurs, note the time and how playback started, then pull that session log and look at
+  the order of audio-session activation, remote-command registration and the first Now Playing update
+  (a background launch creates the audio engine and publishes a paused state before any foreground scene).
+  Could be an iOS 27 bug.
