@@ -14,15 +14,28 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Queue: a blue visualizer graphic draws over the Autoplay header.
 - Search: pinned tiles' accessibility identifiers repeat the same id four times.
 
-## Confirmed: some playlist playback paths do not remember their playlist entry (2026-11-30)
+## Confirmed: tvOS playback does not remember its playlist entry (2026-11-30)
 
-- Evidence: queue items carry a playlist entry only from playlist detail, the playlist and merged-playlist menus,
-  and the playlist list's Play Next/Last. Stage Flow (`StageFlowTrackLoader`, `resolvePlaybackTracks`), Siri and
-  the Watch companion (`SiriPlaybackCoordinator.memberTracks`/`companionTracks`), download targets
-  (`DownloadTargetDetailView`) and the tvOS shell (`TVShell.tracks(of:)`) read tracks without playlist items.
-- Impact: songs started there never offer Remove from "<playlist>" in the queue or Now Playing menus.
-- Next step: have each read return its `PlaylistQueueOrigins` (`DisplayPlaylist.resolvedTracksWithOrigins`) and pass
-  it in a `PlaybackStartContext`.
+- Evidence: `TVShell.tracks(of:)` reads playlist tracks without playlist items, so nothing it starts carries a
+  `PlaylistQueueOrigins`. The queue's Remove from "<playlist>" is out of scope on tvOS, so this is by design today.
+- Impact: none until tvOS offers the queue menu; the Watch companion offers entries only for a playlist whose
+  copies match them exactly (not merged-and-collapsed lists), by design.
+- Next step: when tvOS gets the queue menu, return `DisplayPlaylist.resolvedTracksWithOrigins` from that read.
+
+## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
+
+- Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
+  (`deletedIDs` was `["older", "other-album"]`, expected `["older"]`) and passed it alone three times in a row. It
+  exercises collection ratings, which this branch does not touch.
+- Impact: an occasional red run that looks like a regression.
+- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
+
+## Suspected: a repeated song in a download target plays its first copy from the second row (2026-11-30)
+
+- Evidence: `TrackDownloadRow.playableTrackIndex(in:)` finds the first track with the row's `sourceScopedID`, while
+  `DownloadTargetDetailViewModel.loadTrackRows` keeps one playable track per playlist membership.
+- Impact: tapping the second row of a repeated song in a downloaded playlist starts the first copy (and its entry).
+- Next step: pick the row's occurrence with `[Track].indexOfCopy(at:in:)` over the rows in the same order.
 
 ## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
 
@@ -348,13 +361,6 @@ An entry does not authorize the work; Felicity picks what gets done.
   this loaded Mac delays Home and starts websockets with zero accounts.
 - Next step: time the credential read at launch on an idle Mac to see whether it is load or a
   real regression from the account-polling cleanup at `82b1928e`.
-
-## Confirmed: a track that appears twice in a detail list plays its first occurrence (2026-11-09)
-
-- Evidence: seen while checking playlist detail on the simulator; tapping the second copy
-  starts the queue at the first.
-- Impact: wrong start position in playlists that repeat a track.
-- Next step: start playback from the tapped row's index, not a lookup by track id.
 
 ## Confirmed: Favorites header has an extra gap on Mac (2026-11-10)
 
