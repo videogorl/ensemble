@@ -68,6 +68,8 @@ struct TrackActionsContextMenu: View {
     var onGetInfo: (() -> Void)? = nil
     var onRemoveFromQueue: (() -> Void)? = nil
     var onRemoveFromPlaylist: (() -> Void)? = nil
+    /// The playlist entry this queued song came from; offers removing it from that playlist.
+    var playlistOrigin: PlaylistQueueOrigin? = nil
     var onEditMetadata: ((Track) -> Void)? = nil
     var onDelete: ((Track) -> Void)? = nil
 
@@ -131,6 +133,7 @@ struct TrackActionsContextMenu: View {
                     canEditPlaylist: false,
                     canRemoveFromPlaylist: onRemoveFromPlaylist != nil,
                     canRemoveFromQueue: onRemoveFromQueue != nil,
+                    canRemoveFromOriginPlaylist: playlistOrigin != nil,
                     itemActions: [
                         .favorite: favoriteAvailability,
                         .editMetadata: editAvailability,
@@ -140,6 +143,7 @@ struct TrackActionsContextMenu: View {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: recentTitle,
+                removeFromPlaylistTitle: playlistOrigin?.title,
                 isFavorited: isFavorited,
                 isHidden: isHidden,
                 hideRequiresSourceSelection: hiddenMediaRequiresSourceSelection(
@@ -245,7 +249,9 @@ struct TrackActionsContextMenu: View {
                 shareAudioFile: {
                     ShareActions.shareTrackFile(track, deps: deps)
                 },
-                removeFromPlaylist: onRemoveFromPlaylist,
+                removeFromPlaylist: onRemoveFromPlaylist ?? playlistOrigin.map { origin in
+                    { nowPlayingVM.removeFromPlaylist(origin, track: track) }
+                },
                 removeFromQueue: onRemoveFromQueue,
                 deleteTrack: onDelete.flatMap { callback in
                     sourceMutationAction(
@@ -986,23 +992,23 @@ struct PlaylistActionsContextMenu: View {
             ),
             handlers: MediaMenuHandlers(
                 play: {
-                    withPlaylistTracks(playlist) { tracks in
-                        nowPlayingVM.play(tracks: tracks)
+                    withPlaylistTracks(playlist) { tracks, origins in
+                        nowPlayingVM.play(tracks: tracks, context: PlaybackStartContext(playlistOrigins: origins))
                     }
                 },
                 shuffle: {
-                    withPlaylistTracks(playlist) { tracks in
-                        nowPlayingVM.shufflePlay(tracks: tracks)
+                    withPlaylistTracks(playlist) { tracks, origins in
+                        nowPlayingVM.shufflePlay(tracks: tracks, context: PlaybackStartContext(playlistOrigins: origins))
                     }
                 },
                 playNext: {
-                    withPlaylistTracks(playlist) { tracks in
-                        nowPlayingVM.playNext(tracks)
+                    withPlaylistTracks(playlist) { tracks, origins in
+                        nowPlayingVM.playNext(tracks, playlistOrigins: origins)
                     }
                 },
                 playLast: {
-                    withPlaylistTracks(playlist) { tracks in
-                        nowPlayingVM.playLast(tracks)
+                    withPlaylistTracks(playlist) { tracks, origins in
+                        nowPlayingVM.playLast(tracks, playlistOrigins: origins)
                     }
                 },
                 getInfo: onGetInfo,
@@ -1079,9 +1085,13 @@ struct PlaylistActionsContextMenu: View {
         )
     }
 
-    private func withPlaylistTracks(_ playlist: Playlist, perform action: @escaping ([Track]) -> Void) {
+    private func withPlaylistTracks(
+        _ playlist: Playlist,
+        perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void
+    ) {
         Task {
-            let tracks = await resolveTracks(for: playlist)
+            let (tracks, origins) = (try? await DisplayPlaylist.single(playlist)
+                .resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(
@@ -1097,16 +1107,9 @@ struct PlaylistActionsContextMenu: View {
                 return
             }
             await MainActor.run {
-                action(tracks)
+                action(tracks, origins)
             }
         }
-    }
-
-    private func resolveTracks(for playlist: Playlist) async -> [Track] {
-        (try? await DisplayPlaylist.resolvedTracks(
-            for: [playlist],
-            using: deps.playlistRepository
-        )) ?? []
     }
 }
 
@@ -1190,23 +1193,23 @@ struct MergedPlaylistActionsContextMenu: View {
             ),
             handlers: MediaMenuHandlers(
                 play: {
-                    withMergedTracks { tracks in
-                        nowPlayingVM.play(tracks: tracks)
+                    withMergedTracks { tracks, origins in
+                        nowPlayingVM.play(tracks: tracks, context: PlaybackStartContext(playlistOrigins: origins))
                     }
                 },
                 shuffle: {
-                    withMergedTracks { tracks in
-                        nowPlayingVM.shufflePlay(tracks: tracks)
+                    withMergedTracks { tracks, origins in
+                        nowPlayingVM.shufflePlay(tracks: tracks, context: PlaybackStartContext(playlistOrigins: origins))
                     }
                 },
                 playNext: {
-                    withMergedTracks { tracks in
-                        nowPlayingVM.playNext(tracks)
+                    withMergedTracks { tracks, origins in
+                        nowPlayingVM.playNext(tracks, playlistOrigins: origins)
                     }
                 },
                 playLast: {
-                    withMergedTracks { tracks in
-                        nowPlayingVM.playLast(tracks)
+                    withMergedTracks { tracks, origins in
+                        nowPlayingVM.playLast(tracks, playlistOrigins: origins)
                     }
                 },
                 getInfo: onGetInfo,
@@ -1270,11 +1273,11 @@ struct MergedPlaylistActionsContextMenu: View {
         )
     }
 
-    private func withMergedTracks(perform action: @escaping ([Track]) -> Void) {
+    private func withMergedTracks(perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {
         Task {
-            let tracks = (try? await displayPlaylist.resolvedTracks(
+            let (tracks, origins) = (try? await displayPlaylist.resolvedTracksWithOrigins(
                 using: deps.playlistRepository
-            )) ?? []
+            )) ?? ([], PlaylistQueueOrigins())
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(
@@ -1290,7 +1293,7 @@ struct MergedPlaylistActionsContextMenu: View {
                 return
             }
             await MainActor.run {
-                action(tracks)
+                action(tracks, origins)
             }
         }
     }

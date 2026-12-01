@@ -186,6 +186,7 @@ public struct QueueTableView: UIViewRepresentable {
     let onHistoryTap: (QueueItem, Int) -> Void  // Called when tapping a history item (item, historyIndex)
     let interactionModel: TrackRowInteractionModel
     let onRemoveFromQueue: (Int) -> Void
+    let onRemoveFromPlaylist: (PlaylistQueueOrigin, Track) -> Void
     let onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
@@ -199,6 +200,7 @@ public struct QueueTableView: UIViewRepresentable {
         onHistoryTap: @escaping (QueueItem, Int) -> Void,
         interactionModel: TrackRowInteractionModel,
         onRemoveFromQueue: @escaping (Int) -> Void,
+        onRemoveFromPlaylist: @escaping (PlaylistQueueOrigin, Track) -> Void,
         onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void
     ) {
         self.queueItems = queueItems
@@ -209,6 +211,7 @@ public struct QueueTableView: UIViewRepresentable {
         self.onHistoryTap = onHistoryTap
         self.interactionModel = interactionModel
         self.onRemoveFromQueue = onRemoveFromQueue
+        self.onRemoveFromPlaylist = onRemoveFromPlaylist
         self.onMoveItem = onMoveItem
     }
     
@@ -263,6 +266,7 @@ public struct QueueTableView: UIViewRepresentable {
         context.coordinator.onHistoryTap = onHistoryTap
         context.coordinator.interactionModel = interactionModel
         context.coordinator.onRemoveFromQueue = onRemoveFromQueue
+        context.coordinator.onRemoveFromPlaylist = onRemoveFromPlaylist
         context.coordinator.onMoveItem = onMoveItem
         context.coordinator.artworkLoader = dependencies.artworkLoader
         if tableView.isEditing == showHistory {
@@ -294,6 +298,7 @@ public struct QueueTableView: UIViewRepresentable {
             onHistoryTap: onHistoryTap,
             interactionModel: interactionModel,
             onRemoveFromQueue: onRemoveFromQueue,
+            onRemoveFromPlaylist: onRemoveFromPlaylist,
             onMoveItem: onMoveItem,
             artworkLoader: dependencies.artworkLoader,
             shareService: dependencies.shareService
@@ -313,6 +318,7 @@ public struct QueueTableView: UIViewRepresentable {
         var onHistoryTap: (QueueItem, Int) -> Void
         var interactionModel: TrackRowInteractionModel
         var onRemoveFromQueue: (Int) -> Void
+        var onRemoveFromPlaylist: (PlaylistQueueOrigin, Track) -> Void
         var onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
         var artworkLoader: ArtworkLoaderProtocol
         var shareService: ShareService
@@ -355,6 +361,7 @@ public struct QueueTableView: UIViewRepresentable {
             onHistoryTap: @escaping (QueueItem, Int) -> Void,
             interactionModel: TrackRowInteractionModel,
             onRemoveFromQueue: @escaping (Int) -> Void,
+            onRemoveFromPlaylist: @escaping (PlaylistQueueOrigin, Track) -> Void,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService
@@ -367,6 +374,7 @@ public struct QueueTableView: UIViewRepresentable {
             self.onHistoryTap = onHistoryTap
             self.interactionModel = interactionModel
             self.onRemoveFromQueue = onRemoveFromQueue
+            self.onRemoveFromPlaylist = onRemoveFromPlaylist
             self.onMoveItem = onMoveItem
             self.artworkLoader = artworkLoader
             self.shareService = shareService
@@ -594,7 +602,8 @@ public struct QueueTableView: UIViewRepresentable {
             interaction: @escaping () -> UIContextMenuInteraction?
         ) -> UIMenu? {
             let queueIndex = showHistory ? nil : queueItems.firstIndex(where: { $0.id == itemId })
-            guard let track = (sections.lazy.flatMap(\.items).first { $0.id == itemId })?.track else { return nil }
+            guard let queueItem = sections.lazy.flatMap(\.items).first(where: { $0.id == itemId }) else { return nil }
+            let track = queueItem.track
             let resolvedActions = interactionModel.resolve(for: track)
 
             return NativeMediaTableActionBuilder.contextMenu(
@@ -602,6 +611,12 @@ public struct QueueTableView: UIViewRepresentable {
                 resolvedActions: resolvedActions,
                 context: queueIndex == nil ? .history : .queue(canRemove: true),
                 interaction: interaction,
+                onRemoveFromPlaylist: queueItem.playlistOrigin.map { origin in
+                    { [weak self] in
+                        self?.onRemoveFromPlaylist(origin, track)
+                    }
+                },
+                removeFromPlaylistTitle: queueItem.playlistOrigin?.title,
                 onRemoveFromQueue: queueIndex.map { index in
                     { [weak self] in
                         self?.onRemoveFromQueue(index)

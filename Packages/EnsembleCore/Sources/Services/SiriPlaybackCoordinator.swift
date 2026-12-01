@@ -207,9 +207,9 @@ public final class SiriPlaybackCoordinator {
         let media = try await resolveMedia(kind: kind, request: request, mergesSamePlaylists: true)
         try Task.checkCancellation()
         if playNext {
-            playbackService.playNext(media.tracks)
+            playbackService.playNext(media.tracks, playlistOrigins: media.context.playlistOrigins)
         } else {
-            playbackService.playLast(media.tracks)
+            playbackService.playLast(media.tracks, playlistOrigins: media.context.playlistOrigins)
         }
         return media.tracks.count
     }
@@ -248,15 +248,22 @@ public final class SiriPlaybackCoordinator {
     /// The playable tracks of a list the Watch shows, read from this library, in the order the Watch lists them:
     /// a merged album in album order, a merged playlist interleaved, Songs and Favorites from the members'
     /// libraries; then the Watch's filter and sort. Throws when a member is not in this library.
-    public func companionTracks(for collection: EnsembleCompanionCollection) async throws -> [Track] {
+    ///
+    /// A playlist's origins come with the tracks.
+    public func companionPlayback(
+        for collection: EnsembleCompanionCollection
+    ) async throws -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
         let preferences = mergingPreferences()
         let enabledSourceKeys = visibleLibrarySourceKeys()
         guard !enabledSourceKeys.isEmpty else { throw SiriPlaybackCoordinatorError.noEnabledSources }
+        var playlistBodies: [(playlist: Playlist, items: [PlaylistItem])] = []
         func memberTracks(_ kind: SiriMediaKind) async throws -> [[Track]] {
             var sets: [[Track]] = []
             for member in collection.members {
                 let request = SiriPlaybackRequest(entityID: member.id, sourceCompositeKey: member.sourceKey)
-                sets.append(try await resolveMedia(kind: kind, request: request).tracks)
+                let media = try await resolveMedia(kind: kind, request: request)
+                playlistBodies += media.playlistBodies
+                sets.append(media.tracks)
             }
             return sets
         }
@@ -299,7 +306,7 @@ public final class SiriPlaybackCoordinator {
                 sourceKey: \.sourceCompositeKey
             )
         }
-        return EnsembleCompanionCollection.arranged(
+        let arranged = EnsembleCompanionCollection.arranged(
             tracks,
             order: collection.order,
             favoritesOnly: collection.favoritesOnly,
@@ -307,6 +314,8 @@ public final class SiriPlaybackCoordinator {
             artist: \.artistName,
             isFavorite: \.isFavorite
         )
+        // Built from every member together, so members that share a server leave the owner ambiguous.
+        return (arranged, PlaylistQueueOrigins(title: playlistBodies.first?.playlist.title ?? "", playlists: playlistBodies))
     }
 
     /// Songs, albums and artists (or only `kind`) in enabled, visible sources whose names match `query`, read from the
@@ -416,6 +425,8 @@ public final class SiriPlaybackCoordinator {
     private struct ResolvedMedia {
         let tracks: [Track]
         let context: PlaybackStartContext
+        /// The complete stored lists a playlist's tracks came from; empty for any other kind.
+        let playlistBodies: [(playlist: Playlist, items: [PlaylistItem])]
     }
 
     private func play(_ kind: SiriMediaKind, request: SiriPlaybackRequest) async throws {
@@ -472,6 +483,7 @@ public final class SiriPlaybackCoordinator {
 
         let tracks: [Track]
         let context: PlaybackStartContext
+        var playlistBodies: [(playlist: Playlist, items: [PlaylistItem])] = []
         switch kind {
         case .track:
             guard let resolved = try await resolveTrack(request: request, enabledSourceKeys: enabledSourceKeys) else {
@@ -530,9 +542,9 @@ public final class SiriPlaybackCoordinator {
             let requestSource = constituents.count == 1 && constituents[0] === playlist ? request.sourceCompositeKey : nil
             // Memberships, as the playlist screen reads them: an Apple Music playlist can hold catalog songs
             // that are not library rows, and those still play.
-            tracks = PlexPlaylistMergeRules.interleaved(constituents.map { constituent in
-                constituent.playlistItemsArray
-                    .map { PlaylistItem(from: $0) }
+            playlistBodies = constituents.map { (Playlist(from: $0), $0.playlistItemsArray.map(PlaylistItem.init(from:))) }
+            tracks = PlexPlaylistMergeRules.interleaved(playlistBodies.map { body in
+                body.items
                     .filter(\.isAvailable)
                     .map(\.track)
                     .filter { sourceMatches(requestSource: requestSource, candidateSource: $0.sourceCompositeKey) }
@@ -543,14 +555,15 @@ public final class SiriPlaybackCoordinator {
                 id: playlist.ratingKey,
                 sourceCompositeKey: playlist.sourceCompositeKey,
                 displayName: playlist.title,
-                secondaryText: nil
+                secondaryText: nil,
+                playlistOrigins: PlaylistQueueOrigins(title: playlist.title, playlists: playlistBodies)
             )
         }
 
         guard !tracks.isEmpty else {
             throw SiriPlaybackCoordinatorError.noPlayableTracks(kind)
         }
-        return ResolvedMedia(tracks: tracks, context: context)
+        return ResolvedMedia(tracks: tracks, context: context, playlistBodies: playlistBodies)
     }
 
     private func playbackContext(
@@ -558,7 +571,8 @@ public final class SiriPlaybackCoordinator {
         id: String,
         sourceCompositeKey: String?,
         displayName: String,
-        secondaryText: String?
+        secondaryText: String?,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) -> PlaybackStartContext {
         PlaybackStartContext(
             origin: .siri,
@@ -569,7 +583,8 @@ public final class SiriPlaybackCoordinator {
                 sourceCompositeKey: sourceCompositeKey,
                 displayName: displayName,
                 secondaryText: secondaryText
-            )
+            ),
+            playlistOrigins: playlistOrigins
         )
     }
 

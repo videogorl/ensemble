@@ -339,6 +339,7 @@ extension TrackRowInteractionModel {
         includeArtistNavigation: Bool = true,
         onNavigate: ((NavigationCoordinator.Destination) -> Void)? = nil,
         recentPlaylistTitle: String?,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
         mutationCandidates: ((Track) -> [Track])? = nil,
         sourceActionPresenter: MediaSourceActionPresenter? = nil,
         onAddToPlaylist: @escaping ([Track]) -> Void,
@@ -373,7 +374,7 @@ extension TrackRowInteractionModel {
 
         return TrackRowInteractionModel(
             onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
-            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1) },
+            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: playlistOrigins) },
             onPlayNext: { track in
                 nowPlayingVM.playNext(track)
             },

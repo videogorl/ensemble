@@ -481,8 +481,8 @@ public struct PlaylistsView: View {
             },
             titleContent: { $0.title },
             subtitleContent: { "\($0.trackCount) tracks" },
-            resolvePlaybackTracks: { dp in
-                (try? await dp.resolvedTracks(using: deps.playlistRepository)) ?? []
+            resolvePlayback: { dp in
+                (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
             },
             selectedItem: selectedPlaylistBinding
         )
@@ -758,10 +758,16 @@ public struct PlaylistDetailView: View {
                                     showDeleteConfirmation = true
                                 },
                                 onPlayNext: {
-                                    nowPlayingVM.playNext(viewModel.filteredTracks.filter(\.isLibraryAvailable))
+                                    nowPlayingVM.playNext(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
                                 },
                                 onPlayLast: {
-                                    nowPlayingVM.playLast(viewModel.filteredTracks.filter(\.isLibraryAvailable))
+                                    nowPlayingVM.playLast(
+                                        viewModel.filteredTracks.filter(\.isLibraryAvailable),
+                                        playlistOrigins: viewModel.playlistOrigins
+                                    )
                                 }
                             )
                         ),

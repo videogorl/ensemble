@@ -78,6 +78,8 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
     case emptyTitle
     case duplicateName
     case incompletePlaylistContents
+    case trackNotInPlaylist
+    case trackNeedsPlaylistPage
 
     public var errorDescription: String? {
         switch self {
@@ -95,6 +97,10 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
             return "A playlist with that name already exists in this source."
         case .incompletePlaylistContents:
             return "This playlist contains tracks from disabled libraries. Re-enable them before editing the playlist."
+        case .trackNotInPlaylist:
+            return "Track is no longer in this playlist."
+        case .trackNeedsPlaylistPage:
+            return "Ensemble can’t be sure which playlist entry to remove. Remove the song on the playlist page."
         }
     }
 }

@@ -128,7 +128,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
     let detailView: (Item) -> DetailView
     let titleContent: (Item) -> String
     let subtitleContent: (Item) -> String?
-    let resolvePlaybackTracks: (Item) async -> [Track]
+    let resolvePlayback: (Item) async -> (tracks: [Track], origins: PlaylistQueueOrigins)
     @Binding var selectedItem: Item?
 
     @Environment(DependencyContainer.self) private var dependencies
@@ -457,9 +457,9 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         }
 
         Task {
-            let tracks = await resolvePlaybackTracks(centeredItem)
+            let (tracks, origins) = await resolvePlayback(centeredItem)
             guard !tracks.isEmpty else { return }
-            nowPlayingVM.play(tracks: tracks, startingAt: 0)
+            nowPlayingVM.play(tracks: tracks, startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins))
         }
     }
 

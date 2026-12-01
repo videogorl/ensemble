@@ -147,6 +147,8 @@ public final class DownloadTargetDetailViewModel {
         didSet { trackStats = TrackDownloadRowStats(rows: tracks) }
     }
     public private(set) var playableTracks: [Track] = []
+    /// The playlist the songs of a playlist target came from.
+    public private(set) var playlistOrigins = PlaylistQueueOrigins()
     public private(set) var isLoading = false
     /// Resolved thumb path for the target entity (album/artist/playlist artwork)
     public private(set) var thumbPath: String?
@@ -212,6 +214,8 @@ public final class DownloadTargetDetailViewModel {
         isLoading = true
         defer { isLoading = false }
         await resolveHeaderThumb()
+        // Not on every download change: the list is long, and removal checks the stored one again.
+        playlistOrigins = await loadPlaylistOrigins()
         await loadTrackRows()
     }
 
@@ -348,6 +352,16 @@ public final class DownloadTargetDetailViewModel {
         } catch {
             EnsembleLogger.debug("❌ DownloadTargetDetailViewModel: Failed to load tracks: \(error)")
         }
+    }
+
+    private func loadPlaylistOrigins() async -> PlaylistQueueOrigins {
+        guard summary.kind == .playlist, let ratingKey = summary.ratingKey,
+              let cached = try? await playlistRepository.fetchPlaylist(ratingKey: ratingKey, sourceCompositeKey: summary.sourceCompositeKey)
+        else { return PlaylistQueueOrigins() }
+        let playlist = Playlist(from: cached)
+        // Every stored row counts, including those whose track is not downloaded or not in a synced library.
+        let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
+        return PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, items)])
     }
 
     /// Sort by metadata order: playlist targets use index, album/artist use disc+track number

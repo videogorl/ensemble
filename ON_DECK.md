@@ -14,6 +14,31 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Queue: a blue visualizer graphic draws over the Autoplay header.
 - Search: pinned tiles' accessibility identifiers repeat the same id four times.
 
+## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
+
+- Evidence: `LibraryWriter.appendLocally` rebuilds the playlist header in `storedBody` without `rating` and
+  `lastRatedAt`, so saving the merged body writes them as empty until the next sync restores them.
+- Impact: a playlist's star rating disappears from the cache for a while after songs are added to it.
+- Next step: keep both fields in the rebuilt header and add a focused `LibraryWriterPlaylistTests` case.
+
+## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
+
+- Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
+  (`deletedIDs` was `["older", "other-album"]`, expected `["older"]`) and passed it alone three times in a row. It
+  exercises collection ratings, which the playlist-removal work does not touch.
+- Impact: an occasional red run that looks like a regression.
+- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
+
+## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
+
+- Evidence: `PlaylistDetailViewModel.removeTrackFromPlaylist` and `saveEditedItems` reload from the cache 0.5 s after
+  an accepted edit, while `SyncCoordinator.editPlaylistItems` refreshes in a deferred task; nothing stores the accepted
+  body first. The queue's Remove from "<playlist>" saves nothing locally either and relies on the same refresh.
+- Impact: a slow refresh could briefly show the removed song again on the open page, and the queue menus can offer
+  the removal again until the refresh lands (a second removal then asks the server to delete an entry it already
+  deleted and shows an error toast). Plex removes by item identifier, so no edit restores a removed song.
+- Next step: store the accepted body from the edits, then drop the timed reload.
+
 ## Confirmed: an older installed build down-migrates the Mac store (2026-11-29)
 
 - Evidence: during the step 6 Mac checks a bare `open "ensemble://…"` launched `/Applications/Ensemble.app`

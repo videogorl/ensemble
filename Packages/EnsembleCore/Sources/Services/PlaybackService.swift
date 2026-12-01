@@ -100,16 +100,43 @@ public struct QueueItem: Identifiable, Equatable, Sendable, Codable {
     public var source: QueueItemSource
     /// The streaming quality active when this item was queued (nil for downloaded tracks)
     public var streamingQuality: String?
+    /// The playlist this item was queued from; nil for songs added individually, for autoplay, and for songs
+    /// the playlist holds more than once.
+    /// Optional so queues saved before it existed still decode.
+    public var playlistOrigin: PlaylistQueueOrigin?
 
-    public init(id: String, track: Track, source: QueueItemSource = .continuePlaying, streamingQuality: String? = nil) {
+    public init(
+        id: String,
+        track: Track,
+        source: QueueItemSource = .continuePlaying,
+        streamingQuality: String? = nil,
+        playlistOrigin: PlaylistQueueOrigin? = nil
+    ) {
         self.id = id
         self.track = track
         self.source = source
         self.streamingQuality = streamingQuality
+        self.playlistOrigin = playlistOrigin
     }
 
-    public init(track: Track, source: QueueItemSource = .continuePlaying, streamingQuality: String? = nil) {
-        self.init(id: UUID().uuidString, track: track, source: source, streamingQuality: streamingQuality)
+    public init(
+        track: Track,
+        source: QueueItemSource = .continuePlaying,
+        streamingQuality: String? = nil,
+        playlistOrigin: PlaylistQueueOrigin? = nil
+    ) {
+        self.init(
+            id: UUID().uuidString,
+            track: track,
+            source: source,
+            streamingQuality: streamingQuality,
+            playlistOrigin: playlistOrigin
+        )
+    }
+
+    /// The same queue item holding a refreshed copy of its track.
+    func withTrack(_ track: Track, streamingQuality: String?) -> QueueItem {
+        QueueItem(id: id, track: track, source: source, streamingQuality: streamingQuality, playlistOrigin: playlistOrigin)
     }
 }
 
@@ -147,9 +174,13 @@ public protocol PlaybackServiceProtocol: AnyObject {
     @MainActor func seek(to time: TimeInterval)
     func playNext(_ track: Track)
     func playNext(_ tracks: [Track])
+    func playNext(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins)
     func playLast(_ track: Track)
     func playLast(_ tracks: [Track])
+    func playLast(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins)
     @MainActor func removeFromQueue(at index: Int)
+    /// Forgets that `track` came from `origin`'s playlist, on every queue and history item holding that pair.
+    @MainActor func clearPlaylistOrigin(_ origin: PlaylistQueueOrigin, for track: Track)
     @MainActor func clearQueue()
     func moveQueueItem(byId itemId: String, from sourceIndex: Int, to destinationIndex: Int, destinationSource: QueueItemSource?)
     func toggleShuffle()
@@ -182,6 +213,16 @@ public extension PlaybackServiceProtocol {
     func shouldConfirmQueueReplacement() -> Bool {
         false
     }
+
+    func playNext(_ tracks: [Track], playlistOrigins _: PlaylistQueueOrigins) {
+        playNext(tracks)
+    }
+
+    func playLast(_ tracks: [Track], playlistOrigins _: PlaylistQueueOrigins) {
+        playLast(tracks)
+    }
+
+    @MainActor func clearPlaylistOrigin(_: PlaylistQueueOrigin, for _: Track) {}
 
 }
 

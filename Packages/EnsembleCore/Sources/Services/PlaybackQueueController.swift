@@ -573,10 +573,8 @@ final class PlaybackQueueController {
             let currentPath = await localFilePathForTrack(track)
             guard track.localFilePath != currentPath else { continue }
 
-            queue[i] = QueueItem(
-                id: queue[i].id,
-                track: track.withLocalFilePath(currentPath),
-                source: queue[i].source,
+            queue[i] = queue[i].withTrack(
+                track.withLocalFilePath(currentPath),
                 streamingQuality: currentPath == nil ? fallbackStreamingQuality : nil
             )
             changedTrackIds.insert(track.playbackIdentity)

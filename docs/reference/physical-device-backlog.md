@@ -1569,3 +1569,26 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 - Edit Cards: reorder and hide; the order survives a relaunch; an Insights card hidden there is also gone from Stats.
 - Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
 - Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.
+
+## Remove from the playlist a queued song came from, 2026-11-30
+
+Commit `2eae3dc8`. Package tests and the iOS, macOS and tvOS builds pass. Nothing has run in the app: two iPhone SE
+attempts on build 0.4.0 `202611302102.2388` stopped in setup, because playlist and album rows are missing from the
+accessibility tree on the detail pages. No removal has reached a real Plex server.
+
+Still owed, with disposable "ZZ Test…" playlists of Plex songs:
+
+- Play a playlist: queue rows, the Controls card ••• menu and the mini player menu offer `Remove from “Name”`, and
+  Remove from Queue stays separate.
+- A song added on its own with Play Next offers no such action.
+- A second playlist added with Play Last: each row names the playlist it came from.
+- Choosing the action: toasts show, the queue and playback do not change, the action goes away for that song, and
+  the playlist page loses only that song after its refresh. A history row offers the action too.
+- After a relaunch, remaining rows still name their playlist.
+- A song that is in the playlist twice offers no action.
+- Offline, and a double tap: one clear failure or one removal.
+- Siri, Watch requests, Stage Flow and a playlist download target carry the playlist. A merged playlist edits only
+  the song's own server.
+- iPad and Mac native menus.
+- `PlaybackDeviceAcceptanceUITests.testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom` has never run. Its
+  fixed dismissal tap sits near a destructive menu item; check it before trusting it.

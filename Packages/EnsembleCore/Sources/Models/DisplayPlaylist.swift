@@ -179,6 +179,39 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracks(for: playlists, using: playlistRepository)
     }
 
+    /// Like `resolvedTracks`, with the playlist each song came from. One read of the cached bodies gives both:
+    /// the tracks are the rows linked to a track, the origins come from every row.
+    public func resolvedTracksWithOrigins(
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        try await Self.resolvedTracksWithOrigins(for: playlists, title: title, using: playlistRepository)
+    }
+
+    public static func resolvedTracksWithOrigins(
+        for playlists: [Playlist],
+        title: String,
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        let bodies = try await cachedBodies(for: playlists, using: playlistRepository)
+        return resolvedTracksWithOrigins(from: bodies, title: title)
+    }
+
+    /// The same from bodies a caller already read.
+    public static func resolvedTracksWithOrigins(
+        from bodies: [CDPlaylist],
+        title: String
+    ) -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        var trackSets: [[Track]] = []
+        var stored: [(playlist: Playlist, items: [PlaylistItem])] = []
+        for body in bodies {
+            let memberships = body.playlistItemsArray
+            let items = memberships.map(PlaylistItem.init(from:))
+            trackSets.append(zip(memberships, items).filter { $0.0.track != nil }.map { $0.1.track })
+            stored.append((Playlist(from: body), items))
+        }
+        return (interleave(trackSets), PlaylistQueueOrigins(title: title, playlists: stored))
+    }
+
     /// Resolves every cached membership, including tracks whose library is not synced
     /// (as unavailable placeholders), so a playlist shows all of its songs.
     public func resolvedItems(using playlistRepository: PlaylistRepositoryProtocol) async throws -> [PlaylistItem] {

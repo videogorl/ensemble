@@ -32,6 +32,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         private(set) var lastQueuedTracks: [Track] = []
         private(set) var lastQueuedStartIndex: Int?
         private(set) var lastShufflePlayRequested = false
+        private(set) var lastContext: PlaybackStartContext?
 
         var currentTrack: Track? { currentTrackSubject.value }
         var playbackState: PlaybackState { playbackStateSubject.value }
@@ -130,6 +131,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         }
 
         func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async {
+            lastContext = context
             if let failStartMessage { playbackStateSubject.send(.failed(failStartMessage)); return }
             lastPlayedTrack = tracks.indices.contains(index) ? tracks[index] : nil
             lastQueuedTracks = tracks
@@ -138,6 +140,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         }
 
         func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
+            lastContext = context
             if let failStartMessage { playbackStateSubject.send(.failed(failStartMessage)); return }
             lastShufflePlayRequested = true
             lastQueuedTracks = tracks
@@ -324,17 +327,44 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
             ("a member this library does not hold", .init(kind: .album, members: [Member(id: "missing", sourceKey: library)]), nil)
         ]
         for testCase in cases {
-            let tracks = try? await fixture.coordinator.companionTracks(for: testCase.collection)
+            let tracks = try? await fixture.coordinator.companionPlayback(for: testCase.collection).tracks
             XCTAssertEqual(tracks?.map(\.id), testCase.expected, testCase.name)
         }
 
         // Every song of every library, in the Watch's Songs order, with nothing from a disabled source.
-        let songs = try await fixture.coordinator.companionTracks(for: .init(kind: .songs, members: [], order: .indexedTitleAscending))
+        let songs = try await fixture.coordinator.companionPlayback(for: .init(kind: .songs, members: [], order: .indexedTitleAscending)).tracks
         XCTAssertFalse(songs.contains { $0.id == "ghost-1" })
         XCTAssertEqual(songs.map(\.title), EnsembleCompanionCollection.arranged(
             songs, order: .indexedTitleAscending, favoritesOnly: false, id: \.id, title: \.title, artist: \.artistName, isFavorite: \.isFavorite
         ).map(\.title))
         XCTAssertGreaterThan(songs.count, 40)
+    }
+
+    /// Same-named playlists the Watch groups on one server: a song one holds twice and the other once never
+    /// takes the other's origin, because its queue rows come from both.
+    func testCompanionPlaylistsSharingAServerGiveNoOrigins() async throws {
+        let fixture = try await makeFixture()
+        func store(_ id: String, _ rows: [(song: String, item: String)]) async throws {
+            try await fixture.playlistRepository.setPlaylistTrackSnapshots(
+                rows.map {
+                    PlaylistTrackSnapshot(ratingKey: $0.song, playlistItemID: $0.item, title: $0.song, sourceCompositeKey: fixture.librarySourceKey)
+                },
+                forPlaylist: id, sourceCompositeKey: fixture.serverSourceKey
+            )
+        }
+        try await store("playlist-1", [("track-1", "i1"), ("track-1", "i2")])
+        try await store("focus-a", [("track-1", "j1")])
+        func playback(_ ids: [String]) async throws -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
+            try await fixture.coordinator.companionPlayback(for: .init(
+                kind: .playlist, members: ids.map { .init(id: $0, sourceKey: fixture.serverSourceKey) }
+            ))
+        }
+
+        let alone = try await playback(["focus-a"])
+        XCTAssertEqual(alone.playlistOrigins.origin(for: try XCTUnwrap(alone.tracks.first))?.playlistID, "focus-a")
+        let grouped = try await playback(["playlist-1", "focus-a"])
+        XCTAssertEqual(Set(grouped.tracks.map(\.id)), ["track-1"])
+        XCTAssertTrue(grouped.tracks.allSatisfy { grouped.playlistOrigins.origin(for: $0) == nil })
     }
 
     func testExecutePlayAlbumFallsBackToFuzzyDisplayNameMatch() async throws {
@@ -510,6 +540,39 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), ["track-2", "track-1"])
         XCTAssertEqual(fixture.playbackService.lastQueuedStartIndex, 0)
         XCTAssertFalse(fixture.playbackService.lastShufflePlayRequested)
+    }
+
+    /// A playlist started by voice or Shortcuts carries the playlist each song came from, shuffled or not, and
+    /// a song the playlist holds twice has none.
+    func testPlaylistStartedBySiriCarriesItsOriginsWhetherShuffledOrNot() async throws {
+        let fixture = try await makeFixture()
+        let cases: [(name: String, entries: [(String, String)], expected: [String: Bool])] = [
+            ("each song once", [("track-2", "i1"), ("track-1", "i2")], ["track-2": true, "track-1": true]),
+            ("a repeated song", [("track-2", "i1"), ("track-1", "i2"), ("track-2", "i3")], ["track-2": false, "track-1": true]),
+        ]
+        for testCase in cases {
+            try await fixture.playlistRepository.setPlaylistTrackSnapshots(
+                testCase.entries.map {
+                    PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: fixture.librarySourceKey)
+                },
+                forPlaylist: "playlist-1",
+                sourceCompositeKey: fixture.serverSourceKey
+            )
+            for shuffle in [false, true] {
+                try await fixture.coordinator.executePlayPlaylist(
+                    request: SiriPlaybackRequest(
+                        entityID: "playlist-1", sourceCompositeKey: fixture.serverSourceKey,
+                        displayName: "Playlist One", shuffle: shuffle
+                    )
+                )
+                let origins = try XCTUnwrap(fixture.playbackService.lastContext).playlistOrigins
+                XCTAssertEqual(Set(fixture.playbackService.lastQueuedTracks.map(\.id)), Set(testCase.expected.keys), testCase.name)
+                for track in fixture.playbackService.lastQueuedTracks {
+                    XCTAssertEqual(origins.origin(for: track)?.playlistID, testCase.expected[track.id] == true ? "playlist-1" : nil,
+                                   "\(testCase.name), shuffle \(shuffle), \(track.id)")
+                }
+            }
+        }
     }
 
     func testExecutePlayPlaylistHonorsShuffleRequest() async throws {

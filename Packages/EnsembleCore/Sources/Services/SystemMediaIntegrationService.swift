@@ -64,15 +64,19 @@ public struct PlaybackStartContext: Sendable, Equatable {
     public let origin: PlaybackStartOrigin
     public let source: PlaybackStartSource
     public let reference: SystemMediaReference?
+    /// The playlist entries behind the songs being started, when they came from a playlist.
+    public let playlistOrigins: PlaylistQueueOrigins
 
     public init(
         origin: PlaybackStartOrigin = .appUI,
         source: PlaybackStartSource = .unknown,
-        reference: SystemMediaReference? = nil
+        reference: SystemMediaReference? = nil,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) {
         self.origin = origin
         self.source = source
         self.reference = reference
+        self.playlistOrigins = playlistOrigins
     }
 
     public static let userInitiated = PlaybackStartContext(origin: .appUI)
@@ -83,7 +87,8 @@ public struct PlaybackStartContext: Sendable, Equatable {
         id: String,
         sourceCompositeKey: String?,
         displayName: String,
-        secondaryText: String? = nil
+        secondaryText: String? = nil,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
     ) -> PlaybackStartContext {
         PlaybackStartContext(
             origin: origin,
@@ -96,7 +101,8 @@ public struct PlaybackStartContext: Sendable, Equatable {
                     displayName: displayName,
                     secondaryText: secondaryText
                 )
-            }
+            },
+            playlistOrigins: playlistOrigins
         )
     }
 

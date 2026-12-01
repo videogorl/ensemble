@@ -1351,6 +1351,35 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertEqual(viewModel.queueProjection.playbackHistory, history)
     }
 
+    /// The playlist action follows the queue item at the current index, and only while it is the displayed song.
+    func testPlaylistRemovalIsOfferedOnlyForTheDisplayedQueueItem() async {
+        let viewModelTuple = makeViewModel()
+        let viewModel = viewModelTuple.viewModel
+        let playback = viewModelTuple.playbackService
+        let a = Track(id: "1", key: "/library/metadata/1", title: "A", rating: 0)
+        let b = Track(id: "2", key: "/library/metadata/2", title: "B", rating: 0)
+        func origin(_ playlist: String) -> PlaylistQueueOrigin {
+            PlaylistQueueOrigin(playlistID: playlist, sourceCompositeKey: "plex:account-1:server-1", title: playlist)
+        }
+        let queue = [
+            QueueItem(id: "qa1", track: a, playlistOrigin: origin("p1")),
+            QueueItem(id: "qa2", track: a, playlistOrigin: origin("p2")),
+            QueueItem(id: "qb", track: b),
+        ]
+        let cases: [(name: String, index: Int, shown: Track, expected: String?)] = [
+            ("the item at the index is the shown song", 0, a, "p1"),
+            ("the same song from the second playlist", 1, a, "p2"),
+            ("the index moved on before the shown song did", 1, b, nil),
+            ("the shown song has no playlist", 2, b, nil),
+        ]
+        for testCase in cases {
+            playback.setQueue(queue, currentIndex: testCase.index)
+            playback.setCurrentTrack(testCase.shown)
+            await waitForProjectionPropagation()
+            XCTAssertEqual(viewModel.currentPlaylistRemoval?.origin.playlistID, testCase.expected, testCase.name)
+        }
+    }
+
     func testQueueProjectionTracksSmartMixControlState() async {
         let viewModelTuple = makeViewModel()
         let viewModel = viewModelTuple.viewModel
