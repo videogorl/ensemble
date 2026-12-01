@@ -18,7 +18,7 @@ The previous direct-stream-failure set and universal-endpoint-disable switch wer
 
 **DO NOT "disable universal endpoint" as a fix for playback failures.** Curl testing has confirmed the universal endpoint returns valid audio data. The "resource unavailable" error is an AVPlayer-specific issue, not a server problem.
 
-**ALWAYS test with curl before making streaming code changes.** Credentials are in `.env` at project root. If `PLEX_SERVER_URL` is unreachable, use Plex resource discovery with `PLEX_PASS_ACCESS_TOKEN` and the returned per-server token.
+**ALWAYS test with curl before making streaming code changes.** Set up credentials as described in `SKILL.md`. If `PLEX_SERVER_URL` is unreachable on Minibar, try the same port on `127.0.0.1`. Otherwise, use Plex resource discovery with `PLEX_PASS_ACCESS_TOKEN` and the returned per-server token.
 
 
 ## Transport Isolation
@@ -110,7 +110,7 @@ Cache-Control: no-cache
 
 **curl test pattern:**
 ```bash
-source .env  # loads PLEX_ACCESS_TOKEN and PLEX_SERVER_URL
+# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
 SESSION_ID="test-$(date +%s)"
 
 # Decision first

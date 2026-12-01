@@ -73,7 +73,7 @@ Hub IDs encode this as `plex:{accountId}:{serverId}:{libraryKey}:{hubIdentifier}
 
 ## CRITICAL: Test Endpoints with curl FIRST
 
-**Before making ANY code changes to streaming or playback, test the Plex endpoints with curl.** This is non-negotiable. A `.env` file at the project root contains `PLEX_ACCESS_TOKEN` for testing.
+**Before making ANY code changes to streaming or playback, test the Plex endpoints with curl.** This is non-negotiable. Set up the test credentials below first.
 
 ### Known Streaming Facts (curl-verified 2026-05-13)
 
@@ -85,13 +85,13 @@ Hub IDs encode this as `plex:{accountId}:{serverId}:{libraryKey}:{hubIdentifier}
 - Decision endpoint MUST be called before `start.mp3` (returns 400 without it)
 - **Decision endpoint rejects `X-Plex-Platform=macOS`** — returns 400. PMS assumes macOS clients handle all codecs natively. Fix: all transcode endpoints override the platform header/query to `iOS` since AVAudioEngine has identical codec support on both platforms. General Plex headers still report the real platform.
 - Concurrent transcode sessions work fine; no cookies needed
-- If `PLEX_SERVER_URL` times out, discover reachable server connections through `https://plex.tv/api/v2/resources` with `PLEX_PASS_ACCESS_TOKEN`, then use the returned per-server `accessToken` for PMS calls.
+- If `PLEX_SERVER_URL` times out on Minibar, try the same port on `127.0.0.1`. Otherwise, discover reachable server connections through `https://plex.tv/api/v2/resources` with `PLEX_PASS_ACCESS_TOKEN`, then use the returned per-server `accessToken` for PMS calls.
 
 ### Getting Test Credentials
 
 ```bash
-# Token is in .env at project root
-source .env
+# Set PLEX_SERVER_URL and PLEX_ACCESS_TOKEN at runtime from 1Password (op run or
+# op read) or T3's request_secret. Don't read .env: Claude's permission rules block it.
 
 # Or get from plex.tv (uses account token from browser console)
 ACCOUNT_TOKEN="<from localStorage.getItem('myPlexAccessToken') in plex.tv>"
@@ -109,7 +109,7 @@ for r in json.load(sys.stdin):
 ### Basic Endpoint Testing
 
 ```bash
-source .env  # loads PLEX_ACCESS_TOKEN and PLEX_SERVER_URL
+# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
 
 # Test basic connectivity
 curl -s -k "${PLEX_SERVER_URL}/identity"
@@ -126,7 +126,7 @@ curl -s -k "${PLEX_SERVER_URL}/library/sections/3/search?type=10&query=SongName&
 The universal transcode endpoint requires a specific call sequence:
 
 ```bash
-source .env
+# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
 SESSION=$(python3 -c "import uuid; print(uuid.uuid4())")
 CLIENT="test-$(date +%s)"
 PROFILE="add-transcode-target-codec(type%3DmusicProfile%26context%3Dstreaming%26protocol%3Dhttp%26audioCodec%3Daac)%2Badd-transcode-target-codec(type%3DmusicProfile%26context%3Dstreaming%26protocol%3Dhttp%26audioCodec%3Dmp3)"
@@ -142,7 +142,7 @@ curl -s -k -o /dev/null -w "HTTP %{http_code}, Size: %{size_download} bytes\n" \
 ### Managing Transcode Sessions
 
 ```bash
-source .env
+# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
 
 # List active transcode sessions
 curl -s -k "${PLEX_SERVER_URL}/transcode/sessions?X-Plex-Token=${PLEX_ACCESS_TOKEN}" -H "Accept: application/json"

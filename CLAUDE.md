@@ -15,6 +15,8 @@ in code: paged reads and bounded caches.
 - Use `Ensemble.xcworkspace`, never `Ensemble.xcodeproj`.
 - Run agent builds through `python3 scripts/build_serial.py <xcodebuild arguments>`
   so sessions and worktrees share one build lock and use at most two build jobs.
+  Call it directly, never inside another `lockf`: Minibar's `xcodebuild` wrapper
+  takes its own lock, so wrapping a build in that lock stalls it.
   `scripts/prepare_runtime.py` uses this wrapper automatically.
 - Keep investigation and design requests read-only until implementation is
   requested. Discussing a proposed fix is not approval to build it; once the
@@ -113,16 +115,17 @@ Use Ensemble's automation launch options, debug routes, stable accessibility
 identifiers, and journey logs before synthesizing input; extend those shared
 hooks when repeated setup would otherwise require fragile gestures. Never use
 `booted`, a device name, or a persisted MCP profile as the target when multiple
-simulators may run. Prefer XcodeBuildMCP snapshots plus low-level touch down/up,
+simulators may run. Drive simulators only with Device MCP (iOS 27 or later),
 and verify the resulting UI or logs because an input command can succeed without
-being delivered. See `simulator-test` and
+being delivered. Check older iOS versions with scripted tests. See `simulator-test` and
 `docs/reference/agent-runtime-testing.md`.
 
-Scripted XCUITests are the default for runtime checks on a simulator or a
-physical device (`EnsembleUITests`; `PhonePlaybackAcceptanceUITests` drives
+Use scripted XCUITests for repeatable, multi-step runtime checks on a simulator
+or a physical device (`EnsembleUITests`; `PhonePlaybackAcceptanceUITests` drives
 playback through debug routes and the `automation.playback.probe` element).
-Add a test method rather than driving the screen by hand. Use Device Hub or
-Computer Use only for what a scripted test cannot reach.
+Use Device MCP for short one-off checks and for long-press menus, where XCTest
+can wait 60 seconds per step. Use Device Hub or Computer Use only on physical
+devices, for what Device MCP, Xcode and scripted tests cannot reach.
 
 Before driving a physical device or a signed-in account, read "Rules For
 Felicity's Devices And Accounts" in `docs/reference/agent-runtime-testing.md`.
@@ -140,5 +143,7 @@ while another runner is active; verify the device independently, reopen only
 that view, or coordinate a global restart.
 
 For Plex streaming or transport changes, load `plex-api` and test the exact PMS
-endpoint with `.env` credentials. Direct file streams and universal transcode
+endpoint. Get credentials from 1Password or T3's `request_secret`; don't read
+`.env`, which Claude's permission rules block. On Minibar, if the saved address
+fails, try `127.0.0.1`. Direct file streams and universal transcode
 are both known-valid paths; never disable either as a broad workaround.
