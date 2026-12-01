@@ -285,6 +285,8 @@ public struct ListeningHistoryEntry: Sendable, Equatable {
     public let albumName: String?
     public let playedAt: Date
     public let origin: ListenOrigin
+    /// The source's id for the device that played it, resolved by `MusicSourceListeningDevicesProviding`.
+    public let deviceID: String?
 
     public init(
         id: String,
@@ -293,8 +295,10 @@ public struct ListeningHistoryEntry: Sendable, Equatable {
         artistName: String?,
         albumName: String?,
         playedAt: Date,
-        origin: ListenOrigin
+        origin: ListenOrigin,
+        deviceID: String? = nil
     ) {
+        self.deviceID = deviceID
         self.id = id
         self.trackKey = trackKey
         self.title = title
@@ -331,6 +335,41 @@ public struct ListeningHistoryPage: Sendable, Equatable {
         self.coveredThrough = coveredThrough
         self.account = account
     }
+}
+
+/// A device a source's plays can name, with the platform spelled the way Ensemble records its own.
+public struct ListeningDevice: Sendable, Equatable {
+    public let name: String?
+    public let platform: String?
+
+    public init(name: String?, platform: String?) {
+        self.name = name.flatMap(Self.clean)
+        self.platform = platform.flatMap(Self.clean).map(Self.normalizedPlatform)
+    }
+
+    private static func clean(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Sources spell Apple platforms differently ("macos", "Mac OS X"); the recorder's labels win.
+    static func normalizedPlatform(_ platform: String) -> String {
+        switch platform.lowercased().replacingOccurrences(of: " ", with: "") {
+        case "ios": "iOS"
+        case "ipados": "iPadOS"
+        case "macos", "macosx": "macOS"
+        case "watchos": "watchOS"
+        case "tvos": "tvOS"
+        default: platform
+        }
+    }
+}
+
+/// Optional: a source whose history rows name a device it can describe. Read once per import run;
+/// a failure means plays import without device information.
+public protocol MusicSourceListeningDevicesProviding: Sendable {
+    /// Devices by the id history entries carry in `ListeningHistoryEntry.deviceID`.
+    func fetchListeningDevices() async throws -> [String: ListeningDevice]
 }
 
 /// Optional: a source that remembers plays made outside Ensemble.

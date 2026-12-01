@@ -44,6 +44,16 @@ public actor ListeningHistoryImporter {
         lastStart[sourceKey] = now()
         defer { running.remove(sourceKey) }
 
+        // Once per run; a refused or failed read means plays import without device information.
+        var devices: [String: ListeningDevice] = [:]
+        if let named = provider as? MusicSourceListeningDevicesProviding {
+            do {
+                devices = try await named.fetchListeningDevices()
+            } catch {
+                EnsembleLogger.debug("Listening history device names unavailable: \(error.localizedDescription)")
+            }
+        }
+
         var added = 0
         do {
             let stored = try await cursors.fetchCursor(scopeKey: sourceKey, scopeType: .listeningHistory)
@@ -65,7 +75,7 @@ public actor ListeningHistoryImporter {
                     try await cursors.recordScopeValue(scopeKey: sourceKey, scopeType: .listeningHistory, value: pageAccount)
                     account = pageAccount
                 }
-                added += try await history.importListens(page.entries.map { Self.record(for: $0, sourceKey: sourceKey) })
+                added += try await history.importListens(page.entries.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) })
                 guard let coveredThrough = page.coveredThrough, let coveredFrom = page.coveredFrom else {
                     // More results with nothing in this page is a failed read, not an end.
                     if page.nextOffset != nil { throw ImportError.emptyPageWithMoreResults }
@@ -101,8 +111,13 @@ public actor ListeningHistoryImporter {
     }
 
     /// An imported play carries no seconds heard, so it counts as a completed play of the track.
-    private static func record(for entry: ListeningHistoryEntry, sourceKey: String) -> ListenRecord {
-        ListenRecord(
+    private static func record(
+        for entry: ListeningHistoryEntry,
+        sourceKey: String,
+        devices: [String: ListeningDevice]
+    ) -> ListenRecord {
+        let device = entry.deviceID.flatMap { devices[$0] }
+        return ListenRecord(
             id: entry.id,
             sourceCompositeKey: sourceKey,
             trackKey: entry.trackKey ?? "unmatched:\(entry.id)",
@@ -111,6 +126,8 @@ public actor ListeningHistoryImporter {
             albumName: entry.albumName,
             startedAt: entry.playedAt,
             completed: true,
+            deviceName: device?.name,
+            devicePlatform: device?.platform,
             origin: entry.origin
         )
     }
