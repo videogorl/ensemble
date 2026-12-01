@@ -76,6 +76,13 @@ public struct StatsSnapshot: Equatable, Sendable {
     public var totalMinutes: Double { totalSeconds / 60 }
     public var isEmpty: Bool { totalSeconds <= 0 }
 
+    /// How much more (positive) or less (negative) was heard than in the previous period, as a fraction.
+    /// Nil when there is nothing to compare with.
+    public var changeFraction: Double? {
+        guard let previousSeconds, previousSeconds > 0 else { return nil }
+        return (totalSeconds - previousSeconds) / previousSeconds
+    }
+
     public func topSongs(by metric: StatsMetric, limit: Int = rankingLimit) -> [StatsEntry] {
         Self.ranked(songs, by: metric, limit: limit)
     }

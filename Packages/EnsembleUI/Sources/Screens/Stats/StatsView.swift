@@ -1,0 +1,419 @@
+import Charts
+import EnsembleDesignTokens
+import EnsembleCore
+import SwiftUI
+
+/// What you have been listening to: a range, a headline number with a chart, and your top
+/// artists, songs and albums. One scroll; playback lives on the ranked list pages.
+public struct StatsView: View {
+    let nowPlayingVM: NowPlayingViewModel
+    let viewModel: StatsViewModel
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @State private var items = StatsLibraryItems()
+
+    private static let overviewSongCount = 4
+    private static let overviewCardCount = 10
+
+    public init(nowPlayingVM: NowPlayingViewModel, viewModel: StatsViewModel) {
+        self.nowPlayingVM = nowPlayingVM
+        self.viewModel = viewModel
+    }
+
+    private var snapshot: StatsSnapshot? { viewModel.snapshot }
+    private var topSongs: [StatsEntry] { snapshot?.topSongs(by: .minutes, limit: Self.overviewSongCount) ?? [] }
+    private var topArtists: [StatsEntry] { snapshot?.topArtists(by: .minutes, limit: Self.overviewCardCount) ?? [] }
+    private var topAlbums: [StatsEntry] { snapshot?.topAlbums(by: .minutes, limit: Self.overviewCardCount) ?? [] }
+
+    /// Changes whenever the entries on screen do, so their library rows load again.
+    private var itemsKey: String {
+        "\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)"
+    }
+
+    public var body: some View {
+        ZStack(alignment: .top) {
+            StatsHeroBackdrop()
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
+
+            Group {
+                if viewModel.hasListens == false {
+                    EnsembleStateScaffold(
+                        kind: .empty,
+                        title: "Nothing to Show Yet",
+                        message: "Stats fills in as you listen.",
+                        iconSystemName: EnsembleDesign.Icon.stats
+                    )
+                    .accessibilityIdentifier(StatsIdentifiers.empty)
+                } else {
+                    content
+                }
+            }
+        }
+        .navigationTitle("Stats")
+        .accessibilityIdentifier(StatsIdentifiers.screen)
+        .task { await viewModel.reload() }
+        .task(id: itemsKey) {
+            items = await viewModel.libraryItems(for: topSongs + topArtists + topAlbums)
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
+                StatsRangeControls(viewModel: viewModel)
+                    .padding(.horizontal)
+
+                if let snapshot {
+                    hero(snapshot)
+                        .padding(.horizontal)
+                    if !topArtists.isEmpty { artistsSection }
+                    if !topSongs.isEmpty { songsSection }
+                    if !topAlbums.isEmpty { albumsSection }
+                }
+            }
+            .padding(.vertical)
+        }
+        .foregroundScrollActivity()
+        .miniPlayerBottomSpacing()
+    }
+
+    // MARK: - Hero
+
+    private func hero(_ snapshot: StatsSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+            (Text("You listened for ")
+                + Text("\(StatsFormat.minuteCount(snapshot.totalSeconds).formatted()) minutes")
+                .foregroundColor(EnsembleDesign.Color.accent)
+                + Text(" \(StatsFormat.phrase(for: snapshot.period))."))
+                .font(EnsembleDesign.Typography.screenTitle)
+                .accessibilityIdentifier(StatsIdentifiers.heroTitle)
+
+            if let comparison = StatsFormat.comparison(for: snapshot) {
+                Text(comparison)
+                    .font(EnsembleDesign.Typography.stateMessage)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+
+            if snapshot.songCount > 0 {
+                Text("\(snapshot.songCount.formatted()) different songs · \(snapshot.artistCount.formatted()) artists")
+                    .font(EnsembleDesign.Typography.stateMessage)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+
+            StatsBarChart(snapshot: snapshot)
+                .frame(height: 170)
+        }
+    }
+
+    // MARK: - Sections
+
+    private func sectionHeader(_ kind: StatsRankingKind) -> some View {
+        HStack {
+            EnsembleContentSectionHeader(kind.title)
+            Spacer()
+            NavigationLink {
+                StatsRankingView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+            } label: {
+                Text("See All")
+                    .font(EnsembleDesign.Typography.chipLabel)
+            }
+            .accessibilityIdentifier(StatsIdentifiers.seeAll(kind))
+        }
+        .padding(.horizontal)
+    }
+
+    private var artistsSection: some View {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+            sectionHeader(.artists)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                    ForEach(Array(topArtists.enumerated()), id: \.element.id) { index, entry in
+                        artistCard(rank: index + 1, entry: entry)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func artistCard(rank: Int, entry: StatsEntry) -> some View {
+        let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
+            Text("\(rank)")
+                .font(.system(size: 44, weight: .heavy, design: .rounded))
+                .foregroundColor(EnsembleDesign.Color.accent)
+            StatsEntryArtwork(kind: .artists, entry: entry, items: items, size: .card, dimension: 124)
+            Text(entry.title)
+                .font(EnsembleDesign.Typography.cardTitle)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.leading)
+            Text(StatsFormat.minutes(entry.seconds))
+                .font(EnsembleDesign.Typography.cardSubtitle)
+                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        }
+        .padding(EnsembleDesign.Spacing.md)
+        .frame(width: 148, alignment: .leading)
+        .background(
+            EnsembleDesign.Color.groupedSurface,
+            in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
+
+        if let artist = items.artists[entry.id] {
+            navigationCoordinator.routeLink(to: .artistDetail(artist)) { card }
+                .buttonStyle(.plain)
+        } else {
+            card
+        }
+    }
+
+    private var songsSection: some View {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+            sectionHeader(.songs)
+            VStack(spacing: EnsembleDesign.Spacing.md) {
+                ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, entry in
+                    songRow(rank: index + 1, entry: entry)
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    private func songRow(rank: Int, entry: StatsEntry) -> some View {
+        let track = items.tracks[entry.id]
+        return Button {
+            guard let track else { return }
+            nowPlayingVM.play(tracks: [track])
+        } label: {
+            HStack(spacing: EnsembleDesign.Spacing.md) {
+                Text("\(rank)")
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                    .frame(width: 28)
+                StatsEntryArtwork(kind: .songs, entry: entry, items: items, size: .tiny, dimension: 48)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title)
+                        .font(EnsembleDesign.Typography.rowPrimary)
+                        .foregroundColor(EnsembleDesign.Color.primaryText)
+                        .lineLimit(1)
+                    Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(entry.plays))")
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(track == nil ? 0.5 : 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(StatsIdentifiers.row(.songs, rank: rank))
+    }
+
+    private var albumsSection: some View {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+            sectionHeader(.albums)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                    ForEach(Array(topAlbums.enumerated()), id: \.element.id) { index, entry in
+                        albumTile(rank: index + 1, entry: entry)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func albumTile(rank: Int, entry: StatsEntry) -> some View {
+        let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+            StatsEntryArtwork(
+                kind: .albums, entry: entry, items: items, size: .card,
+                dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
+            )
+            .overlay(alignment: .topLeading) {
+                Text("\(rank)")
+                    .font(.headline.weight(.heavy).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.onAccent)
+                    .padding(.horizontal, EnsembleDesign.Spacing.sm)
+                    .padding(.vertical, EnsembleDesign.Spacing.xxs)
+                    .background(EnsembleDesign.Color.accent, in: Capsule())
+                    .padding(EnsembleDesign.Spacing.sm)
+            }
+            Text(entry.title)
+                .font(EnsembleDesign.Typography.cardTitle)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+                .lineLimit(1)
+            Text(entry.subtitle ?? StatsService.unknownArtistName)
+                .font(EnsembleDesign.Typography.cardSubtitle)
+                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                .lineLimit(1)
+            Text(StatsFormat.minutes(entry.seconds))
+                .font(EnsembleDesign.Typography.cardMetadata)
+                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        }
+        .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
+
+        if let track = items.tracks[entry.id], let destination = NavigationCoordinator.Destination.album(for: track) {
+            navigationCoordinator.routeLink(to: destination) { tile }
+                .buttonStyle(.plain)
+        } else {
+            tile
+        }
+    }
+}
+
+// MARK: - Controls
+
+/// The W M 6M Y All control, the period stepper and the source menu.
+private struct StatsRangeControls: View {
+    let viewModel: StatsViewModel
+
+    private var rangeBinding: Binding<StatsRange> {
+        Binding(
+            get: { viewModel.period.range },
+            set: { range in Task { await viewModel.select(range: range) } }
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: EnsembleDesign.Spacing.md) {
+            Picker("Range", selection: rangeBinding) {
+                ForEach(StatsRange.allCases) { range in
+                    Text(range.shortTitle)
+                        .accessibilityLabel(range.accessibilityName)
+                        .tag(range)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier(StatsIdentifiers.range)
+
+            HStack(spacing: EnsembleDesign.Spacing.sm) {
+                stepButton(direction: -1, systemImage: EnsembleDesign.Icon.back, identifier: StatsIdentifiers.periodPrevious, label: "Previous period")
+                Text(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period))
+                    .font(EnsembleDesign.Typography.cardTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier(StatsIdentifiers.periodTitle)
+                stepButton(direction: 1, systemImage: EnsembleDesign.Icon.chevronRight, identifier: StatsIdentifiers.periodNext, label: "Next period")
+                Spacer(minLength: 0)
+                StatsSourceMenu(viewModel: viewModel)
+            }
+        }
+    }
+
+    private func stepButton(direction: Int, systemImage: String, identifier: String, label: String) -> some View {
+        Button {
+            Task { await viewModel.step(direction) }
+        } label: {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(viewModel.canStep(direction) ? EnsembleDesign.Color.accent : EnsembleDesign.Color.secondaryText.opacity(0.4))
+        .disabled(!viewModel.canStep(direction))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+// MARK: - Chart
+
+private struct StatsBarChart: View {
+    let snapshot: StatsSnapshot
+
+    var body: some View {
+        let range = snapshot.period.range
+        let labels = range.axisLabels
+        Chart(snapshot.buckets) { bucket in
+            BarMark(
+                x: .value("Period", bucket.start, unit: range.barUnit),
+                y: .value("Minutes", bucket.minutes)
+            )
+            .foregroundStyle(EnsembleDesign.Color.accent)
+            .cornerRadius(3)
+        }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: labels.component, count: labels.count)) { _ in
+                AxisValueLabel(format: labels.format, centered: range == .week || range == .month)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { _ in
+                AxisGridLine()
+                AxisValueLabel()
+            }
+        }
+        .accessibilityIdentifier(StatsIdentifiers.heroChart)
+        .accessibilityLabel("Minutes listened")
+    }
+}
+
+// MARK: - Backdrop
+
+/// A soft wash over the top of the screen: a heavy blur of the profile photo when one is set,
+/// otherwise the accent color.
+private struct StatsHeroBackdrop: View {
+    @Environment(DependencyContainer.self) private var deps
+    @State private var image: PlatformImage?
+    @State private var blurred: PlatformImage?
+    private var profileStore: UserProfileStore { deps.userProfileStore }
+
+    private let height: CGFloat = 340
+
+    private var cacheKey: String? {
+        profileStore.profileImageURL.map {
+            "profile|\($0.path)|\(profileStore.profile.lastModified.timeIntervalSinceReferenceDate)"
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if let image {
+                ArtworkDetailBackground(
+                    image: image,
+                    preBlurredImage: blurred,
+                    preBlurredCacheKey: cacheKey,
+                    height: height
+                )
+            } else {
+                LinearGradient(
+                    colors: [EnsembleDesign.Color.accent.opacity(0.28), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: height)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .task(id: cacheKey) { await load() }
+    }
+
+    private func load() async {
+        guard let url = profileStore.profileImageURL, let cacheKey else {
+            image = nil
+            blurred = nil
+            return
+        }
+        #if canImport(UIKit)
+        let loaded = UIImage(contentsOfFile: url.path)
+        #elseif canImport(AppKit)
+        let loaded = NSImage(contentsOf: url)
+        #endif
+        image = loaded
+        blurred = ArtworkBlurRenderer.cachedBlurredImage(forStableKey: cacheKey)
+        guard let loaded, blurred == nil else { return }
+        blurred = await deps.artworkLoader.blurredImage(
+            for: loaded,
+            cacheKey: cacheKey,
+            scheduler: deps.foregroundWorkScheduler
+        )
+    }
+}

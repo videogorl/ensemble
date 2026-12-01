@@ -474,7 +474,7 @@ public struct RootView: View {
         guard sidebarSelection?.correspondingTab != tab else { return }
 
         switch tab {
-        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search:
+        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search, .stats:
             clearSidebarPinPath()
             sidebarSelection = .library(tab)
         case .downloads, .settings:

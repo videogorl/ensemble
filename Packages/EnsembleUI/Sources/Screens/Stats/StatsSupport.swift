@@ -1,0 +1,243 @@
+import EnsembleDesignTokens
+import EnsembleCore
+import SwiftUI
+
+/// Stable accessibility identifiers for scripted UI tests.
+enum StatsIdentifiers {
+    static let screen = "stats.screen"
+    static let range = "stats.range"
+    static let periodPrevious = "stats.period.previous"
+    static let periodNext = "stats.period.next"
+    static let periodTitle = "stats.period.title"
+    static let sourceMenu = "stats.source"
+    static let heroTitle = "stats.hero.title"
+    static let heroChart = "stats.hero.chart"
+    static let empty = "stats.empty"
+    static func seeAll(_ kind: StatsRankingKind) -> String { "stats.\(kind.rawValue).seeAll" }
+    static func row(_ kind: StatsRankingKind, rank: Int) -> String { "stats.\(kind.rawValue).row.\(rank)" }
+    static let metricPicker = "stats.ranking.metric"
+    static let saveAsPlaylist = "stats.ranking.saveAsPlaylist"
+    static let yourWeekCard = "home.yourWeek"
+}
+
+enum StatsRankingKind: String {
+    case songs
+    case artists
+    case albums
+
+    var title: String {
+        switch self {
+        case .songs: return "Top Songs"
+        case .artists: return "Top Artists"
+        case .albums: return "Top Albums"
+        }
+    }
+}
+
+extension StatsRange {
+    var shortTitle: String {
+        switch self {
+        case .week: return "W"
+        case .month: return "M"
+        case .sixMonths: return "6M"
+        case .year: return "Y"
+        case .allTime: return "All"
+        }
+    }
+
+    var accessibilityName: String {
+        switch self {
+        case .week: return "Week"
+        case .month: return "Month"
+        case .sixMonths: return "6 Months"
+        case .year: return "Year"
+        case .allTime: return "All Time"
+        }
+    }
+
+    /// The span a hero chart bar covers.
+    var barUnit: Calendar.Component {
+        switch self {
+        case .week, .month: return .day
+        case .sixMonths: return .weekOfYear
+        case .year: return .month
+        case .allTime: return .year
+        }
+    }
+
+    /// Where the chart labels its time axis, and how.
+    var axisLabels: (component: Calendar.Component, count: Int, format: Date.FormatStyle) {
+        switch self {
+        case .week: return (.day, 1, .dateTime.weekday(.abbreviated))
+        case .month: return (.day, 7, .dateTime.day())
+        case .sixMonths: return (.month, 1, .dateTime.month(.abbreviated))
+        case .year: return (.month, 1, .dateTime.month(.narrow))
+        case .allTime: return (.year, 1, .dateTime.year())
+        }
+    }
+}
+
+enum StatsFormat {
+    /// "1,234 min", never "0 min" for time that was heard.
+    static func minutes(_ seconds: TimeInterval) -> String {
+        "\(minuteCount(seconds).formatted()) min"
+    }
+
+    static func minuteCount(_ seconds: TimeInterval) -> Int {
+        seconds > 0 ? max(1, Int((seconds / 60).rounded())) : 0
+    }
+
+    static func plays(_ count: Int) -> String {
+        count == 1 ? "1 play" : "\(count.formatted()) plays"
+    }
+
+    /// "Nov 24 – 30, 2026", "November 2026", "Jun – Nov 2026", "2026" or "All Time".
+    static func periodTitle(for snapshot: StatsSnapshot?, period: StatsPeriod) -> String {
+        guard period.range != .allTime else { return "All Time" }
+        guard let interval = snapshot?.interval else { return period.range.accessibilityName }
+        let last = interval.end.addingTimeInterval(-1)
+        switch period.range {
+        case .week:
+            return (interval.start..<last).formatted(.interval.month(.abbreviated).day().year())
+        case .month:
+            return interval.start.formatted(.dateTime.month(.wide).year())
+        case .sixMonths:
+            return (interval.start..<last).formatted(.interval.month(.abbreviated).year())
+        case .year:
+            return interval.start.formatted(.dateTime.year())
+        case .allTime:
+            return "All Time"
+        }
+    }
+
+    /// The tail of "You listened for N minutes …".
+    static func phrase(for period: StatsPeriod) -> String {
+        let current = period.offset == 0
+        switch period.range {
+        case .week: return current ? "this week" : "that week"
+        case .month: return current ? "this month" : "that month"
+        case .sixMonths: return current ? "in the last 6 months" : "in those 6 months"
+        case .year: return current ? "this year" : "that year"
+        case .allTime: return "in all"
+        }
+    }
+
+    static func previousName(for period: StatsPeriod) -> String {
+        let current = period.offset == 0
+        switch period.range {
+        case .week: return current ? "last week" : "the week before"
+        case .month: return current ? "last month" : "the month before"
+        case .sixMonths: return "the 6 months before"
+        case .year: return current ? "last year" : "the year before"
+        case .allTime: return ""
+        }
+    }
+
+    /// "12% more than last week", or nil when there is nothing to compare.
+    static func comparison(for snapshot: StatsSnapshot) -> String? {
+        guard let change = snapshot.changeFraction else { return nil }
+        let percent = Int((abs(change) * 100).rounded())
+        let name = previousName(for: snapshot.period)
+        if percent == 0 { return "About the same as \(name)" }
+        return "\(percent)% \(change > 0 ? "more" : "less") than \(name)"
+    }
+}
+
+/// Artwork for a ranked entry from its library row, or a placeholder when the song left the library.
+struct StatsEntryArtwork: View {
+    let kind: StatsRankingKind
+    let entry: StatsEntry
+    let items: StatsLibraryItems
+    let size: ArtworkSize
+    let dimension: CGFloat
+
+    var body: some View {
+        content
+            .frame(width: dimension, height: dimension)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch kind {
+        case .songs:
+            if let track = items.tracks[entry.id] {
+                ArtworkView(track: track, size: size, isResponsive: true)
+            } else {
+                placeholder(systemImage: EnsembleDesign.Icon.musicNote, radius: ArtworkCornerRadius.square(for: dimension))
+            }
+        case .albums:
+            if let album = items.albums[entry.id] {
+                ArtworkView(album: album, size: size, isResponsive: true)
+            } else if let track = items.tracks[entry.id] {
+                ArtworkView(track: track, size: size, isResponsive: true)
+            } else {
+                placeholder(systemImage: EnsembleDesign.Icon.album, radius: ArtworkCornerRadius.square(for: dimension))
+            }
+        case .artists:
+            let radius = ArtworkCornerRadius.circle(for: dimension)
+            if let artist = items.artists[entry.id] {
+                ArtworkView(artist: artist, size: size, cornerRadius: radius, isResponsive: true)
+            } else {
+                placeholder(systemImage: EnsembleDesign.Icon.artist, radius: radius)
+            }
+        }
+    }
+
+    private func placeholder(systemImage: String, radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(EnsembleDesign.Color.placeholderArtwork)
+            .overlay {
+                Image(systemName: systemImage)
+                    .foregroundColor(EnsembleDesign.Color.placeholderArtworkIcon)
+            }
+    }
+}
+
+/// "All Sources" or one enabled source; the choice filters every number on Stats.
+struct StatsSourceMenu: View {
+    let viewModel: StatsViewModel
+    @Environment(DependencyContainer.self) private var deps
+
+    private var sources: [(key: String, label: String)] {
+        deps.accountManager.enabledSources().compactMap { source in
+            let key = source.compositeKey
+            guard let presentation = deps.accountManager.sourcePresentation(for: key) else { return nil }
+            return (key, mediaDetailSourceLabel(
+                sourceType: source.type,
+                presentation: presentation,
+                demoModeEnabled: deps.settingsManager.demoModeEnabled
+            ))
+        }
+    }
+
+    private var selectedLabel: String {
+        sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
+    }
+
+    private var sourceBinding: Binding<String?> {
+        Binding(
+            get: { viewModel.sourceCompositeKey },
+            set: { key in Task { await viewModel.select(sourceCompositeKey: key) } }
+        )
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Source", selection: sourceBinding) {
+                Text("All Sources").tag(String?.none)
+                ForEach(sources, id: \.key) { source in
+                    Text(source.label).tag(String?.some(source.key))
+                }
+            }
+        } label: {
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                Text(selectedLabel)
+                    .lineLimit(1)
+                Image(systemName: EnsembleDesign.Icon.chevronDown)
+                    .font(.caption.weight(.semibold))
+            }
+            .font(EnsembleDesign.Typography.chipLabel)
+        }
+        .accessibilityIdentifier(StatsIdentifiers.sourceMenu)
+    }
+}

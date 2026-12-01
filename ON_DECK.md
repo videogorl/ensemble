@@ -1294,3 +1294,10 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Evidence: the recorder saves a listen at 90% and again when it ends, so a listen that has not reached 90%
   when the app is force-quit or crashes is never written (a skip in progress). Impact: slightly low skip
   counts after a quit. Next step: if it matters, also save on app backgrounding; not built.
+
+## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
+
+- Evidence: `HomeView.loadProfileBackgroundImage` and `StatsHeroBackdrop` (Screens/Stats/StatsView.swift) both load the
+  profile photo, look up the cached blur and ask `artworkLoader.blurredImage`.
+- Impact: two copies of about 25 lines drift apart. Not a defect.
+- Next step: extract one `ProfilePhotoBackdrop` view and use it in both, when Home is next touched.

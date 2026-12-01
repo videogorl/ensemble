@@ -1529,3 +1529,23 @@ Verified against the local server with both tokens; not run on a device.
   made in other Plex clients; your own Ensemble plays are not doubled.
 - On a shared Plex library (a non-owner account), only that user's plays import.
 - Switch Listening History off, sync: nothing imports.
+
+## Stats step 3: Stats screen, list pages, tab and Home card (feat/stats-replay-view)
+
+Built and unit-tested (StatsService, tab decoding); nothing here ran on a simulator or device.
+
+- iPhone: Stats is under More by default, and Edit Tabs can promote it into the tab bar. A tab bar saved before
+  this build keeps its tabs. On iPad and Mac, Stats is a sidebar row under Library.
+- Stats: W / M / 6M / Y / All change the numbers, chart and period label; the arrows step to earlier periods and
+  stop at the current one and at the first listen; All Time has no stepping. "All Sources" and one source change
+  every number.
+- Hero: the sentence, the comparison line, the song and artist counts and the bar chart (days, days, weeks,
+  months, years) use the accent color; with a profile photo set, the top of the screen is a soft blur of it.
+- Top Artists, Top Songs (four rows) and Top Albums show only when they have data; an empty log shows
+  "Stats fills in as you listen." Tapping a song row plays it; artist and album tiles open the library page.
+- See All opens each ranked page: Songs has Play, Shuffle and Radio in the library header, rows tap to play and
+  carry the song context menu, Minutes/Plays reorders, "Save as Playlist" in the menu opens the playlist picker.
+  Songs deleted from the library list under "Not in Your Library" and do not play.
+- Home: the "Your Week" card shows this week's minutes, the change, the top artist and seven bars; it opens
+  Stats and is absent with an empty log.
+- Light and dark mode, Dynamic Type at the largest size, and the Mac window at narrow and wide widths.

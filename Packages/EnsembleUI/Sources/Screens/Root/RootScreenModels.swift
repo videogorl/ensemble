@@ -28,6 +28,7 @@ final class RootScreenModels: ObservableObject {
         accountManager: dependencies.accountManager
     )
     lazy var downloads = DownloadsViewModel(dependencies: dependencies)
+    lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository)
 
     init(dependencies: DependencyContainer, navigationCoordinator: NavigationCoordinator) {
         self.dependencies = dependencies

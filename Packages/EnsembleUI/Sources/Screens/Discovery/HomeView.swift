@@ -235,6 +235,9 @@ public struct HomeView: View {
     private var hubsScrollView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
+                #if !os(tvOS)
+                YourWeekCard()
+                #endif
                 ForEach(viewModel.hubs) { hub in
                     HubSection(
                         hub: hub,

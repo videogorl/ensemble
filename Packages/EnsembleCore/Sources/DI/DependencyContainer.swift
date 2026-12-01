@@ -23,6 +23,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let playlistRepository: PlaylistRepositoryProtocol
     public let syncCursorRepository: SyncCursorRepositoryProtocol
     public let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
+    public let statsService: StatsService
     public let hubRepository: HubRepositoryProtocol
     public let moodRepository: MoodRepository
     public let downloadManager: DownloadManagerProtocol
@@ -209,6 +210,7 @@ public final class DependencyContainer: @unchecked Sendable {
         playlistRepository = core.playlistRepository
         syncCursorRepository = core.syncCursorRepository
         listeningHistoryRepository = core.listeningHistoryRepository
+        statsService = StatsService(reader: ListeningHistoryRepository(coreDataStack: core.coreDataStack))
         hubRepository = core.hubRepository
         moodRepository = core.moodRepository
         downloadManager = core.downloadManager

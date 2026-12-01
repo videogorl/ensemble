@@ -271,6 +271,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
     case favorites = "Favorites"
     case search = "Search"
     case downloads = "Downloads"
+    case stats = "Stats"
     case settings = "Settings"
     
     public var id: String { rawValue }
@@ -295,6 +296,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
         case .favorites: return "heart"
         case .search: return "magnifyingglass"
         case .downloads: return "arrow.down.circle"
+        case .stats: return "chart.bar.xaxis"
         case .settings: return "gear"
         }
     }
