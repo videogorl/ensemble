@@ -146,8 +146,8 @@ final class StatsUITests: XCTestCase {
         let firstCell = app.cells.firstMatch
         check(firstCell.waitForExistence(timeout: 30), "the Top Songs page lists rows")
         Thread.sleep(forTimeInterval: 2)
-        let minutesLabel = firstCell.label
-        let labels = (0..<min(3, app.cells.count)).map { app.cells.element(boundBy: $0).label }
+        let minutesLabel = cellText(firstCell)
+        let labels = (0..<min(3, app.cells.count)).map { cellText(app.cells.element(boundBy: $0)) }
         log("Top Songs rows (Minutes): \(labels)")
         check(minutesLabel.contains("min"), "row 1 shows a minutes measure: \(minutesLabel)")
         check(minutesLabel.hasPrefix("1") || minutesLabel.contains("1,") || minutesLabel.contains("1 "), "row 1 shows its rank: \(minutesLabel)")
@@ -160,8 +160,8 @@ final class StatsUITests: XCTestCase {
         let metric = el("stats.ranking.metric")
         if metric.exists {
             metric.buttons.element(boundBy: 1).tap()
-            check(waitUntil(15) { app.cells.firstMatch.label != minutesLabel }, "the Plays switch changes the measure text")
-            let plays = app.cells.firstMatch.label
+            check(waitUntil(15) { self.cellText(self.app.cells.firstMatch) != minutesLabel }, "the Plays switch changes the measure text")
+            let plays = cellText(app.cells.firstMatch)
             log("Top Songs rows (Plays): \(plays)")
             check(plays.contains("play"), "row 1 shows a plays measure: \(plays)")
             metric.buttons.element(boundBy: 0).tap()
@@ -170,13 +170,13 @@ final class StatsUITests: XCTestCase {
             check(false, "the Minutes/Plays switch exists")
         }
 
-        check(app.buttons["Play"].exists, "Play button exists")
+        check(app.buttons.matching(NSPredicate(format: "label == 'Play' AND identifier != 'play.fill'")).firstMatch.exists, "Play button exists")
         check(app.buttons["Shuffle"].exists, "Shuffle button exists")
         let radio = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'radio'")).firstMatch
         check(radio.exists, "Radio button exists (\(radio.exists ? radio.label : "none"))")
 
         let before = playbackFields()
-        app.buttons["Play"].tap()
+        app.buttons.matching(NSPredicate(format: "label == 'Play' AND identifier != 'play.fill'")).firstMatch.tap()
         let playing = waitUntil(90) { self.playbackFields()["state"] == "playing" && self.playbackFields()["id"] != before["id"] }
         let fields = playbackFields()
         log("after Play: state=\(fields["state"] ?? "") id=\(fields["id"] ?? "") count=\(fields["count"] ?? "") idx=\(fields["idx"] ?? "")")
@@ -327,6 +327,13 @@ final class StatsUITests: XCTestCase {
     private func tab(_ name: String) -> XCUIElement { app.tabBars.buttons[name] }
 
     /// Selects a tab and returns to its first screen: a second tap pops the navigation stack.
+    /// A table cell's visible text: its own label, or the texts inside it.
+    private func cellText(_ cell: XCUIElement) -> String {
+        guard cell.exists else { return "" }
+        if !cell.label.isEmpty { return cell.label }
+        return cell.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+    }
+
     private func popToRoot(_ name: String) {
         let button = tab(name)
         guard button.waitForExistence(timeout: 20) else { return }
