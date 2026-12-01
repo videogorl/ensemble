@@ -80,7 +80,12 @@ public actor ListeningHistoryImporter {
                 // The read is inclusive of `since`, so the boundary second's earlier rows are dropped here.
                 let cutoff = SettingsManager.listeningHistoryClearedAt(in: defaults)
                 let kept = page.entries.filter { entry in cutoff.map { entry.playedAt > $0 } ?? true }
-                added += try await history.importListens(kept.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) })
+                // The store checks the cutoff again when it writes, so a Clear that lands meanwhile wins.
+                let defaults = self.defaults
+                added += try await history.importListens(
+                    kept.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) },
+                    clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) }
+                )
                 guard let coveredThrough = page.coveredThrough, let coveredFrom = page.coveredFrom else {
                     // More results with nothing in this page is a failed read, not an end.
                     if page.nextOffset != nil { throw ImportError.emptyPageWithMoreResults }

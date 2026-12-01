@@ -76,10 +76,52 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         _ = try await repository.upsertSyncedListens([listen("other:2", track: "t1", at: 11_000, origin: .ensemble)])
         count = try await repository.count()
         XCTAssertEqual(count, 5)
-        _ = try await repository.upsertSyncedListens([listen("other:3", track: "t1", at: 9_500, origin: .ensemble)])
+        _ = try await repository.upsertSyncedListens([listen("other:3", track: "t1", at: 10_050.45, origin: .ensemble)])
         let rows = try await repository.fetchListens(limit: 10)
         XCTAssertEqual(rows.filter { $0.origin == .appleCountDelta }.count, 0)
         XCTAssertEqual(rows.count, 5)
+    }
+
+    func testAClearWinsOverImportsAndDeletesQueuedBeforeIt() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        let cutoff = Date(timeIntervalSince1970: 5_000)
+        // Rows from before the Clear that were still on their way are dropped when written.
+        let added = try await repository.importListens(
+            [listen("plex:old", at: 4_000, origin: .plexHistory), listen("plex:new", at: 6_000, origin: .plexHistory)],
+            clearedAt: { cutoff }
+        )
+        XCTAssertEqual(added, 1)
+        let counted = try await repository.importCountDeltas(
+            sourceCompositeKey: source,
+            [CountDelta(trackKey: "t9", title: "T", artistName: nil, albumName: nil, added: 2,
+                        since: Date(timeIntervalSince1970: 1_000), until: Date(timeIntervalSince1970: 7_000),
+                        playedAt: Date(timeIntervalSince1970: 4_500))],
+            clearedAt: { cutoff }
+        )
+        XCTAssertEqual(counted, 0)
+
+        // A delete through the cutoff keeps a listen that began after it.
+        try await repository.record(listen("early", track: "t2", at: 4_900, origin: .ensemble))
+        try await repository.deleteListens(startedThrough: cutoff)
+        let ids = try await repository.fetchListens(limit: 10).map(\.id)
+        XCTAssertEqual(ids, ["plex:new"])
+    }
+
+    func testCountDeltasSubtractEnsemblePlaysFinishedInTheWindowIncludingOneThatStartedBefore() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        // Started before the window (during the earlier read) and finished inside it; and one that
+        // finished before the window opened.
+        try await repository.record(listen("began-before", track: "t1", at: 9_950, origin: .ensemble))
+        try await repository.record(listen("long-before", track: "t1", at: 8_000, origin: .ensemble))
+        let delta = CountDelta(
+            trackKey: "t1", title: "Song t1", artistName: nil, albumName: nil, added: 2,
+            since: Date(timeIntervalSince1970: 10_000), until: Date(timeIntervalSince1970: 11_000),
+            playedAt: Date(timeIntervalSince1970: 10_500)
+        )
+        let first = try await repository.importCountDeltas(sourceCompositeKey: source, [delta], clearedAt: { nil })
+        XCTAssertEqual(first, 1)
+        let again = try await repository.importCountDeltas(sourceCompositeKey: source, [delta], clearedAt: { nil })
+        XCTAssertEqual(again, 0)
     }
 
     func testALocalSkipNeverSuppressesAnImportedPlay() async throws {
