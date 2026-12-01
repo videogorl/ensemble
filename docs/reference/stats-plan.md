@@ -1,6 +1,6 @@
 # Stats: build plan
 
-Status: proposed on 2026-11-30, awaiting Felicity's approval. Nothing is built.
+Status: approved by Felicity on 2026-11-30. Steps 1 and 2 are approved to build; later steps need a go-ahead.
 Task record: [Ensemble: Stats view](https://app.notion.com/p/4291906996c081db9a8edc82445ac859).
 
 ## 1. What we are building
@@ -29,6 +29,7 @@ from this week to all time, across every connected source.
 | Ranking | Minutes by default, with a Plays switch on lists. |
 | Structure | Two screens: Stats, then Insights. |
 | Apple Music | Joins from the day the feature ships. No notice in the UI. |
+| A play | Reaching 90% of the track. |
 | Rooms | Not tracked. "Devices" is enough. |
 | Colors | Accent color for charts; profile photo colors for the hero when a photo is set. |
 | Privacy | A "Listening History" switch in general settings, on by default, with "Clear Listening History". History syncs through the user's private iCloud. |
@@ -145,16 +146,15 @@ Rigor: step 1 adds a Core Data model version, so it gets the full migration
 check. Physical iPhone checks owed by each step go in
 `physical-device-backlog.md`.
 
-## 6. Open questions
+## 6. Answered questions (Felicity, 2026-11-30)
 
-1. **What is a play?** Proposed: a play is reaching 90% (matches Plex and the
-   current scrobble rule); a skip is moving on before that after at least two
-   seconds; minutes always count the seconds actually heard.
-2. **Should imported Plex history also be saved to iCloud?** It protects
-   history if the server is rebuilt, at the cost of more iCloud data.
-   Proposed: no for now.
+1. **What is a play?** Reaching 90%, matching Plex and the current scrobble
+   rule. Moving on before that, after at least two seconds, is a skip.
+   Minutes always count the seconds actually heard.
+2. **Imported Plex history is not saved to iCloud.** It is fetched again
+   from the server.
 3. **Shared Plex libraries.** On a server you own, other people's plays are
-   excluded. Proposed: yes, always.
+   excluded (proposed default, not yet confirmed).
 
 ## 7. Risks
 
