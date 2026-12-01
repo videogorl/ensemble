@@ -201,7 +201,7 @@ extension StatsService {
         }
         return InsightCard(
             kind: .listeningTime, headline: headline,
-            number: "\(Int(((earlierAverage * Double(earlier.count) + recentAverage * Double(recent.count)) / Double(bars.count)).rounded()).formatted())",
+            number: "\(Int((snapshot.totalMinutes / Double(bars.count)).rounded()).formatted())",
             numberCaption: "minutes a \(noun), on average",
             facts: facts,
             chart: .trend(
