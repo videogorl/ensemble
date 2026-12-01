@@ -42,4 +42,9 @@ Listening history is personal data about what the user plays.
 - Clear deletes this device's iCloud records and local rows, never another device's records, and rows downloaded
   from before the Clear are not applied. A missing, partial, or failed CloudKit response, a remote deletion, a
   deleted zone, or an account change never deletes local rows; it only makes the device upload its days again.
-- With the switch off nothing new is recorded or uploaded; downloads still apply.
+- With the switch off nothing new is recorded or uploaded, and queued days wait and resume when it is turned on;
+  downloads still apply.
+- A synced row never goes backwards (less heard, or un-completed), and the Clear cutoff is checked where rows are
+  written, so a late or reordered download cannot bring back what a Clear removed or lower a finished play.
+- The author id is device-bound (Keychain, this device only). Records under this device's own name are merged by row
+  id, never replaced, in case an id was copied by a restore.

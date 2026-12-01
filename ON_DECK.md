@@ -1350,8 +1350,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   token (`ListeningCloudStore.fetchChanges`), run on launch, foreground and the Mac's 60 s refresh. Sharing the engine
   does not make the engine's own manual fetch reach the server (commit 8580723c). Unverified against real CloudKit:
   whether the token read returns other devices' days promptly, and the cost of the read on the 60 s Mac refresh.
-- The one private-database engine also fetches zones nobody hosts (it ignores their records and never changes them),
-  such as the per-playlist zones planned for cross-source playlists. That costs fetch traffic only.
+- The engine now fetches and sends only the zones it hosts (`nextFetchChangesOptions`, and queued database changes for
+  other zones are dropped at start), so another feature's zones are neither read nor repaired by it.
+- A Clear that lands while a download is being written is handled by re-checking the cutoff inside the write, not by a
+  lock across the two Core Data contexts; a save that slips between the final check and the commit would survive
+  until the next Clear. Suspected, narrow; fix only if seen.
 - The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so
   both would write the same `<deviceID>.<day>` records and overwrite each other. Next step: decide whether to move
   it to the Keychain with `ThisDeviceOnly` or to regenerate it when a restore is detected.

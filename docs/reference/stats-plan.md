@@ -121,6 +121,22 @@ hundred records per device instead of ten thousand. Other devices' days are upse
 
 - Only origins in `ListenOrigin.synced` (`ensemble`) upload; Apple play-count rows are derived on each device. Imported Plex rows are not
   uploaded; any device can fetch them from the server again (see open question 2).
+- Day records use UTC days (`<deviceID>.<yyyy-MM-dd>`), so a record's rows do not move with the device time zone.
+  A day with more than 1,500 rows continues in `<deviceID>.<day>~1`, `~2` and so on. A development install that wrote
+  local-day records keeps them; the same rows then also arrive under UTC names, which is harmless (upsert by id).
+- The author id is a Keychain item of the this-device-only class (`UserDefaults` only when the Keychain is
+  unavailable; an older `UserDefaults` id is adopted into the Keychain once and removed). A restore cannot be told
+  from the original, so a day record is never replaced blindly: records under this device's own name are read like
+  any other, a save conflict first merges the server's rows by id, and the resend is the union.
+- A stored row never goes backwards: an incoming copy with the same id that heard less, or is not completed while
+  the stored one is, is dropped, so the engine and the direct read can deliver a day in either order. The Clear
+  cutoff is read inside the write. A direct read that started before an account change or zone reset applies
+  nothing and saves no token.
+- The engine fetches and sends only the zones it hosts (settings and registered handlers). Settings fetches and sends
+  are scoped to the settings zone and return on settings alone; the listening read runs on its own. A batch holds
+  at most 100 records and 4 MB of payloads, and settings go out before any listening payload is built.
+- Uploads wait while Listening History is off; queued days resume when it is turned on. On start the last three
+  days are queued again, which covers a row saved just before a quit.
 - Authorship needs no new column: a row's id is `<deviceID>:<uuid>`. A device uploads the synced rows whose id
   names it (ids from before this step, which name no one, are its own), so a row that arrived from another device
   is never uploaded again. A downloaded row must carry the uploader's prefix, or it is refused.
@@ -130,7 +146,8 @@ hundred records per device instead of ten thousand. Other devices' days are upse
   change token (applied by row id, so overlap with the engine's delivery is harmless; the token moves only past
   pages that were applied, and deletions are ignored). It runs with the settings refresh, not more often.
 - Listening History off: nothing is recorded, so nothing new uploads; downloads are still applied.
-- Clear: deletes this device's day records from iCloud and its local rows. Other devices' records stay. Downloaded
+- Clear: deletes this device's day records from iCloud (including days whose first save was still queued; the
+  deletes survive a sign-out) and its local rows. Other devices' records stay. Downloaded
   rows dated at or before the cleared-at time are not applied. Nothing is ever deleted or cleared from an
   unavailable or partial CloudKit response, a remote deletion, an account change or a deleted zone; those only
   make this device upload its days again.
