@@ -1423,9 +1423,16 @@ Checked offline on the Mac only. The real shader matches the approved look withi
 11.25% past each side of them (7.1% in Low Power Mode), inside the 12.5% margin; with 24 bands and all three layers (Macs
 with two cores) it reaches 20%, so a faint edge can remain there. The real analysis code, run on four loud Plex songs
 (-10.1 to -6.1 LUFS), dropped from 66-89% of on-screen levels at the ceiling to 0-1%, with 3.4 to 5.2 times the movement.
-None of it has been seen in the running app.
+Felicity tried the changes up to `3af3b535` and liked them.
 
-- Mac and iPad, content area wider than about 1,125 pt: both edges of Aurora fade out with no straight cut, with the
+After that, the width limit rose from 900 to 1080 pt, large screens went from 48 to 60 bands (phones keep 48), and the
+attack time dropped from 30 to 15 ms. Offline, Aurora reaches 80% of a short burst's height in 43 ms instead of 69 ms,
+and 60 updates a second was no faster. On Minibar, a Retina Mac surface takes 5.15 ms of GPU time a frame, up from
+3.60 ms. With 60 bands the glow reaches 9.4% past each side. These later changes haven't been seen in the running app.
+
+- iPad: scrolling, heat and battery with Aurora on at the new width and band count.
+- Beats look quicker but don't flicker, on both a loud and a quiet song.
+- Mac and iPad, content area wider than about 1,350 pt: both edges of Aurora fade out with no straight cut, with the
   sidebar open and closed. Aurora stays centered on the mini player and never draws over the sidebar.
 - iPhone, and a Mac or iPad content area narrower than 480 pt: Aurora is cropped evenly on both sides, not squeezed.
 - A loud song keeps moving, and a long loud section settles over a few seconds without visible pumping. A quiet song

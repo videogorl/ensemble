@@ -54,8 +54,8 @@ public struct AuroraVisualizationView: View {
     /// Narrower hosts crop the edges of the curve instead of squeezing it.
     private let minimumActiveWidth: CGFloat = 480
 
-    /// Surface width relative to the active bands. The outermost glow reaches
-    /// 11.25% past each side, so it fades out before the surface ends.
+    /// Surface width relative to the active bands. With 48 bands the outermost glow
+    /// reaches 11.25% past each side (less with 60), so it fades out before the surface ends.
     private let surfaceWidthScale: CGFloat = 1.25
 
     // MARK: - Init
