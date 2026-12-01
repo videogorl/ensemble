@@ -399,22 +399,27 @@ public actor LibraryWriter {
         }
     }
 
+    /// The stored header and body of one playlist, read on the main-queue context; nil when it is not stored.
+    private func storedBody(ofPlaylist id: String, for scope: String) async throws -> (header: PlaylistUpsertInput, items: [PlaylistItem])? {
+        guard let cached = try await playlistRepository.fetchPlaylist(ratingKey: id, sourceCompositeKey: scope) else { return nil }
+        // The object belongs to the main-queue context.
+        return await MainActor.run {
+            (PlaylistUpsertInput(
+                ratingKey: cached.ratingKey, key: cached.key, title: cached.title, summary: cached.summary,
+                compositePath: cached.compositePath, isSmart: cached.isSmart, duration: nil, trackCount: nil,
+                dateAdded: cached.dateAdded,
+                // The server's date stays, so the next read of the changed playlist replaces this body.
+                dateModified: cached.dateModified, lastPlayed: cached.lastPlayed
+            ), cached.playlistItemsArray.map(PlaylistItem.init(from:)))
+        }
+    }
+
     /// Appends tracks the user just added to a playlist, before the server shows them. The stored body is
     /// read, merged and saved inside one serialized operation, so two adds in a row both survive. Tracks the
     /// playlist already holds are skipped. Returns the track count afterwards, or nil when the playlist is not stored.
     public func appendLocally(_ tracks: [Track], toPlaylist id: String, for scope: String) async throws -> Int? {
         try await serialized {
-            guard let cached = try await self.playlistRepository.fetchPlaylist(ratingKey: id, sourceCompositeKey: scope) else { return nil }
-            // The object belongs to the main-queue context.
-            let (header, items) = await MainActor.run {
-                (PlaylistUpsertInput(
-                    ratingKey: cached.ratingKey, key: cached.key, title: cached.title, summary: cached.summary,
-                    compositePath: cached.compositePath, isSmart: cached.isSmart, duration: nil, trackCount: nil,
-                    dateAdded: cached.dateAdded,
-                    // The server's date stays, so the next read of the changed playlist replaces this body.
-                    dateModified: cached.dateModified, lastPlayed: cached.lastPlayed
-                ), cached.playlistItemsArray.map(PlaylistItem.init(from:)))
-            }
+            guard let (header, items) = try await self.storedBody(ofPlaylist: id, for: scope) else { return nil }
             let newTracks = PlaylistActionService().tracks(tracks, excluding: items.map(\.track))
             guard !newTracks.isEmpty else { return items.count }
 
@@ -427,6 +432,27 @@ public actor LibraryWriter {
                 body: snapshots, scope: scope, existing: existing
             )
             return snapshots.count
+        }
+    }
+
+    /// Drops the entry the user just removed from a playlist, before the server's list shows it, so the next
+    /// removal starts from the accepted edit. Reads that began earlier cannot restore it. Returns false, and
+    /// stores nothing, when the playlist or entry is not stored or a remaining row could not be kept.
+    public func removeLocally(playlistItemID: String, fromPlaylist id: String, for scope: String) async throws -> Bool {
+        try await serialized {
+            guard let (header, items) = try await self.storedBody(ofPlaylist: id, for: scope),
+                  let index = items.firstIndex(where: { $0.playlistItemID == playlistItemID }) else { return false }
+            var remaining = items
+            remaining.remove(at: index)
+            let snapshots = remaining.compactMap { PlaylistTrackSnapshot($0.track, playlistItemID: $0.playlistItemID) }
+            guard snapshots.count == remaining.count else { return false }
+            let existing = try await self.playlistRepository.fetchPlaylistSyncStates(forSource: scope)[id]
+            self.noteLocalEdit(id, in: scope)
+            try await self.write(
+                header.replacing(duration: Int(snapshots.reduce(0) { $0 + $1.duration } * 1_000), trackCount: snapshots.count),
+                body: snapshots, scope: scope, existing: existing
+            )
+            return true
         }
     }
 

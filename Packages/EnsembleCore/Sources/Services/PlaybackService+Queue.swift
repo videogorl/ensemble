@@ -403,8 +403,25 @@ extension PlaybackService {
     }
 
     /// Creates a QueueItem stamped with the current streaming quality
-    func makeQueueItem(track: Track, source: QueueItemSource) -> QueueItem {
-        QueueItem(track: track, source: source, streamingQuality: currentQueueQuality(for: track))
+    func makeQueueItem(track: Track, source: QueueItemSource, playlistOrigin: PlaylistQueueOrigin? = nil) -> QueueItem {
+        QueueItem(
+            track: track,
+            source: source,
+            streamingQuality: currentQueueQuality(for: track),
+            playlistOrigin: playlistOrigin
+        )
+    }
+
+    /// Queue items for `tracks`, each carrying its playlist entry. Make them before shuffling: the nth copy
+    /// of a song takes the nth entry in playlist order.
+    func makeQueueItems(
+        tracks: [Track],
+        source: QueueItemSource,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+    ) -> [QueueItem] {
+        zip(tracks, playlistOrigins.origins(for: tracks)).map {
+            makeQueueItem(track: $0, source: source, playlistOrigin: $1)
+        }
     }
 
     @MainActor
@@ -744,9 +761,14 @@ extension PlaybackService {
 
     /// Add tracks after the existing Up Next items, preserving action and track order.
     public func playNext(_ tracks: [Track]) {
+        playNext(tracks, playlistOrigins: PlaylistQueueOrigins())
+    }
+
+    /// Add a whole playlist's tracks after the existing Up Next items; each remembers its playlist entry.
+    public func playNext(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
         guard !tracks.isEmpty else { return }
-        guard startPlaybackIfNoCurrentItem(tracks) == false else { return }
-        let items = tracks.map { makeQueueItem(track: $0, source: .upNext) }
+        guard startPlaybackIfNoCurrentItem(tracks, playlistOrigins: playlistOrigins) == false else { return }
+        let items = makeQueueItems(tracks: tracks, source: .upNext, playlistOrigins: playlistOrigins)
         queueController.insertUpNext(
             items,
             queue: &queue,
@@ -760,9 +782,16 @@ extension PlaybackService {
 
     /// Play Next or Play Last with nothing to add to starts playback (G10); with a
     /// queue, even a paused one, they only edit it.
-    func startPlaybackIfNoCurrentItem(_ tracks: [Track]) -> Bool {
+    func startPlaybackIfNoCurrentItem(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) -> Bool {
         guard !queue.indices.contains(currentQueueIndex) else { return false }
-        Task { await play(tracks: tracks, startingAt: 0) }
+        Task {
+            await play(
+                tracks: tracks,
+                startingAt: 0,
+                context: PlaybackStartContext(playlistOrigins: playlistOrigins)
+            )
+            await checkAndRefreshAutoplayQueue()
+        }
         return true
     }
 
@@ -773,9 +802,14 @@ extension PlaybackService {
 
     /// Add tracks to end of the "real" queue (before autoplay tracks)
     public func playLast(_ tracks: [Track]) {
+        playLast(tracks, playlistOrigins: PlaylistQueueOrigins())
+    }
+
+    /// Add a whole playlist's tracks to the end of the queue; each remembers its playlist entry.
+    public func playLast(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
         guard !tracks.isEmpty else { return }
-        guard startPlaybackIfNoCurrentItem(tracks) == false else { return }
-        let items = tracks.map { makeQueueItem(track: $0, source: .continuePlaying) }
+        guard startPlaybackIfNoCurrentItem(tracks, playlistOrigins: playlistOrigins) == false else { return }
+        let items = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: playlistOrigins)
         queueController.insertAtEndOfManualQueue(
             items,
             queue: &queue,
@@ -785,6 +819,24 @@ extension PlaybackService {
         )
         setQueueProtection(true, reason: "playLast")
         commitQueueMutation()
+    }
+
+    /// Removing a song from its playlist leaves the queue, its order, playback and history as they are;
+    /// only the offer to remove it again goes.
+    @MainActor
+    public func clearPlaylistOrigin(_ origin: PlaylistQueueOrigin) {
+        func cleared(_ items: [QueueItem]) -> [QueueItem] {
+            items.map { item in
+                guard let itemOrigin = item.playlistOrigin, itemOrigin.isSameEntry(as: origin) else { return item }
+                var item = item
+                item.playlistOrigin = nil
+                return item
+            }
+        }
+        queue = cleared(queue)
+        originalQueue = cleared(originalQueue)
+        playbackHistory = cleared(playbackHistory)
+        savePlaybackState()
     }
 
     @MainActor

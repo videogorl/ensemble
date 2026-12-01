@@ -263,6 +263,13 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         return .available
     }
 
+    public var playlistOrigins: PlaylistQueueOrigins {
+        PlaylistQueueOrigins(
+            title: displayPlaylist.title,
+            playlists: displayPlaylist.playlists.map { ($0, loadedItemsByPlaylistID[$0.sourceScopedID] ?? []) }
+        )
+    }
+
     public func canRemoveTrackFromPlaylist(_ track: Track) -> Bool {
         guard let playlist = playlistOwningTrack(track) else { return false }
         return editAvailability(for: playlist).isAvailable

@@ -165,12 +165,7 @@ extension PlaybackService {
             let refreshedByID = Dictionary(refreshedQueue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             queue = queue.map { item in
                 guard let refreshed = refreshedByID[item.id] else { return item }
-                return QueueItem(
-                    id: item.id,
-                    track: refreshed.track,
-                    source: item.source,
-                    streamingQuality: refreshed.streamingQuality
-                )
+                return item.withTrack(refreshed.track, streamingQuality: refreshed.streamingQuality)
             }
         }
 

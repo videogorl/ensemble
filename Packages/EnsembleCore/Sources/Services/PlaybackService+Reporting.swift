@@ -155,30 +155,15 @@ extension PlaybackService {
         }
         queue = queue.map { item in
             guard item.track.sourceScopedID == identity else { return item }
-            return QueueItem(
-                id: item.id,
-                track: item.track.withRating(rating),
-                source: item.source,
-                streamingQuality: item.streamingQuality
-            )
+            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
         }
         originalQueue = originalQueue.map { item in
             guard item.track.sourceScopedID == identity else { return item }
-            return QueueItem(
-                id: item.id,
-                track: item.track.withRating(rating),
-                source: item.source,
-                streamingQuality: item.streamingQuality
-            )
+            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
         }
         playbackHistory = playbackHistory.map { item in
             guard item.track.sourceScopedID == identity else { return item }
-            return QueueItem(
-                id: item.id,
-                track: item.track.withRating(rating),
-                source: item.source,
-                streamingQuality: item.streamingQuality
-            )
+            return item.withTrack(item.track.withRating(rating), streamingQuality: item.streamingQuality)
         }
         autoplayTracks = autoplayTracks.map { track in
             guard track.sourceScopedID == identity else { return track }

@@ -1173,6 +1173,10 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
     }
 
+    public var playlistOrigins: PlaylistQueueOrigins {
+        PlaylistQueueOrigins(title: playlist.title, playlists: [(playlist, playlistItems)])
+    }
+
     public var canEditPlaylistItems: Bool {
         guard playlist.supportsPlaylistEditing, !playlistItems.isEmpty,
               let sourceType = playlist.sourceType else { return false }

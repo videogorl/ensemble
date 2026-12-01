@@ -179,6 +179,18 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracks(for: playlists, using: playlistRepository)
     }
 
+    /// Like `resolvedTracks`, with the playlist entries behind them, from one read of the cached bodies.
+    public func resolvedTracksWithOrigins(
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        let bodies = try await Self.cachedBodies(for: playlists, using: playlistRepository)
+        let tracks = Self.interleave(bodies.map { $0.tracksArray.map { Track(from: $0) } })
+        let origins = PlaylistQueueOrigins(title: title, playlists: bodies.map {
+            (Playlist(from: $0), $0.playlistItemsArray.map(PlaylistItem.init(from:)))
+        })
+        return (tracks, origins)
+    }
+
     /// Resolves every cached membership, including tracks whose library is not synced
     /// (as unavailable placeholders), so a playlist shows all of its songs.
     public func resolvedItems(using playlistRepository: PlaylistRepositoryProtocol) async throws -> [PlaylistItem] {

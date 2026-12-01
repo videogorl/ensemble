@@ -22,6 +22,8 @@ public protocol MediaDetailViewModelProtocol: AnyObject, Observable {
     func start()
     var playableTracks: [Track] { get }
     func mutationCandidates(for track: Track) -> [Track]
+    /// The playlist entries behind `tracks`, so queued songs can offer to leave their playlist; empty off a playlist.
+    var playlistOrigins: PlaylistQueueOrigins { get }
 }
 
 public extension MediaDetailViewModelProtocol {
@@ -39,6 +41,8 @@ public extension MediaDetailViewModelProtocol {
     }
 
     func mutationCandidates(for track: Track) -> [Track] { [track] }
+
+    var playlistOrigins: PlaylistQueueOrigins { PlaylistQueueOrigins() }
 }
 
 // MARK: - Album Detail ViewModel

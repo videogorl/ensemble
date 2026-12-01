@@ -72,6 +72,46 @@ final class PlaybackServiceFlowTests: XCTestCase {
         if case .notAttempted = service.startupRestoreStatus { XCTFail("restoration never finished") }
     }
 
+    /// The nth copy of a song takes the nth playlist entry, in play order, in the shuffled queue and in the
+    /// original order; songs added individually or by autoplay carry none.
+    func testPlaylistEntriesStayWithTheirCopiesThroughPlayShuffleAndAdds() async throws {
+        let service = await makeService()
+        let a = try makeTrack("a", seconds: 1)
+        let b = try makeTrack("b", seconds: 1)
+        let playlist = Playlist(
+            id: "p1", key: "/playlists/p1", title: "Mix", trackCount: 3,
+            sourceCompositeKey: "plex:account-1:server-1"
+        )
+        let origins = PlaylistQueueOrigins(title: "Mix", playlists: [(playlist, [
+            PlaylistItem(id: "i1", playlistItemID: "i1", track: a),
+            PlaylistItem(id: "i2", playlistItemID: "i2", track: b),
+            PlaylistItem(id: "i3", playlistItemID: "i3", track: a),
+        ])])
+        func entries(_ items: [QueueItem]) -> [String] {
+            items.map { "\($0.track.id):\($0.playlistOrigin?.playlistItemID ?? "-")" }
+        }
+
+        await service.play(tracks: [a, b, a], startingAt: 0, context: PlaybackStartContext(playlistOrigins: origins))
+        XCTAssertEqual(entries(service.queue), ["a:i1", "b:i2", "a:i3"])
+
+        await service.shufflePlay(tracks: [a, b, a], context: PlaybackStartContext(playlistOrigins: origins))
+        XCTAssertEqual(Set(entries(service.queue)), ["a:i1", "b:i2", "a:i3"])
+        XCTAssertEqual(entries(service.originalQueue), ["a:i1", "b:i2", "a:i3"])
+
+        service.playLast([b])
+        service.playNext([a, a], playlistOrigins: origins)
+        XCTAssertEqual(service.queue.filter { $0.source == .upNext }.map { $0.playlistOrigin?.playlistItemID }, ["i1", "i3"])
+        XCTAssertNil(service.queue.last?.playlistOrigin, "a song added on its own has none")
+
+        // Removing the entry from its playlist ends the offer everywhere, and touches nothing else.
+        let before = service.queue.map(\.id)
+        service.clearPlaylistOrigin(try XCTUnwrap(service.queue.first { $0.playlistOrigin?.playlistItemID == "i1" }?.playlistOrigin))
+        XCTAssertEqual(service.queue.map(\.id), before)
+        XCTAssertFalse((service.queue + service.originalQueue).contains { $0.playlistOrigin?.playlistItemID == "i1" })
+        XCTAssertTrue(service.queue.contains { $0.playlistOrigin?.playlistItemID == "i3" })
+        service.audioEngine?.stop()
+    }
+
     /// Removing items before the current one must keep the index on the current item.
     func testQueueRemovalsKeepTheCurrentItemCurrent() async throws {
         let service = await makeService()

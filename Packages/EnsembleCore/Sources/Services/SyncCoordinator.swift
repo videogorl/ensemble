@@ -78,6 +78,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
     case emptyTitle
     case duplicateName
     case incompletePlaylistContents
+    case trackNotInPlaylist
 
     public var errorDescription: String? {
         switch self {
@@ -95,6 +96,8 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
             return "A playlist with that name already exists in this source."
         case .incompletePlaylistContents:
             return "This playlist contains tracks from disabled libraries. Re-enable them before editing the playlist."
+        case .trackNotInPlaylist:
+            return "Track is no longer in this playlist."
         }
     }
 }
@@ -1287,6 +1290,21 @@ public final class SyncCoordinator {
         )
         notifyPlaylistRefreshCompleted(serverSourceKey: sourceKey)
         return count
+    }
+
+    /// Stores a removal the provider accepted, so the cached body, and the next removal, start from it.
+    internal func persistPlaylistEntryRemoval(playlistItemID: String, from playlist: Playlist) async {
+        guard let sourceKey = playlist.sourceCompositeKey else { return }
+        do {
+            guard try await libraryWriter.removeLocally(playlistItemID: playlistItemID, fromPlaylist: playlist.id, for: sourceKey) else {
+                return
+            }
+            notifyPlaylistRefreshCompleted(serverSourceKey: sourceKey)
+        } catch {
+            EnsembleLogger.error(
+                "Playlist removal cache update failed source=\(sourceKey) playlist=\(playlist.id): \(error.localizedDescription)"
+            )
+        }
     }
 
     private func refreshProviderPlaylists(
