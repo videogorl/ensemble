@@ -1570,6 +1570,20 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 - Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
 - Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.
 
+## Stats step 6: Apple Music play counts (feat/stats-replay-view)
+
+Built and unit-tested (`ListeningPlayCountImporterTests`); nothing here ran on a simulator or device. The Apple
+Music Replay shelf is not built; see the report for options.
+
+- First Apple Music library sync after this build writes no listens (Stats shows no Apple Music plays from the
+  existing counts). A song added to the library later also starts with no plays.
+- Play a song in Apple's own Music app, then sync Apple Music in Ensemble (the library read is full once a day;
+  use the manual refresh): Stats shows one new play for that song, dated near the time it was played.
+- Play a song inside Ensemble from Apple Music, then sync: still one play, not two.
+- Turn Listening History off, play in Apple's Music app, turn it on and sync: the gap does not appear as plays.
+- Clear Listening History, then sync: plays from before the Clear do not return.
+- Confirm Apple's play count really rises for a song played through Ensemble's player (the rule assumes it does).
+
 ## Remove from the playlist a queued song came from, 2026-11-30
 
 Commit `2eae3dc8`. Package tests and the iOS, macOS and tvOS builds pass. Nothing has run in the app: two iPhone SE
