@@ -688,7 +688,7 @@ final class AuroraRenderModel {
         for index in 0..<bandCount {
             let target = targetBands[index]
             let current = smoothedBands[index]
-            let responseTime = target > current ? 0.03 : 0.15
+            let responseTime = target > current ? 0.015 : 0.15
             smoothedBands[index] = current + (target - current) * (1 - exp(-deltaTime / responseTime))
         }
     }
