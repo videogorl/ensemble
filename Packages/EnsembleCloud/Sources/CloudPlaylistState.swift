@@ -35,7 +35,7 @@ struct CloudPlaylistFile: Codable, Equatable {
 
 struct CloudPlaylistIndex: Codable, Equatable {
     struct Zone: Codable, Equatable {
-        var summary: CloudPlaylistSummary?
+        var summary: CloudPlaylistSummary
         var token: Data?
     }
 

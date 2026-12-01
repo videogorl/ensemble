@@ -149,7 +149,7 @@ public enum CloudPlaylistDebugRoute {
     private static func logState(zone: String, store: CloudPlaylistStore) async {
         let read = await store.summaries()
         if !zone.isEmpty, let detail = await store.playlist(zone: zone).value {
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail zoneCursor=\(detail.hasChangeCursor) items=\(detail.items.count)")
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.items.count)")
         }
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(read.value.count)")
     }

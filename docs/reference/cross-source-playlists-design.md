@@ -1,6 +1,6 @@
 # Cross-source playlists design
 
-Status: stage 1 is approved to build and not started; stage 2 is only an outline.
+Stage 1 implementation is underway. Stage 2 is an outline.
 Written 2026-12-01 against `bcb01046`. Section 8 lists decisions and an open question.
 
 ## 1. Goal
@@ -51,7 +51,9 @@ they interleave.
 **Schema version 1.** Optional fields don't change it; new meanings do. Readers ignore
 unknown fields, and edits start from the saved server record to keep them. A newer root
 with the correct record type and name makes the playlist read-only ("Update Ensemble to edit").
-The user can still delete the zone. Skip newer and malformed items.
+The user can still delete the zone. Skip newer and malformed items. A build that adds
+schema 2 support must reread zones whose newer items were skipped, for example by
+tracking the reader's schema version in the index.
 
 ## 3. One matcher
 
@@ -176,69 +178,82 @@ changes; never for the list, sidebar or Add to Playlist.
 iCloud is the source of truth. The playlist cache holds only data that can be rebuilt
 from iCloud. Per-account folders contain a JSON index with summaries, change tokens and
 outstanding work, plus one JSON file per cached playlist. List reads load the index only.
-Detail reads load and sort one playlist. A missing, unreadable or mismatched file triggers
-a nil-token read when encountered. An unreadable index starts database discovery at nil.
-A successful read replaces the affected cache. Catalog matches belong to the resolver.
+Detail reads load and sort one playlist. Both cached reads run directly on the actor
+and return without waiting for the request lane. If detail is missing or unreadable,
+repair rechecks the summary and file in the lane before queueing a nil-token zone read.
+An unreadable index starts database discovery at nil. Catalog matches belong to the resolver.
 
-Use plain calls on the private database. One serial lane covers playlist file loads and
-writes, requests and account probes. Combine overlapping fetches within a generation.
-Persist each complete database listing and its outstanding work together. Save or remove a
-zone's file before committing its summary and token. A failed zone keeps its work. Network,
-sign-in, throttling and service errors stop the pass and carry CloudKit's retry delay.
-The transport configures a 20-second resource timeout.
+Use plain calls on the private database. One serial lane covers cache writes, requests
+and account probes. Combine overlapping fetches within a generation. Persist each
+complete database listing and its outstanding work together. Save or remove a zone's file
+before committing its summary and token. Network, sign-in, throttling and service errors
+stop the pass, preserve the zone token and carry CloudKit's retry delay. `zoneBusy` keeps
+work for that zone and lets the pass continue. The transport sets a 20-second resource timeout.
 
 ### 4.2 Reads and deletion evidence
 
 | Evidence | Cache result |
 |---|---|
 | Database zone deletion of any reason, or omission from a complete nil-token database listing | Remove the zone's file, summary and token |
-| Failed zone read, including `zoneNotFound` or an error for the root or an item UUID | Keep the previous detail and summary, clear the zone token and retry later |
-| Complete zone read with no valid root | Remove its detail and summary, keep the token and clear its work. Read again when the database feed lists it |
+| Missing zone on read | Keep the previous cache and clear the database and zone tokens. The next complete listing can confirm absence |
+| Other zone-local failure, including `zoneBusy` or a failed record read | Keep the previous detail and summary, clear the zone token and retry later |
+| Complete zone read with no valid root | Remove its detail, summary, zone token and work. Read again when the database feed lists it |
 | Complete zone read with a readable or correctly typed newer root | Apply its records and deletions. A newer root is read-only. Skip unreadable items and ignore errors and deletions for unrelated record names |
 
-An expired token restarts that feed at nil. A complete nil-token zone read builds a fresh
-inventory. Recheck the CloudKit user before committing a nil-token read or database
-deletion, handling zone absence, or accepting `zoneNotFound` from an explicit Delete.
+A database token rejected with a non-service CloudKit error restarts the listing once
+at nil. An expired zone token starts a fresh inventory. Recheck the CloudKit user before
+committing a nil-token read or database deletion, handling zone absence, or accepting
+a missing-zone error from an explicit Delete.
 This narrows the race if iCloud switches accounts before delivering its notification.
 
 Fetch on launch, foreground, list or detail open, and pull-to-refresh. While a Mac list
 or detail is visible, refresh every 60 seconds. Honor the iCloud Sync switch, entitlement
 check and Debug unreachable option. Push can trigger a fetch. For live route tests,
-`ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION` selects a disposable cache and limits discovery
-to that session's zones.
+`ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION` selects a disposable cache. Debug sessions
+discover Development playlists and the Debug route limits edits to `ZZ Test` playlists.
 
 ### 4.3 Edits and accounts
 
 Edits are online and carry the generation of the UI that initiated them. Create saves a
 new zone and then its root. A confirmed root save returns the zone. A definite root
 rejection triggers a best-effort delete of that call's fresh zone. An unclear create
-queues a fetch and reports unknown. Retrying can create a second playlist with the same
-name.
+reports unknown. The next regular database fetch can discover the new zone. Retrying
+can create a second playlist with the same name.
 
 Add and Remove use non-atomic batches of up to 200. Add checks the live root before
 sending and before updating the cache. Confirm unclear adds from matching records or
 deleted IDs in the zone feed. Leave the other IDs unknown and queue a fetch. Never
-resend an ID. Remove confirms each ID independently, treats `unknownItem` as removed
-after checking the account, and retains earlier confirmations after a later batch fails.
-Rename retries one change-tag conflict using the server's root. A missing root or zone
-queues a fetch. Delete removes the zone after user confirmation. Confirmed edits remain
-successful if a local write fails. Clear the affected token and retry the cache work.
+resend an ID. Remove checks the live root, returns `failed` if the root or zone is
+missing, and retains earlier confirmations after a later batch fails. It counts
+`unknownItem` from a batch as removed after checking the account. Add and Rename throw
+`playlistMissing` when the root or zone is missing. Rename retries one change-tag
+conflict using the server's root. Delete removes the zone after user confirmation.
+A confirmed edit stays successful after a local write failure. Clear the affected
+token and retry the cache work.
+
+If any edit throws `accountChanged`, or Rename or Delete fails with an error other than
+a known rejection or a local refusal, tell the user the outcome could not be confirmed
+and refresh. Never retry automatically or publish IDs from the old generation, even
+if the same iCloud user signs back in.
 
 An account-change notification immediately hides the old rows and advances the
 generation. Save the pending check before probing. The store emits hide and settlement
 events so the UI can clear or reload rows and detail. Check the generation around
 requests, before saves and before main-actor publication. Compare the live user before
-fetches and edits. Offline launch can show the last confirmed folder if no check is
-pending. Confirmed sign-out shows that folder read-only.
+fetches and edits. Every permitted fetch trigger calls `checkAccount()` first.
+`fetch()` refuses an unsettled account. Cached reads return independently of that
+check. Offline launch can show the last confirmed folder if no check is pending.
+Confirmed sign-out shows that folder read-only.
 
 ### 4.4 Sharing the private database
 
 The playlist store coexists with Settings and Listening. Each ignores records and
 deletions it doesn't own. Slice 8 can scope those engines' fetch options to their zones
-while keeping their saved state and pending mutations. Settings keeps one local snapshot
-path across build environments. Playlists likewise key the cache by user. A build that
-switches environments can show the previous cache until CloudKit rejects its token
-and a complete inventory replaces it. There is no environment detection.
+while keeping their saved state and pending mutations. Shared Playlists use
+`Playlists-Debug` for Debug and `Playlists` for other builds. Two processes of the same
+build type can still race on the same cache. A development-signed Release build could
+share TestFlight's cache. What happens then depends on how CloudKit handles the other
+environment's user ID and change token. That behavior is unproven.
 
 ## 5. UI
 

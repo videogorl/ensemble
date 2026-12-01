@@ -164,7 +164,7 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
     }
 }
 
-public enum CloudPlaylistUnreadable: String, Codable, Equatable, Sendable {
+enum CloudPlaylistUnreadable: Equatable {
     /// A schema newer than this build.
     case newer
     /// Missing or mistyped required fields.

@@ -16,7 +16,6 @@ public struct CloudPlaylistSnapshot: Equatable, Sendable {
 
     public let summary: CloudPlaylistSummary
     public let items: [Item]
-    public let hasChangeCursor: Bool
 }
 
 public struct CloudPlaylistRead<Value: Sendable>: Sendable {
@@ -62,16 +61,13 @@ public enum CloudPlaylistStoreError: Error, Equatable {
     case accountNotSettled, accountChanged, notAPlaylistZone, notEditable, playlistMissing, unexpectedResponse
 }
 
-/// Playlist file loads, writes and CloudKit requests run in a serial lane across awaits.
+/// Requests and cache writes share a lane. Cached reads run directly on the actor.
 public actor CloudPlaylistStore {
     private typealias Ticket = CloudPlaylistAccountGate.Ticket
     private let gate: CloudPlaylistAccountGate
     private let files: CloudPlaylistFiles
     private let transport: CloudPlaylistTransport
     private let shouldProbeAccount: @Sendable () async -> Bool
-    private let discoverZones: Bool
-    // Keep scope after a test Delete removes the zone from the cache.
-    private var debugZones: Set<String> = []
     /// Single consumer. Each transition carries the generation to publish on the UI actor.
     public nonisolated let accountEvents: AsyncStream<CloudPlaylistAccountEvent>
     private var lane: Task<Void, Never>?
@@ -88,23 +84,21 @@ public actor CloudPlaylistStore {
     }
 
     #if DEBUG
-    /// A disposable cache for route tests. The database feed only schedules zones owned by this session.
+    /// A disposable cache for route tests.
     public init(container: CKContainer, debugSession: UUID, shouldProbeAccount: @escaping @Sendable () async -> Bool) {
         self.init(
             transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
             directory: CloudPlaylistFiles.defaultRoot.appendingPathComponent("Debug-" + debugSession.uuidString),
-            shouldProbeAccount: shouldProbeAccount, discoverZones: false
+            shouldProbeAccount: shouldProbeAccount
         )
     }
     #endif
 
     init(
-        transport: CloudPlaylistTransport, directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool = { true },
-        discoverZones: Bool = true
+        transport: CloudPlaylistTransport, directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.transport = transport
         self.shouldProbeAccount = shouldProbeAccount
-        self.discoverZones = discoverZones
         files = CloudPlaylistFiles(root: directory)
         let (stream, continuation) = AsyncStream.makeStream(of: CloudPlaylistAccountEvent.self)
         accountEvents = stream
@@ -117,16 +111,16 @@ public actor CloudPlaylistStore {
 
     public nonisolated func isCurrent(generation: Int) -> Bool { gate.isCurrent(generation) }
 
-    private func inLane<T: Sendable>(
+    private func enqueue<T: Sendable>(
         _ work: @escaping @Sendable (isolated CloudPlaylistStore) async throws -> T
-    ) async throws -> T {
+    ) -> Task<T, Error> {
         let previous = lane
         let task = Task {
             await previous?.value
             return try await work(self)
         }
         lane = Task { _ = try? await task.value }
-        return try await task.value
+        return task
     }
 
     private func requireCurrent(_ generation: Int) throws {
@@ -153,16 +147,16 @@ public actor CloudPlaylistStore {
         catch CloudPlaylistStoreError.accountChanged { return }
         catch { EnsembleCloudLogger.error("Shared playlists: could not persist pending account check") }
         Task {
-            _ = try? await inLane { store in
+            _ = try? await enqueue { store in
                 guard await store.shouldProbeAccount() else { return false }
                 return try await store.probeAccount(generation)
-            }
+            }.value
         }
     }
 
     @discardableResult
     public func checkAccount() async throws -> Bool {
-        try await inLane { store in try await store.probeAccount(store.gate.ticket().generation) }
+        try await enqueue { store in try await store.probeAccount(store.gate.ticket().generation) }.value
     }
 
     private func probeAccount(_ generation: Int) async throws -> Bool {
@@ -186,29 +180,26 @@ public actor CloudPlaylistStore {
 
     public func summaries() async -> CloudPlaylistRead<[CloudPlaylistSummary]> {
         let ticket = gate.ticket()
-        let rows = try? await inLane { store in
-            guard let folder = ticket.folder else { return [CloudPlaylistSummary]() }
-            return store.loadIndex(folder).zones.values.compactMap(\.summary).sorted { $0.zoneName < $1.zoneName }
-        }
-        return read(rows ?? [], fallback: [], ticket: ticket)
+        let rows = ticket.folder.map { loadIndex($0).zones.values.map(\.summary).sorted { $0.zoneName < $1.zoneName } } ?? []
+        return read(rows, fallback: [], ticket: ticket)
     }
 
     public func playlist(zone: String) async -> CloudPlaylistRead<CloudPlaylistSnapshot?> {
         let ticket = gate.ticket()
-        let snapshot: CloudPlaylistSnapshot? = try? await inLane { store in
-            guard store.isCurrent(generation: ticket.generation), let folder = ticket.folder,
-                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil,
-                  let entry = store.loadIndex(folder).zones[zone], entry.summary != nil else { return nil }
-            guard let file = store.files.loadFile(zone: zone, folder: folder), let summary = file.summary else {
+        guard let folder = ticket.folder, CloudPlaylistRecord.playlistID(ofZone: zone) != nil,
+              loadIndex(folder).zones[zone] != nil else { return read(nil, fallback: nil, ticket: ticket) }
+        guard let file = files.loadFile(zone: zone, folder: folder), let summary = file.summary else {
+            _ = enqueue { store in
+                guard store.isCurrent(generation: ticket.generation), store.loadIndex(folder).zones[zone] != nil,
+                      store.files.loadFile(zone: zone, folder: folder)?.summary == nil else { return }
                 store.queueRepair(zone, folder: folder, ticket: ticket)
-                return nil
             }
-            let items = file.items.sorted {
-                $0.value.addedAt == $1.value.addedAt ? $0.key < $1.key : $0.value.addedAt < $1.value.addedAt
-            }.map { CloudPlaylistSnapshot.Item(recordName: $0.key, value: $0.value) }
-            return CloudPlaylistSnapshot(summary: summary, items: items, hasChangeCursor: entry.token != nil)
+            return read(nil, fallback: nil, ticket: ticket)
         }
-        return read(snapshot, fallback: nil, ticket: ticket)
+        let items = file.items.sorted {
+            $0.value.addedAt == $1.value.addedAt ? $0.key < $1.key : $0.value.addedAt < $1.value.addedAt
+        }.map { CloudPlaylistSnapshot.Item(recordName: $0.key, value: $0.value) }
+        return read(CloudPlaylistSnapshot(summary: summary, items: items), fallback: nil, ticket: ticket)
     }
 
     private func read<T: Sendable>(_ value: T, fallback: T, ticket: Ticket) -> CloudPlaylistRead<T> {
@@ -222,7 +213,7 @@ public actor CloudPlaylistStore {
     public func fetch() async throws -> CloudPlaylistFetchSummary {
         let ticket = gate.ticket()
         if let fetchInFlight, fetchInFlight.generation == ticket.generation { return try await fetchInFlight.task.value }
-        let task = Task { try await self.inLane { try await $0.performFetch(ticket) } }
+        let task = enqueue { try await $0.performFetch(ticket) }
         fetchInFlight = (ticket.generation, task)
         defer {
             if fetchInFlight?.generation == ticket.generation { fetchInFlight = nil }
@@ -249,13 +240,13 @@ public actor CloudPlaylistStore {
                 index.work[zone] = nil
             } catch {
                 try requireCurrent(ticket.generation)
-                if work == .fetch, Self.isMissingZone(error) { _ = try await confirmAccount(ticket) }
+                if let service = Self.serviceError(error, includeZoneBusy: false) { throw service }
+                if work == .fetch, Self.isMissingZone(error) {
+                    _ = try await confirmAccount(ticket)
+                    index.databaseToken = nil
+                }
                 index.invalidate(zone)
                 summary.stuckZones += 1
-                if let service = Self.serviceError(error) {
-                    try? writeIndex(index, folder: folder, ticket: ticket)
-                    throw service
-                }
                 EnsembleCloudLogger.error("Shared playlists: zone work failed; will retry: \(Self.describe(error))")
             }
             try writeIndex(index, folder: folder, ticket: ticket)
@@ -284,19 +275,13 @@ public actor CloudPlaylistStore {
         var listing: (work: [String: CloudPlaylistIndex.Work], token: Data)
         do {
             listing = try await collect(from: start)
-        } catch let error as CKError where error.code == .changeTokenExpired && start != nil {
+        } catch let error as CKError where start != nil && Self.serviceError(error) == nil {
             start = nil
             listing = try await collect(from: nil)
         }
-        if start == nil || !discoverZones {
+        if start == nil {
             let local = files.zonesWithFiles(folder: folder).union(index.zones.keys).union(index.work.keys)
-            if !discoverZones {
-                debugZones.formUnion(local)
-                listing.work = listing.work.filter { debugZones.contains($0.key) }
-            }
-            if start == nil {
-                for zone in local where listing.work[zone] == nil { listing.work[zone] = .delete }
-            }
+            for zone in local where listing.work[zone] == nil { listing.work[zone] = .delete }
         }
         // Both a complete inventory and explicit deletions can unlink cached files.
         if start == nil || listing.work.values.contains(.delete) { _ = try await confirmAccount(ticket) }
@@ -308,7 +293,7 @@ public actor CloudPlaylistStore {
 
     private func readZone(
         _ zone: String, token: Data?, folder: String, ticket: Ticket, summary: inout CloudPlaylistFetchSummary
-    ) async throws -> CloudPlaylistIndex.Zone {
+    ) async throws -> CloudPlaylistIndex.Zone? {
         func collect(into file: inout CloudPlaylistFile, from start: Data?) async throws -> Data {
             try await zonePages(zone, from: start, ticket: ticket) { page in
                 let records = page.records.filter { Self.isPlaylistRecordName($0.key.recordName) }
@@ -317,7 +302,7 @@ public actor CloudPlaylistStore {
                     if case let .failure(error) = result { return error }
                     return nil
                 }
-                if let error = errors.lazy.compactMap(Self.serviceError).first { throw error }
+                if let error = errors.lazy.compactMap({ Self.serviceError($0, includeZoneBusy: false) }).first { throw error }
                 if let error = errors.first { throw error }
                 for (id, result) in records { Self.apply(try result.get(), name: id.recordName, to: &file) }
                 for id in page.deleted { file.apply(nil, name: id.recordName) }
@@ -339,10 +324,11 @@ public actor CloudPlaylistStore {
         }
         if start == nil || file.root == nil { _ = try await confirmAccount(ticket) }
         try requireCurrent(ticket.generation)
-        if file.root != nil { try files.saveFile(file, zone: zone, folder: folder) }
+        let cached = file.summary
+        if cached != nil { try files.saveFile(file, zone: zone, folder: folder) }
         else { try removeFile(zone, folder: folder, ticket: ticket) }
         summary.zonesRead += 1
-        return .init(summary: file.summary, token: end)
+        return cached.map { .init(summary: $0, token: end) }
     }
 
     private func zonePages(
@@ -366,12 +352,12 @@ public actor CloudPlaylistStore {
         if let zone { try Self.requirePlaylistZone(zone) }
         let ticket = gate.ticket()
         guard ticket.generation == generation else { throw CloudPlaylistStoreError.accountChanged }
-        return try await inLane { store in
+        return try await enqueue { store in
             let folder = try await store.confirmAccount(ticket)
             let result = try await perform(store, ticket, folder)
             try store.requireCurrent(generation)
             return result
-        }
+        }.value
     }
 
     public func create(title: String, generation: Int) async throws -> CloudPlaylistCreateResult {
@@ -383,7 +369,6 @@ public actor CloudPlaylistStore {
             } catch {
                 try store.requireCurrent(generation)
                 if Self.isRejected(error) { return .rejected }
-                store.queueRepair(zone, folder: folder, ticket: ticket)
                 return .unknown
             }
             let record = CKRecord(recordType: CloudPlaylistRecord.rootType, recordID: Self.rootID(zone))
@@ -400,7 +385,6 @@ public actor CloudPlaylistStore {
                     } catch { try store.requireCurrent(generation) }
                     return .rejected
                 }
-                store.queueRepair(zone, folder: folder, ticket: ticket)
                 return .unknown
             }
             var file = CloudPlaylistFile(zoneName: zone)
@@ -449,7 +433,7 @@ public actor CloudPlaylistStore {
         if items.isEmpty { return CloudPlaylistAddResult() }
         do { try await requireLiveRoot(zone, ticket: ticket) }
         catch {
-            try await repairMissing(error, zone: zone, folder: folder, ticket: ticket)
+            if Self.serviceError(error) == nil { try await repairMissing(error, zone: zone, folder: folder, ticket: ticket) }
             throw error
         }
         let cursor = loadIndex(folder).zones[zone]?.token
@@ -519,7 +503,6 @@ public actor CloudPlaylistStore {
             }
         }
         if needsFetch { queueRepair(zone, folder: folder, ticket: ticket) }
-        try requireCurrent(ticket.generation)
         return result
     }
 
@@ -562,7 +545,7 @@ public actor CloudPlaylistStore {
             try requireCurrent(ticket.generation)
             if let error = error as? CloudPlaylistStoreError { throw error }
             result.failed = names.count
-            queueRepair(zone, folder: folder, ticket: ticket)
+            if Self.serviceError(error) == nil { queueRepair(zone, folder: folder, ticket: ticket) }
             return result
         }
         var stop = false
@@ -609,14 +592,13 @@ public actor CloudPlaylistStore {
             cacheEdit(file, folder: folder, ticket: ticket)
         }
         if stop { queueRepair(zone, folder: folder, ticket: ticket) }
-        try requireCurrent(ticket.generation)
         return result
     }
 
     public func delete(zone: String, generation: Int) async throws {
         try await edit(zone: zone, generation: generation) { store, ticket, folder in
             do { try await store.cloud(generation) { try await store.transport.deleteZone(Self.zoneID(zone)) } }
-            catch let error as CKError where error.code == .zoneNotFound {
+            catch where Self.isMissingZone(error) {
                 _ = try await store.confirmAccount(ticket)
             } catch {
                 try store.requireCurrent(generation)
@@ -680,6 +662,7 @@ public actor CloudPlaylistStore {
     }
 
     private func editableFile(_ zone: String, folder: String, ticket: Ticket) throws -> CloudPlaylistFile {
+        guard loadIndex(folder).zones[zone] != nil else { throw CloudPlaylistStoreError.notEditable }
         guard let file = files.loadFile(zone: zone, folder: folder), let root = file.root else {
             queueRepair(zone, folder: folder, ticket: ticket)
             throw CloudPlaylistStoreError.notEditable
@@ -726,15 +709,16 @@ public actor CloudPlaylistStore {
     }
 
     /// Keep the original CKError, including retryAfterSeconds, for the caller.
-    private static func serviceError(_ error: Error) -> CKError? {
+    private static func serviceError(_ error: Error, includeZoneBusy: Bool = true) -> CKError? {
         guard let error = error as? CKError else { return nil }
         switch error.code {
         case .networkUnavailable, .networkFailure, .notAuthenticated, .accountTemporarilyUnavailable,
-             .serviceUnavailable, .requestRateLimited, .zoneBusy, .serverResponseLost, .operationCancelled,
+             .serviceUnavailable, .requestRateLimited, .serverResponseLost, .operationCancelled,
              .badContainer, .badDatabase, .missingEntitlement:
             return error
+        case .zoneBusy: return includeZoneBusy ? error : nil
         case .partialFailure:
-            return error.partialErrorsByItemID?.values.lazy.compactMap(serviceError).first
+            return error.partialErrorsByItemID?.values.lazy.compactMap { serviceError($0, includeZoneBusy: includeZoneBusy) }.first
         default: return nil
         }
     }

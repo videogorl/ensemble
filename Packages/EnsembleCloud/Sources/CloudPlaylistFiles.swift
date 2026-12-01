@@ -2,15 +2,20 @@ import EnsembleSupport
 import Foundation
 
 /// Shared Playlists' local JSON files: `account.json` at the root, then one folder per
-/// iCloud user with `index.json` and one `<zone>.json` per playlist. Only
-/// `CloudPlaylistStore` calls this, inside its serial lane. Every write is atomic.
+/// iCloud user with `index.json` and one `<zone>.json` per playlist.
+/// The store and account gate write these files atomically.
 struct CloudPlaylistFiles: Sendable {
     let root: URL
 
     static var defaultRoot: URL {
-        EnsembleDirectories.applicationSupport
+        #if DEBUG
+        let name = "Playlists-Debug"
+        #else
+        let name = "Playlists"
+        #endif
+        return EnsembleDirectories.applicationSupport
             .appendingPathComponent("EnsembleCloud", isDirectory: true)
-            .appendingPathComponent("Playlists", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
     }
 
     func loadAccount() -> CloudPlaylistAccount? {
@@ -24,7 +29,7 @@ struct CloudPlaylistFiles: Sendable {
     func loadIndex(folder: String) -> CloudPlaylistIndex? {
         guard let index: CloudPlaylistIndex = load(directory(folder).appendingPathComponent("index.json")),
               index.zones.allSatisfy({ zone, entry in
-                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil && (entry.summary?.zoneName ?? zone) == zone
+                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil && entry.summary.zoneName == zone
               }),
               index.work.keys.allSatisfy({ CloudPlaylistRecord.playlistID(ofZone: $0) != nil })
         else { return nil }
@@ -35,7 +40,7 @@ struct CloudPlaylistFiles: Sendable {
         try save(index, to: directory(folder).appendingPathComponent("index.json"))
     }
 
-    /// Nil when absent; throws when the file exists but can't be read or decoded.
+    /// Nil for an absent, unreadable or mismatched file.
     func loadFile(zone: String, folder: String) -> CloudPlaylistFile? {
         let file: CloudPlaylistFile? = load(fileURL(zone: zone, folder: folder))
         return file?.zoneName == zone ? file : nil
