@@ -257,7 +257,7 @@ public struct StatsView: View {
                         .font(EnsembleDesign.Typography.rowPrimary)
                         .foregroundColor(EnsembleDesign.Color.primaryText)
                         .lineLimit(1)
-                    Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(entry.plays))")
+                    Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))")
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                         .lineLimit(1)
