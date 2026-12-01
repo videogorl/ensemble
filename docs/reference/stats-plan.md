@@ -102,8 +102,11 @@ An incomplete or failed import never deletes rows.
 Data fetches (sum and count by track, artist, album, hour, day), with a fetch
 limit of 100 for rankings. No full-table loads.
 
-The same song on two sources counts once. This reuses the existing
-cross-source merge identity; its owner is confirmed in step 3.
+The same song on two sources counts once. Stats groups by normalized title,
+artist and album (`StatsService.songKey`). This is looser than the library's
+merge key (`EnsembleMergeIdentity.track`), which also uses disc and track
+numbers and duration: listen rows do not store those. Two versions of a song
+on the same album therefore count as one in Stats.
 
 ### 4.4 iCloud sync
 
