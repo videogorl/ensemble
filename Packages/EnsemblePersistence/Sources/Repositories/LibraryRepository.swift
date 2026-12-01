@@ -590,8 +590,12 @@ public struct TrackCandidateRequest: Sendable, Hashable {
         }
     }
 
-    /// Requests per fetch, so the predicate stays small however long the playlist is.
+    /// Requests per fetch, so the predicate and the rows held at once stay small however long the playlist is.
     static let maxPerFetch = 50
+
+    static func chunks(of requests: [TrackCandidateRequest]) -> [Range<Int>] {
+        stride(from: 0, to: requests.count, by: maxPerFetch).map { $0 ..< min($0 + maxPerFetch, requests.count) }
+    }
 
     public let trackNumber: Int?
     public let discNumber: Int?
@@ -611,8 +615,11 @@ public struct TrackCandidateRequest: Sendable, Hashable {
         var alternatives: [NSPredicate] = []
         if let trackNumber, trackNumber > 0, let discNumber, discNumber > 0, let durationRange {
             alternatives.append(NSPredicate(
-                format: "trackNumber == %d AND discNumber == %d AND duration BETWEEN {%lld, %lld}",
-                trackNumber, discNumber, durationRange.lowerBound, durationRange.upperBound
+                format: "trackNumber == %@ AND discNumber == %@ AND duration BETWEEN {%@, %@}",
+                NSNumber(value: trackNumber),
+                NSNumber(value: discNumber),
+                NSNumber(value: durationRange.lowerBound),
+                NSNumber(value: durationRange.upperBound)
             ))
         }
         for hint in hints where !hint.sourceCompositeKeys.isEmpty && (hint.ratingKey != nil || hint.key != nil) {
@@ -677,12 +684,13 @@ public protocol LibraryRepositoryProtocol: Sendable {
     ) async throws -> [Value]
     /// Maps the rows in `sourceCompositeKeys` that any request could match, reading requests
     /// `TrackCandidateRequest.maxPerFetch` at a time and hydrating `batchSize` rows at a time, so neither the
-    /// input nor the result loads the library. The transform decides which rows really match.
+    /// input nor the result loads the library. The transform gets the indices of the requests the row was read
+    /// for and decides which really match; a row read for two chunks is passed once per chunk.
     func mapTrackCandidates<Value: Sendable>(
         for requests: [TrackCandidateRequest],
         inSources sourceCompositeKeys: Set<String>,
         batchSize: Int,
-        _ transform: @escaping @Sendable (CDTrack) -> Value?
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
     ) async throws -> [Value]
     func fetchTracksBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDTrack]
     func fetchTrackStatsBySource(sourceCompositeKeys: Set<String>) async throws -> [String: TrackSourceStats]
@@ -1036,19 +1044,26 @@ public extension LibraryRepositoryProtocol {
         return values
     }
 
-    /// For test doubles: filters every row of the sources in memory with the same predicate.
+    /// For test doubles: filters every row of the sources in memory with each chunk's predicate.
     func mapTrackCandidates<Value: Sendable>(
         for requests: [TrackCandidateRequest],
         inSources sourceCompositeKeys: Set<String>,
         batchSize: Int,
-        _ transform: @escaping @Sendable (CDTrack) -> Value?
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
     ) async throws -> [Value] {
-        // Immutable once built, so evaluating it from the read's context is safe.
-        nonisolated(unsafe) let predicate = TrackCandidateRequest.predicate(for: requests, inSources: sourceCompositeKeys)
-        guard predicate != nil else { return [] }
-        return try await mapTracks(forSources: sourceCompositeKeys, batchSize: batchSize) {
-            predicate?.evaluate(with: $0) == true ? transform($0) : nil
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
+            // Immutable once built, so evaluating it from the read's context is safe.
+            nonisolated(unsafe) let predicate = TrackCandidateRequest.predicate(
+                for: Array(requests[chunk]),
+                inSources: sourceCompositeKeys
+            )
+            guard predicate != nil else { continue }
+            values += try await mapTracks(forSources: sourceCompositeKeys, batchSize: batchSize) {
+                predicate?.evaluate(with: $0) == true ? transform($0, chunk) : nil
+            }
         }
+        return values
     }
 }
 

@@ -25,6 +25,8 @@ public enum CloudPlaylistResolver {
         /// Eligible copies, best first.
         public let copies: [Track]
         /// The first copy that can play now, else the first copy so its reason shows; nil when there is no copy.
+        /// Without a catalog subscription it is unproven which Apple Music library copies play, so they are
+        /// chosen only when no other copy can play now.
         public let track: Track?
     }
 
@@ -52,12 +54,14 @@ public enum CloudPlaylistResolver {
             for: requests,
             inSources: sourceKeys,
             batchSize: hydrationBatchSize
-        ) { row -> (track: Track, indices: [Int])? in
+        ) { row, chunk -> (track: Track, indices: [Int])? in
             let track = Track(from: row)
             var indices = MergingProjection.trackIdentity(track).flatMap { byIdentity[$0] } ?? []
             for id in [track.id, track.appleMusicCatalogID].compactMap({ $0 }) {
                 indices += (byHintedID[id] ?? []).filter { isHinted(track, by: queries[$0]) }
             }
+            // A row read for another chunk is routed there.
+            indices = indices.filter(chunk.contains)
             return indices.isEmpty ? nil : (track, indices)
         }
 
@@ -79,7 +83,11 @@ public enum CloudPlaylistResolver {
         canPlay: (Track) -> Bool
     ) -> Resolution {
         let copies = rankedCopies(of: query, rows: rows, eligibility: eligibility, preferences: preferences)
-        return Resolution(copies: copies, track: copies.first(where: canPlay) ?? copies.first)
+        let playable = copies.filter(canPlay)
+        let choice = eligibility.canPlayAppleMusicCatalog
+            ? playable.first
+            : playable.first { !$0.isAppleMusic } ?? playable.first
+        return Resolution(copies: copies, track: choice ?? copies.first)
     }
 
     static func rankedCopies(
@@ -90,7 +98,7 @@ public enum CloudPlaylistResolver {
     ) -> [Track] {
         // 1. Every proven copy, library rows before the catalog track, one per playback identity.
         let keyed = query.identity.map {
-            MergingProjection.TrackCopyIndex(tracks: rows).copies(ofIdentity: $0, preferences: preferences)
+            MergingProjection.TrackCopyIndex.copies(ofIdentity: $0, in: rows, preferences: preferences)
         } ?? []
         let hinted = rows.filter { isHinted($0, by: query) && passesHintCheck($0, query) }
         var seen = Set<String>()
@@ -110,11 +118,7 @@ public enum CloudPlaylistResolver {
             if lhs.isCatalogOnly != rhs.isCatalogOnly { return !lhs.isCatalogOnly }
             return lhs.id < rhs.id
         }
-        let ranked = preferences.ordered(eligible, sourceKey: \.sourceCompositeKey)
-
-        // Without a catalog subscription it is unproven which library rows play, so they go last.
-        guard !eligibility.canPlayAppleMusicCatalog else { return ranked }
-        return ranked.filter { !$0.isAppleMusic } + ranked.filter(\.isAppleMusic)
+        return preferences.ordered(eligible, sourceKey: \.sourceCompositeKey)
     }
 
     // MARK: - Rules
@@ -190,7 +194,8 @@ public enum CloudPlaylistResolver {
         if let catalogID = query.appleCatalogID {
             hints.append(.init(sourceCompositeKeys: appleKeys, key: "apple-library-catalog:\(catalogID)"))
         }
-        // The key rounds to the nearest second; the range is slightly wide and the key decides.
+        // The key rounds to the nearest second; the range is slightly wide and the key decides. `TrackCopyQuery`
+        // bounds `durationMs`, so this can't overflow.
         let durationRange = query.identity == nil ? nil : query.durationMs.map { ms -> ClosedRange<Int64> in
             let second = Int64((Double(ms) / 1000).rounded())
             return (second * 1000 - 500) ... (second * 1000 + 500)

@@ -2,8 +2,12 @@ import EnsembleDomain
 import Foundation
 
 /// A song described by plain values, as a Shared Playlist item stores it, with optional hints to exact copies.
-/// Unknown values are nil, never 0 or 1.
+/// Unknown values are nil, never 0 or 1. Values come from records other devices wrote, so numbers outside what a
+/// library row can hold are treated as unknown: they can't form a merge key.
 public struct TrackCopyQuery: Hashable, Sendable {
+    /// Longer than any song; anything above is malformed.
+    static let maxDurationMs = 86_400_000
+
     public let title: String
     /// The track artist, else the album artist, as `MergingProjection.trackIdentity` reads a `Track`.
     public let artist: String?
@@ -32,9 +36,9 @@ public struct TrackCopyQuery: Hashable, Sendable {
         self.title = title
         self.artist = artist
         self.album = album
-        self.trackNumber = trackNumber
-        self.discNumber = discNumber
-        self.durationMs = durationMs
+        self.trackNumber = trackNumber.flatMap { (1 ... Int(Int32.max)).contains($0) ? $0 : nil }
+        self.discNumber = discNumber.flatMap { (1 ... Int(Int32.max)).contains($0) ? $0 : nil }
+        self.durationMs = durationMs.flatMap { (1 ... Self.maxDurationMs).contains($0) ? $0 : nil }
         self.plexServerID = plexServerID
         self.plexRatingKey = plexRatingKey
         self.appleCatalogID = appleCatalogID

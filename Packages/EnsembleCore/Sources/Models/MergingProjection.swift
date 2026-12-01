@@ -20,8 +20,20 @@ public enum MergingProjection {
 
         /// The copies sharing `identity`, preferred source first; ties keep their order in `tracks`.
         func copies(ofIdentity identity: String, preferences: EnsembleMergingPreferences) -> [Track] {
-            let matches = (indicesByIdentity[identity] ?? []).map { tracks[$0] }
-            return preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
+            Self.ranked((indicesByIdentity[identity] ?? []).map { tracks[$0] }, preferences: preferences)
+        }
+
+        /// The same copies for a one-off lookup: one scan that keeps only the matches, without an index.
+        static func copies(
+            ofIdentity identity: String,
+            in tracks: [Track],
+            preferences: EnsembleMergingPreferences
+        ) -> [Track] {
+            ranked(tracks.filter { MergingProjection.trackIdentity($0) == identity }, preferences: preferences)
+        }
+
+        private static func ranked(_ matches: [Track], preferences: EnsembleMergingPreferences) -> [Track] {
+            preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
         }
     }
 
@@ -94,7 +106,7 @@ public enum MergingProjection {
         guard preferences.isEnabled,
               preferences.mergeTracks,
               let identity = trackIdentity(track) else { return [track] }
-        return TrackCopyIndex(tracks: tracks).copies(ofIdentity: identity, preferences: preferences)
+        return TrackCopyIndex.copies(ofIdentity: identity, in: tracks, preferences: preferences)
     }
 
     /// One copy of a song in the library: where it is, and the merge identity it shares with its other copies.

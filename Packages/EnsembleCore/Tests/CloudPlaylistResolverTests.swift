@@ -1,5 +1,6 @@
 @testable import EnsembleCore
 import EnsembleDomain
+import EnsemblePersistence
 import XCTest
 
 final class CloudPlaylistResolverTests: XCTestCase {
@@ -76,7 +77,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
             Case(
                 name: "half a second rounds up, as the key does",
                 query: query(durationMs: 248_500),
-                rows: [row(id: "101", source: plexKey, duration: 248.5)],
+                rows: [row(id: "101", source: plexKey, duration: 249.2)],
                 preferences: plexFirst,
                 copies: ["101"],
                 chosen: "101"
@@ -136,8 +137,18 @@ final class CloudPlaylistResolverTests: XCTestCase {
                 rows: [plex, appleLibrary],
                 subscribed: false,
                 preferences: appleFirst,
-                copies: ["101", "i.ABC"],
+                copies: ["i.ABC", "101"],
                 chosen: "101"
+            ),
+            Case(
+                name: "unsubscribed and nothing can play: the first-ranked copy shows its reason",
+                query: song,
+                rows: [plex, appleLibrary],
+                subscribed: false,
+                preferences: appleFirst,
+                unplayable: ["101", "i.ABC"],
+                copies: ["i.ABC", "101"],
+                chosen: "i.ABC"
             ),
             Case(
                 name: "unsubscribed Apple Music library copy still plays when nothing else can",
@@ -146,8 +157,16 @@ final class CloudPlaylistResolverTests: XCTestCase {
                 subscribed: false,
                 preferences: appleFirst,
                 unplayable: ["101"],
-                copies: ["101", "i.ABC"],
+                copies: ["i.ABC", "101"],
                 chosen: "i.ABC"
+            ),
+            Case(
+                name: "malformed numbers and durations from another device can't match",
+                query: query(trackNumber: Int.max, durationMs: Int.max),
+                rows: [plex],
+                preferences: plexFirst,
+                copies: [],
+                chosen: nil
             ),
             Case(
                 name: "unsubscribed catalog-only copy doesn't count",
@@ -207,6 +226,69 @@ final class CloudPlaylistResolverTests: XCTestCase {
             )
             XCTAssertEqual(resolution.copies.map(\.id), testCase.copies, testCase.name)
             XCTAssertEqual(resolution.track?.id, testCase.chosen, testCase.name)
+        }
+    }
+
+    /// The real SQLite read: chunks of 50 requests, hydration batches of 200, and the final checks in `resolve`.
+    func testLibraryRowsReadThroughSQLiteFindOnlyProvenCopies() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = LibraryRepository(coreDataStack: .onDisk(at: directory.appendingPathComponent("Ensemble.sqlite")))
+        let hiddenKey = "plex:account:server-3:1"
+
+        func input(_ ratingKey: String, key: String? = nil, title: String = "Gimme Sympathy", track: Int = 3, disc: Int = 1, ms: Int) -> TrackUpsertInput {
+            TrackUpsertInput(
+                ratingKey: ratingKey, key: key ?? "/library/metadata/\(ratingKey)", title: title, artistName: "Metric",
+                albumName: "Fantasies", albumRatingKey: nil, trackNumber: track, discNumber: disc, duration: ms,
+                thumbPath: nil, streamKey: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil, rating: nil, playCount: nil
+            )
+        }
+        // 250 rows with the same numbers and duration but other titles fill more than one hydration batch.
+        let fillers = (0 ..< 250).map { input("f\($0)", title: "Filler \($0)", ms: 249_000) }
+        try await repository.batchUpsertTracks(fillers + [
+            input("101", ms: 249_200),        // 248,500 ms rounds to the same second
+            input("102", ms: 248_499),        // a different second
+            input("103", track: 4, ms: 249_000),
+            input("104", disc: 2, ms: 249_000),
+        ], sourceCompositeKey: plexKey)
+        // The same rating key on another server is another song.
+        try await repository.batchUpsertTracks([input("101", title: "Stadium Love", ms: 249_000)], sourceCompositeKey: otherPlexKey)
+        try await repository.batchUpsertTracks([input("101", ms: 249_000)], sourceCompositeKey: hiddenKey)
+        // No track number, so only its exact-key hint finds it.
+        try await repository.batchUpsertTracks(
+            [input("i.ABC", key: "apple-library-catalog:555", track: 0, ms: 249_000)],
+            sourceCompositeKey: appleKey
+        )
+
+        let target = query(durationMs: 248_500, plexHint: "101", appleCatalogID: "555")
+        var queries = (0 ..< 60).map { query(title: "Song \($0)", trackNumber: 20 + $0) }
+        queries[0] = target
+        queries[1] = query(durationMs: Int.max)
+        queries[2] = query(durationMs: -5)
+        queries[3] = query(trackNumber: Int.max)
+        queries[59] = query(durationMs: 248_500) // the same song again, in the second chunk
+
+        let sources = [plexKey, otherPlexKey, appleKey]
+        let rows = try await CloudPlaylistResolver.libraryRows(for: queries, sourceKeys: Set(sources), repository: repository)
+        let resolutions = zip(queries, rows).map {
+            CloudPlaylistResolver.resolve(
+                $0,
+                rows: $1,
+                eligibility: .init(sourceKeys: sources, isAppleMusicAuthorized: true, canPlayAppleMusicCatalog: true),
+                preferences: EnsembleMergingPreferences(preferredSourceKeys: sources),
+                canPlay: { _ in true }
+            )
+        }
+        func ids(_ tracks: [Track]) -> [String] { tracks.map { "\($0.sourceCompositeKey ?? "")|\($0.id)" } }
+
+        XCTAssertFalse(rows.joined().contains { $0.sourceCompositeKey == hiddenKey || $0.title.hasPrefix("Filler") })
+        XCTAssertEqual(rows[0].count, 2)
+        XCTAssertEqual(rows[59].count, 1)
+        XCTAssertEqual(ids(resolutions[0].copies), ["\(plexKey)|101", "\(appleKey)|i.ABC"])
+        XCTAssertEqual(ids(resolutions[59].copies), ["\(plexKey)|101"])
+        for index in 1 ..< 59 {
+            XCTAssertEqual(resolutions[index].copies, [], "query \(index)")
         }
     }
 

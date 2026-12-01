@@ -54,26 +54,27 @@ extension LibraryRepository {
         let ids = try await trackIDs(in: context) {
             NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
         }
-        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+        return try await mapTracks(ids, in: context, batchSize: batchSize, reservingCapacity: true, transform)
     }
 
     public func mapTrackCandidates<Value: Sendable>(
         for requests: [TrackCandidateRequest],
         inSources sourceCompositeKeys: Set<String>,
         batchSize: Int,
-        _ transform: @escaping @Sendable (CDTrack) -> Value?
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
     ) async throws -> [Value] {
         let context = coreDataStack.newBackgroundContext()
-        var ids: [NSManagedObjectID] = []
-        var seen = Set<NSManagedObjectID>()
-        for start in stride(from: 0, to: requests.count, by: TrackCandidateRequest.maxPerFetch) {
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
             try Task.checkCancellation()
-            let chunk = Array(requests[start..<min(start + TrackCandidateRequest.maxPerFetch, requests.count)])
-            ids += try await trackIDs(in: context) {
-                TrackCandidateRequest.predicate(for: chunk, inSources: sourceCompositeKeys)
-            }.filter { seen.insert($0).inserted }
+            let ids = try await trackIDs(in: context) {
+                TrackCandidateRequest.predicate(for: Array(requests[chunk]), inSources: sourceCompositeKeys)
+            }
+            values += try await mapTracks(ids, in: context, batchSize: batchSize, reservingCapacity: false) {
+                transform($0, chunk)
+            }
         }
-        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+        return values
     }
 
     /// The IDs of the rows `predicate` matches, or none when it returns nil.
@@ -95,15 +96,16 @@ extension LibraryRepository {
     }
 
     /// Hydrates `ids` `batchSize` rows at a time, resetting the context after each batch so only mapped values
-    /// accumulate.
+    /// accumulate. Reserve capacity only when most rows map.
     private func mapTracks<Value: Sendable>(
         _ ids: [NSManagedObjectID],
         in context: NSManagedObjectContext,
         batchSize: Int,
+        reservingCapacity: Bool,
         _ transform: @escaping @Sendable (CDTrack) -> Value?
     ) async throws -> [Value] {
         var values: [Value] = []
-        values.reserveCapacity(ids.count)
+        if reservingCapacity { values.reserveCapacity(ids.count) }
         for start in stride(from: 0, to: ids.count, by: max(batchSize, 1)) {
             try Task.checkCancellation()
             let batch = Array(ids[start..<min(start + max(batchSize, 1), ids.count)])
