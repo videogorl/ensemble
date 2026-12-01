@@ -8,6 +8,12 @@ Listening history is personal data about what the user plays.
   user clears it.
 - "Clear Listening History" removes every stored listen after confirmation. It
   never touches the library, playlists, or a provider's own play counts.
+- Clear starts the log over from now. It drops the listen in progress (the
+  next one counts from the Clear), and records a device-local "cleared at"
+  time. Imports from every source, including one added or re-added later,
+  ignore plays at or before that time and never ask a source for older ones;
+  the source cursors are left alone. The switch being turned off and on does
+  not change it. Stats update at once through the repository change counter.
 - Removing a source or clearing library data does not delete history, and
   history is never removed by a sync or import.
 - A failed, partial, or empty import never deletes rows and never moves its

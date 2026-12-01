@@ -546,6 +546,11 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     let settingsObserver: PlaybackSettingsObserver
     let reportingController: PlaybackReportingController
     let listeningRecorder: ListeningRecorder?
+
+    /// Clears the listening log and starts it over from now; see `ListeningRecorder.clearHistory()`.
+    public func clearListeningHistory() async throws {
+        try await listeningRecorder?.clearHistory()
+    }
     var systemMediaIntegrationService: SystemMediaIntegrationService?
     weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     var startupRestoreStatus: PlaybackStartupRestoreStatus = .notAttempted

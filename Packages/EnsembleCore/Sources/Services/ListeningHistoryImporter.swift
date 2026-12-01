@@ -57,7 +57,9 @@ public actor ListeningHistoryImporter {
         var added = 0
         do {
             let stored = try await cursors.fetchCursor(scopeKey: sourceKey, scopeType: .listeningHistory)
-            var since = stored?.lastIncrementalSyncAt
+            // Plays at or before the last Clear never come back, so nothing older is even asked for.
+            let clearedAt = SettingsManager.listeningHistoryClearedAt(in: defaults)
+            var since = [stored?.lastIncrementalSyncAt, clearedAt].compactMap { $0 }.max()
             var account = stored?.scopeValue
             var offset = 0
             while true {
@@ -75,7 +77,10 @@ public actor ListeningHistoryImporter {
                     try await cursors.recordScopeValue(scopeKey: sourceKey, scopeType: .listeningHistory, value: pageAccount)
                     account = pageAccount
                 }
-                added += try await history.importListens(page.entries.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) })
+                // The read is inclusive of `since`, so the boundary second's earlier rows are dropped here.
+                let cutoff = SettingsManager.listeningHistoryClearedAt(in: defaults)
+                let kept = page.entries.filter { entry in cutoff.map { entry.playedAt > $0 } ?? true }
+                added += try await history.importListens(kept.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) })
                 guard let coveredThrough = page.coveredThrough, let coveredFrom = page.coveredFrom else {
                     // More results with nothing in this page is a failed read, not an end.
                     if page.nextOffset != nil { throw ImportError.emptyPageWithMoreResults }

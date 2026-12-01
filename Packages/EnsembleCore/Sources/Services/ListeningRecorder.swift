@@ -100,6 +100,17 @@ final class ListeningRecorder {
         active = listen
     }
 
+    /// Starts the log over from now: the listen in progress is dropped (the next tick begins a new
+    /// one), writes already queued land first, then every row goes. Plays at or before this moment
+    /// are never imported again.
+    func clearHistory() async throws {
+        active = nil
+        await lastWrite?.value
+        // Before the delete, so an import page arriving meanwhile is already filtered.
+        SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
+        try await repository.deleteAll()
+    }
+
     /// The listen ended: the track stopped, finished, or was replaced.
     func finish() {
         guard let listen = active else { return }

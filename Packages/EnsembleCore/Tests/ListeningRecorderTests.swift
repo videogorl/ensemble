@@ -60,6 +60,34 @@ final class ListeningRecorderTests: XCTestCase {
         }
     }
 
+    func testClearDropsTheListenInProgressAndTheNextOneCountsFromTheClear() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let defaults = makeDefaults()
+        let recorder = makeRecorder(store: store, clock: clock, defaults: defaults)
+        let track = makeTrack(id: "t1")
+        for position in 0...10 {
+            clock.advance(1)
+            recorder.observe(track: track, time: Double(position), duration: 100)
+        }
+
+        let clearedAt = clock.date
+        try await recorder.clearHistory()
+        recorder.finish()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(store.calls.count, 0, "the 10 seconds heard before the Clear are not saved")
+        XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), clearedAt)
+
+        for position in 11...15 {
+            clock.advance(1)
+            recorder.observe(track: track, time: Double(position), duration: 100)
+        }
+        recorder.finish()
+        let record = try await store.waitForLastRecord("after the Clear")
+        XCTAssertEqual(record.secondsListened, 4, accuracy: 0.001)
+        XCTAssertGreaterThan(record.startedAt, clearedAt)
+    }
+
     func testRepeatOneOfAShortTrackWritesOneRowPerLoop() async throws {
         let store = StubListeningStore()
         let clock = Clock()

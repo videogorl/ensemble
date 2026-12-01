@@ -344,6 +344,8 @@ public final class SettingsManager {
     nonisolated public static let scrobblingEnabledKey = "scrobblingEnabled"
     nonisolated public static let mergingPreferencesKey = "mergingPreferences"
     nonisolated public static let listeningHistoryEnabledKey = "listeningHistoryEnabled"
+    /// Device-local, not part of synced settings: when the user last cleared the listening history.
+    nonisolated static let listeningHistoryClearedAtKey = "listeningHistoryClearedAt"
     nonisolated private static let focusScrobblingOverrideKey = "focusScrobblingOverride"
     nonisolated private static let noFocusScrobblingOverride = -1
 
@@ -368,6 +370,15 @@ public final class SettingsManager {
     /// Whether Ensemble keeps a listening history; on unless the user turned it off.
     nonisolated public static func isListeningHistoryEnabled(in defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: listeningHistoryEnabledKey) as? Bool ?? true
+    }
+
+    /// Plays at or before this time never enter the log again, from any source.
+    nonisolated static func listeningHistoryClearedAt(in defaults: UserDefaults = .standard) -> Date? {
+        (defaults.object(forKey: listeningHistoryClearedAtKey) as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    nonisolated static func setListeningHistoryClearedAt(_ date: Date, in defaults: UserDefaults = .standard) {
+        defaults.set(date.timeIntervalSince1970, forKey: listeningHistoryClearedAtKey)
     }
 
     nonisolated public static func effectiveScrobblingEnabled(in defaults: UserDefaults = .standard) -> Bool {

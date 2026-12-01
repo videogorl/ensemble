@@ -1199,11 +1199,11 @@ public struct ProfileView: View {
     }
 
     private func clearListeningHistory() {
-        let repository = dependencies.listeningHistoryRepository
+        let playback = dependencies.playbackService
         let toastCenter = dependencies.toastCenter
         Task {
             do {
-                try await repository.deleteAll()
+                try await playback.clearListeningHistory()
                 await MainActor.run {
                     toastCenter.show(
                         ToastPayload(

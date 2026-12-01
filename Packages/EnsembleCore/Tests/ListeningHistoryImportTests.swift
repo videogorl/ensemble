@@ -167,6 +167,49 @@ final class ListeningHistoryImportTests: XCTestCase {
         XCTAssertEqual(other.requests.first?.expectedAccount, "7")
     }
 
+    // MARK: - Clear
+
+    func testAfterAClearOnlyLaterPlaysComeBack() async throws {
+        let defaults = makeDefaults()
+        let (importer, history, cursors) = makeImporter(defaults: defaults)
+        _ = await importer.importHistory(source: source, provider: FakeHistorySource(times: [1, 2, 3]))
+
+        // Clear at 3.5: the stored cursor stays at 3, and the next read still returns play 3.
+        SettingsManager.setListeningHistoryClearedAt(date(3.5), in: defaults)
+        try await history.deleteAll()
+        let (again, _, _) = makeImporter(history: history, cursors: cursors, defaults: defaults, now: date(1_000))
+        let nothing = await again.importHistory(source: source, provider: FakeHistorySource(times: [1, 2, 3]))
+        let afterClear = try await history.count()
+        XCTAssertEqual(nothing, 0)
+        XCTAssertEqual(afterClear, 0)
+
+        let (later, _, _) = makeImporter(history: history, cursors: cursors, defaults: defaults, now: date(2_000))
+        let provider = FakeHistorySource(times: [1, 2, 3, 4])
+        let added = await later.importHistory(source: source, provider: provider)
+        let total = try await history.count()
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(total, 1)
+        XCTAssertEqual(provider.requests.first?.since, date(3.5))
+    }
+
+    func testANewSourceAfterAClearStartsFromTheClearNotFromNothing() async throws {
+        let defaults = makeDefaults()
+        SettingsManager.setListeningHistoryClearedAt(date(2.5), in: defaults)
+        let (importer, history, _) = makeImporter(defaults: defaults)
+        let provider = FakeHistorySource(times: [1, 2, 3])
+        let added = await importer.importHistory(source: source, provider: provider)
+        let total = try await history.count()
+        XCTAssertEqual(added, 1)
+        XCTAssertEqual(total, 1)
+    }
+
+    func testWithoutAClearANewSourceImportsFromTheBeginning() async throws {
+        let (importer, _, _) = makeImporter()
+        let provider = FakeHistorySource(times: [1, 2, 3])
+        _ = await importer.importHistory(source: source, provider: provider)
+        XCTAssertNil(provider.requests.first?.since)
+    }
+
     // MARK: - Device information
 
     func testImportedRowsCarryTheDeviceTheServerNamesAndFailSoftWhenItCannot() async throws {
