@@ -133,8 +133,9 @@ private struct StatsEntryList: View {
     }
 
     private func detail(_ entry: StatsEntry) -> String {
-        let measure = metric == .plays ? StatsFormat.plays(entry.plays) : StatsFormat.minutes(entry.seconds)
-        let other = metric == .plays ? StatsFormat.minutes(entry.seconds) : StatsFormat.plays(entry.plays)
+        let plays = StatsFormat.songPlays(entry.plays)
+        let measure = metric == .plays ? plays : StatsFormat.minutes(entry.seconds)
+        let other = metric == .plays ? StatsFormat.minutes(entry.seconds) : plays
         let lead = kind == .albums ? entry.subtitle.map { "\($0) · " } ?? "" : ""
         return "\(lead)\(measure) · \(other)"
     }

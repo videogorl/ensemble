@@ -81,6 +81,11 @@ enum StatsFormat {
         count == 1 ? "1 play" : "\(count.formatted()) plays"
     }
 
+    /// For an artist or album, whose count is plays of its songs, not listens of the whole thing.
+    static func songPlays(_ count: Int) -> String {
+        count == 1 ? "1 song play" : "\(count.formatted()) song plays"
+    }
+
     /// "Nov 24 – 30, 2026", "November 2026", "Jun – Nov 2026", "2026" or "All Time".
     static func periodTitle(for snapshot: StatsSnapshot?, period: StatsPeriod) -> String {
         guard period.range != .allTime else { return "All Time" }
