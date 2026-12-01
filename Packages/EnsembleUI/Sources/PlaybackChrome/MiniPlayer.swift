@@ -118,7 +118,7 @@ public struct MiniPlayer: View {
                             )
                         }
                     },
-                    playlistOrigin: viewModel.queueProjection.currentQueueItem?.playlistOrigin
+                    playlistOrigin: viewModel.currentPlaylistRemoval?.origin
                 )
 
                 Section {

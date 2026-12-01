@@ -78,10 +78,10 @@ struct MiniPlayerActionsMenuButton: View {
         )
     }
 
-    /// The playlist entry of the current queue item, not of any item with the same song: the song can be
-    /// queued from two playlists.
+    /// The playlist of the current queue item, not of any item with the same song: the song can be queued
+    /// from two playlists.
     private var currentPlaylistOrigin: PlaylistQueueOrigin? {
-        viewModel.queueProjection.currentQueueItem?.playlistOrigin
+        viewModel.currentPlaylistRemoval?.origin
     }
 
     private var menuSections: [MediaMenuSection] {
@@ -155,9 +155,8 @@ struct MiniPlayerActionsMenuButton: View {
 
     /// Bound to the item the menu was built for, so a song change while it is open cannot redirect it.
     private var removeFromPlaylist: (() -> Void)? {
-        guard let item = viewModel.queueProjection.currentQueueItem,
-              let origin = item.playlistOrigin else { return nil }
-        return { viewModel.removeFromPlaylist(origin, track: item.track) }
+        guard let (origin, track) = viewModel.currentPlaylistRemoval else { return nil }
+        return { viewModel.removeFromPlaylist(origin, track: track) }
     }
 
     private func playNext() {

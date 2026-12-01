@@ -90,7 +90,8 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
     }
 
     /// A song started from a Plex playlist offers its playlist in a queue row's menu and in Now Playing's
-    /// overflow menu. Both menus are opened and dismissed; nothing is removed from the real playlist.
+    /// overflow menu, as long as that playlist holds the song once ("Ambient Electric" track 1 must be
+    /// unique in it). Both menus are opened and dismissed; nothing is removed from the real playlist.
     func testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom() throws {
         startPlaylist(named: "Ambient Electric", atTrackNumber: 1)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 30), "Plex track did not start")

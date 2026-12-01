@@ -52,7 +52,7 @@ public struct TrackRowInteractionModel {
     }
 
     public let onStartTrackRadio: ((Track) -> Void)?
-    public let onShuffleFromTrack: ((Track, [Track], Int?) -> Void)?
+    public let onShuffleFromTrack: ((Track, [Track]) -> Void)?
     public let onPlayNext: ((Track) -> Void)?
     public let onPlayLast: ((Track) -> Void)?
     public let onAddToLibrary: ((Track) -> Void)?
@@ -81,7 +81,7 @@ public struct TrackRowInteractionModel {
 
     public init(
         onStartTrackRadio: ((Track) -> Void)? = nil,
-        onShuffleFromTrack: ((Track, [Track], Int?) -> Void)? = nil,
+        onShuffleFromTrack: ((Track, [Track]) -> Void)? = nil,
         onPlayNext: ((Track) -> Void)? = nil,
         onPlayLast: ((Track) -> Void)? = nil,
         onAddToLibrary: ((Track) -> Void)? = nil,
@@ -189,8 +189,7 @@ public struct TrackRowInteractionModel {
         }
     }
 
-    /// `index` is the row's position in `tracks`, so Shuffle from Here starts that copy of a repeated song.
-    public func resolve(for track: Track, in tracks: [Track] = [], at index: Int? = nil) -> ResolvedActions {
+    public func resolve(for track: Track, in tracks: [Track] = []) -> ResolvedActions {
         guard track.isLibraryAvailable else {
             return ResolvedActions(
                 onStartTrackRadio: nil,
@@ -237,7 +236,7 @@ public struct TrackRowInteractionModel {
 
         return ResolvedActions(
             onStartTrackRadio: onStartTrackRadio.map { callback in { callback(track) } },
-            onShuffleFromTrack: tracks.isEmpty ? nil : onShuffleFromTrack.map { callback in { callback(track, tracks, index) } },
+            onShuffleFromTrack: tracks.isEmpty ? nil : onShuffleFromTrack.map { callback in { callback(track, tracks) } },
             onPlayNext: onPlayNext.map { callback in { callback(track) } },
             onPlayLast: onPlayLast.map { callback in { callback(track) } },
             onAddToLibrary: mutationAction(
@@ -340,6 +339,7 @@ extension TrackRowInteractionModel {
         includeArtistNavigation: Bool = true,
         onNavigate: ((NavigationCoordinator.Destination) -> Void)? = nil,
         recentPlaylistTitle: String?,
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
         mutationCandidates: ((Track) -> [Track])? = nil,
         sourceActionPresenter: MediaSourceActionPresenter? = nil,
         onAddToPlaylist: @escaping ([Track]) -> Void,
@@ -374,7 +374,7 @@ extension TrackRowInteractionModel {
 
         return TrackRowInteractionModel(
             onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
-            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1, at: $2) },
+            onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: playlistOrigins) },
             onPlayNext: { track in
                 nowPlayingVM.playNext(track)
             },

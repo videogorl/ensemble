@@ -416,7 +416,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                     return self.makeMenu(
                         for: track,
                         globalIndex: globalIndex,
-                        resolvedActions: self.configuration.interactionModel.resolve(for: track, in: self.state.rows.tracks, at: globalIndex)
+                        resolvedActions: self.configuration.interactionModel.resolve(for: track, in: self.state.rows.tracks)
                     )
                 }
             )
@@ -510,7 +510,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             return makeMenu(
                 for: track,
                 globalIndex: globalIndex,
-                resolvedActions: configuration.interactionModel.resolve(for: track, in: state.rows.tracks, at: globalIndex)
+                resolvedActions: configuration.interactionModel.resolve(for: track, in: state.rows.tracks)
             )
         }
 

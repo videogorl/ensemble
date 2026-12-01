@@ -954,7 +954,7 @@ struct MediaTrackList: UIViewRepresentable {
 
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
             guard let track = track(at: indexPath) else { return nil }
-            let resolvedActions = configuration.interactionModel.resolve(for: track, in: rows.tracks, at: indexedTrack(at: indexPath)?.index)
+            let resolvedActions = configuration.interactionModel.resolve(for: track, in: rows.tracks)
             guard let menu = makeContextMenu(
                 for: track,
                 at: indexPath,
@@ -1002,7 +1002,7 @@ struct MediaTrackList: UIViewRepresentable {
                         return
                     }
 
-                    let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks, at: self.indexedTrack(at: indexPath)?.index)
+                    let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
                     let menu = self.makeContextMenu(
                         for: track,
                         at: indexPath,

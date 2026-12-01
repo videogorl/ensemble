@@ -56,8 +56,7 @@ struct StageFlowTrackLoader {
                 return ([], PlaylistQueueOrigins())
             }
 
-            let cached = Playlist(from: playlist)
-            return try await DisplayPlaylist.resolvedTracksWithOrigins(for: [cached], title: cached.title, using: playlistRepository)
+            return DisplayPlaylist.resolvedTracksWithOrigins(from: [playlist], title: playlist.title)
 
         case .mergedPlaylist(let playlists):
             return try await DisplayPlaylist.resolvedTracksWithOrigins(
@@ -175,7 +174,8 @@ struct StageFlowTrackPanel: View {
             deps: deps,
             includeAlbumNavigation: false,
             includeArtistNavigation: false,
-            recentPlaylistTitle: recentPlaylistTitle
+            recentPlaylistTitle: recentPlaylistTitle,
+            playlistOrigins: playlistOrigins
         ) { tracks in
             presentPlaylistPicker(with: tracks)
         } onGetInfo: { track in

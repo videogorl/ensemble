@@ -361,7 +361,7 @@ public struct QueueTableView: UIViewRepresentable {
             onHistoryTap: @escaping (QueueItem, Int) -> Void,
             interactionModel: TrackRowInteractionModel,
             onRemoveFromQueue: @escaping (Int) -> Void,
-        onRemoveFromPlaylist: @escaping (PlaylistQueueOrigin, Track) -> Void,
+            onRemoveFromPlaylist: @escaping (PlaylistQueueOrigin, Track) -> Void,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService
@@ -374,7 +374,7 @@ public struct QueueTableView: UIViewRepresentable {
             self.onHistoryTap = onHistoryTap
             self.interactionModel = interactionModel
             self.onRemoveFromQueue = onRemoveFromQueue
-        self.onRemoveFromPlaylist = onRemoveFromPlaylist
+            self.onRemoveFromPlaylist = onRemoveFromPlaylist
             self.onMoveItem = onMoveItem
             self.artworkLoader = artworkLoader
             self.shareService = shareService
