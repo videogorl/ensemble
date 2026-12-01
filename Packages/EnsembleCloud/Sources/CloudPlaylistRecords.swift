@@ -1,0 +1,163 @@
+import Foundation
+
+/// Zone, record and field names of a Shared Playlist, and how its records decode.
+/// Each playlist is its own zone, `CloudPlaylist-<UUID>`, in the private database.
+/// See `docs/reference/cross-source-playlists-design.md` section 2.
+public enum CloudPlaylistRecord {
+    public static let zonePrefix = "CloudPlaylist-"
+    public static let rootName = "playlist"
+    public static let rootType = "CloudPlaylist"
+    public static let itemType = "CloudPlaylistItem"
+    /// The schema this build reads and writes. A newer record is never rewritten.
+    public static let schemaVersion: Int64 = 1
+
+    public static func zoneName(for id: UUID) -> String { zonePrefix + id.uuidString }
+
+    /// The playlist ID of a zone this feature owns, or nil for any other zone.
+    public static func playlistID(ofZone zoneName: String) -> UUID? {
+        guard zoneName.hasPrefix(zonePrefix) else { return nil }
+        return UUID(uuidString: String(zoneName.dropFirst(zonePrefix.count)))
+    }
+
+    enum Field {
+        static let schemaVersion = "schemaVersion"
+        static let title = "title"
+        static let createdAt = "createdAt"
+        static let addedAt = "addedAt"
+        static let artist = "artist"
+        static let album = "album"
+        static let trackNumber = "trackNumber"
+        static let discNumber = "discNumber"
+        static let durationMs = "durationMs"
+        static let plexServerID = "plexServerID"
+        static let plexRatingKey = "plexRatingKey"
+        static let appleCatalogID = "appleCatalogID"
+        static let appleLibraryID = "appleLibraryID"
+    }
+
+    /// Decodes a record from its fields. `field` returns a record's raw value, so this
+    /// stays free of CloudKit. Unknown fields are ignored.
+    static func decode(type: String, field: (String) -> Any?) -> CloudPlaylistDecoded {
+        let version = field(Field.schemaVersion) as? Int64
+        if let version, version > schemaVersion { return .unreadable(.newer) }
+        switch type {
+        case rootType:
+            guard version != nil,
+                  let title = field(Field.title) as? String,
+                  let createdAt = field(Field.createdAt) as? Date else { return .unreadable(.malformed) }
+            return .root(CloudPlaylistRoot(title: title, createdAt: createdAt))
+        case itemType:
+            guard version != nil,
+                  let addedAt = field(Field.addedAt) as? Date,
+                  let title = field(Field.title) as? String else { return .unreadable(.malformed) }
+            return .item(CloudPlaylistItem(
+                addedAt: addedAt,
+                title: title,
+                artist: field(Field.artist) as? String,
+                album: field(Field.album) as? String,
+                trackNumber: (field(Field.trackNumber) as? Int64).map(Int.init),
+                discNumber: (field(Field.discNumber) as? Int64).map(Int.init),
+                durationMs: field(Field.durationMs) as? Int64,
+                plexServerID: field(Field.plexServerID) as? String,
+                plexRatingKey: field(Field.plexRatingKey) as? String,
+                appleCatalogID: field(Field.appleCatalogID) as? String,
+                appleLibraryID: field(Field.appleLibraryID) as? String
+            ))
+        default:
+            return .unreadable(.malformed)
+        }
+    }
+
+    /// The fields an edit writes, keyed by field name. Nil values are left out.
+    static func fields(of root: CloudPlaylistRoot) -> [String: any Sendable] {
+        [Field.schemaVersion: schemaVersion, Field.title: root.title, Field.createdAt: root.createdAt]
+    }
+
+    static func fields(of item: CloudPlaylistItem) -> [String: any Sendable] {
+        let optional: [String: (any Sendable)?] = [
+            Field.artist: item.artist,
+            Field.album: item.album,
+            Field.trackNumber: item.trackNumber.map { Int64($0) },
+            Field.discNumber: item.discNumber.map { Int64($0) },
+            Field.durationMs: item.durationMs,
+            Field.plexServerID: item.plexServerID,
+            Field.plexRatingKey: item.plexRatingKey,
+            Field.appleCatalogID: item.appleCatalogID,
+            Field.appleLibraryID: item.appleLibraryID,
+        ]
+        var fields: [String: any Sendable] = [
+            Field.schemaVersion: schemaVersion, Field.addedAt: item.addedAt, Field.title: item.title,
+        ]
+        for case let (name, value?) in optional { fields[name] = value }
+        return fields
+    }
+}
+
+/// The `playlist` record.
+public struct CloudPlaylistRoot: Codable, Equatable, Sendable {
+    public var title: String
+    public var createdAt: Date
+
+    public init(title: String, createdAt: Date) {
+        self.title = title
+        self.createdAt = createdAt
+    }
+}
+
+/// One song in a playlist. Unknown values are nil, never 0 or 1.
+public struct CloudPlaylistItem: Codable, Equatable, Sendable {
+    public var addedAt: Date
+    public var title: String
+    /// The track artist, else the album artist.
+    public var artist: String?
+    public var album: String?
+    public var trackNumber: Int?
+    public var discNumber: Int?
+    /// `floor(duration * 1000)`.
+    public var durationMs: Int64?
+    public var plexServerID: String?
+    public var plexRatingKey: String?
+    public var appleCatalogID: String?
+    public var appleLibraryID: String?
+
+    public init(
+        addedAt: Date, title: String, artist: String? = nil, album: String? = nil,
+        trackNumber: Int? = nil, discNumber: Int? = nil, durationMs: Int64? = nil,
+        plexServerID: String? = nil, plexRatingKey: String? = nil,
+        appleCatalogID: String? = nil, appleLibraryID: String? = nil
+    ) {
+        self.addedAt = addedAt
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.durationMs = durationMs
+        self.plexServerID = plexServerID
+        self.plexRatingKey = plexRatingKey
+        self.appleCatalogID = appleCatalogID
+        self.appleLibraryID = appleLibraryID
+    }
+
+    /// One add gives its songs times 1 ms apart, so they keep their order.
+    public static func stamped(_ items: [CloudPlaylistItem], from start: Date) -> [CloudPlaylistItem] {
+        items.enumerated().map { offset, item in
+            var item = item
+            item.addedAt = start.addingTimeInterval(Double(offset) / 1000)
+            return item
+        }
+    }
+}
+
+public enum CloudPlaylistUnreadable: String, Codable, Equatable, Sendable {
+    /// A schema newer than this build.
+    case newer
+    /// Missing or mistyped required fields.
+    case malformed
+}
+
+enum CloudPlaylistDecoded: Equatable {
+    case root(CloudPlaylistRoot)
+    case item(CloudPlaylistItem)
+    case unreadable(CloudPlaylistUnreadable)
+}
