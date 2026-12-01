@@ -1,3 +1,4 @@
+import EnsembleAPI
 import EnsembleCloud
 import EnsemblePersistence
 import Foundation
@@ -21,6 +22,7 @@ protocol ListeningCloudStoring: Sendable {
     ) async
     func markDirty(days: [String]) async
     func deleteOwnRecords() async
+    func sendPending() async
     func start() async
     func fetchChanges() async throws
 }
@@ -49,16 +51,40 @@ enum ListeningDayCodec {
     }
 }
 
-/// A local calendar day as the record key `yyyy-MM-dd`.
+/// A day as the record key `yyyy-MM-dd`, in UTC so a record's rows do not change when the device
+/// changes time zone. A day with more rows than one record should hold continues in `yyyy-MM-dd~1`,
+/// `~2`, and so on.
 enum ListeningDay {
-    static func key(for date: Date, calendar: Calendar) -> String {
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+    /// Rows beyond this go into a further record; far below CloudKit's 1 MB record limit.
+    static let maximumRowsPerRecord = 1_500
+
+    static func key(for date: Date, calendar: Calendar = utc) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    /// The day's span in the calendar's current time zone, or nil for a key that is not a day.
-    static func interval(forKey key: String, calendar: Calendar) -> (start: Date, end: Date)? {
-        let parts = key.split(separator: "-").compactMap { Int($0) }
+    /// The key split into its day and its chunk number (0 for the first record).
+    static func split(_ key: String) -> (day: String, chunk: Int)? {
+        let pieces = key.split(separator: "~", omittingEmptySubsequences: false)
+        guard pieces.count <= 2, let day = pieces.first else { return nil }
+        guard pieces.count == 2 else { return (String(day), 0) }
+        guard let chunk = Int(pieces[1]), chunk > 0 else { return nil }
+        return (String(day), chunk)
+    }
+
+    static func chunkKey(day: String, chunk: Int) -> String {
+        chunk == 0 ? day : "\(day)~\(chunk)"
+    }
+
+    /// The day's span, or nil for a key that is not a day.
+    static func interval(forKey key: String, calendar: Calendar = utc) -> (start: Date, end: Date)? {
+        guard let day = split(key)?.day else { return nil }
+        let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3,
               let start = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
               let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
@@ -66,9 +92,28 @@ enum ListeningDay {
     }
 }
 
+/// Uploads are held back while the Listening History switch is off.
+struct ListeningSyncPaused: Error {}
+
+/// Where this install's author id lives. The default is the Keychain with a this-device-only
+/// class, so a restore onto another device does not carry it.
+protocol ListeningAuthorIDStoring {
+    /// The stored id; nil when none; throws when the store cannot be read (never mistaken for none).
+    func read() throws -> String?
+    func write(_ id: String) -> Bool
+}
+
+struct KeychainAuthorID: ListeningAuthorIDStoring {
+    private static let key = "listening_sync_author_id"
+    func read() throws -> String? { try KeychainService.shared.getThisDeviceOnly(Self.key) }
+    func write(_ id: String) -> Bool {
+        (try? KeychainService.shared.saveThisDeviceOnly(id, forKey: Self.key)) != nil
+    }
+}
+
 /// Syncs the Ensemble-origin rows of the listening log through the private iCloud database.
 ///
-/// This device uploads one record per local day with the rows it wrote that day (see
+/// This device uploads one record per UTC day with the rows it wrote that day (see
 /// `ListenRecord.makeID` for how a row names its author). Other devices' days are upserted by row
 /// id; a row that arrived from elsewhere is never uploaded again because its id names another
 /// author. History imported from Plex is not synced; each device reads it from the server.
@@ -81,13 +126,28 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
     private let repository: ListeningHistoryRepositoryProtocol
     private let defaults: UserDefaults
     private let calendar: Calendar
+    private let lock = NSLock()
+    private var wasEnabled: Bool
+    private var observer: NSObjectProtocol?
 
-    /// This install's author id, made once.
-    static func deviceID(in defaults: UserDefaults = .standard) -> String {
-        if let existing = defaults.string(forKey: deviceIDKey) { return existing }
-        let created = UUID().uuidString
-        defaults.set(created, forKey: deviceIDKey)
-        return created
+    /// This install's author id, made once and kept in the Keychain (this device only). An id an
+    /// earlier build kept in `UserDefaults` is adopted into the Keychain once and removed from
+    /// `UserDefaults`, so a later backup restore cannot copy it. Adoption cannot tell a restored
+    /// copy from the original, which is why a conflict on a day record merges rows rather than
+    /// replacing them. When the Keychain is unavailable the id stays in `UserDefaults`.
+    static func deviceID(in defaults: UserDefaults = .standard, store: ListeningAuthorIDStoring = KeychainAuthorID()) -> String {
+        let stored: String?
+        do { stored = try store.read() } catch {
+            return defaults.string(forKey: deviceIDKey) ?? { let id = UUID().uuidString; defaults.set(id, forKey: deviceIDKey); return id }()
+        }
+        if let stored { return stored }
+        let id = defaults.string(forKey: deviceIDKey) ?? UUID().uuidString
+        if store.write(id) {
+            defaults.removeObject(forKey: deviceIDKey)
+        } else {
+            defaults.set(id, forKey: deviceIDKey)
+        }
+        return id
     }
 
     init(
@@ -95,14 +155,21 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         repository: ListeningHistoryRepositoryProtocol,
         defaults: UserDefaults = .standard,
         deviceID: String? = nil,
-        calendar: Calendar = .current
+        calendar: Calendar = ListeningDay.utc
     ) {
         self.store = store
         self.repository = repository
         self.defaults = defaults
         self.deviceID = deviceID ?? Self.deviceID(in: defaults)
         self.calendar = calendar
+        wasEnabled = SettingsManager.isListeningHistoryEnabled(in: defaults)
     }
+
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private var isEnabled: Bool { SettingsManager.isListeningHistoryEnabled(in: defaults) }
 
     /// Connects the store, queues every day the log already holds the first time, and starts the engine.
     func start() async {
@@ -114,7 +181,30 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         if !defaults.bool(forKey: Self.backfilledKey), await markAllDays() {
             defaults.set(true, forKey: Self.backfilledKey)
         }
+        // A row can be saved without its day being queued (a quit in between): look at the last
+        // few days again. A day with nothing new uploads nothing.
+        let now = Date()
+        await store.markDirty(days: (0..<3).compactMap {
+            calendar.date(byAdding: .day, value: -$0, to: now).map { ListeningDay.key(for: $0, calendar: calendar) }
+        })
+        observeSwitch()
         await store.start()
+    }
+
+    /// Uploads held back while the switch was off resume when it is turned on.
+    private func observeSwitch() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: defaults, queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            let enabled = self.isEnabled
+            let resumed = self.lock.withLock { () -> Bool in
+                defer { self.wasEnabled = enabled }
+                return enabled && !self.wasEnabled
+            }
+            if resumed { Task { [store = self.store] in await store.sendPending() } }
+        }
     }
 
     func fetchChanges() async throws {
@@ -137,34 +227,43 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
 
     // MARK: - Store callbacks
 
-    /// The day's own rows, or nil when there are none.
-    func payload(forDay day: String) async throws -> Data? {
-        guard let span = ListeningDay.interval(forKey: day, calendar: calendar) else { return nil }
+    /// One record's rows of the day, or nil when there are none. While the Listening History switch
+    /// is off nothing uploads: the day stays queued and is built once the switch is on again.
+    func payload(forDay key: String) async throws -> Data? {
+        guard isEnabled else { throw ListeningSyncPaused() }
+        guard let (day, chunk) = ListeningDay.split(key),
+              let span = ListeningDay.interval(forKey: key, calendar: calendar) else { return nil }
         let rows = try await repository.fetchOwnSyncableListens(deviceID: deviceID, from: span.start, to: span.end)
-        guard !rows.isEmpty else { return nil }
-        return try ListeningDayCodec.encode(rows.map { $0.named(forAuthor: deviceID) })
+        let size = ListeningDay.maximumRowsPerRecord
+        let chunks = stride(from: 0, to: rows.count, by: size).map { Array(rows[$0..<min($0 + size, rows.count)]) }
+        if chunk == 0, chunks.count > 1 {
+            await store.markDirty(days: (1..<chunks.count).map { ListeningDay.chunkKey(day: day, chunk: $0) })
+        }
+        guard chunk < chunks.count else { return nil }
+        return try ListeningDayCodec.encode(chunks[chunk].map { $0.named(forAuthor: deviceID) })
     }
 
-    /// Stores other devices' days. True when none needs another try. Applied even while the
-    /// Listening History switch is off: the switch stops recording, and a day that was fetched is
-    /// not fetched again.
+    /// Stores downloaded days: other devices', and this device's own name's (another install that
+    /// shares this author id merges in by row id). True when none needs another try. Applied even
+    /// while the Listening History switch is off: the switch stops recording and uploading, and a
+    /// day that was fetched is not fetched again. The Clear cutoff is checked inside the write.
     func apply(_ days: [IncomingListeningDay]) async -> Bool {
-        let clearedAt = SettingsManager.listeningHistoryClearedAt(in: defaults)
         var complete = true
-        for day in days where day.deviceID != deviceID {
+        for day in days {
             guard let rows = (try? ListeningDayCodec.decode(day.payload)) ?? nil else {
                 EnsembleLogger.info("Listening sync: skipped a downloaded day this version cannot read")
                 continue
             }
             do {
-                // A row must name the device that uploaded it, so no day can plant a row that
-                // this device would take for its own. Rows from before a Clear stay out.
+                // A row must name the device that uploaded it, so no day can plant a row under
+                // another device's name, or this device's.
                 let accepted = rows.filter { row in
                     ListenOrigin.synced.contains(row.origin)
                         && row.id.hasPrefix(day.deviceID + ListenRecord.authorSeparator)
-                        && clearedAt.map { row.startedAt > $0 } ?? true
                 }
-                _ = try await repository.upsertSyncedListens(accepted)
+                _ = try await repository.upsertSyncedListens(accepted, clearedAt: { [defaults] in
+                    SettingsManager.listeningHistoryClearedAt(in: defaults)
+                })
             } catch {
                 EnsembleLogger.error("Listening sync: could not apply a downloaded day: \(error.localizedDescription)")
                 complete = false

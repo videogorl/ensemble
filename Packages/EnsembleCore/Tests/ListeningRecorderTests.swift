@@ -255,7 +255,7 @@ private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unc
 
     func record(_ listen: ListenRecord) async throws { lock.withLock { stored.append(listen) } }
     func importListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
-    func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
+    func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
     func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] { [] }
     func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date> { [] }
     func count() async throws -> Int { rows.count }
