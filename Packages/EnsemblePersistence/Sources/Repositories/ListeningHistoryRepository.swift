@@ -119,7 +119,7 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
 }
 
 public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtocol, @unchecked Sendable {
-    private let coreDataStack: CoreDataStack
+    let coreDataStack: CoreDataStack
 
     public init(coreDataStack: CoreDataStack = .shared) {
         self.coreDataStack = coreDataStack

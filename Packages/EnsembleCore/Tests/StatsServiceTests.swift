@@ -1,0 +1,295 @@
+import EnsemblePersistence
+import XCTest
+@testable import EnsembleCore
+
+final class StatsServiceTests: XCTestCase {
+    private let plex = "plex:acct:srv:3"
+    private let apple = "appleMusic:device:system:library"
+
+    private func calendar(_ zone: String = "UTC") -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zone)!
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    /// UTC time from "2026-11-30T12:00".
+    private func date(_ text: String) -> Date {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: text + ":00Z")!
+    }
+
+    /// Monday 2026-11-30, noon UTC.
+    private var now: Date { date("2026-11-30T12:00") }
+
+    private func listen(
+        _ id: String,
+        source: String? = nil,
+        track: String = "t1",
+        title: String? = nil,
+        artist: String? = "Artist A",
+        album: String? = "Album A",
+        at: String,
+        seconds: TimeInterval = 120,
+        duration: TimeInterval = 200,
+        completed: Bool = true,
+        origin: ListenOrigin = .ensemble
+    ) -> ListenRecord {
+        ListenRecord(
+            id: id,
+            sourceCompositeKey: source ?? plex,
+            trackKey: track,
+            title: title ?? "Song \(track)",
+            artistName: artist,
+            albumName: album,
+            duration: duration,
+            startedAt: date(at),
+            secondsListened: seconds,
+            completed: completed,
+            skipped: !completed,
+            origin: origin
+        )
+    }
+
+    private func service(
+        _ listens: [ListenRecord],
+        zone: String = "UTC"
+    ) async throws -> StatsService {
+        // On disk: an in-memory store cannot run the grouped fetches.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let repository = ListeningHistoryRepository(
+            coreDataStack: .onDisk(at: directory.appendingPathComponent("Stats.sqlite"))
+        )
+        for listen in listens {
+            if listen.origin == .ensemble {
+                try await repository.record(listen)
+            } else {
+                _ = try await repository.importListens([listen])
+            }
+        }
+        return StatsService(reader: repository, calendar: calendar(zone))
+    }
+
+    // MARK: - Periods
+
+    func testPeriodsFollowTheCalendarAndStepBack() async throws {
+        let stats = StatsService(reader: ListeningHistoryRepository(coreDataStack: .inMemory()), calendar: calendar())
+        let cases: [(StatsRange, Int, String, String)] = [
+            (.week, 0, "2026-11-24T00:00", "2026-12-01T00:00"),
+            (.week, -1, "2026-11-17T00:00", "2026-11-24T00:00"),
+            (.month, 0, "2026-11-01T00:00", "2026-12-01T00:00"),
+            (.month, -1, "2026-10-01T00:00", "2026-11-01T00:00"),
+            (.sixMonths, 0, "2026-06-01T00:00", "2026-12-01T00:00"),
+            (.sixMonths, -1, "2025-12-01T00:00", "2026-06-01T00:00"),
+            (.year, 0, "2026-01-01T00:00", "2027-01-01T00:00"),
+            (.year, -1, "2025-01-01T00:00", "2026-01-01T00:00"),
+            (.allTime, 0, "2024-01-01T00:00", "2027-01-01T00:00"),
+        ]
+        for (range, offset, start, end) in cases {
+            let interval = stats.interval(
+                for: StatsPeriod(range: range, offset: offset), now: now, earliest: date("2024-05-05T10:00")
+            )
+            XCTAssertEqual(interval, DateInterval(start: date(start), end: date(end)), "\(range) \(offset)")
+        }
+    }
+
+    func testAWeekEndsWithTheLocalDayNotTheUTCDay() async throws {
+        // 2026-12-01 03:00 UTC is still Monday 30 November in Los Angeles.
+        let stats = StatsService(
+            reader: ListeningHistoryRepository(coreDataStack: .inMemory()), calendar: calendar("America/Los_Angeles")
+        )
+        let interval = stats.interval(
+            for: StatsPeriod(range: .week), now: date("2026-12-01T03:00"), earliest: nil
+        )
+        XCTAssertEqual(interval?.end, date("2026-12-01T08:00"))
+    }
+
+    func testChartBarsPerRange() {
+        let stats = StatsService(reader: ListeningHistoryRepository(coreDataStack: .inMemory()), calendar: calendar())
+        let cases: [(StatsRange, Int, Int)] = [(.week, 0, 7), (.month, 0, 30), (.sixMonths, 0, 27), (.year, 0, 12), (.allTime, 0, 3)]
+        for (range, offset, count) in cases {
+            let period = StatsPeriod(range: range, offset: offset)
+            guard let interval = stats.interval(for: period, now: now, earliest: date("2024-05-05T10:00")) else {
+                return XCTFail("no interval for \(range)")
+            }
+            let bars = stats.buckets(for: range, in: interval)
+            XCTAssertEqual(bars.count, count, "\(range)")
+            XCTAssertEqual(bars.first?.start, interval.start)
+            XCTAssertEqual(bars.last?.end, interval.end)
+        }
+    }
+
+    // MARK: - Minutes and plays
+
+    func testMinutesCountEveryRowAndPlaysOnlyCompletedOnes() async throws {
+        let stats = try await service([
+            listen("heard", at: "2026-11-30T09:00", seconds: 120),
+            listen("skipped", at: "2026-11-30T09:10", seconds: 30, completed: false),
+            listen("imported", track: "t2", at: "2026-11-29T09:00", seconds: 0, duration: 200, origin: .plexHistory),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.totalSeconds, 350)
+        XCTAssertEqual(snapshot.songCount, 2)
+        XCTAssertEqual(snapshot.artistCount, 1)
+        let songs = snapshot.topSongs(by: .minutes)
+        XCTAssertEqual(songs.map(\.title), ["Song t2", "Song t1"])
+        XCTAssertEqual(songs.map(\.seconds), [200, 150])
+        XCTAssertEqual(songs.map(\.plays), [1, 1])
+    }
+
+    func testRankingByMinutesAndByPlaysDiffer() async throws {
+        let stats = try await service([
+            listen("long", track: "long", at: "2026-11-30T09:00", seconds: 600),
+            listen("a1", track: "often", at: "2026-11-30T10:00", seconds: 100),
+            listen("a2", track: "often", at: "2026-11-30T10:30", seconds: 100),
+            listen("a3", track: "often", at: "2026-11-30T11:00", seconds: 100),
+            listen("only-skipped", track: "skip", at: "2026-11-30T11:30", seconds: 50, completed: false),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.topSongs(by: .minutes).map(\.title), ["Song long", "Song often", "Song skip"])
+        XCTAssertEqual(snapshot.topSongs(by: .plays).map(\.title), ["Song often", "Song long"])
+        XCTAssertEqual(snapshot.topArtists(by: .plays).map(\.plays), [4])
+        XCTAssertEqual(snapshot.topAlbums(by: .minutes).first?.subtitle, "Artist A")
+    }
+
+    func testRankingsAreCappedAtOneHundred() async throws {
+        let rows = (0..<120).map { listen("l\($0)", track: "t\($0)", at: "2026-11-30T09:00", seconds: Double(60 + $0)) }
+        let stats = try await service(rows)
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.songCount, 120)
+        let top = snapshot.topSongs(by: .minutes)
+        XCTAssertEqual(top.count, 100)
+        XCTAssertEqual(top.first?.title, "Song t119")
+    }
+
+    // MARK: - Sources and merging
+
+    func testSourceFilterLimitsEverythingToOneSource() async throws {
+        let stats = try await service([
+            listen("p", source: plex, track: "p1", at: "2026-11-30T09:00", seconds: 120),
+            listen("a", source: apple, track: "a1", at: "2026-11-30T09:10", seconds: 60),
+        ])
+        let all = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let onlyApple = try await stats.snapshot(for: StatsPeriod(range: .week), sourceCompositeKey: apple, now: now)
+
+        XCTAssertEqual(all.totalSeconds, 180)
+        XCTAssertEqual(onlyApple.totalSeconds, 60)
+        XCTAssertEqual(onlyApple.topSongs(by: .minutes).map(\.sourceCompositeKey), [apple])
+    }
+
+    func testTheSameSongOnTwoSourcesCountsOnce() async throws {
+        let stats = try await service([
+            listen("p", source: plex, track: "p1", title: "Same Song", artist: "The Artist", at: "2026-11-30T09:00", seconds: 120),
+            listen("a", source: apple, track: "a1", title: "same  song", artist: "THE ARTIST", at: "2026-11-30T10:00", seconds: 200),
+            listen("other", source: apple, track: "a2", title: "Different", artist: "The Artist", at: "2026-11-30T11:00", seconds: 10),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.songCount, 2)
+        XCTAssertEqual(snapshot.artistCount, 1)
+        let merged = try XCTUnwrap(snapshot.topSongs(by: .minutes).first)
+        XCTAssertEqual(merged.seconds, 320)
+        XCTAssertEqual(merged.plays, 2)
+        // The copy heard longest is the one shown.
+        XCTAssertEqual(merged.sourceCompositeKey, apple)
+        XCTAssertEqual(merged.trackKey, "a1")
+    }
+
+    func testAnEmptyTitleGetsAFallbackLabel() async throws {
+        let stats = try await service([
+            listen("blank", track: "t9", title: "   ", artist: nil, album: nil, at: "2026-11-30T09:00", seconds: 90),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.topSongs(by: .minutes).first?.title, StatsService.unknownSongTitle)
+        XCTAssertEqual(snapshot.topSongs(by: .minutes).first?.subtitle, StatsService.unknownArtistName)
+        XCTAssertEqual(snapshot.topArtists(by: .minutes).first?.title, StatsService.unknownArtistName)
+        XCTAssertTrue(snapshot.topAlbums(by: .minutes).isEmpty)
+    }
+
+    // MARK: - Buckets and boundaries
+
+    func testListensLandInTheBarOfTheirLocalDay() async throws {
+        // 07:30 UTC on 1 December is 23:30 on 30 November in Los Angeles.
+        let rows = [
+            listen("late", at: "2026-12-01T07:30", seconds: 60),
+            listen("next", at: "2026-12-01T08:00", seconds: 60),
+        ]
+        let stats = try await service(rows, zone: "America/Los_Angeles")
+        let snapshot = try await stats.snapshot(
+            for: StatsPeriod(range: .week), now: date("2026-12-01T20:00")
+        )
+
+        // `now` is 1 December 12:00 local, so the week is 25 November to 1 December.
+        let bars = snapshot.buckets
+        XCTAssertEqual(bars.count, 7)
+        XCTAssertEqual(bars[5].seconds, 60) // Mon 30 Nov, local
+        XCTAssertEqual(bars[6].seconds, 60) // Tue 1 Dec, local
+        XCTAssertEqual(snapshot.totalSeconds, 120)
+    }
+
+    func testTheLastAndFirstSecondsOfAPeriodBelongToDifferentPeriods() async throws {
+        let stats = try await service([
+            listen("dec31", at: "2025-12-31T23:59", seconds: 60),
+            listen("jan1", track: "t2", at: "2026-01-01T00:00", seconds: 120),
+        ])
+        let thisYear = try await stats.snapshot(for: StatsPeriod(range: .year), now: now)
+        let lastYear = try await stats.snapshot(for: StatsPeriod(range: .year, offset: -1), now: now)
+
+        XCTAssertEqual(thisYear.totalSeconds, 120)
+        XCTAssertEqual(thisYear.buckets.count, 12)
+        XCTAssertEqual(thisYear.buckets.first?.seconds, 120)
+        XCTAssertEqual(lastYear.totalSeconds, 60)
+        XCTAssertEqual(lastYear.buckets.last?.seconds, 60)
+    }
+
+    func testAWeekAndMonthBoundary() async throws {
+        let stats = try await service([
+            listen("oct31", at: "2026-10-31T23:59", seconds: 60),
+            listen("nov1", track: "t2", at: "2026-11-01T00:00", seconds: 120),
+        ])
+        let november = try await stats.snapshot(for: StatsPeriod(range: .month), now: now)
+        let october = try await stats.snapshot(for: StatsPeriod(range: .month, offset: -1), now: now)
+
+        XCTAssertEqual(november.totalSeconds, 120)
+        XCTAssertEqual(november.buckets.first?.seconds, 120)
+        XCTAssertEqual(october.totalSeconds, 60)
+        XCTAssertEqual(october.buckets.last?.seconds, 60)
+    }
+
+    // MARK: - Comparison and empty log
+
+    func testThePreviousPeriodExistsOnlyAfterListeningBegan() async throws {
+        let stats = try await service([
+            listen("old", at: "2026-11-20T09:00", seconds: 300),
+            listen("new", track: "t2", at: "2026-11-30T09:00", seconds: 600),
+        ])
+        let thisWeek = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let previousWeek = try await stats.snapshot(for: StatsPeriod(range: .week, offset: -1), now: now)
+        let allTime = try await stats.snapshot(for: StatsPeriod(range: .allTime), now: now)
+
+        XCTAssertEqual(thisWeek.previousSeconds, 300)
+        XCTAssertEqual(thisWeek.totalSeconds, 600)
+        // Nothing was listened to before the week of 17 November.
+        XCTAssertNil(previousWeek.previousSeconds)
+        XCTAssertNil(allTime.previousSeconds)
+        XCTAssertEqual(allTime.totalSeconds, 900)
+    }
+
+    func testAnEmptyLogGivesAnEmptySnapshot() async throws {
+        let stats = try await service([])
+        for range in StatsRange.allCases {
+            let snapshot = try await stats.snapshot(for: StatsPeriod(range: range), now: now)
+            XCTAssertTrue(snapshot.isEmpty, "\(range)")
+            XCTAssertTrue(snapshot.topSongs(by: .minutes).isEmpty)
+        }
+        let hasListens = try await stats.hasListens()
+        XCTAssertFalse(hasListens)
+    }
+}

@@ -1,0 +1,310 @@
+import EnsembleDomain
+import EnsemblePersistence
+import Foundation
+
+public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
+    case week
+    case month
+    case sixMonths
+    case year
+    case allTime
+
+    public var id: String { rawValue }
+    /// All time has no earlier period.
+    public var isSteppable: Bool { self != .allTime }
+}
+
+public enum StatsMetric: String, CaseIterable, Identifiable, Sendable {
+    case minutes
+    case plays
+
+    public var id: String { rawValue }
+}
+
+/// A range and how many whole periods back it sits: 0 is the current one, -1 the one before.
+public struct StatsPeriod: Equatable, Sendable {
+    public var range: StatsRange
+    public var offset: Int
+
+    public init(range: StatsRange, offset: Int = 0) {
+        self.range = range
+        self.offset = offset
+    }
+}
+
+/// Time listened in one bar of the hero chart.
+public struct StatsBucket: Equatable, Identifiable, Sendable {
+    public let start: Date
+    public let seconds: TimeInterval
+
+    public var id: Date { start }
+    public var minutes: Double { seconds / 60 }
+}
+
+/// One ranked song, artist or album. Cross-source copies of a song are already one entry.
+public struct StatsEntry: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    /// The artist, for a song or an album.
+    public let subtitle: String?
+    public let seconds: TimeInterval
+    /// Completed listens only.
+    public let plays: Int
+    /// The copy heard longest, for artwork and playback.
+    public let sourceCompositeKey: String
+    public let trackKey: String
+
+    public var minutes: Double { seconds / 60 }
+}
+
+public struct StatsSnapshot: Equatable, Sendable {
+    public static let rankingLimit = 100
+
+    public let period: StatsPeriod
+    /// Nil when the log holds nothing to build a range from.
+    public let interval: DateInterval?
+    public let totalSeconds: TimeInterval
+    /// Nil when there is no earlier period to compare with.
+    public let previousSeconds: TimeInterval?
+    public let songCount: Int
+    public let artistCount: Int
+    public let buckets: [StatsBucket]
+    let songs: [StatsEntry]
+    let artists: [StatsEntry]
+    let albums: [StatsEntry]
+
+    public var totalMinutes: Double { totalSeconds / 60 }
+    public var isEmpty: Bool { totalSeconds <= 0 }
+
+    public func topSongs(by metric: StatsMetric, limit: Int = rankingLimit) -> [StatsEntry] {
+        Self.ranked(songs, by: metric, limit: limit)
+    }
+
+    public func topArtists(by metric: StatsMetric, limit: Int = rankingLimit) -> [StatsEntry] {
+        Self.ranked(artists, by: metric, limit: limit)
+    }
+
+    public func topAlbums(by metric: StatsMetric, limit: Int = rankingLimit) -> [StatsEntry] {
+        Self.ranked(albums, by: metric, limit: limit)
+    }
+
+    static func empty(_ period: StatsPeriod, interval: DateInterval? = nil) -> StatsSnapshot {
+        StatsSnapshot(
+            period: period, interval: interval, totalSeconds: 0, previousSeconds: nil,
+            songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: []
+        )
+    }
+
+    private static func ranked(_ entries: [StatsEntry], by metric: StatsMetric, limit: Int) -> [StatsEntry] {
+        let candidates = metric == .plays ? entries.filter { $0.plays > 0 } : entries.filter { $0.seconds > 0 }
+        let ordered = candidates.sorted { lhs, rhs in
+            let (lhsPrimary, rhsPrimary) = metric == .plays
+                ? (Double(lhs.plays), Double(rhs.plays)) : (lhs.seconds, rhs.seconds)
+            if lhsPrimary != rhsPrimary { return lhsPrimary > rhsPrimary }
+            let (lhsSecondary, rhsSecondary) = metric == .plays
+                ? (lhs.seconds, rhs.seconds) : (Double(lhs.plays), Double(rhs.plays))
+            if lhsSecondary != rhsSecondary { return lhsSecondary > rhsSecondary }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+        return Array(ordered.prefix(limit))
+    }
+}
+
+/// Answers range questions over the listening log. Each question is a handful of grouped fetches:
+/// one total per stored track in the range, and one sum per chart bar.
+public struct StatsService: Sendable {
+    public static let unknownSongTitle = "Unknown Song"
+    public static let unknownArtistName = "Unknown Artist"
+
+    private let reader: ListeningTotalsReading
+    private let calendar: Calendar
+
+    public init(reader: ListeningTotalsReading, calendar: Calendar = .current) {
+        self.reader = reader
+        self.calendar = calendar
+    }
+
+    /// Whether the log holds any listen; the Home card and the Stats screen hide when it does not.
+    public func hasListens(sourceCompositeKey: String? = nil) async throws -> Bool {
+        try await reader.earliestListen(sourceCompositeKey: sourceCompositeKey) != nil
+    }
+
+    public func snapshot(
+        for period: StatsPeriod,
+        sourceCompositeKey: String? = nil,
+        now: Date = Date()
+    ) async throws -> StatsSnapshot {
+        let earliest = try await reader.earliestListen(sourceCompositeKey: sourceCompositeKey)
+        guard let interval = interval(for: period, now: now, earliest: earliest) else {
+            return .empty(period)
+        }
+        let totals = try await reader.trackTotals(in: interval, sourceCompositeKey: sourceCompositeKey)
+        let bars = buckets(for: period.range, in: interval)
+        let barSeconds = try await reader.secondsTotals(in: bars, sourceCompositeKey: sourceCompositeKey)
+
+        var previousSeconds: TimeInterval?
+        if period.range.isSteppable, let earliest, earliest < interval.start,
+           let previous = self.interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest) {
+            previousSeconds = try await reader.secondsTotals(in: [previous], sourceCompositeKey: sourceCompositeKey).first
+        }
+
+        let songs = Self.songs(from: totals)
+        let artists = Self.artists(from: totals)
+        return StatsSnapshot(
+            period: period,
+            interval: interval,
+            totalSeconds: totals.reduce(0) { $0 + $1.seconds },
+            previousSeconds: previousSeconds,
+            songCount: songs.count,
+            artistCount: artists.count,
+            buckets: zip(bars, barSeconds).map { StatsBucket(start: $0.start, seconds: $1) },
+            songs: songs,
+            artists: artists,
+            albums: Self.albums(from: totals)
+        )
+    }
+
+    // MARK: - Periods
+
+    /// The span a period covers. A week is the seven days ending with the current day; the other
+    /// ranges follow the calendar: month, the six months ending with this one, and year. All time
+    /// runs from the first listen's year to this year.
+    func interval(for period: StatsPeriod, now: Date, earliest: Date?) -> DateInterval? {
+        let today = calendar.startOfDay(for: now)
+        let start: Date?
+        let end: Date?
+        switch period.range {
+        case .week:
+            end = calendar.date(byAdding: .day, value: 1 + period.offset * 7, to: today)
+            start = end.flatMap { calendar.date(byAdding: .day, value: -7, to: $0) }
+        case .month:
+            let thisMonth = calendar.dateInterval(of: .month, for: now)?.start
+            start = thisMonth.flatMap { calendar.date(byAdding: .month, value: period.offset, to: $0) }
+            end = start.flatMap { calendar.date(byAdding: .month, value: 1, to: $0) }
+        case .sixMonths:
+            let thisMonth = calendar.dateInterval(of: .month, for: now)?.start
+            end = thisMonth.flatMap { calendar.date(byAdding: .month, value: 1 + period.offset * 6, to: $0) }
+            start = end.flatMap { calendar.date(byAdding: .month, value: -6, to: $0) }
+        case .year:
+            let thisYear = calendar.dateInterval(of: .year, for: now)?.start
+            start = thisYear.flatMap { calendar.date(byAdding: .year, value: period.offset, to: $0) }
+            end = start.flatMap { calendar.date(byAdding: .year, value: 1, to: $0) }
+        case .allTime:
+            guard let earliest else { return nil }
+            start = calendar.dateInterval(of: .year, for: earliest)?.start
+            end = calendar.dateInterval(of: .year, for: now)?.end
+        }
+        guard let start, let end, start < end else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    /// The chart's bars: days for a week or month, weeks for six months, months for a year, years for all time.
+    func buckets(for range: StatsRange, in interval: DateInterval) -> [DateInterval] {
+        let unit: Calendar.Component = switch range {
+        case .week, .month: .day
+        case .sixMonths: .weekOfYear
+        case .year: .month
+        case .allTime: .year
+        }
+        var bars: [DateInterval] = []
+        var cursor = interval.start
+        while cursor < interval.end, let unitInterval = calendar.dateInterval(of: unit, for: cursor) {
+            bars.append(DateInterval(start: cursor, end: min(unitInterval.end, interval.end)))
+            cursor = unitInterval.end
+        }
+        return bars
+    }
+
+    // MARK: - Grouping
+
+    /// A running total for one song, artist or album.
+    private struct Accumulator {
+        var title: String
+        var subtitle: String?
+        var seconds: TimeInterval = 0
+        var plays = 0
+        var sourceCompositeKey: String
+        var trackKey: String
+        /// The most time any one copy was heard, which picks the copy shown.
+        var heaviestCopySeconds: TimeInterval
+
+        init(_ total: ListenTrackTotal, title: String, subtitle: String?) {
+            self.title = title
+            self.subtitle = subtitle
+            sourceCompositeKey = total.sourceCompositeKey
+            trackKey = total.trackKey
+            heaviestCopySeconds = total.seconds
+            add(total, replacingCopy: false)
+        }
+
+        mutating func add(_ total: ListenTrackTotal, replacingCopy: Bool = true) {
+            seconds += total.seconds
+            plays += total.plays
+            if replacingCopy, total.seconds > heaviestCopySeconds {
+                heaviestCopySeconds = total.seconds
+                sourceCompositeKey = total.sourceCompositeKey
+                trackKey = total.trackKey
+            }
+        }
+
+        func entry(id: String) -> StatsEntry {
+            StatsEntry(
+                id: id, title: title, subtitle: subtitle, seconds: seconds, plays: plays,
+                sourceCompositeKey: sourceCompositeKey, trackKey: trackKey
+            )
+        }
+    }
+
+    private static func grouped(
+        _ totals: [ListenTrackTotal],
+        key: (ListenTrackTotal) -> String?,
+        label: (ListenTrackTotal) -> (title: String, subtitle: String?)
+    ) -> [StatsEntry] {
+        var groups: [String: Accumulator] = [:]
+        for total in totals {
+            guard let id = key(total) else { continue }
+            if groups[id] != nil {
+                groups[id]?.add(total)
+            } else {
+                let names = label(total)
+                groups[id] = Accumulator(total, title: names.title, subtitle: names.subtitle)
+            }
+        }
+        return groups.map { $0.value.entry(id: $0.key) }
+    }
+
+    private static func artistLabel(_ name: String?) -> String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? unknownArtistName : trimmed
+    }
+
+    /// The same song on two sources counts once. Listen rows carry no track or disc number or
+    /// duration to build the library's `EnsembleMergeIdentity.track` from, so copies match on
+    /// normalized title and artist. A row with no title stays its own song.
+    private static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+        grouped(totals) { total in
+            guard let title = EnsembleMergeIdentity.normalized(total.title) else {
+                return "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
+            }
+            return "\(title)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
+        } label: { total in
+            let title = total.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (title.isEmpty ? unknownSongTitle : title, artistLabel(total.artistName))
+        }
+    }
+
+    private static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+        grouped(totals) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
+            (artistLabel($0.artistName), nil)
+        }
+    }
+
+    private static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+        grouped(totals) { total in
+            guard let album = EnsembleMergeIdentity.normalized(total.albumName) else { return nil }
+            return "\(album)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
+        } label: {
+            ($0.albumName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", artistLabel($0.artistName))
+        }
+    }
+}
