@@ -51,8 +51,8 @@ var maximumDifference = 0
 
 // Phone/full and low-power tiers, plus a constrained wide surface in light mode.
 for (width, height, bands, layers, activeWidth, bellWidth, scheme) in [
-    (402, 433, 48, 3, 0, 0.60, 1),
-    (402, 433, 24, 1, 0, 0.60, 1),
+    (402, 433, 48, 3, 402, 0.60, 1),
+    (402, 433, 24, 1, 402, 0.60, 1),
     (1000, 248, 48, 3, 900, 0.24, 0)
 ] {
     uniforms.size = SIMD2(Float(width), Float(height))

@@ -46,6 +46,13 @@ public struct AuroraVisualizationView: View {
     private let isPhone: Bool
     private var bellWidth: CGFloat { isPhone ? 0.60 : 0.24 }
 
+    /// Narrower hosts crop the edges of the curve instead of squeezing it.
+    private let minimumActiveWidth: CGFloat = 480
+
+    /// Surface width relative to the active bands. The outermost glow reaches
+    /// 11.25% past each side, so it fades out before the surface ends.
+    private let surfaceWidthScale: CGFloat = 1.25
+
     // MARK: - Init
 
     /// Whether the aurora should pause rendering (e.g. Now Playing sheet covers it)
@@ -182,9 +189,11 @@ public struct AuroraVisualizationView: View {
 
     @ViewBuilder
     private func auroraSurface(for geometry: GeometryProxy) -> some View {
-        let surfaceWidth = isPhone ? geometry.size.width : min(geometry.size.width, activeContentMaxWidth ?? 900)
+        let hostWidth = geometry.size.width
+        let activeWidth = max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, activeContentMaxWidth ?? 900))
+        let surfaceWidth = min(hostWidth, activeWidth * surfaceWidthScale)
         let surfaceHeight = (maxHeight + poolHeight) * 1.85 + 40
-        let xOffset = (geometry.size.width - surfaceWidth) / 2
+        let xOffset = (hostWidth - surfaceWidth) / 2
 
         if isMetalAuroraAvailable {
             MetalAuroraSurface(
@@ -194,7 +203,7 @@ public struct AuroraVisualizationView: View {
                 preferredFrameInterval: frameInterval,
                 isPaused: isTimelinePaused,
                 surfaceTier: auroraSurfaceTier,
-                activeContentMaxWidth: isPhone ? nil : activeContentMaxWidth,
+                activeWidth: activeWidth,
                 bellWidth: bellWidth,
                 bandCount: displaySampleCount,
                 maxHeight: maxHeight,
@@ -204,7 +213,12 @@ public struct AuroraVisualizationView: View {
             .frame(width: surfaceWidth, height: surfaceHeight)
             .offset(x: xOffset)
         } else {
-            canvasAuroraSurface(width: surfaceWidth, height: surfaceHeight, xOffset: xOffset)
+            canvasAuroraSurface(
+                width: surfaceWidth,
+                height: surfaceHeight,
+                xOffset: xOffset,
+                activeWidth: activeWidth
+            )
         }
     }
 
@@ -226,12 +240,17 @@ public struct AuroraVisualizationView: View {
         return .immersive
     }
 
-    private func canvasAuroraSurface(width: CGFloat, height: CGFloat, xOffset: CGFloat) -> some View {
+    private func canvasAuroraSurface(
+        width: CGFloat,
+        height: CGFloat,
+        xOffset: CGFloat,
+        activeWidth: CGFloat
+    ) -> some View {
         // Fully paused when not actively playing (see isTimelinePaused).
         // The Canvas fallback mirrors the Metal surface for unsupported devices.
         TimelineView(.animation(minimumInterval: frameInterval, paused: isTimelinePaused)) { _ in
             Canvas { context, size in
-                drawAurora(context: context, size: size)
+                drawAurora(context: context, size: size, activeWidth: activeWidth)
             }
             .frame(width: width)
             .frame(height: height)
@@ -312,27 +331,27 @@ public struct AuroraVisualizationView: View {
     // MARK: - Drawing
 
     /// Main drawing function for the aurora frequency visualization
-    private func drawAurora(context: GraphicsContext, size: CGSize) {
+    private func drawAurora(context: GraphicsContext, size: CGSize, activeWidth: CGFloat) {
         // Non-playing states freeze the last rendered frame because TimelineView pauses.
-        let bandsToRender = renderModel.displayBands(width: size.width, count: displaySampleCount)
+        let bandsToRender = renderModel.displayBands(width: activeWidth, count: displaySampleCount)
 
         let time = renderModel.animationTime
         if !isLowPowerMode {
-            drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 0, time: time)
-            drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 1, time: time)
+            drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 0, time: time)
+            drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 1, time: time)
         }
-        drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 2, time: time)
+        drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 2, time: time)
     }
 
     /// Draws a soft glow layer with wide, overlapping bands
     private func drawSoftGlowLayer(
         context: GraphicsContext,
         size: CGSize,
+        activeWidth: CGFloat,
         bands: [Double],
         layer: Int,
         time: TimeInterval
     ) {
-        let activeWidth = isPhone ? size.width : (activeContentMaxWidth.map { min(size.width, $0) } ?? size.width)
         let xOffset = (size.width - activeWidth) / 2
         let bandWidth = activeWidth / CGFloat(bands.count)
         let opacity = [0.20, 0.40, 0.50][layer]
