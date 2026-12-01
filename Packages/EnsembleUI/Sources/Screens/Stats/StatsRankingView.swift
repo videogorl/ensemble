@@ -87,7 +87,9 @@ private struct StatsEntryList: View {
         List {
             Section {
                 StatsRankingHeader(viewModel: viewModel, metric: $metric, summary: "\(entries.count) ranked")
+                    #if !os(tvOS)
                     .listRowSeparator(.hidden)
+                    #endif
             }
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
