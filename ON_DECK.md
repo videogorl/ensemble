@@ -14,19 +14,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Queue: a blue visualizer graphic draws over the Autoplay header.
 - Search: pinned tiles' accessibility identifiers repeat the same id four times.
 
-## Confirmed: tvOS playback does not remember its playlist entry (2026-11-30)
+## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
 
-- Evidence: `TVShell.tracks(of:)` reads playlist tracks without playlist items, so nothing it starts carries a
-  `PlaylistQueueOrigins`. The queue's Remove from "<playlist>" is out of scope on tvOS, so this is by design today.
-- Impact: none until tvOS offers the queue menu; the Watch companion offers entries only for a playlist whose
-  copies match them exactly (not merged-and-collapsed lists), by design.
-- Next step: when tvOS gets the queue menu, return `DisplayPlaylist.resolvedTracksWithOrigins` from that read.
+- Evidence: `LibraryWriter.appendLocally` rebuilds the playlist header in `storedBody` without `rating` and
+  `lastRatedAt`, so saving the merged body writes them as empty until the next sync restores them.
+- Impact: a playlist's star rating disappears from the cache for a while after songs are added to it.
+- Next step: keep both fields in the rebuilt header and add a focused `LibraryWriterPlaylistTests` case.
 
 ## Suspected: `testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` is flaky (2026-11-30)
 
 - Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
   (`deletedIDs` was `["older", "other-album"]`, expected `["older"]`) and passed it alone three times in a row. It
-  exercises collection ratings, which this branch does not touch.
+  exercises collection ratings, which the playlist-removal work does not touch.
 - Impact: an occasional red run that looks like a regression.
 - Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
 
@@ -34,11 +33,11 @@ An entry does not authorize the work; Felicity picks what gets done.
 
 - Evidence: `PlaylistDetailViewModel.removeTrackFromPlaylist` and `saveEditedItems` reload from the cache 0.5 s after
   an accepted edit, while `SyncCoordinator.editPlaylistItems` refreshes in a deferred task; nothing stores the accepted
-  body first (the queue's removal does, through `LibraryWriter.removeLocally`).
-- Impact: a slow refresh could briefly show the removed song again on the open page; Plex removes by item
-  identifier, so no later edit restores it on the server. Apple Music rewrites the whole body, which is why the
-  queue's removal is not offered there.
-- Next step: store the accepted body from the detail edits the same way, then drop the timed reload.
+  body first. The queue's Remove from "<playlist>" saves nothing locally either and relies on the same refresh.
+- Impact: a slow refresh could briefly show the removed song again on the open page, and the queue menus can offer
+  the removal again until the refresh lands (a second removal then asks the server to delete an entry it already
+  deleted and shows an error toast). Plex removes by item identifier, so no edit restores a removed song.
+- Next step: store the accepted body from the edits, then drop the timed reload.
 
 ## Confirmed: an older installed build down-migrates the Mac store (2026-11-29)
 
@@ -354,6 +353,13 @@ An entry does not authorize the work; Felicity picks what gets done.
   this loaded Mac delays Home and starts websockets with zero accounts.
 - Next step: time the credential read at launch on an idle Mac to see whether it is load or a
   real regression from the account-polling cleanup at `82b1928e`.
+
+## Confirmed: a track that appears twice in a detail list plays its first occurrence (2026-11-09)
+
+- Evidence: seen while checking playlist detail on the simulator; tapping the second copy
+  starts the queue at the first.
+- Impact: wrong start position in playlists that repeat a track.
+- Next step: start playback from the tapped row's index, not a lookup by track id.
 
 ## Confirmed: Favorites header has an extra gap on Mac (2026-11-10)
 

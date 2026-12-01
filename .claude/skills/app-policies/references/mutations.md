@@ -42,7 +42,7 @@
 - A merged artist, album, or playlist is pinned only when every constituent is
   pinned. Pin and unpin update every exact-source constituent as one reversible
   batch while persistence remains source-scoped.
-- Queue-origin playlist removal is online-only, entry-ID-only, and never changes the queue.
+- Remove from playlist in queue menus: online-only, queue untouched, only for exactly-one-entry songs on ID-deleting sources.
 - Playlist membership identity/order and enough display metadata remain durable
   independently of the current library cache, so disabled or unavailable library
   tracks remain visible and removable even when they cannot play/download.
