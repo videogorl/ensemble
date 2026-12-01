@@ -22,7 +22,6 @@ public final class StatsViewModel {
     public private(set) var hasListens: Bool?
     public private(set) var period: StatsPeriod
     public private(set) var sourceCompositeKey: String?
-    public var metric: StatsMetric = .minutes
 
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol

@@ -87,7 +87,7 @@ private struct StatsEntryList: View {
             }
         }
         .listStyle(.plain)
-        .toolbar { StatsSourceToolbar(viewModel: viewModel) }
+        .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .miniPlayerBottomSpacing()
     }
 
@@ -186,7 +186,7 @@ private struct StatsSongsList: View {
             if abs(trackListSupplementalMetadataWidth - width) > 1 { trackListSupplementalMetadataWidth = width }
         })
         .toolbar {
-            StatsSourceToolbar(viewModel: viewModel)
+            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             ToolbarItem {
                 Menu {
                     Button {
@@ -278,16 +278,5 @@ private struct StatsSongsList: View {
         }
         .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
         .padding(.vertical, EnsembleDesign.Spacing.lg)
-    }
-}
-
-/// The source filter, in the toolbar of a ranked page.
-private struct StatsSourceToolbar: ToolbarContent {
-    let viewModel: StatsViewModel
-
-    var body: some ToolbarContent {
-        ToolbarItem {
-            StatsSourceMenu(viewModel: viewModel)
-        }
     }
 }
