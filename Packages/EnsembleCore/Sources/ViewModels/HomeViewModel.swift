@@ -370,7 +370,7 @@ public final class HomeViewModel {
                 guard generation == contentGeneration, !Task.isCancelled else { return }
                 unfilteredHubs = availableHubs
                 let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-                hubs = Self.filterHubsForVisibility(
+                hubs = withLocalSections(Self.filterHubsForVisibility(
                     availableHubs,
                     hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                         enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -378,7 +378,7 @@ public final class HomeViewModel {
                     sourceConfiguration: sourceConfiguration,
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
-                )
+                ))
                 EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
@@ -522,7 +522,7 @@ public final class HomeViewModel {
         )
 
         EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = visibleSnapshot
+        hubs = withLocalSections(visibleSnapshot)
         // Don't overwrite editableHubs — user may be actively reordering
     }
 
@@ -538,8 +538,13 @@ public final class HomeViewModel {
             hiddenMedia: hiddenMediaStore.snapshot
         )
 
-        hubs = visibleHubs
+        hubs = withLocalSections(visibleHubs)
         // Don't overwrite editableHubs — user may be actively reordering
+    }
+
+    /// Adds Home's local sections (Your Week) to the visible server hubs, ordered with them.
+    private func withLocalSections(_ visibleHubs: [Hub]) -> [Hub] {
+        hubOrderManager.insertingYourWeek(into: visibleHubs, for: HomeHubLoader.feedOrderKey)
     }
 
     internal var hasPendingAutoRefreshForTesting: Bool {
