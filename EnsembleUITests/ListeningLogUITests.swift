@@ -79,7 +79,15 @@ final class ListeningLogUITests: XCTestCase {
 
         // 7. History import with the switch on, and a second sync adding nothing.
         let imported = wait(180, "plexHistory rows imported") { $0.plexHistory > 0 }
-        let importedCount = try XCTUnwrap(imported, "No plexHistory rows after the first sync (is there history for this account on a server it owns?): \(currentText)").plexHistory
+        var importedCount = try XCTUnwrap(imported, "No plexHistory rows after the first sync (is there history for this account on a server it owns?): \(currentText)").plexHistory
+        // The import pages in the background; wait until the count holds still for 15 s.
+        var stableSince = Date()
+        let importDeadline = Date().addingTimeInterval(600)
+        while Date().timeIntervalSince(stableSince) < 15, Date() < importDeadline {
+            Thread.sleep(forTimeInterval: 1)
+            let now = try XCTUnwrap(read()).plexHistory
+            if now != importedCount { importedCount = now; stableSince = Date() }
+        }
         log("ITEM 7a plexHistory=\(importedCount)")
         openLink("sync?mode=full")
         var sawResync = false
