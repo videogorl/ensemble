@@ -30,13 +30,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: an occasional red run that looks like a regression.
 - Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
 
-## Suspected: a repeated song in a download target plays its first copy from the second row (2026-11-30)
-
-- Evidence: `TrackDownloadRow.playableTrackIndex(in:)` finds the first track with the row's `sourceScopedID`, while
-  `DownloadTargetDetailViewModel.loadTrackRows` keeps one playable track per playlist membership.
-- Impact: tapping the second row of a repeated song in a downloaded playlist starts the first copy (and its entry).
-- Next step: pick the row's occurrence with `[Track].indexOfCopy(at:in:)` over the rows in the same order.
-
 ## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
 
 - Evidence: `PlaylistDetailViewModel.removeTrackFromPlaylist` and `saveEditedItems` reload from the cache 0.5 s after
