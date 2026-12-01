@@ -2,25 +2,50 @@ import EnsembleDomain
 import Foundation
 
 public enum MergingProjection {
-    struct TrackMutationIndex: Sendable {
+    /// Every copy of each song in `tracks`, grouped by `trackIdentity`: the one matcher that Songs merging and
+    /// Shared Playlists share. Callers decide whether the Songs merging switch applies.
+    struct TrackCopyIndex: Sendable {
         private let tracks: [Track]
-        private let preferences: EnsembleMergingPreferences
         private let indicesByIdentity: [String: [Int]]
 
-        init(tracks: [Track], preferences: EnsembleMergingPreferences) {
+        init(tracks: [Track]) {
             self.tracks = tracks
-            self.preferences = preferences
-            guard preferences.isEnabled, preferences.mergeTracks else {
-                indicesByIdentity = [:]
-                return
-            }
-
             var groups: [String: [Int]] = [:]
             for (index, track) in tracks.enumerated() {
                 guard let identity = MergingProjection.trackIdentity(track) else { continue }
                 groups[identity, default: []].append(index)
             }
             indicesByIdentity = groups
+        }
+
+        /// The copies sharing `identity`, preferred source first; ties keep their order in `tracks`.
+        func copies(ofIdentity identity: String, preferences: EnsembleMergingPreferences) -> [Track] {
+            Self.ranked((indicesByIdentity[identity] ?? []).map { tracks[$0] }, preferences: preferences)
+        }
+
+        /// The same copies for a one-off lookup: one scan that keeps only the matches, without an index.
+        static func copies(
+            ofIdentity identity: String,
+            in tracks: [Track],
+            preferences: EnsembleMergingPreferences
+        ) -> [Track] {
+            ranked(tracks.filter { MergingProjection.trackIdentity($0) == identity }, preferences: preferences)
+        }
+
+        private static func ranked(_ matches: [Track], preferences: EnsembleMergingPreferences) -> [Track] {
+            preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
+        }
+    }
+
+    struct TrackMutationIndex: Sendable {
+        private let tracks: [Track]
+        private let preferences: EnsembleMergingPreferences
+        private let copyIndex: TrackCopyIndex?
+
+        init(tracks: [Track], preferences: EnsembleMergingPreferences) {
+            self.tracks = tracks
+            self.preferences = preferences
+            copyIndex = preferences.isEnabled && preferences.mergeTracks ? TrackCopyIndex(tracks: tracks) : nil
         }
 
         func matches(tracks currentTracks: [Track], preferences currentPreferences: EnsembleMergingPreferences) -> Bool {
@@ -34,11 +59,8 @@ public enum MergingProjection {
         }
 
         func candidates(for track: Track) -> [Track] {
-            guard preferences.isEnabled,
-                  preferences.mergeTracks,
-                  let identity = MergingProjection.trackIdentity(track) else { return [track] }
-            let matches = (indicesByIdentity[identity] ?? []).map { tracks[$0] }
-            return preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
+            guard let copyIndex, let identity = MergingProjection.trackIdentity(track) else { return [track] }
+            return copyIndex.copies(ofIdentity: identity, preferences: preferences)
         }
     }
 
@@ -84,8 +106,7 @@ public enum MergingProjection {
         guard preferences.isEnabled,
               preferences.mergeTracks,
               let identity = trackIdentity(track) else { return [track] }
-        let matches = tracks.filter { trackIdentity($0) == identity }
-        return preferences.ordered(matches, sourceKey: \.sourceCompositeKey)
+        return TrackCopyIndex.copies(ofIdentity: identity, in: tracks, preferences: preferences)
     }
 
     /// One copy of a song in the library: where it is, and the merge identity it shares with its other copies.

@@ -574,6 +574,73 @@ public struct TrackSourceStats: Sendable, Equatable {
     }
 }
 
+/// One song to look up without loading the library: rows with its track and disc numbers and a duration in
+/// range, or rows a hint names within the hint's sources. Callers check the rows they get; this only bounds them.
+public struct TrackCandidateRequest: Sendable, Hashable {
+    /// An exact row: a rating key, a key, or both, limited to the given sources.
+    public struct Hint: Sendable, Hashable {
+        public let sourceCompositeKeys: Set<String>
+        public let ratingKey: String?
+        public let key: String?
+
+        public init(sourceCompositeKeys: Set<String>, ratingKey: String? = nil, key: String? = nil) {
+            self.sourceCompositeKeys = sourceCompositeKeys
+            self.ratingKey = ratingKey
+            self.key = key
+        }
+    }
+
+    /// Requests per fetch, so the predicate and the rows held at once stay small however long the playlist is.
+    static let maxPerFetch = 50
+
+    static func chunks(of requests: [TrackCandidateRequest]) -> [Range<Int>] {
+        stride(from: 0, to: requests.count, by: maxPerFetch).map { $0 ..< min($0 + maxPerFetch, requests.count) }
+    }
+
+    public let trackNumber: Int?
+    public let discNumber: Int?
+    /// Milliseconds.
+    public let durationRange: ClosedRange<Int64>?
+    public let hints: [Hint]
+
+    public init(trackNumber: Int?, discNumber: Int?, durationRange: ClosedRange<Int64>?, hints: [Hint] = []) {
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.durationRange = durationRange
+        self.hints = hints
+    }
+
+    /// Nil when nothing could match: missing or zero numbers never match by metadata.
+    var predicate: NSPredicate? {
+        var alternatives: [NSPredicate] = []
+        if let trackNumber, trackNumber > 0, let discNumber, discNumber > 0, let durationRange {
+            alternatives.append(NSPredicate(
+                format: "trackNumber == %@ AND discNumber == %@ AND duration BETWEEN {%@, %@}",
+                NSNumber(value: trackNumber),
+                NSNumber(value: discNumber),
+                NSNumber(value: durationRange.lowerBound),
+                NSNumber(value: durationRange.upperBound)
+            ))
+        }
+        for hint in hints where !hint.sourceCompositeKeys.isEmpty && (hint.ratingKey != nil || hint.key != nil) {
+            var parts = [NSPredicate(format: "sourceCompositeKey IN %@", Array(hint.sourceCompositeKeys))]
+            if let ratingKey = hint.ratingKey { parts.append(NSPredicate(format: "ratingKey == %@", ratingKey)) }
+            if let key = hint.key { parts.append(NSPredicate(format: "key == %@", key)) }
+            alternatives.append(NSCompoundPredicate(andPredicateWithSubpredicates: parts))
+        }
+        return alternatives.isEmpty ? nil : NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+    }
+
+    static func predicate(for requests: [TrackCandidateRequest], inSources sourceCompositeKeys: Set<String>) -> NSPredicate? {
+        let alternatives = requests.compactMap(\.predicate)
+        guard !alternatives.isEmpty, !sourceCompositeKeys.isEmpty else { return nil }
+        return NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys)),
+            NSCompoundPredicate(orPredicateWithSubpredicates: alternatives)
+        ])
+    }
+}
+
 public protocol LibraryRepositoryProtocol: Sendable {
     /// Refresh the context to ensure fresh data from the store
     func refreshContext() async
@@ -614,6 +681,16 @@ public protocol LibraryRepositoryProtocol: Sendable {
         forSources sourceCompositeKeys: Set<String>,
         batchSize: Int,
         _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value]
+    /// Maps the rows in `sourceCompositeKeys` that any request could match, reading requests
+    /// `TrackCandidateRequest.maxPerFetch` at a time and hydrating `batchSize` rows at a time, so neither the
+    /// input nor the result loads the library. The transform gets the indices of the requests the row was read
+    /// for and decides which really match; a row read for two chunks is passed once per chunk.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
     ) async throws -> [Value]
     func fetchTracksBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDTrack]
     func fetchTrackStatsBySource(sourceCompositeKeys: Set<String>) async throws -> [String: TrackSourceStats]
@@ -963,6 +1040,28 @@ public extension LibraryRepositoryProtocol {
         var values: [Value] = []
         for key in sourceCompositeKeys.sorted() {
             values += try await fetchTracks(forSource: key).compactMap(transform)
+        }
+        return values
+    }
+
+    /// For test doubles: filters every row of the sources in memory with each chunk's predicate.
+    func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
+    ) async throws -> [Value] {
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
+            // Immutable once built, so evaluating it from the read's context is safe.
+            nonisolated(unsafe) let predicate = TrackCandidateRequest.predicate(
+                for: Array(requests[chunk]),
+                inSources: sourceCompositeKeys
+            )
+            guard predicate != nil else { continue }
+            values += try await mapTracks(forSources: sourceCompositeKeys, batchSize: batchSize) {
+                predicate?.evaluate(with: $0) == true ? transform($0, chunk) : nil
+            }
         }
         return values
     }
