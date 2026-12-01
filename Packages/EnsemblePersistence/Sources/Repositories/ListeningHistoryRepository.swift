@@ -18,9 +18,9 @@ public struct ListenRecord: Equatable, Sendable {
     public let title: String
     public let artistName: String?
     public let albumName: String?
-    public let genreNames: [String]
-    public let year: Int
-    public let duration: TimeInterval
+    public internal(set) var genreNames: [String]
+    public internal(set) var year: Int
+    public internal(set) var duration: TimeInterval
     public let startedAt: Date
     public let secondsListened: TimeInterval
     public let completed: Bool
@@ -105,9 +105,10 @@ public struct ListenRecord: Equatable, Sendable {
 public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// Stores one listen; a row with the same id is left as it is.
     func record(_ listen: ListenRecord) async throws
-    /// Stores imported listens in one save. Skips ids already stored and any play
-    /// an `ensemble` row already covers (same source and track, started within
-    /// the track's length of the imported time). Returns how many rows were added.
+    /// Stores imported listens in one save. A listen without a duration takes its duration, genres
+    /// and year from the library row with the same source and track key, when there is one. Skips
+    /// ids already stored and any play an `ensemble` row already covers (same source and track,
+    /// started within the track's length of the imported time). Returns how many rows were added.
     func importListens(_ listens: [ListenRecord]) async throws -> Int
     func count() async throws -> Int
     /// Listens in start order, oldest first.
@@ -165,8 +166,15 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         guard !listens.isEmpty else { return 0 }
         return try await coreDataStack.performBackgroundContext { context in
             let existingIDs = try Self.existingIDs(of: listens, in: context)
+            let fresh = listens.filter { !existingIDs.contains($0.id) }
+            let library = try Self.libraryDetails(for: fresh, in: context)
             var added = 0
-            for listen in listens where !existingIDs.contains(listen.id) {
+            for var listen in fresh {
+                if listen.duration == 0, let details = library["\(listen.sourceCompositeKey)|\(listen.trackKey)"] {
+                    listen.duration = details.duration
+                    listen.year = details.year
+                    if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
+                }
                 if dropsDoubleCounts, try Self.hasEnsembleListen(covering: listen, in: context) { continue }
                 let row = CDListen(context: context)
                 row.id = listen.id
@@ -193,6 +201,38 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             if context.hasChanges { try context.save() }
             return added
         }
+    }
+
+    private struct LibraryDetails {
+        let duration: TimeInterval
+        let genreNames: [String]
+        let year: Int
+    }
+
+    /// Library rows for listens that lack a duration, keyed `source|ratingKey`.
+    private static func libraryDetails(
+        for listens: [ListenRecord],
+        in context: NSManagedObjectContext
+    ) throws -> [String: LibraryDetails] {
+        let needing = listens.filter { $0.duration == 0 }
+        guard !needing.isEmpty else { return [:] }
+        let request = CDTrack.fetchRequest()
+        request.predicate = NSPredicate(
+            format: "sourceCompositeKey IN %@ AND ratingKey IN %@",
+            Set(needing.map(\.sourceCompositeKey)),
+            Set(needing.map(\.trackKey))
+        )
+        request.relationshipKeyPathsForPrefetching = ["album"]
+        var details: [String: LibraryDetails] = [:]
+        for track in try context.fetch(request) {
+            guard let source = track.sourceCompositeKey else { continue }
+            details["\(source)|\(track.ratingKey)"] = LibraryDetails(
+                duration: track.durationSeconds,
+                genreNames: track.genreNames.map { $0.components(separatedBy: ListenRecord.genreSeparator) } ?? [],
+                year: Int(track.album?.year ?? 0)
+            )
+        }
+        return details
     }
 
     private static func existingIDs(of listens: [ListenRecord], in context: NSManagedObjectContext) throws -> Set<String> {

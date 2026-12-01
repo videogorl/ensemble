@@ -56,6 +56,43 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(total, 3)
     }
 
+    func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {
+        let stack = CoreDataStack.inMemory()
+        try await stack.performBackgroundContext { context in
+            let album = CDAlbum(context: context)
+            album.ratingKey = "al1"
+            album.key = "/library/metadata/al1"
+            album.title = "Album"
+            album.year = 1999
+            let track = CDTrack(context: context)
+            track.ratingKey = "t1"
+            track.key = "/library/metadata/t1"
+            track.title = "Song t1"
+            track.duration = 215_000
+            track.genreNames = "Rock, Pop"
+            track.sourceCompositeKey = self.source
+            track.album = album
+            try context.save()
+        }
+        let repository = ListeningHistoryRepository(coreDataStack: stack)
+        let bare = ListenRecord(
+            id: "plex:1", sourceCompositeKey: source, trackKey: "t1", title: "Song t1",
+            startedAt: Date(timeIntervalSince1970: 5), completed: true, origin: .plexHistory
+        )
+        let unmatched = ListenRecord(
+            id: "plex:2", sourceCompositeKey: source, trackKey: "unmatched:plex:2", title: "Gone",
+            startedAt: Date(timeIntervalSince1970: 6), completed: true, origin: .plexHistory
+        )
+
+        _ = try await repository.importListens([bare, unmatched])
+
+        let stored = try await repository.fetchListens(limit: 10)
+        XCTAssertEqual(stored.map(\.duration), [215, 0])
+        XCTAssertEqual(stored.first?.genreNames, ["Rock", "Pop"])
+        XCTAssertEqual(stored.first?.year, 1999)
+        XCTAssertEqual(stored.last?.title, "Gone")
+    }
+
     func testDeleteAllRemovesEveryRow() async throws {
         let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
         _ = try await repository.importListens((0..<5).map { listen("p\($0)", track: "t\($0)", at: Double($0), origin: .plexHistory) })

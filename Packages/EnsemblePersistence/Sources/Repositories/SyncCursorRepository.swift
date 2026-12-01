@@ -33,6 +33,8 @@ public enum SyncCursorScopeType: String, Sendable {
     /// The stored value predates non-Plex sources and stays so existing cursors still match.
     case library = "plex-library"
     case serverPlaylists = "server-playlists"
+    /// `lastIncrementalSyncAt` holds the time of the newest imported play.
+    case listeningHistory = "listening-history"
 }
 
 public protocol SyncCursorRepositoryProtocol: Sendable {

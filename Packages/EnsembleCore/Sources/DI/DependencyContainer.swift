@@ -491,7 +491,11 @@ public final class DependencyContainer: @unchecked Sendable {
                 artworkDownloadManager: core.artworkDownloadManager,
                 networkMonitor: network.networkMonitor,
                 serverHealthChecker: network.serverHealthChecker,
-                libraryChanges: core.libraryChanges
+                libraryChanges: core.libraryChanges,
+                listeningHistoryImporter: ListeningHistoryImporter(
+                    history: core.listeningHistoryRepository,
+                    cursors: core.syncCursorRepository
+                )
             )
         }
 

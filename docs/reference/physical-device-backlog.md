@@ -1519,3 +1519,12 @@ repository are covered by package tests only.
 - Clear Listening History empties the rows and leaves the library and playlists alone.
 - Update from an installed build with a populated library: the store migrates
   to model 13 and the library is intact.
+
+## Stats step 2: Plex history import (feat/stats-replay-view)
+
+Verified against the local server with both tokens; not run on a device.
+
+- On a Plex library you own, after a sync, Listening History rows appear for plays
+  made in other Plex clients; your own Ensemble plays are not doubled.
+- On a shared Plex library (a non-owner account), only that user's plays import.
+- Switch Listening History off, sync: nothing imports.

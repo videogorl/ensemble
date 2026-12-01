@@ -1277,3 +1277,17 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `PlaybackService.toggleLike` and `SiriAffinityCoordinator` call `MutationCoordinator.rateTrack` directly instead of
   using `LatestChangeQueue`. The app now shows their result. Impact: a change made at the same moment in the app
   could save out of order. Next step: send both through the same per-song queue.
+
+## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
+
+- Evidence: `ListeningRecorder` ends a listen on `resetForTrack()`, which `play` calls whenever a start is
+  from 0. A stream-recovery reload from 0 of the same item would split one listen into a skip row plus a
+  new listen. Also, tracks that autoplay or "continue playing" after a collection ends keep the original
+  collection as their context. Impact: slightly high skip counts and context attribution on rare paths.
+  Next step: look at a simulator playback run's rows for either pattern before changing anything.
+- Evidence: 10 of the owner's 9,492 Music-library history rows carry artist and album titles but no track
+  title; they import with an empty title. Impact: Stats lists need a fallback label ("Untitled") for them.
+  Next step: decide the label when the Stats lists are built (step 3).
+- Evidence: the importer assumes the server owner's local account id is 1 (true on the local server, and a
+  Plex Media Server invariant as far as observed). Impact: if an owner's server ever used another id the
+  import would return nothing, never wrong rows. Next step: none unless an owner reports an empty import.

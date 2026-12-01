@@ -16,11 +16,14 @@ public final class PlexConnector:
     MusicSourceLyricsProviding,
     MusicSourceRadioProviding,
     MusicSourceSimilarityProviding,
+    MusicSourceListeningHistoryProviding,
     @unchecked Sendable
 {
     public let sourceIdentifier: MusicSourceIdentifier
     private let apiClient: PlexAPIClient
     private let enabledSectionKeys: [String]
+    /// Whether the signed-in account owns the server. An owner's token sees every account's plays.
+    private let isServerOwner: Bool
     /// Library section key used for API calls. Internal for WebSocket-triggered sync matching.
     let sectionKey: String
 
@@ -28,10 +31,12 @@ public final class PlexConnector:
         sourceIdentifier: MusicSourceIdentifier,
         apiClient: PlexAPIClient,
         sectionKey: String,
-        enabledSectionKeys: [String] = []
+        enabledSectionKeys: [String] = [],
+        isServerOwner: Bool = false
     ) {
         self.sourceIdentifier = sourceIdentifier
         self.apiClient = apiClient
+        self.isServerOwner = isServerOwner
         self.sectionKey = sectionKey
         self.enabledSectionKeys = Self.playlistSeedSectionKeys(
             primary: sectionKey,
@@ -925,6 +930,64 @@ public func getStreamURL(
 
     public func scrobble(ratingKey: String) async throws {
         try await apiClient.scrobble(ratingKey: ratingKey)
+    }
+
+    // MARK: - Listening history
+
+    /// The server's own account id for its owner; a shared user's token is scoped to that user.
+    static let ownerAccountID = 1
+
+    public func fetchListeningHistory(since: Date?, offset: Int, limit: Int) async throws -> ListeningHistoryPage {
+        let page = try await apiClient.getPlayHistoryPage(
+            sectionKey: sectionKey,
+            accountID: isServerOwner ? Self.ownerAccountID : nil,
+            viewedAtOnOrAfter: since,
+            offset: offset,
+            limit: limit
+        )
+        return try Self.listeningHistoryPage(
+            from: page,
+            serverId: sourceIdentifier.serverId,
+            sectionKey: sectionKey,
+            ownsServer: isServerOwner
+        )
+    }
+
+    /// Keeps the signed-in user's track plays of this library. The owner's token returns every
+    /// account's rows, so the owner's rows are picked by account. A shared user's token returns
+    /// only that user's rows; a page that mixes accounts there is refused rather than guessed at.
+    static func listeningHistoryPage(
+        from page: PlexHistoryPage,
+        serverId: String,
+        sectionKey: String,
+        ownsServer: Bool
+    ) throws -> ListeningHistoryPage {
+        if !ownsServer, Set(page.items.compactMap(\.accountID)).count > 1 {
+            throw PlexAPIError.invalidResponse
+        }
+        let entries = page.items.compactMap { item -> ListeningHistoryEntry? in
+            guard item.type == "track",
+                  let historyKey = item.historyKey,
+                  let viewedAt = item.viewedAt,
+                  item.librarySectionID == nil || item.librarySectionID == sectionKey,
+                  !ownsServer || item.accountID == ownerAccountID else { return nil }
+            return ListeningHistoryEntry(
+                id: "\(serverId):\(historyKey)",
+                trackKey: item.ratingKey,
+                // A few rows keep their album and artist but lost the title; they still count.
+                title: item.title ?? "",
+                artistName: item.grandparentTitle,
+                albumName: item.parentTitle,
+                playedAt: Date(timeIntervalSince1970: TimeInterval(viewedAt)),
+                origin: .plexHistory
+            )
+        }
+        let newest = page.items.compactMap(\.viewedAt).max()
+        return ListeningHistoryPage(
+            entries: entries,
+            nextOffset: page.isLast ? nil : page.offset + page.items.count,
+            coveredThrough: newest.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+        )
     }
 
     public func getAudioFileInfo(trackID: String) async throws -> AudioFileInfo? {

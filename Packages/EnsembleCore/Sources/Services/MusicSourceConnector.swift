@@ -274,6 +274,61 @@ public protocol MusicSourceSimilarityProviding: Sendable {
     func nearestTracks(toTrackId trackId: String, limit: Int) async throws -> [String: Double]
 }
 
+/// One play a source remembers, normalized for the listening log.
+public struct ListeningHistoryEntry: Sendable, Equatable {
+    /// Unique across sources and stable across reads, so a repeat import cannot duplicate it.
+    public let id: String
+    /// The source's id for the track (`Track.id`) when the play still names a library item.
+    public let trackKey: String?
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
+    public let playedAt: Date
+    public let origin: ListenOrigin
+
+    public init(
+        id: String,
+        trackKey: String?,
+        title: String,
+        artistName: String?,
+        albumName: String?,
+        playedAt: Date,
+        origin: ListenOrigin
+    ) {
+        self.id = id
+        self.trackKey = trackKey
+        self.title = title
+        self.artistName = artistName
+        self.albumName = albumName
+        self.playedAt = playedAt
+        self.origin = origin
+    }
+}
+
+/// One checked page of a source's play history, oldest first.
+public struct ListeningHistoryPage: Sendable, Equatable {
+    public let entries: [ListeningHistoryEntry]
+    /// Where the next page starts; nil on the last page.
+    public let nextOffset: Int?
+    /// The time of the newest play this page covered, including plays it left out as not the
+    /// user's or not music. A cursor may move up to here once the entries are stored.
+    public let coveredThrough: Date?
+
+    public init(entries: [ListeningHistoryEntry], nextOffset: Int?, coveredThrough: Date?) {
+        self.entries = entries
+        self.nextOffset = nextOffset
+        self.coveredThrough = coveredThrough
+    }
+}
+
+/// Optional: a source that remembers plays made outside Ensemble.
+public protocol MusicSourceListeningHistoryProviding: Sendable {
+    /// The signed-in user's plays on or after `since` (all when nil), oldest first, one bounded
+    /// page from `offset`. A failed or inconsistent read throws; it never returns a partial page
+    /// as if it were complete.
+    func fetchListeningHistory(since: Date?, offset: Int, limit: Int) async throws -> ListeningHistoryPage
+}
+
 /// The converged result of adding a catalog item to its source library.
 public enum MusicSourceLibraryAddOutcome: Sendable, Equatable {
     case added
