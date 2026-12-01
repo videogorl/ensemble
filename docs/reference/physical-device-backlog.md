@@ -1669,3 +1669,30 @@ Built and unit-tested (StatsInsightsTests); the screens were only built (iOS, ma
   origin. Tapping a playlist row opens that playlist (iPhone, iPad, Mac); Stations and Deleted Playlist rows do not
   open anything. Delete a played playlist in Plex and resync: it moves into "Deleted Playlist".
 - A playlist on two sources with the same title shows as one row and opens the first copy.
+
+## Stats step 7: Highlights and share image (stats-step7-reel)
+
+Built and unit-tested (HighlightReelTests covers page selection); the screens were only built (iOS, macOS, tvOS),
+never run. Everything visual is unchecked.
+
+- "Play Highlights" appears under the hero numbers on Stats when at least three pages have data; absent for an
+  almost-empty period. Change the range and source: pages follow them. Not offered on tvOS.
+- iPhone: the reel is a full-screen cover. Check the progress segments, the ~5 s auto-advance, tap right and left halves,
+  press-and-hold to pause (the segment stops), swipe down to close, the close button, and that the last page (summary)
+  stays and does not loop. Check safe areas at the top on a Dynamic Island iPhone.
+- iPad: sheet with the 9:16 layout; Mac: a 405 x 720 sheet. On the Mac check arrow keys, Space (pause), and Escape.
+- Pages: total minutes with comparison; top artist, song, album with artwork and the next four; two insight pages (the
+  first two of Listening Clock, Streak, On Repeat, Discovery that exist); summary. A hidden artist, song or album never
+  appears; its minutes still count in the total. A reload behind the reel (play something, hide media) leaves it as it was.
+- Colour: accent gradient with no profile photo; heavy blur of the photo when one is set. Check legibility of the white
+  text on a bright and on a dark photo, and with the app's different accent colours.
+- Reduce Motion: pages cross-fade with no scale or offset. VoiceOver: auto-advance stops, each page reads as one
+  sentence, swipe up and down (adjustable) moves between pages, Close and Share are reachable.
+- Backgrounding with the reel open stops the timer; closing the reel leaves nothing running. No audio starts or changes.
+- Share (summary page, and the Share item in Stats' toolbar): the share sheet gets a 1080 x 1920 PNG with the period,
+  minutes, top artist, top three songs, top album artwork and the "Ensemble" name, and nothing else (no account,
+  server or device names, no hidden media). Check the artwork shows even when it was not on screen yet, the placeholder
+  tile for an album that left the library, saving to Photos, and sharing to Messages and Instagram Stories.
+- Artwork is resolved inside the share export, so the sheet can take a moment on a cold cache; check it does not feel
+  stuck, and that sharing twice works.
+

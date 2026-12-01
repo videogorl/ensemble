@@ -143,7 +143,14 @@ All in `EnsembleUI`, charts with Swift Charts:
   Stations**: time and plays per playlist, named from the library at read time, and one total for stations (a listen
   records no station name); a playlist no longer in the library is "Deleted Playlist"; hidden playlists are not named.
   Only plays made in Ensemble record where they came from, and the card says how much listening that covers.
-- Later: highlight reel, share card, widget, watch.
+- Step 7, second slice: **Highlights**, a "Play Highlights" button under the Stats hero opens a story-style reel for
+  the period and source on screen: total minutes, top artist, song and album, up to two insights (Listening Clock,
+  Streak, On Repeat, Discovery, first found) and a summary. Pages without data are skipped and the reel is not offered
+  under three pages (`HighlightReel` in `EnsembleCore`). It auto-advances every 5 seconds, pauses on hold or while
+  VoiceOver runs, and holds a snapshot from when it opened. Full-screen cover on iPhone, sheet on iPad and Mac. The
+  summary and the Stats toolbar share one 1080 x 1920 image (`ImageRenderer`, artwork resolved first) with the period,
+  minutes, top artist, top three songs, top album artwork and the app name. Not on tvOS.
+- Later: widget, watch.
 
 ## 5. Steps
 
@@ -157,7 +164,7 @@ Each step lands on `develop` and is useful alone.
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
 | 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
 | 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
-| 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel, share card, iPad and Mac polish, widget and watch. | Per feature. |
+| 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel and share image (built, simulator and device checks owed), iPad and Mac polish, widget and watch. | Per feature. |
 
 Steps 1 and 2 start collecting data before any screen exists, so Stats has
 history on the day it appears.
