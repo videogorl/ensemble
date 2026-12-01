@@ -340,6 +340,33 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertGreaterThan(songs.count, 40)
     }
 
+    /// Same-named playlists the Watch groups on one server: a song one holds twice and the other once never
+    /// takes the other's origin, because its queue rows come from both.
+    func testCompanionPlaylistsSharingAServerGiveNoOrigins() async throws {
+        let fixture = try await makeFixture()
+        func store(_ id: String, _ rows: [(song: String, item: String)]) async throws {
+            try await fixture.playlistRepository.setPlaylistTrackSnapshots(
+                rows.map {
+                    PlaylistTrackSnapshot(ratingKey: $0.song, playlistItemID: $0.item, title: $0.song, sourceCompositeKey: fixture.librarySourceKey)
+                },
+                forPlaylist: id, sourceCompositeKey: fixture.serverSourceKey
+            )
+        }
+        try await store("playlist-1", [("track-1", "i1"), ("track-1", "i2")])
+        try await store("focus-a", [("track-1", "j1")])
+        func playback(_ ids: [String]) async throws -> (tracks: [Track], playlistOrigins: PlaylistQueueOrigins) {
+            try await fixture.coordinator.companionPlayback(for: .init(
+                kind: .playlist, members: ids.map { .init(id: $0, sourceKey: fixture.serverSourceKey) }
+            ))
+        }
+
+        let alone = try await playback(["focus-a"])
+        XCTAssertEqual(alone.playlistOrigins.origin(for: try XCTUnwrap(alone.tracks.first))?.playlistID, "focus-a")
+        let grouped = try await playback(["playlist-1", "focus-a"])
+        XCTAssertEqual(Set(grouped.tracks.map(\.id)), ["track-1"])
+        XCTAssertTrue(grouped.tracks.allSatisfy { grouped.playlistOrigins.origin(for: $0) == nil })
+    }
+
     func testExecutePlayAlbumFallsBackToFuzzyDisplayNameMatch() async throws {
         let fixture = try await makeFixture()
 
@@ -539,6 +566,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
                     )
                 )
                 let origins = try XCTUnwrap(fixture.playbackService.lastContext).playlistOrigins
+                XCTAssertEqual(Set(fixture.playbackService.lastQueuedTracks.map(\.id)), Set(testCase.expected.keys), testCase.name)
                 for track in fixture.playbackService.lastQueuedTracks {
                     XCTAssertEqual(origins.origin(for: track)?.playlistID, testCase.expected[track.id] == true ? "playlist-1" : nil,
                                    "\(testCase.name), shuffle \(shuffle), \(track.id)")

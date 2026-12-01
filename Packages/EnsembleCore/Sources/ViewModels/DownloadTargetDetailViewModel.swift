@@ -214,6 +214,8 @@ public final class DownloadTargetDetailViewModel {
         isLoading = true
         defer { isLoading = false }
         await resolveHeaderThumb()
+        // Not on every download change: the list is long, and removal checks the stored one again.
+        playlistOrigins = await loadPlaylistOrigins()
         await loadTrackRows()
     }
 
@@ -347,7 +349,6 @@ public final class DownloadTargetDetailViewModel {
                 if $0.discNumber != $1.discNumber { return $0.discNumber < $1.discNumber }
                 return $0.trackNumber < $1.trackNumber
             }
-            playlistOrigins = await loadPlaylistOrigins()
         } catch {
             EnsembleLogger.debug("❌ DownloadTargetDetailViewModel: Failed to load tracks: \(error)")
         }

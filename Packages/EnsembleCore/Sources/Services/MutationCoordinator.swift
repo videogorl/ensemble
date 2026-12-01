@@ -635,13 +635,13 @@ public final class MutationCoordinator {
             throw PlaylistMutationError.invalidSource
         }
         let items = cached.playlistItemsArray.map(PlaylistItem.init(from:))
-        let identity = PlaylistQueueOrigins.songIdentity(track)
-        let matches = items.indices.filter { PlaylistQueueOrigins.songIdentity(items[$0].track) == identity }
-        guard let index = matches.first else { throw PlaylistMutationError.trackNotInPlaylist }
-        guard matches.count == 1,
-              let itemID = items[index].playlistItemID,
-              !itemID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              items.filter({ $0.playlistItemID == itemID }).count == 1 else {
+        guard MediaSourceIdentity.playlistScopeKey(from: track.sourceCompositeKey)
+                == MediaSourceIdentity.playlistScopeKey(from: playlist.sourceCompositeKey),
+              items.contains(where: { $0.track.id == track.id }) else {
+            throw PlaylistMutationError.trackNotInPlaylist
+        }
+        // The same rule that offered it, on the list as it is stored now.
+        guard let index = PlaylistQueueOrigins.soleEntries(of: playlist, items: items)[track.id] else {
             throw PlaylistMutationError.trackNeedsPlaylistPage
         }
         var edited = items

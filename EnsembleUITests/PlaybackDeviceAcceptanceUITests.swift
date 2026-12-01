@@ -115,7 +115,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
     private func assertOffersRemoveFromPlaylist(in surface: String) {
         let removal = app.descendants(matching: .any)["menu.removeFromPlaylist"].firstMatch
         XCTAssertTrue(removal.waitForExistence(timeout: 5), "\(surface) lacks Remove from playlist")
-        XCTAssertTrue(removal.label.hasPrefix("Remove from \u{201C}"), "\(surface) label: \(removal.label)")
+        XCTAssertEqual(removal.label, "Remove from \u{201C}Ambient Electric\u{201D}", surface)
         attach(surface)
     }
 

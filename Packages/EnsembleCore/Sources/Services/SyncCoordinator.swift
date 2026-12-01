@@ -100,7 +100,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
         case .trackNotInPlaylist:
             return "Track is no longer in this playlist."
         case .trackNeedsPlaylistPage:
-            return "This song can’t be told apart from another entry in the playlist. Remove it on the playlist page."
+            return "Ensemble can’t be sure which playlist entry to remove. Remove the song on the playlist page."
         }
     }
 }

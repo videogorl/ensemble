@@ -16,7 +16,7 @@ final class PlaylistQueueOriginTests: XCTestCase {
         _ id: String = "p1",
         source: String? = nil,
         isSmart: Bool = false,
-        trackCount: Int = 3
+        trackCount: Int = 0
     ) -> Playlist {
         Playlist(
             id: id,
@@ -87,11 +87,14 @@ final class PlaylistQueueOriginTests: XCTestCase {
              "p1", "p2"),
             ("two constituents on one server leave the owner ambiguous",
              lookup([(playlist("p1"), items([("a", "i1")])), (playlist("p2"), items([("a", "j1"), ("b", "j2")]))]), nil, nil),
-            ("a song in two reads of one list",
-             PlaylistQueueOrigins(combining: [
-                lookup([(playlist("p1"), items([("a", "i1"), ("b", "i2")]))]),
-                lookup([(playlist("p2"), items([("a", "j1")]))]),
-             ]), nil, "p1"),
+            ("two constituents on one server, one holding the song twice",
+             lookup([(playlist("p1"), items([("a", "i1"), ("a", "i2")])), (playlist("p2"), items([("a", "j1")]))]), nil, nil),
+            ("a copy with no source", lookup([(playlist(), items([("a", "i1"), ("b", "i2")]) + [
+                PlaylistItem(id: "i3", playlistItemID: "i3", track: Track(id: "a", key: "/a", title: "a")),
+            ])]), nil, "p1"),
+            ("a list shorter than its count", lookup([(playlist(trackCount: 3), items([("a", "i1"), ("b", "i2")]))]), nil, nil),
+            ("a blank identifier", lookup([(playlist(), items([("a", " "), ("b", "i2")]))]), nil, nil),
+            ("a repeated identifier", lookup([(playlist(), items([("a", "i1"), ("b", "i1")]))]), nil, nil),
         ]
         for testCase in cases {
             XCTAssertEqual(testCase.origins.origin(for: track("a"))?.playlistID, testCase.a, "\(testCase.name): a")
@@ -107,8 +110,10 @@ final class PlaylistQueueOriginTests: XCTestCase {
     /// What each edit asked the provider to change: the identifiers it removed from the list it was given.
     private actor EditRecorder {
         private(set) var removals: [[String]] = []
-        func record(original: [PlaylistItem], edited: [PlaylistItem]) {
+        private(set) var playlistIDs: [String] = []
+        func record(_ playlistID: String, original: [PlaylistItem], edited: [PlaylistItem]) {
             let kept = Set(edited.compactMap(\.playlistItemID))
+            playlistIDs.append(playlistID)
             removals.append(original.compactMap(\.playlistItemID).filter { !kept.contains($0) })
         }
     }
@@ -125,7 +130,7 @@ final class PlaylistQueueOriginTests: XCTestCase {
             XCTFail("a whole-playlist rewrite must never be sent")
         }
         func editPlaylistItems(_ playlistID: String, originalItems: [PlaylistItem], editedItems: [PlaylistItem]) async throws {
-            await recorder.record(original: originalItems, edited: editedItems)
+            await recorder.record(playlistID, original: originalItems, edited: editedItems)
         }
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList {
@@ -183,12 +188,13 @@ final class PlaylistQueueOriginTests: XCTestCase {
     private func store(
         _ rows: [(song: String, item: String?)],
         in repository: PlaylistRepository,
-        source: String? = nil
+        source: String? = nil,
+        trackCount: Int? = nil
     ) async throws {
         let scope = source ?? serverKey
         _ = try await repository.upsertPlaylist(
             ratingKey: "p1", key: "/playlists/p1", title: "Mix", summary: nil, compositePath: nil, isSmart: false,
-            duration: nil, trackCount: rows.count, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: scope
+            duration: nil, trackCount: trackCount ?? rows.count, dateAdded: nil, dateModified: nil, lastPlayed: nil, sourceCompositeKey: scope
         )
         try await repository.setPlaylistTrackSnapshots(
             rows.map { PlaylistTrackSnapshot(ratingKey: $0.song, playlistItemID: $0.item, title: $0.song, sourceCompositeKey: libraryKey) },
@@ -211,6 +217,8 @@ final class PlaylistQueueOriginTests: XCTestCase {
 
         let removals = await fixture.recorder.removals
         XCTAssertEqual(removals, [["i2"]])
+        let playlistIDs = await fixture.recorder.playlistIDs
+        XCTAssertEqual(playlistIDs, ["p1"])
         let stored = try await fixture.repository.fetchPlaylist(ratingKey: "p1", sourceCompositeKey: serverKey)
         let original = try XCTUnwrap(stored).playlistItemsArray.map(PlaylistItem.init(from:))
         XCTAssertEqual(
@@ -260,6 +268,18 @@ final class PlaylistQueueOriginTests: XCTestCase {
             let removals = await fixture.recorder.removals
             XCTAssertTrue(removals.isEmpty, testCase.name)
         }
+
+        // The header says more songs than the stored list holds, so one entry is not proof of one entry.
+        let fixture = try await makeRemovalFixture()
+        try await store([("a", "i1"), ("b", "i2")], in: fixture.repository, trackCount: 3)
+        do {
+            try await fixture.coordinator.removePlaylistEntry(from: origin(), track: track("a"))
+            XCTFail("an incomplete list must fail")
+        } catch {
+            XCTAssertEqual(error as? PlaylistMutationError, .trackNeedsPlaylistPage)
+        }
+        let removals = await fixture.recorder.removals
+        XCTAssertTrue(removals.isEmpty)
     }
 
     /// A source that rewrites the whole playlist is never sent this edit.

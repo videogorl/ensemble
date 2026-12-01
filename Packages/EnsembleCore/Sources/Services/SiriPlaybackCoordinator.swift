@@ -256,13 +256,13 @@ public final class SiriPlaybackCoordinator {
         let preferences = mergingPreferences()
         let enabledSourceKeys = visibleLibrarySourceKeys()
         guard !enabledSourceKeys.isEmpty else { throw SiriPlaybackCoordinatorError.noEnabledSources }
-        var memberOrigins: [PlaylistQueueOrigins] = []
+        var playlistBodies: [(playlist: Playlist, items: [PlaylistItem])] = []
         func memberTracks(_ kind: SiriMediaKind) async throws -> [[Track]] {
             var sets: [[Track]] = []
             for member in collection.members {
                 let request = SiriPlaybackRequest(entityID: member.id, sourceCompositeKey: member.sourceKey)
                 let media = try await resolveMedia(kind: kind, request: request)
-                memberOrigins.append(media.context.playlistOrigins)
+                playlistBodies += media.playlistBodies
                 sets.append(media.tracks)
             }
             return sets
@@ -314,7 +314,8 @@ public final class SiriPlaybackCoordinator {
             artist: \.artistName,
             isFavorite: \.isFavorite
         )
-        return (arranged, collection.kind == .playlist ? PlaylistQueueOrigins(combining: memberOrigins) : PlaylistQueueOrigins())
+        // Built from every member together, so members that share a server leave the owner ambiguous.
+        return (arranged, PlaylistQueueOrigins(title: playlistBodies.first?.playlist.title ?? "", playlists: playlistBodies))
     }
 
     /// Songs, albums and artists (or only `kind`) in enabled, visible sources whose names match `query`, read from the
@@ -424,6 +425,8 @@ public final class SiriPlaybackCoordinator {
     private struct ResolvedMedia {
         let tracks: [Track]
         let context: PlaybackStartContext
+        /// The complete stored lists a playlist's tracks came from; empty for any other kind.
+        let playlistBodies: [(playlist: Playlist, items: [PlaylistItem])]
     }
 
     private func play(_ kind: SiriMediaKind, request: SiriPlaybackRequest) async throws {
@@ -480,6 +483,7 @@ public final class SiriPlaybackCoordinator {
 
         let tracks: [Track]
         let context: PlaybackStartContext
+        var playlistBodies: [(playlist: Playlist, items: [PlaylistItem])] = []
         switch kind {
         case .track:
             guard let resolved = try await resolveTrack(request: request, enabledSourceKeys: enabledSourceKeys) else {
@@ -538,9 +542,9 @@ public final class SiriPlaybackCoordinator {
             let requestSource = constituents.count == 1 && constituents[0] === playlist ? request.sourceCompositeKey : nil
             // Memberships, as the playlist screen reads them: an Apple Music playlist can hold catalog songs
             // that are not library rows, and those still play.
-            let itemSets = constituents.map { $0.playlistItemsArray.map(PlaylistItem.init(from:)) }
-            tracks = PlexPlaylistMergeRules.interleaved(itemSets.map { items in
-                items
+            playlistBodies = constituents.map { (Playlist(from: $0), $0.playlistItemsArray.map(PlaylistItem.init(from:))) }
+            tracks = PlexPlaylistMergeRules.interleaved(playlistBodies.map { body in
+                body.items
                     .filter(\.isAvailable)
                     .map(\.track)
                     .filter { sourceMatches(requestSource: requestSource, candidateSource: $0.sourceCompositeKey) }
@@ -552,17 +556,14 @@ public final class SiriPlaybackCoordinator {
                 sourceCompositeKey: playlist.sourceCompositeKey,
                 displayName: playlist.title,
                 secondaryText: nil,
-                playlistOrigins: PlaylistQueueOrigins(
-                    title: playlist.title,
-                    playlists: zip(constituents, itemSets).map { (Playlist(from: $0), $1) }
-                )
+                playlistOrigins: PlaylistQueueOrigins(title: playlist.title, playlists: playlistBodies)
             )
         }
 
         guard !tracks.isEmpty else {
             throw SiriPlaybackCoordinatorError.noPlayableTracks(kind)
         }
-        return ResolvedMedia(tracks: tracks, context: context)
+        return ResolvedMedia(tracks: tracks, context: context, playlistBodies: playlistBodies)
     }
 
     private func playbackContext(
