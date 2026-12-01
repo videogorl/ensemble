@@ -129,7 +129,7 @@ struct InsightCardView: View {
                 InsightRowsList(rows: Array(card.rows.prefix(card.compactRowCount)), openPlaylists: false)
             } else {
                 InsightChart(data: card.chart, isCompact: isCompact)
-                    .frame(height: isCompact ? 96 : 240)
+                    .frame(height: card.chart.isShares ? nil : isCompact ? 96 : 240)
                     .allowsHitTesting(false)
             }
         }
@@ -173,7 +173,7 @@ struct InsightDetailView: View {
                         .font(EnsembleDesign.Typography.detailSubtitle.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                     InsightChart(data: card.chart, isCompact: false, orbitArtwork: orbitArtwork)
-                        .frame(height: kind == .artistOrbit ? 360 : 260)
+                        .frame(height: card.chart.isShares ? nil : kind == .artistOrbit ? 360 : 260)
                         .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
                     if !card.rows.isEmpty {
                         InsightRowsList(rows: card.rows, openPlaylists: true)
@@ -258,6 +258,56 @@ struct InsightRowsList: View {
 
 // MARK: - Chart
 
+private extension InsightChartData {
+    /// Share rows size themselves from their row count instead of filling a fixed frame.
+    var isShares: Bool {
+        if case .shares = self { return true }
+        return false
+    }
+}
+
+/// Share rows drawn the same way on every card: the name and percentage on one line, a bar of one
+/// fixed thickness under it. Height follows the row count, so nothing is squeezed or overlaps.
+struct InsightShareRows: View {
+    let shares: [InsightShare]
+    let limit: Int?
+
+    private static let barHeight: CGFloat = 8
+    private static let minimumBarWidth: CGFloat = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+            ForEach(limit.map { Array(shares.prefix($0)) } ?? shares) { share in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: EnsembleDesign.Spacing.sm) {
+                        Text(share.label)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .foregroundColor(EnsembleDesign.Color.primaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: EnsembleDesign.Spacing.sm)
+                        Text("\(Int((share.fraction * 100).rounded()))%")
+                            .font(EnsembleDesign.Typography.cardMetadata.monospacedDigit())
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    }
+                    Capsule()
+                        .fill(EnsembleDesign.Color.accent.opacity(0.15))
+                        .frame(height: Self.barHeight)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { proxy in
+                                Capsule()
+                                    .fill(EnsembleDesign.Color.accent)
+                                    .frame(width: max(proxy.size.width * min(max(share.fraction, 0), 1), Self.minimumBarWidth))
+                            }
+                        }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(share.label), \(Int((share.fraction * 100).rounded())) percent")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The one chart view every card uses; the card's data picks the form.
 struct InsightChart: View {
     let data: InsightChartData
@@ -293,21 +343,8 @@ struct InsightChart: View {
             .chartYAxis(isCompact ? .hidden : .automatic)
         case let .orbit(shares):
             ArtistOrbitView(shares: shares, artwork: orbitArtwork, isCompact: isCompact)
-        case let .shares(valueName, shares):
-            Chart(shares) { share in
-                BarMark(x: .value(valueName, share.value), y: .value("Name", share.label))
-                    .foregroundStyle(EnsembleDesign.Color.accent)
-                    .cornerRadius(3)
-                    .annotation(position: .trailing) {
-                        Text("\(Int((share.fraction * 100).rounded()))%")
-                            .font(EnsembleDesign.Typography.cardMetadata)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    }
-            }
-            .chartXAxis(.hidden)
-            .chartYAxis {
-                AxisMarks { _ in AxisValueLabel().font(EnsembleDesign.Typography.cardMetadata) }
-            }
+        case let .shares(_, shares):
+            InsightShareRows(shares: shares, limit: isCompact ? 5 : nil)
         }
     }
 
