@@ -135,7 +135,7 @@ final class StatsInsightsTests: XCTestCase {
     // MARK: - Streak (a fact on Listening Time)
 
     private func streakFact(_ card: InsightCard?) -> String? {
-        card?.facts.first { $0.contains("in a row") || $0.hasPrefix("Longest streak") }
+        card?.facts.first { $0.contains("streak") }
     }
 
     func testAStreakRunsAcrossLocalMidnightNotUTCMidnight() async throws {
@@ -149,8 +149,8 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-29T08:30"),
         ], now: date("2026-11-30T12:00"))
 
-        XCTAssertEqual(streakFact(found[.listeningTime]), "2 days in a row · longest 2")
-        XCTAssertEqual(streakFact(sameDayUTC[.listeningTime]), "1 day in a row · longest 1")
+        XCTAssertEqual(streakFact(found[.listeningTime]), "Current streak 2 days · longest 2 days")
+        XCTAssertEqual(streakFact(sameDayUTC[.listeningTime]), "Current streak 1 day · longest 1 day")
         XCTAssertNil(found[.streak], "the Streak card is retired")
     }
 
@@ -171,9 +171,9 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-21T09:00"),
         ], offset: -1)
 
-        XCTAssertEqual(streakFact(running[.listeningTime]), "3 days in a row · longest 3")
-        XCTAssertEqual(streakFact(broken[.listeningTime]), "Longest streak: 3 days")
-        XCTAssertEqual(streakFact(earlierWeek[.listeningTime]), "Longest streak: 2 days")
+        XCTAssertEqual(streakFact(running[.listeningTime]), "Current streak 3 days · longest 3 days")
+        XCTAssertEqual(streakFact(broken[.listeningTime]), "Longest streak 3 days · no current streak")
+        XCTAssertEqual(streakFact(earlierWeek[.listeningTime]), "Longest streak 2 days · no current streak")
     }
 
     // MARK: - Discovery
@@ -322,7 +322,9 @@ final class StatsInsightsTests: XCTestCase {
 
         XCTAssertTrue(found[.onRepeat]?.headline.lowercased().hasPrefix("you played merged 4 times on") ?? false, found[.onRepeat]?.headline ?? "")
         guard case let .series(points, _, _)? = found[.onRepeat]?.chart else { return XCTFail("no series") }
-        XCTAssertEqual(points.map(\.value), [4])
+        // One bar per day of the week, empty days included, so the field is not a single spike.
+        XCTAssertEqual(points.count, 7)
+        XCTAssertEqual(points.map(\.value).reduce(0, +), 4)
     }
 
     // MARK: - Artist Orbit

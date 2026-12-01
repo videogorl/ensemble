@@ -184,7 +184,7 @@ extension StatsService {
             byDevice[label, default: BreakdownTally()].add(group)
         }
         let total = byDevice.values.reduce(0) { $0 + $1.seconds }
-        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(12)
+        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }
         return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: true) })
     }
 
@@ -197,7 +197,7 @@ extension StatsService {
             for name in names { byGenre[name, default: BreakdownTally()].add(group, scale: 1 / Double(names.count)) }
         }
         let total = byGenre.values.reduce(0) { $0 + $1.seconds }
-        let ranked = byGenre.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(30)
+        let ranked = byGenre.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }
         return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: false) })
     }
 

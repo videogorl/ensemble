@@ -279,23 +279,17 @@ private struct HighlightsPageView: View {
     private var periodTitle: String { StatsFormat.periodTitle(for: snapshot, period: snapshot.period) }
     private var minutesText: String { StatsFormat.minuteCount(snapshot.totalSeconds).formatted() }
     private var minutesNoun: String { StatsFormat.minuteCount(snapshot.totalSeconds) == 1 ? "minute" : "minutes" }
-    /// Insight and summary pages are centred; the rest read from the leading edge.
-    private var isCentred: Bool {
-        switch page {
-        case .insight, .summary: return true
-        default: return false
-        }
-    }
 
     var body: some View {
-        VStack(alignment: isCentred ? .center : .leading, spacing: EnsembleDesign.Spacing.lg) {
+        // Every page is centred, with equal room above and below (the summary keeps room for Share).
+        VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
             Spacer(minLength: 90)
             content
-            Spacer(minLength: page == .summary ? 120 : 70)
+            Spacer(minLength: page == .summary ? 120 : 90)
         }
-        .multilineTextAlignment(isCentred ? .center : .leading)
+        .multilineTextAlignment(.center)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
-        .frame(maxWidth: .infinity, alignment: isCentred ? .center : .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundColor(.white)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -415,7 +409,7 @@ private struct HighlightsPageView: View {
     }
 
     private func runnersUp(_ entries: ArraySlice<StatsEntry>) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .center, spacing: 6) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
                 Text("\(offset + 2)  \(entry.title)")
                     .font(.callout.weight(.semibold))

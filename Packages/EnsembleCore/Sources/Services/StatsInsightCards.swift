@@ -93,12 +93,12 @@ extension StatsService {
         var facts: [String] = []
         if let streak = streakSummary(interval: interval, profile: profile, now: now) {
             facts.append(streak.current > 0
-                ? "\(Self.count(streak.current, "day")) in a row · longest \(streak.longest.formatted())"
-                : "Longest streak: \(Self.count(streak.longest, "day"))")
+                ? "Current streak \(Self.count(streak.current, "day")) · longest \(Self.count(streak.longest, "day"))"
+                : "Longest streak \(Self.count(streak.longest, "day")) · no current streak")
         }
         facts += [
-            "Earlier \(Self.count(earlier.count, noun)): \(Int(earlierAverage.rounded())) min a \(noun) on average.",
-            "Past \(Self.count(recent.count, noun)): \(Int(recentAverage.rounded())) min a \(noun) on average.",
+            "Earlier \(Self.count(earlier.count, noun)): \(Int(earlierAverage.rounded()).formatted()) min a \(noun) on average.",
+            "Past \(Self.count(recent.count, noun)): \(Int(recentAverage.rounded()).formatted()) min a \(noun) on average.",
         ]
         if let busiest = profile.daySeconds.max(by: { $0.value < $1.value }) {
             facts.append("Busiest day: \(dayName(busiest.key)), \(Self.minutes(busiest.value)).")
@@ -351,14 +351,19 @@ extension StatsService {
         return InsightCard(
             kind: .onRepeat,
             headline: "You played \(entry.title) \(Self.count(winner.plays, "time")) on \(dayName(winner.day)).",
-            number: "\(winner.plays)", numberCaption: "plays in one day",
+            number: "\(winner.plays.formatted())", numberCaption: "plays in one day",
             facts: [
                 "\(entry.title) by \(entry.subtitle ?? StatsService.unknownArtistName).",
                 "In all, \(Self.count(entry.plays, "play")) in this period.",
             ],
+            // Plays per bar of the period's natural unit (days, weeks or months), empty ones included.
             chart: .series(
-                points: perDay.sorted { $0.key < $1.key }.map { InsightPoint(date: $0.key, value: Double($0.value)) },
-                unit: .day, valueName: "Plays"
+                points: snapshot.buckets.enumerated().map { index, bucket in
+                    let end = index + 1 < snapshot.buckets.count ? snapshot.buckets[index + 1].start : interval.end
+                    let plays = perDay.filter { $0.key >= bucket.start && $0.key < end }.reduce(0) { $0 + $1.value }
+                    return InsightPoint(date: bucket.start, value: Double(plays))
+                },
+                unit: snapshot.period.range.barUnit, valueName: "Plays"
             )
         )
     }
@@ -433,7 +438,7 @@ extension StatsService {
         return InsightCard(
             kind: .mostSkipped,
             headline: "\(top.entry.title) is the song you skipped most, \(Self.count(top.skips, "time")).",
-            number: "\(top.skips)", numberCaption: top.skips == 1 ? "skip" : "skips",
+            number: "\(top.skips.formatted())", numberCaption: top.skips == 1 ? "skip" : "skips",
             facts: [
                 "By \(top.entry.subtitle ?? StatsService.unknownArtistName).",
                 "A skip is moving on after at least two seconds but before 90% of the song.",

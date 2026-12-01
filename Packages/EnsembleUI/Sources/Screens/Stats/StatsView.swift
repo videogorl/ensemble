@@ -134,7 +134,7 @@ public struct StatsView: View {
     // MARK: - Hero
 
     private func hero(_ snapshot: StatsSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
             (Text("You listened for ")
                 + Text("\(StatsFormat.minuteCount(snapshot.totalSeconds).formatted()) minutes")
                 .foregroundColor(EnsembleDesign.Color.accent)
