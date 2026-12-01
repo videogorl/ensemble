@@ -62,8 +62,6 @@ public struct PlaylistQueueOrigins: Equatable, Sendable {
         }
     }
 
-    public var isEmpty: Bool { entriesBySong.isEmpty }
-
     /// The entry for each track, taking each song's entries in order; nil where the song has none left.
     public func origins(for tracks: [Track]) -> [PlaylistQueueOrigin?] {
         var used: [String: Int] = [:]
