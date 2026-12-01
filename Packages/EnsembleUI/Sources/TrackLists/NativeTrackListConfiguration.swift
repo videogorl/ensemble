@@ -6,6 +6,18 @@ import SwiftUI
 /// Row display, native backend state, and resolved actions live here so Songs,
 /// Search, detail screens, and virtual collections do not drift as native row
 /// behavior evolves. The host picks the UIKit or AppKit table.
+/// A rank and a measure a list shows on a track's row, for ranked lists such as Stats.
+public struct TrackRowAnnotation: Equatable {
+    public let rank: Int
+    /// Appended to the row's subtitle, such as "12 plays".
+    public let measure: String
+
+    public init(rank: Int, measure: String) {
+        self.rank = rank
+        self.measure = measure
+    }
+}
+
 public struct NativeTrackListConfiguration {
     public var showArtwork: Bool
     public var showTrackNumbers: Bool
@@ -21,6 +33,8 @@ public struct NativeTrackListConfiguration {
     public var usesDynamicTableHeaderHeight: Bool
     public var supplementalMetadataWidth: CGFloat?
     public var trackSourceLabels: [String: String]
+    /// Per `playbackIdentity`; a ranked row shows its rank in place of the track number.
+    public var rowAnnotations: [String: TrackRowAnnotation]
     public var currentTrackId: String?
     public var selectedTrackId: String?
     public var contentRevision: UInt64?
@@ -40,6 +54,7 @@ public struct NativeTrackListConfiguration {
         usesDynamicTableHeaderHeight: Bool = false,
         supplementalMetadataWidth: CGFloat? = nil,
         trackSourceLabels: [String: String] = [:],
+        rowAnnotations: [String: TrackRowAnnotation] = [:],
         currentTrackId: String? = nil,
         selectedTrackId: String? = nil,
         contentRevision: UInt64? = nil,
@@ -58,6 +73,7 @@ public struct NativeTrackListConfiguration {
         self.usesDynamicTableHeaderHeight = usesDynamicTableHeaderHeight
         self.supplementalMetadataWidth = supplementalMetadataWidth
         self.trackSourceLabels = trackSourceLabels
+        self.rowAnnotations = rowAnnotations
         self.currentTrackId = currentTrackId
         self.selectedTrackId = selectedTrackId
         self.contentRevision = contentRevision

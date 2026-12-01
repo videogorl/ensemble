@@ -98,7 +98,9 @@ enum StatsFormat {
         let last = interval.end.addingTimeInterval(-1)
         switch period.range {
         case .week:
-            return (interval.start..<last).formatted(.interval.month(.abbreviated).day().year())
+            // A week is the seven days ending with its last day, not a calendar week.
+            let days = (interval.start..<last).formatted(.interval.month(.abbreviated).day())
+            return period.offset == 0 ? "Past 7 days · \(days)" : days
         case .month:
             return interval.start.formatted(.dateTime.month(.wide).year())
         case .sixMonths:

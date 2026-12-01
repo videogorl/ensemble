@@ -12,7 +12,9 @@ struct StatsRankingView: View {
 
     private var snapshot: StatsSnapshot? { viewModel.snapshot }
 
-    private var entries: [StatsEntry] {
+    private var entries: [StatsEntry] { items.visible(rankedEntries) }
+
+    private var rankedEntries: [StatsEntry] {
         guard let snapshot else { return [] }
         switch kind {
         case .songs: return snapshot.topSongs(by: metric)
@@ -22,7 +24,7 @@ struct StatsRankingView: View {
     }
 
     private var itemsKey: String {
-        "\(metric.rawValue)|\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)"
+        "\(metric.rawValue)|\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)|\(viewModel.hiddenRevision)"
     }
 
     var body: some View {
@@ -39,7 +41,7 @@ struct StatsRankingView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .task { await viewModel.reload() }
-        .task(id: itemsKey) { items = await viewModel.libraryItems(for: entries) }
+        .task(id: itemsKey) { items = await viewModel.libraryItems(for: rankedEntries) }
     }
 }
 
@@ -163,14 +165,29 @@ private struct StatsSongsList: View {
     @State private var trackListSupplementalMetadataWidth: CGFloat = 0
 
     private var playableTracks: [Track] { entries.compactMap { items.tracks[$0.id] } }
+    /// Each row's rank in the whole ranking and what it is ranked by.
+    private var rowAnnotations: [String: TrackRowAnnotation] {
+        var annotations: [String: TrackRowAnnotation] = [:]
+        for (index, entry) in entries.enumerated() {
+            guard let track = items.tracks[entry.id] else { continue }
+            annotations[track.playbackIdentity] = TrackRowAnnotation(
+                rank: index + 1,
+                measure: metric == .plays ? StatsFormat.plays(entry.plays) : StatsFormat.minutes(entry.seconds)
+            )
+        }
+        return annotations
+    }
+
     private var missingEntries: [StatsEntry] { entries.filter { items.tracks[$0.id] == nil } }
 
     var body: some View {
         TrackListHost(
             tracks: playableTracks,
             configuration: NativeTrackListConfiguration(
+                showTrackNumbers: true,
                 bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
+                rowAnnotations: rowAnnotations,
                 currentTrackId: currentTrackId,
                 availabilityGeneration: deps.trackAvailabilityResolver.availabilityGeneration,
                 activeDownloadTrackIdentities: deps.offlineDownloadService.activeDownloadTrackIdentities,

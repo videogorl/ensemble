@@ -20,13 +20,24 @@ public struct StatsView: View {
     }
 
     private var snapshot: StatsSnapshot? { viewModel.snapshot }
-    private var topSongs: [StatsEntry] { snapshot?.topSongs(by: .minutes, limit: Self.overviewSongCount) ?? [] }
-    private var topArtists: [StatsEntry] { snapshot?.topArtists(by: .minutes, limit: Self.overviewCardCount) ?? [] }
-    private var topAlbums: [StatsEntry] { snapshot?.topAlbums(by: .minutes, limit: Self.overviewCardCount) ?? [] }
+    /// Extra candidates, so hiding an entry leaves the section full.
+    private var candidates: [StatsEntry] {
+        guard let snapshot else { return [] }
+        return snapshot.topSongs(by: .minutes, limit: 20) + snapshot.topArtists(by: .minutes, limit: 40)
+            + snapshot.topAlbums(by: .minutes, limit: 40)
+    }
+
+    private func shown(_ kind: StatsEntry.Kind, limit: Int) -> [StatsEntry] {
+        Array(items.visible(candidates.filter { $0.kind == kind }).prefix(limit))
+    }
+
+    private var topSongs: [StatsEntry] { shown(.song, limit: Self.overviewSongCount) }
+    private var topArtists: [StatsEntry] { shown(.artist, limit: Self.overviewCardCount) }
+    private var topAlbums: [StatsEntry] { shown(.album, limit: Self.overviewCardCount) }
 
     /// Changes whenever the entries on screen do, so their library rows load again.
     private var itemsKey: String {
-        "\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)"
+        "\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)|\(viewModel.hiddenRevision)"
     }
 
     public var body: some View {
@@ -53,7 +64,7 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.screen)
         .task { await viewModel.reload() }
         .task(id: itemsKey) {
-            items = await viewModel.libraryItems(for: topSongs + topArtists + topAlbums)
+            items = await viewModel.libraryItems(for: candidates)
         }
     }
 

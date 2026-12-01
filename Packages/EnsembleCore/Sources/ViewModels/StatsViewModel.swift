@@ -8,8 +8,26 @@ public struct StatsLibraryItems: Sendable {
     public var tracks: [String: Track] = [:]
     public var artists: [String: Artist] = [:]
     public var albums: [String: Album] = [:]
+    /// Entries whose song, album or artist the user hid. Their listening still counts; they are not shown or played.
+    public var hidden: Set<String> = []
 
     public init() {}
+
+    public func visible(_ entries: [StatsEntry]) -> [StatsEntry] {
+        entries.filter { !hidden.contains($0.id) }
+    }
+
+    /// Marks entries hidden by the app's hidden-media rule, from the library rows already resolved.
+    mutating func markHidden(_ entries: [StatsEntry], in snapshot: HiddenMediaSnapshot) {
+        for entry in entries {
+            let isHidden: Bool = switch entry.kind {
+            case .song: tracks[entry.id].map(snapshot.isHidden) ?? false
+            case .artist: artists[entry.id].map(snapshot.isHidden) ?? false
+            case .album: albums[entry.id].map(snapshot.isHidden) ?? false
+            }
+            if isHidden { hidden.insert(entry.id) }
+        }
+    }
 }
 
 /// What the Stats screen, its list pages and the Home card show: the chosen period, source and
@@ -25,17 +43,23 @@ public final class StatsViewModel {
 
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
+    @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
     @ObservationIgnored private var loadGeneration = 0
 
     public init(
         service: StatsService,
         libraryRepository: LibraryRepositoryProtocol,
+        hiddenMediaStore: HiddenMediaStore,
         range: StatsRange = .week
     ) {
         self.service = service
         self.libraryRepository = libraryRepository
+        self.hiddenMediaStore = hiddenMediaStore
         period = StatsPeriod(range: range)
     }
+
+    /// Changes when something is hidden or unhidden, so the screens resolve their entries again.
+    public var hiddenRevision: Int { hiddenMediaStore.snapshot.identities.count }
 
     public func select(range: StatsRange) async {
         guard range != period.range else { return }
@@ -108,6 +132,7 @@ public final class StatsViewModel {
         for (id, reference) in albumReferences {
             if let row = albums[reference.lookupKey] { items.albums[id] = Album(from: row) }
         }
+        items.markHidden(entries, in: hiddenMediaStore.snapshot)
         return items
     }
 }

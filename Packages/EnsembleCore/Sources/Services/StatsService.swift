@@ -43,6 +43,14 @@ public struct StatsBucket: Equatable, Identifiable, Sendable {
 
 /// One ranked song, artist or album. Cross-source copies of a song are already one entry.
 public struct StatsEntry: Equatable, Identifiable, Sendable {
+    public enum Kind: String, Sendable {
+        case song
+        case artist
+        case album
+    }
+
+    public let kind: Kind
+    /// Unique across kinds.
     public let id: String
     public let title: String
     /// The artist, for a song or an album.
@@ -254,9 +262,10 @@ public struct StatsService: Sendable {
             }
         }
 
-        func entry(id: String) -> StatsEntry {
+        func entry(kind: StatsEntry.Kind, id: String) -> StatsEntry {
             StatsEntry(
-                id: id, title: title, subtitle: subtitle, seconds: seconds, plays: plays,
+                kind: kind,
+                id: "\(kind.rawValue):\(id)", title: title, subtitle: subtitle, seconds: seconds, plays: plays,
                 sourceCompositeKey: sourceCompositeKey, trackKey: trackKey
             )
         }
@@ -264,6 +273,7 @@ public struct StatsService: Sendable {
 
     private static func grouped(
         _ totals: [ListenTrackTotal],
+        kind: StatsEntry.Kind,
         key: (ListenTrackTotal) -> String?,
         label: (ListenTrackTotal) -> (title: String, subtitle: String?)
     ) -> [StatsEntry] {
@@ -277,7 +287,7 @@ public struct StatsService: Sendable {
                 groups[id] = Accumulator(total, title: names.title, subtitle: names.subtitle)
             }
         }
-        return groups.map { $0.value.entry(id: $0.key) }
+        return groups.map { $0.value.entry(kind: kind, id: $0.key) }
     }
 
     private static func artistLabel(_ name: String?) -> String {
@@ -289,7 +299,7 @@ public struct StatsService: Sendable {
     /// duration to build the library's `EnsembleMergeIdentity.track` from, so copies match on
     /// normalized title and artist. A row with no title stays its own song.
     private static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals) { total in
+        grouped(totals, kind: .song) { total in
             guard let title = EnsembleMergeIdentity.normalized(total.title) else {
                 return "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
             }
@@ -301,13 +311,13 @@ public struct StatsService: Sendable {
     }
 
     private static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
+        grouped(totals, kind: .artist) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
             (artistLabel($0.artistName), nil)
         }
     }
 
     private static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals) { total in
+        grouped(totals, kind: .album) { total in
             guard let album = EnsembleMergeIdentity.normalized(total.albumName) else { return nil }
             return "\(album)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
         } label: {

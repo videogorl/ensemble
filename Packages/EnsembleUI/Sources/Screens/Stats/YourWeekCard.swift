@@ -9,6 +9,7 @@ struct YourWeekCard: View {
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var viewModel: StatsViewModel?
+    @State private var topArtist: StatsEntry?
 
     var body: some View {
         Group {
@@ -19,10 +20,15 @@ struct YourWeekCard: View {
         .task {
             let model = viewModel ?? StatsViewModel(
                 service: deps.statsService,
-                libraryRepository: deps.libraryRepository
+                libraryRepository: deps.libraryRepository,
+                hiddenMediaStore: deps.hiddenMediaStore
             )
             viewModel = model
             await model.reload()
+            guard let snapshot = model.snapshot else { return }
+            let artists = snapshot.topArtists(by: .minutes, limit: 20)
+            let items = await model.libraryItems(for: artists)
+            topArtist = items.visible(artists).first
         }
     }
 
@@ -41,7 +47,7 @@ struct YourWeekCard: View {
                             .font(EnsembleDesign.Typography.cardSubtitle)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
-                    if let artist = snapshot.topArtists(by: .minutes, limit: 1).first {
+                    if let artist = topArtist {
                         Text("Top artist: \(artist.title)")
                             .font(EnsembleDesign.Typography.cardSubtitle)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)

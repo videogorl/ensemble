@@ -1,3 +1,4 @@
+import EnsembleDomain
 import EnsemblePersistence
 import XCTest
 @testable import EnsembleCore
@@ -291,5 +292,50 @@ final class StatsServiceTests: XCTestCase {
         }
         let hasListens = try await stats.hasListens()
         XCTAssertFalse(hasListens)
+    }
+
+    // MARK: - Hidden media
+
+    func testHiddenSongsAlbumsAndArtistsAreMarkedButStillCounted() async throws {
+        let stats = try await service([
+            listen("a", track: "t1", artist: "Hidden Artist", album: "Album 1", at: "2026-11-30T09:00", seconds: 60),
+            listen("b", track: "t2", artist: "Artist B", album: "Hidden Album", at: "2026-11-30T09:10", seconds: 60),
+            listen("c", track: "t3", artist: "Artist C", album: "Album 3", at: "2026-11-30T09:20", seconds: 60),
+            listen("d", track: "t4", artist: "Artist D", album: "Album 4", at: "2026-11-30T09:30", seconds: 60),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let songs = snapshot.topSongs(by: .minutes)
+        let artists = snapshot.topArtists(by: .minutes)
+        let albums = snapshot.topAlbums(by: .minutes)
+
+        var items = StatsLibraryItems()
+        for song in songs {
+            items.tracks[song.id] = Track(
+                id: song.trackKey, key: song.trackKey, title: song.title,
+                albumRatingKey: "al-\(song.trackKey)", artistRatingKey: "ar-\(song.trackKey)", sourceCompositeKey: plex
+            )
+        }
+        for artist in artists {
+            items.artists[artist.id] = Artist(id: "ar-\(artist.trackKey)", key: "k", name: artist.title, sourceCompositeKey: plex)
+        }
+        for album in albums {
+            items.albums[album.id] = Album(
+                id: "al-\(album.trackKey)", key: "k", title: album.title,
+                artistRatingKey: "ar-\(album.trackKey)", sourceCompositeKey: plex
+            )
+        }
+        let hiddenSnapshot = HiddenMediaSnapshot(identities: [
+            .init(kind: .track, itemID: "t3", sourceCompositeKey: plex),
+            .init(kind: .album, itemID: "al-t2", sourceCompositeKey: plex),
+            .init(kind: .artist, itemID: "ar-t1", sourceCompositeKey: plex),
+        ])
+        items.markHidden(songs + artists + albums, in: hiddenSnapshot)
+
+        // A hidden artist hides their track, and a hidden album hides its track; their time still counts.
+        XCTAssertEqual(items.visible(songs).map(\.trackKey), ["t4"])
+        XCTAssertEqual(items.visible(artists).map(\.title), ["Artist B", "Artist C", "Artist D"])
+        XCTAssertEqual(items.visible(albums).map(\.title), ["Album 3", "Album 4"])
+        XCTAssertEqual(snapshot.totalSeconds, 240)
+        XCTAssertEqual(snapshot.songCount, 4)
     }
 }
