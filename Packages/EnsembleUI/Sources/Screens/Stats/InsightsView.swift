@@ -364,9 +364,11 @@ struct InsightChart: View {
             }
         }
         .chartYAxis {
-            AxisMarks(values: Array(0..<7)) { value in
-                AxisValueLabel {
-                    if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
+            if !isCompact {
+                AxisMarks(values: Array(0..<7)) { value in
+                    AxisValueLabel {
+                        if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
+                    }
                 }
             }
         }
