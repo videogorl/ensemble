@@ -42,9 +42,17 @@ extension Image {
     }
 }
 
-/// A heavy blur of the profile photo, or the accent color, under white text.
+/// A heavy blur of the profile photo, or the accent color, under white text. `variant` gives each
+/// reel page a gentle shift: the gradient's angle and hue move a little, or, over a photo, only a tint does.
 struct HighlightsBackdrop: View {
     let photo: PlatformImage?
+    var variant = 0
+
+    private static let hueShifts: [Double] = [0, -16, 14, -28, 22, -8, 30]
+    private static let angles: [(UnitPoint, UnitPoint)] = [
+        (.topLeading, .bottomTrailing), (.top, .bottom), (.topTrailing, .bottomLeading), (.leading, .trailing),
+    ]
+    private var hueShift: Angle { .degrees(Self.hueShifts[variant % Self.hueShifts.count]) }
 
     var body: some View {
         ZStack {
@@ -55,14 +63,18 @@ struct HighlightsBackdrop: View {
                     .scaledToFill()
                     .blur(radius: 70)
                     .scaleEffect(1.3)
+                EnsembleDesign.Color.accent.opacity(0.22).hueRotation(hueShift)
             } else {
+                let angle = Self.angles[variant % Self.angles.count]
                 LinearGradient(
                     colors: [EnsembleDesign.Color.accent, EnsembleDesign.Color.accent.opacity(0.55)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    startPoint: angle.0,
+                    endPoint: angle.1
                 )
+                .hueRotation(hueShift)
             }
-            Color.black.opacity(photo == nil ? 0.28 : 0.4)
+            // A scrim under the text, for contrast on either backdrop.
+            Color.black.opacity(photo == nil ? 0.32 : 0.45)
         }
         .clipped()
     }
@@ -94,7 +106,6 @@ struct HighlightsReelView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var index = 0
     @State private var progress = 0.0
     @State private var isHolding = false
@@ -118,10 +129,10 @@ struct HighlightsReelView: View {
 
     var body: some View {
         ZStack {
-            HighlightsBackdrop(photo: session.backdrop)
+            HighlightsBackdrop(photo: session.backdrop, variant: index)
             HighlightsPageView(page: pages[index], reel: reel)
                 .id(index)
-                .transition(.opacity)
+                .transition(.opacity) // one page at a time, cross-faded by `go`
                 .accessibilityAdjustableAction { direction in
                     switch direction {
                     case .increment: go(1)
@@ -171,7 +182,7 @@ struct HighlightsReelView: View {
             if step < 0 { progress = 0 }
             return
         }
-        withAnimation(.easeInOut(duration: reduceMotion ? 0.2 : 0.3)) { index = next }
+        withAnimation(.easeOut(duration: 0.2)) { index = next }
         progress = isLastPage ? 1 : 0
     }
 
@@ -263,26 +274,29 @@ struct HighlightsReelView: View {
 private struct HighlightsPageView: View {
     let page: HighlightReel.Page
     let reel: HighlightReel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
 
     private var snapshot: StatsSnapshot { reel.snapshot }
     private var periodTitle: String { StatsFormat.periodTitle(for: snapshot, period: snapshot.period) }
     private var minutesText: String { StatsFormat.minuteCount(snapshot.totalSeconds).formatted() }
+    private var minutesNoun: String { StatsFormat.minuteCount(snapshot.totalSeconds) == 1 ? "minute" : "minutes" }
+    /// Insight and summary pages are centred; the rest read from the leading edge.
+    private var isCentred: Bool {
+        switch page {
+        case .insight, .summary: return true
+        default: return false
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
+        VStack(alignment: isCentred ? .center : .leading, spacing: EnsembleDesign.Spacing.lg) {
             Spacer(minLength: 90)
             content
-            Spacer(minLength: 40)
+            Spacer(minLength: page == .summary ? 120 : 70)
         }
+        .multilineTextAlignment(isCentred ? .center : .leading)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: isCentred ? .center : .leading)
         .foregroundColor(.white)
-        .opacity(appeared || reduceMotion ? 1 : 0)
-        .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
-        .offset(y: appeared || reduceMotion ? 0 : 24)
-        .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.15)) { appeared = true } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityIdentifier(StatsIdentifiers.highlightsPage(page.name))
@@ -299,10 +313,10 @@ private struct HighlightsPageView: View {
                 .font(.system(size: 104, weight: .heavy, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
-            Text("minutes listened \(StatsFormat.phrase(for: snapshot.period))")
+            Text("\(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period))")
                 .font(.title2.weight(.bold))
             if let comparison = StatsFormat.comparison(for: snapshot) {
-                Text(comparison).font(.title3).foregroundColor(.white.opacity(0.8))
+                Text(comparison).font(.title3).foregroundColor(.white.opacity(0.9))
             }
         case .artist:
             if let lead = reel.topArtist {
@@ -333,7 +347,10 @@ private struct HighlightsPageView: View {
                 .font(.system(size: 96, weight: .heavy, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
-            Text(card.numberCaption).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.85))
+            // The caption would only repeat a headline that already names what the number counts.
+            if !Self.repeats(card.numberCaption, in: card.headline) {
+                Text(card.numberCaption).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.9))
+            }
             Text(card.headline).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
         case .summary:
             summary
@@ -341,19 +358,26 @@ private struct HighlightsPageView: View {
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
+        VStack(spacing: EnsembleDesign.Spacing.lg) {
             eyebrow("Your Highlights · \(periodTitle)")
-            Text("\(minutesText) minutes")
-                .font(.system(size: 56, weight: .heavy, design: .rounded))
+            if let album = reel.topAlbum { artwork(.albums, album, dimension: 220) }
+            Text("\(minutesText) \(minutesNoun)")
+                .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-            summaryLine("Top Artist", reel.topArtist?.title)
-            summaryLine("Top Song", reel.topSong?.title)
-            summaryLine("Top Album", reel.topAlbum?.title)
-            if let album = reel.topAlbum { artwork(.albums, album, dimension: 150) }
-            // The Share button sits above the touch layer, in the reel's chrome.
-            Color.clear.frame(height: 60)
+            VStack(spacing: EnsembleDesign.Spacing.md) {
+                summaryLine("Top Artist", reel.topArtist?.title)
+                summaryLine("Top Song", reel.topSong?.title)
+                summaryLine("Top Album", reel.topAlbum?.title)
+            }
         }
+    }
+
+    /// True when every notable word of the caption already appears in the headline.
+    private static func repeats(_ caption: String, in headline: String) -> Bool {
+        let words = caption.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 3 }
+        let headline = headline.lowercased()
+        return !words.isEmpty && words.allSatisfy { headline.contains($0) }
     }
 
     // MARK: Pieces
@@ -362,7 +386,7 @@ private struct HighlightsPageView: View {
         Text(text)
             .font(.headline.weight(.bold))
             .textCase(.uppercase)
-            .foregroundColor(.white.opacity(0.8))
+            .foregroundColor(.white.opacity(0.9))
     }
 
     private func title(_ text: String) -> some View {
@@ -378,8 +402,8 @@ private struct HighlightsPageView: View {
 
     private func summaryLine(_ label: String, _ value: String?) -> some View {
         value.map { value in
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.subheadline.weight(.semibold)).foregroundColor(.white.opacity(0.7))
+            VStack(spacing: 2) {
+                Text(label).font(.subheadline.weight(.semibold)).foregroundColor(.white.opacity(0.85))
                 Text(value).font(.title2.weight(.bold)).lineLimit(1)
             }
         }
@@ -409,7 +433,7 @@ private struct HighlightsPageView: View {
         }
         switch page {
         case .total:
-            return "\(periodTitle). \(minutesText) minutes listened \(StatsFormat.phrase(for: snapshot.period)). \(StatsFormat.comparison(for: snapshot) ?? "")"
+            return "\(periodTitle). \(minutesText) \(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period)). \(StatsFormat.comparison(for: snapshot) ?? "")"
         case .artist:
             guard let lead = reel.topArtist else { return "" }
             return "Top artist: \(lead.title), \(StatsFormat.minutes(lead.seconds)).\(names(reel.artists.dropFirst()))"
@@ -427,7 +451,7 @@ private struct HighlightsPageView: View {
                 reel.topSong.map { "top song \($0.title)" },
                 reel.topAlbum.map { "top album \($0.title)" },
             ].compactMap { $0 }
-            return "Your highlights, \(periodTitle): \(minutesText) minutes; \(parts.joined(separator: ", "))."
+            return "Your highlights, \(periodTitle): \(minutesText) \(minutesNoun); \(parts.joined(separator: ", "))."
         }
     }
 }

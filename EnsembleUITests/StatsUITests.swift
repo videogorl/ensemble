@@ -383,6 +383,8 @@ final class StatsUITests: XCTestCase {
                 current = page
                 seen.append(page)
                 let name = page.replacingOccurrences(of: "stats.highlights.page.", with: "")
+                // Let the cross-fade finish so the shot shows one page.
+                Thread.sleep(forTimeInterval: 1.2)
                 log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
             }
@@ -412,34 +414,39 @@ final class StatsUITests: XCTestCase {
         el("stats.insights.seeAll").tap()
         check(waitFor("insights.screen", 30), "Insights opens")
         Thread.sleep(forTimeInterval: 3)
-        var kinds = Set(insightIdentifiers())
-        for _ in 0..<8 {
+        // Every card the Year range has, in list order.
+        var ids: [String] = []
+        for _ in 0..<9 {
+            for id in insightIdentifiers() where !ids.contains(id) { ids.append(id) }
             app.swipeUp()
-            kinds.formUnion(insightIdentifiers())
         }
-        for _ in 0..<8 { app.swipeDown() }
-        log("insight cards present: \(kinds.sorted())")
-        for (number, kind) in ["artistOrbit", "milestones", "playlists"].enumerated() {
-            let id = "insights.card.\(kind)"
-            guard kinds.contains(id) else {
-                log("ABSENT \(id)")
-                if kind != "playlists" { check(false, "\(id) is present for Year") }
-                continue
-            }
-            for _ in 0..<8 { app.swipeDown() }
-            guard scrollTo(id) else { log("FAIL could not scroll to \(id)"); XCTFail("could not scroll to \(id)"); continue }
+        for _ in 0..<9 { app.swipeDown() }
+        log("insight cards present: \(ids)")
+        for expected in ["artistOrbit", "milestones"] {
+            check(ids.contains("insights.card.\(expected)"), "insights.card.\(expected) is present for Year")
+        }
+        for (number, id) in ids.enumerated() {
+            let kind = id.replacingOccurrences(of: "insights.card.", with: "")
+            for _ in 0..<9 { app.swipeDown() }
+            guard scrollFullyVisible(id) else { log("FAIL could not scroll \(id) fully into view"); XCTFail("could not scroll \(id) into view"); continue }
             Thread.sleep(forTimeInterval: 1)
-            let prefix = "08-insight-\(number + 1)-\(kind)"
+            let prefix = "08-insight-\(String(format: "%02d", number + 1))-\(kind)"
             shot("\(prefix)-card")
             log("\(id) label: \(label(id))")
             el(id).tap()
             check(waitFor("insights.detail", 20), "\(kind) detail opens")
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
-            if kind != "artistOrbit" {
-                app.swipeUp()
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 1)
+            shot("\(prefix)-detail-scrolled")
+            if kind == "artistOrbit" {
+                // On to the ranked list under the orbit.
+                let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1. '")).firstMatch
+                for _ in 0..<4 where !(first.exists && first.isHittable) { app.swipeUp() }
+                scrollContent(by: 120)
                 Thread.sleep(forTimeInterval: 1)
-                shot("\(prefix)-detail-scrolled")
+                shot("\(prefix)-detail-ranked")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             check(waitFor("insights.screen", 15), "back on Insights from \(kind)")
@@ -469,22 +476,54 @@ final class StatsUITests: XCTestCase {
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
         _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
-        var previous: Data?
-        for screenful in 1...8 {
-            let png = shot("09-stats-year-page-\(String(format: "%02d", screenful))")
-            if let previous, previous == png {
-                log("page end reached after \(screenful - 1) screens (last two screenshots are identical)")
+        // Scroll until the Insights teaser's last card is fully above the mini player.
+        var reached = false
+        for _ in 0..<14 {
+            if let last = insightIdentifiers().last, el(last).exists, el(last).frame.maxY <= visibleBottom {
+                reached = true
                 break
             }
-            previous = png
             app.swipeUp()
-            Thread.sleep(forTimeInterval: 1)
         }
+        check(reached, "the Insights teaser's last card scrolled fully into view")
+        Thread.sleep(forTimeInterval: 1)
+        shot("09-stats-year-bottom")
     }
 
     // MARK: - Extras helpers
 
     private var shotsDirectory: URL!
+
+    /// The lowest screen point content can be seen at: above the mini player and the tab bar.
+    private var visibleBottom: CGFloat {
+        var bottom = app.windows.firstMatch.frame.maxY
+        let miniPlayer = el("miniPlayer.open")
+        if miniPlayer.exists { bottom = min(bottom, miniPlayer.frame.minY) }
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists { bottom = min(bottom, tabBar.frame.minY) }
+        return bottom - 12
+    }
+
+    /// Drags the content up by `points` (down when negative).
+    private func scrollContent(by points: CGFloat) {
+        let height = app.windows.firstMatch.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6 - points / height))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    /// Scrolls so the whole element sits between the navigation bar and the mini player.
+    private func scrollFullyVisible(_ identifier: String) -> Bool {
+        guard scrollTo(identifier) else { return false }
+        let top = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<6 {
+            let frame = el(identifier).frame
+            if frame.maxY <= visibleBottom, frame.minY >= top { return true }
+            scrollContent(by: frame.maxY > visibleBottom ? min(frame.maxY - visibleBottom + 8, 300) : -(top - frame.minY + 8))
+        }
+        return el(identifier).frame.maxY <= visibleBottom
+    }
 
     /// Saves a full-screen PNG named `<name>.png` into the screenshots directory and returns its bytes.
     @discardableResult
