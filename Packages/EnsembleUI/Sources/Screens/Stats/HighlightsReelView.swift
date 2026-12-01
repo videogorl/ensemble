@@ -281,15 +281,16 @@ private struct HighlightsPageView: View {
     private var minutesNoun: String { StatsFormat.minuteCount(snapshot.totalSeconds) == 1 ? "minute" : "minutes" }
 
     var body: some View {
-        // Every page is centred, with equal room above and below (the summary keeps room for Share).
+        // Every page is one centred column, centred in the room between the progress bar and the bottom
+        // (the summary keeps room for Share).
         VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
-            Spacer(minLength: 90)
             content
-            Spacer(minLength: page == .summary ? 120 : 90)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 90)
+        .padding(.bottom, page == .summary ? 120 : 90)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .foregroundColor(.white)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
@@ -334,6 +335,7 @@ private struct HighlightsPageView: View {
                 artwork(.albums, lead)
                 title(lead.title)
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(lead.seconds))")
+                runnersUp(reel.albums.dropFirst())
             }
         case .insight(let card):
             eyebrow(card.kind.label)
@@ -436,7 +438,7 @@ private struct HighlightsPageView: View {
             return "Top song: \(lead.title) by \(lead.subtitle ?? StatsService.unknownArtistName), \(StatsFormat.plays(lead.plays)), \(StatsFormat.minutes(lead.seconds)).\(names(reel.songs.dropFirst()))"
         case .album:
             guard let lead = reel.topAlbum else { return "" }
-            return "Top album: \(lead.title) by \(lead.subtitle ?? StatsService.unknownArtistName), \(StatsFormat.minutes(lead.seconds))."
+            return "Top album: \(lead.title) by \(lead.subtitle ?? StatsService.unknownArtistName), \(StatsFormat.minutes(lead.seconds)).\(names(reel.albums.dropFirst()))"
         case .insight(let card):
             return "\(card.kind.label). \(card.headline) \(card.number) \(card.numberCaption)."
         case .summary:

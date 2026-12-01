@@ -403,6 +403,11 @@ struct StatsPeriodBar: View {
             #else
             .background(.bar)
             #endif
+            // Its own accessibility container, so a parent screen's identifier cannot replace the
+            // stepper's: SwiftUI hands an ancestor's identifier to children that are not in a container
+            // of their own, and the inset is not scroll content.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(StatsIdentifiers.periodBar)
         }
     }
 

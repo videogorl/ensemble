@@ -67,6 +67,16 @@ extension StatsInsightsTests {
         XCTAssertEqual(decades.rows[0].detail, "6 min · 75%")
     }
 
+    func testSpellingsOfOneArtistAreOneNameAndTheHeavierCleanOneShows() async throws {
+        let found = try await breakdown(.genres, [
+            listen("a", artist: "Beyonce", genres: ["R&B"], at: "2026-11-30T09:00", seconds: 120),
+            listen("b", track: "t2", artist: "Beyoncé", genres: ["R&B"], at: "2026-11-30T10:00", seconds: 240),
+            listen("c", track: "t3", artist: "Mon\u{FFFD}e", genres: ["R&B"], at: "2026-11-30T11:00", seconds: 600),
+        ])
+        // The damaged spelling is its own name (nothing ties it to a clean one) but never replaces a clean spelling.
+        XCTAssertEqual(found.rows.first?.subtitle, "Mon\u{FFFD}e, Beyoncé")
+    }
+
     func testSourcesListMinutesPlaysAndTopArtist() async throws {
         let found = try await breakdown(.sources, [
             listen("a", artist: "A", at: "2026-11-30T09:00", seconds: 240),

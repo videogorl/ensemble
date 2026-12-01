@@ -14,6 +14,7 @@ extension StatsIdentifiers {
     static let insightDetailNumber = "insights.detail.number"
     static let insightDetailChart = "insights.detail.chart"
     static let insightBreakdown = "insights.detail.breakdown"
+    static let insightCalendar = "insights.detail.calendar"
     static func insightVisibility(_ kind: InsightKind) -> String { "insights.edit.visible.\(kind.rawValue)" }
 }
 
@@ -60,6 +61,9 @@ struct InsightsView: View {
         .statsPeriodBar(viewModel)
         .miniPlayerBottomSpacing()
         .navigationTitle("Insights")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .accessibilityIdentifier(StatsIdentifiers.insightsScreen)
         .toolbar {
             ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
@@ -165,7 +169,7 @@ struct InsightCardView: View {
                 InsightRowsList(rows: Array(card.rows.prefix(card.compactRowCount)), openPlaylists: false)
             } else {
                 InsightChart(data: card.chart, isCompact: isCompact, orbitArtwork: orbitArtwork)
-                    .frame(height: card.chart.isShares ? nil : isCompact ? card.chart.compactHeight : 240)
+                    .modifier(CompactChartSize(chart: card.chart, isCompact: isCompact))
                     .allowsHitTesting(false)
                 if case .trend = card.chart { InsightTrendLegend() }
             }
@@ -218,7 +222,7 @@ struct InsightDetailView: View {
                     if case .trend = card.chart { InsightTrendLegend() }
                     breakdownSection(card)
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-                        ForEach(card.facts, id: \.self) { fact in
+                        ForEach(card.facts.filter { !($0.contains("streak") && kind == .listeningTime) }, id: \.self) { fact in
                             Text(fact)
                                 .font(EnsembleDesign.Typography.stateMessage)
                                 .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -239,6 +243,9 @@ struct InsightDetailView: View {
         .statsPeriodBar(viewModel)
         .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
         .task(id: viewModel.revision) { await load() }
@@ -455,10 +462,9 @@ struct InsightCalendarView: View {
         let gridCalendar = gridCalendar
         let peak = max(calendar.minutes.values.max() ?? 1, 1)
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
-            HStack(spacing: EnsembleDesign.Spacing.xl) {
-                streak("Current streak", calendar.currentStreak)
-                streak("Longest streak", calendar.longestStreak)
-            }
+            Text(streakLine)
+                .font(EnsembleDesign.Typography.cardTitle)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: Self.gap) {
@@ -481,18 +487,17 @@ struct InsightCalendarView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Listening calendar. Current streak \(calendar.currentStreak) days, longest \(calendar.longestStreak) days. Listened on \(calendar.minutes.count) days.")
+        .accessibilityIdentifier(StatsIdentifiers.insightCalendar)
+        .accessibilityLabel("Listening calendar. \(streakLine). Listened on \(calendar.minutes.count) days.")
     }
 
-    private func streak(_ title: String, _ days: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(days == 1 ? "1 day" : "\(days.formatted()) days")
-                .font(EnsembleDesign.Typography.cardTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-            Text(title)
-                .font(EnsembleDesign.Typography.cardMetadata)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-        }
+    private func days(_ count: Int) -> String { count == 1 ? "1 day" : "\(count.formatted()) days" }
+
+    /// The heading above the grid: the streak still going, and the longest in the period.
+    private var streakLine: String {
+        calendar.currentStreak > 0
+            ? "Current streak \(days(calendar.currentStreak)) · longest \(days(calendar.longestStreak))"
+            : "Longest streak \(days(calendar.longestStreak)) · no current streak"
     }
 
     @ViewBuilder
@@ -511,12 +516,27 @@ struct InsightCalendarView: View {
     }
 }
 
+/// Share rows size themselves; an orbit is a square as wide as the card (up to 300 pt); the rest take a set height.
+private struct CompactChartSize: ViewModifier {
+    let chart: InsightChartData
+    let isCompact: Bool
+
+    func body(content: Content) -> some View {
+        if chart.isShares {
+            content
+        } else if isCompact, case .orbit = chart {
+            content.aspectRatio(1, contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 300)
+        } else {
+            content.frame(height: isCompact ? chart.compactHeight : 240)
+        }
+    }
+}
+
 private extension InsightChartData {
     /// The height of a compact card's chart: the clock needs room for seven weekday rows, the orbit for rings.
     var compactHeight: CGFloat {
         switch self {
-        case .clock: return 120
-        case .orbit: return 220
+        case .clock: return 150
         default: return 96
         }
     }
@@ -536,9 +556,12 @@ struct InsightShareRows: View {
 
     /// All rows, or the `limit` largest by share, kept in their own order (decades stay chronological).
     private var shown: [InsightShare] {
-        guard let limit, shares.count > limit else { return shares }
+        guard let limit else { return shares }
         let keep = Set(shares.sorted { $0.fraction > $1.fraction }.prefix(limit).map(\.id))
-        return shares.filter { keep.contains($0.id) }
+        let kept = shares.filter { keep.contains($0.id) }
+        // A bar that rounds to 0% says nothing; leave it off a compact card unless nothing else would show.
+        let visible = kept.filter { Int(($0.fraction * 100).rounded()) > 0 }
+        return visible.isEmpty ? kept : visible
     }
 
     private static let barHeight: CGFloat = 8
@@ -672,9 +695,7 @@ struct InsightChart: View {
         .chartYAxis {
             AxisMarks(values: Array(0..<7)) { value in
                 AxisValueLabel {
-                    if let y = value.as(Int.self), (0..<7).contains(y) {
-                        Text(symbols[weekdays[6 - y]]).font(isCompact ? .system(size: 9) : .caption)
-                    }
+                    if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
                 }
             }
         }

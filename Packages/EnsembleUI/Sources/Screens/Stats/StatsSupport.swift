@@ -9,6 +9,7 @@ enum StatsIdentifiers {
     static let periodPrevious = "stats.period.previous"
     static let periodNext = "stats.period.next"
     static let periodTitle = "stats.period.title"
+    static let periodBar = "stats.period.bar"
     static let sourceMenu = "stats.source"
     static let heroTitle = "stats.hero.title"
     static let heroChart = "stats.hero.chart"

@@ -6,7 +6,7 @@ import Foundation
 private struct BreakdownTally {
     var seconds: TimeInterval = 0
     var plays = 0
-    var artists: [String: (name: String, seconds: TimeInterval)] = [:]
+    var artists: [String: (name: String, seconds: TimeInterval, nameSeconds: TimeInterval)] = [:]
 
     /// Adds a group's listening; `scale` splits a listen that counts toward several rows.
     mutating func add(_ group: ListenGroup, scale: Double = 1) {
@@ -15,7 +15,21 @@ private struct BreakdownTally {
         let name = StatsService.artistLabel(group.values["artistName"])
         guard name != StatsService.unknownArtistName else { return }
         let key = EnsembleMergeIdentity.normalizedArtist(name) ?? name
-        artists[key] = (name, (artists[key]?.seconds ?? 0) + group.seconds * scale)
+        // Spellings of one artist share a key. Show the one heard longest, and never one with a
+        // replacement character (damaged source metadata) over a clean one.
+        let seconds = group.seconds * scale
+        var entry = artists[key] ?? (name: name, seconds: 0, nameSeconds: 0)
+        entry.seconds += seconds
+        if name == entry.name {
+            entry.nameSeconds += seconds
+        } else {
+            let damaged = entry.name.contains("\u{FFFD}"), newDamaged = name.contains("\u{FFFD}")
+            if (damaged && !newDamaged) || (damaged == newDamaged && seconds > entry.nameSeconds) {
+                entry.name = name
+                entry.nameSeconds = seconds
+            }
+        }
+        artists[key] = entry
     }
 
     func topArtists(_ count: Int) -> [String] {

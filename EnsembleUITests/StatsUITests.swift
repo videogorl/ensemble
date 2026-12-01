@@ -319,6 +319,7 @@ final class StatsUITests: XCTestCase {
         step("EXTRA 5 Apple Music Replay shelf hidden") { try extra5ReplayShelf() }
         step("EXTRA 6 Stats toolbar share") { try extra6Share() }
         step("EXTRA 7 Stats Year, top to bottom") { try extra7FullPage() }
+        step("EXTRA 8 Stats Month rankings and rank movement") { try extra8Rankings() }
     }
 
     private func extra1YourWeekOrdering() throws {
@@ -326,7 +327,7 @@ final class StatsUITests: XCTestCase {
         let card = el("home.yourWeek")
         guard card.waitForExistence(timeout: 60) else { throw StepFailure("home.yourWeek not found on the Feed") }
         Thread.sleep(forTimeInterval: 3)
-        check(isYourWeekFirstOnFeed(), "the Your Week card is the first Feed section (minY \(Int(card.frame.minY)), first text below it at \(firstTextBelow(card).map { String(Int($0)) } ?? "none"))")
+        check(isYourWeekFirstOnFeed(), "the Your Week heading and card are the first Feed section (card minY \(Int(card.frame.minY)), heading above it: \(yourWeekHeading(above: card) != nil))")
         shot("01-feed-your-week")
 
         let edit = app.buttons["Edit"]
@@ -441,10 +442,19 @@ final class StatsUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
             // On to what made the number up.
-            if !scrollTo("insights.detail.breakdown") { app.swipeUp() }
-            scrollContent(by: 160)
+            if !scrollFullyVisible("insights.detail.breakdown") { app.swipeUp() }
             Thread.sleep(forTimeInterval: 1)
             shot("\(prefix)-detail-scrolled")
+            if kind == "listeningTime" {
+                // The days-listened calendar grid between the pinned bar and the mini player.
+                for _ in 0..<6 { scrollContent(by: -250) }
+                if scrollFullyVisible("insights.detail.calendar") {
+                    Thread.sleep(forTimeInterval: 1)
+                    shot("\(prefix)-calendar")
+                } else {
+                    check(false, "the calendar grid scrolled into view")
+                }
+            }
             if kind == "artistOrbit" {
                 // On to the ranked list under the orbit.
                 let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1. '")).firstMatch
@@ -481,19 +491,51 @@ final class StatsUITests: XCTestCase {
         try tapRange(3)
         Thread.sleep(forTimeInterval: 3)
         _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
-        // Scroll until the Insights teaser's last card is fully above the mini player.
-        var reached = false
-        for _ in 0..<14 {
-            if let last = insightIdentifiers().last, el(last).exists, el(last).frame.maxY <= visibleBottom {
-                reached = true
-                break
-            }
+        // Scroll to the true end of the page: two screenshots in a row are identical.
+        var previous: Data?
+        for _ in 0..<24 {
             app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.8)
+            let png = XCUIScreen.main.screenshot().pngRepresentation
+            if png == previous { break }
+            previous = png
         }
-        check(reached, "the Insights teaser's last card scrolled fully into view")
         check(el("stats.period.title").exists && el("stats.period.title").isHittable, "the period bar stays pinned while the page is scrolled")
-        Thread.sleep(forTimeInterval: 1)
-        shot("09-stats-year-bottom")
+        if let last = insightIdentifiers().last {
+            check(el(last).frame.maxY <= visibleBottom + 1, "the Insights teaser's last card ends above the mini player (\(Int(el(last).frame.maxY)) vs \(Int(visibleBottom)))")
+        }
+        shot("09-stats-year-end")
+    }
+
+    /// Month has an earlier month, so rank movement shows: each Top section clear of the mini player, then
+    /// the See All pages for artists and songs ranked by minutes and by plays.
+    private func extra8Rankings() throws {
+        try openStats()
+        try tapRange(1)
+        Thread.sleep(forTimeInterval: 5)
+        for (name, id) in [("artists", "stats.artists.row.1"), ("songs", "stats.songs.row.4"), ("albums", "stats.albums.row.1")] {
+            guard scrollFullyVisible(id) else { log("FAIL could not scroll \(id) into view"); XCTFail("could not scroll \(id) into view"); continue }
+            Thread.sleep(forTimeInterval: 1)
+            shot("10-stats-month-top-\(name)")
+        }
+        for name in ["artists", "songs"] {
+            for _ in 0..<12 { app.swipeDown() }
+            guard scrollTo("stats.\(name).seeAll") else { throw StepFailure("stats.\(name).seeAll not found") }
+            el("stats.\(name).seeAll").tap()
+            check(app.cells.firstMatch.waitForExistence(timeout: 30), "the \(name) ranking lists rows")
+            Thread.sleep(forTimeInterval: 4)
+            shot("11-ranking-\(name)-minutes")
+            let metric = el("stats.ranking.metric")
+            if metric.exists {
+                metric.buttons.element(boundBy: 1).tap()
+                check(app.cells.element(boundBy: 1).exists, "the \(name) list still shows rows right after the Plays switch")
+                Thread.sleep(forTimeInterval: 1.5)
+                shot("11-ranking-\(name)-plays")
+                metric.buttons.element(boundBy: 0).tap()
+            }
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            check(waitFor("stats.screen", 15), "back on Stats from the \(name) ranking")
+        }
     }
 
     // MARK: - Extras helpers
@@ -520,15 +562,29 @@ final class StatsUITests: XCTestCase {
     }
 
     /// Scrolls so the whole element sits between the navigation bar and the mini player.
+    /// Scrolls so the whole element sits between the pinned bar (or navigation bar) and the mini player.
+    /// An element taller than that window is aligned to its top edge instead.
     private func scrollFullyVisible(_ identifier: String) -> Bool {
         guard scrollTo(identifier) else { return false }
-        let top = app.navigationBars.firstMatch.frame.maxY
-        for _ in 0..<6 {
-            let frame = el(identifier).frame
-            if frame.maxY <= visibleBottom, frame.minY >= top { return true }
-            scrollContent(by: frame.maxY > visibleBottom ? min(frame.maxY - visibleBottom + 8, 300) : -(top - frame.minY + 8))
+        var top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+        if el("stats.period.bar").exists { top = max(top, el("stats.period.bar").frame.maxY) }
+        top += 8
+        let bottom = visibleBottom
+        func isPlaced(_ frame: CGRect) -> Bool {
+            frame.minY >= top - 2 && (frame.maxY <= bottom || frame.height > bottom - top)
         }
-        return el(identifier).frame.maxY <= visibleBottom
+        for _ in 0..<8 {
+            let frame = el(identifier).frame
+            if isPlaced(frame) { return true }
+            if frame.minY < top {
+                scrollContent(by: -min(top - frame.minY, 300))
+            } else {
+                // Bring the bottom up, but never past aligning the top for a tall element.
+                let needed = frame.height > bottom - top ? frame.minY - top : frame.maxY - bottom + 8
+                scrollContent(by: min(needed, 300))
+            }
+        }
+        return isPlaced(el(identifier).frame)
     }
 
     /// Saves a full-screen PNG named `<name>.png` into the screenshots directory and returns its bytes.
@@ -547,21 +603,25 @@ final class StatsUITests: XCTestCase {
     }
 
     /// True when no Feed text sits above the Your Week card (the first section starts below the navigation bar).
-    private func isYourWeekFirstOnFeed() -> Bool {
-        let card = el("home.yourWeek")
-        guard card.exists else { return false }
-        let navBottom = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+    /// The "Your Week" section heading just above the card.
+    private func yourWeekHeading(above card: XCUIElement) -> XCUIElement? {
         let cardFrame = card.frame
-        let above = app.staticTexts.allElementsBoundByIndex.filter {
-            let frame = $0.frame
-            return $0.exists && frame.minY > navBottom && frame.maxY <= cardFrame.minY + 1 && !cardFrame.contains(frame)
+        return app.staticTexts.matching(NSPredicate(format: "label == 'Your Week'")).allElementsBoundByIndex.first {
+            $0.exists && $0.frame.maxY <= cardFrame.minY + 1 && !cardFrame.contains($0.frame)
         }
-        return above.isEmpty
     }
 
-    private func firstTextBelow(_ card: XCUIElement) -> CGFloat? {
-        let bottom = card.frame.maxY
-        return app.staticTexts.allElementsBoundByIndex.map { $0.frame.minY }.filter { $0 >= bottom }.min()
+    /// True when the Your Week heading and card come before every other Feed section: no text sits
+    /// between the navigation bar and the heading (the next section's heading is below the card).
+    private func isYourWeekFirstOnFeed() -> Bool {
+        let card = el("home.yourWeek")
+        guard card.exists, let heading = yourWeekHeading(above: card) else { return false }
+        let navBottom = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
+        let headingFrame = heading.frame
+        let above = app.staticTexts.allElementsBoundByIndex.filter {
+            $0.exists && $0.frame.minY > navBottom && $0.frame.maxY <= headingFrame.minY + 1
+        }
+        return above.isEmpty
     }
 
     private func orderingRows() -> [String] {
