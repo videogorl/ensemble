@@ -21,14 +21,20 @@ struct YourWeekCard: View {
             let model = viewModel ?? StatsViewModel(
                 service: deps.statsService,
                 libraryRepository: deps.libraryRepository,
-                hiddenMediaStore: deps.hiddenMediaStore
+                hiddenMediaStore: deps.hiddenMediaStore,
+                connectedSources: { Set(deps.accountManager.enabledSources().map(\.compositeKey)) }
             )
             viewModel = model
-            await model.reload()
-            guard let snapshot = model.snapshot else { return }
-            let artists = snapshot.topArtists(by: .minutes, limit: 20)
-            let items = await model.libraryItems(for: artists)
-            topArtist = items.visible(artists).first
+            await model.reloadIfNeeded()
+        }
+        .onChange(of: viewModel?.hiddenSnapshot) {
+            Task { await viewModel?.reload() }
+        }
+        .task(id: viewModel?.revision) {
+            guard let model = viewModel, model.snapshot != nil else { return }
+            let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
+            let resolved = await model.libraryItems(for: artists, key: "")
+            if !Task.isCancelled { topArtist = resolved.visible(artists).first }
         }
     }
 

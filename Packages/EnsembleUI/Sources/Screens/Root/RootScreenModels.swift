@@ -28,7 +28,9 @@ final class RootScreenModels: ObservableObject {
         accountManager: dependencies.accountManager
     )
     lazy var downloads = DownloadsViewModel(dependencies: dependencies)
-    lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository, hiddenMediaStore: dependencies.hiddenMediaStore)
+    lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository, hiddenMediaStore: dependencies.hiddenMediaStore,
+        connectedSources: { [dependencies] in Set(dependencies.accountManager.enabledSources().map(\.compositeKey)) }
+    )
 
     init(dependencies: DependencyContainer, navigationCoordinator: NavigationCoordinator) {
         self.dependencies = dependencies

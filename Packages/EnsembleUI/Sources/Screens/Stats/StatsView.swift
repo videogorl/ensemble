@@ -21,25 +21,18 @@ public struct StatsView: View {
     }
 
     private var snapshot: StatsSnapshot? { viewModel.snapshot }
-    /// Extra candidates, so hiding an entry leaves the section full.
-    private var candidates: [StatsEntry] {
-        guard let snapshot else { return [] }
-        return snapshot.topSongs(by: .minutes, limit: 20) + snapshot.topArtists(by: .minutes, limit: 40)
-            + snapshot.topAlbums(by: .minutes, limit: 40)
-    }
-
     private func shown(_ kind: StatsEntry.Kind, limit: Int) -> [StatsEntry] {
-        Array(items.visible(candidates.filter { $0.kind == kind }).prefix(limit))
+        guard items.key == itemsKey else { return [] }
+        return Array(items.visible(viewModel.overviewCandidates.filter { $0.kind == kind }).prefix(limit))
     }
 
     private var topSongs: [StatsEntry] { shown(.song, limit: Self.overviewSongCount) }
     private var topArtists: [StatsEntry] { shown(.artist, limit: Self.overviewCardCount) }
     private var topAlbums: [StatsEntry] { shown(.album, limit: Self.overviewCardCount) }
 
-    /// Changes whenever the entries on screen do, so their library rows load again.
-    private var itemsKey: String {
-        "\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)|\(viewModel.hiddenRevision)"
-    }
+    /// The library rows resolved for the snapshot now on screen; rows for an earlier one are ignored.
+    private var itemsKey: String { "\(viewModel.revision)" }
+    private var currentItems: StatsLibraryItems { items.key == itemsKey ? items : StatsLibraryItems() }
 
     public var body: some View {
         ZStack(alignment: .top) {
@@ -65,10 +58,15 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.screen)
         .task {
             viewModel.sourceLabels = Dictionary(uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
-            await viewModel.reload(includingInsights: true)
+            await viewModel.reloadIfNeeded(includingInsights: true)
+        }
+        .onChange(of: viewModel.hiddenSnapshot) {
+            Task { await viewModel.reload() }
         }
         .task(id: itemsKey) {
-            items = await viewModel.libraryItems(for: candidates)
+            let key = itemsKey
+            let resolved = await viewModel.libraryItems(for: viewModel.overviewCandidates, key: key)
+            if !Task.isCancelled { items = resolved }
         }
     }
 
@@ -158,7 +156,7 @@ public struct StatsView: View {
             Text("\(rank)")
                 .font(.system(size: 44, weight: .heavy, design: .rounded))
                 .foregroundColor(EnsembleDesign.Color.accent)
-            StatsEntryArtwork(kind: .artists, entry: entry, items: items, size: .card, dimension: 124)
+            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
@@ -177,7 +175,7 @@ public struct StatsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
-        if let artist = items.artists[entry.id] {
+        if let artist = currentItems.artists[entry.id] {
             navigationCoordinator.routeLink(to: .artistDetail(artist)) { card }
                 .buttonStyle(.plain)
         } else {
@@ -198,7 +196,7 @@ public struct StatsView: View {
     }
 
     private func songRow(rank: Int, entry: StatsEntry) -> some View {
-        let track = items.tracks[entry.id]
+        let track = currentItems.tracks[entry.id]
         return Button {
             guard let track else { return }
             nowPlayingVM.play(tracks: [track])
@@ -208,7 +206,7 @@ public struct StatsView: View {
                     .font(.title3.weight(.bold).monospacedDigit())
                     .foregroundColor(EnsembleDesign.Color.accent)
                     .frame(width: 28)
-                StatsEntryArtwork(kind: .songs, entry: entry, items: items, size: .tiny, dimension: 48)
+                StatsEntryArtwork(kind: .songs, entry: entry, items: currentItems, size: .tiny, dimension: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
                         .font(EnsembleDesign.Typography.rowPrimary)
@@ -247,7 +245,7 @@ public struct StatsView: View {
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
         let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
             StatsEntryArtwork(
-                kind: .albums, entry: entry, items: items, size: .card,
+                kind: .albums, entry: entry, items: currentItems, size: .card,
                 dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
             )
             .overlay(alignment: .topLeading) {
@@ -275,7 +273,7 @@ public struct StatsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
 
-        if let track = items.tracks[entry.id], let destination = NavigationCoordinator.Destination.album(for: track) {
+        if let track = currentItems.tracks[entry.id], let destination = NavigationCoordinator.Destination.album(for: track) {
             navigationCoordinator.routeLink(to: destination) { tile }
                 .buttonStyle(.plain)
         } else {

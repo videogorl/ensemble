@@ -95,6 +95,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         coordinator.trackAvailabilityResolver = dependencies.trackAvailabilityResolver
         coordinator.settingsManager = dependencies.settingsManager
         coordinator.onRemoveFromPlaylist = onRemoveFromPlaylist
+        coordinator.onTrackTap = onTrackTap
         if change == .reload {
             coordinator.rebuildRows()
         }
@@ -173,7 +174,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         var trackAvailabilityResolver: TrackAvailabilityResolver
         var settingsManager: SettingsManager
         var onRemoveFromPlaylist: ((Track, Int) -> Void)?
-        let onTrackTap: (Track, Int) -> Void
+        var onTrackTap: (Track, Int) -> Void
         weak var tableView: NSTableView?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?

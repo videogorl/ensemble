@@ -52,7 +52,7 @@ final class StatsInsightsTests: XCTestCase {
         range: StatsRange = .week,
         offset: Int = 0,
         zone: String = "UTC",
-        source: String? = nil,
+        sources: Set<String>? = nil,
         now override: Date? = nil,
         hidden: Set<String> = [],
         labels: [String: String] = [:]
@@ -70,9 +70,9 @@ final class StatsInsightsTests: XCTestCase {
         }
         let stats = StatsService(reader: repository, calendar: calendar(zone))
         let at = override ?? now
-        let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sourceCompositeKey: source, now: at)
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sources: sources, now: at)
         let result = try await stats.insights(
-            for: snapshot, sourceCompositeKey: source, sourceLabels: labels, now: at,
+            for: snapshot, sources: sources, sourceLabels: labels, now: at,
             hiddenIDs: { entries in Set(entries.filter { hidden.contains($0.title) }.map(\.id)) }
         )
         return Dictionary(uniqueKeysWithValues: result.map { ($0.kind, $0) })
@@ -212,6 +212,10 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertTrue(card.headline.contains("75%"), card.headline)
         XCTAssertTrue(card.facts.contains { $0.hasPrefix("Device information covers") })
         XCTAssertNil(none[.devices])
+
+        // Full coverage says nothing about coverage.
+        let all = try await cards([listen("a", device: "Phone", platform: "iOS", at: "2026-11-30T09:00")])
+        XCTAssertEqual(all[.devices]?.facts, [])
     }
 
     // MARK: - Genres, decades
@@ -243,7 +247,7 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", source: apple, track: "t2", at: "2026-11-30T10:00", seconds: 100),
         ]
         let two = try await cards(rows, labels: [plex: "Home Server", apple: "Apple Music"])
-        let filtered = try await cards(rows, source: plex)
+        let filtered = try await cards(rows, sources: [plex])
         let one = try await cards([rows[0]])
 
         XCTAssertEqual(two[.sources]?.headline, "Home Server accounted for 75% of your listening time.")
@@ -285,6 +289,27 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(found[.mostSkipped]?.headline, "Song t3 is the song you skipped most, 2 times.")
         XCTAssertEqual(hidden[.topAlbum]?.headline, "Small Album by Artist A was your top album.")
         XCTAssertEqual(hidden[.mostSkipped]?.number, "1")
+    }
+
+    func testOnRepeatCountsEveryCopyOfAMergedSongAndEveryPageOfPlays() async throws {
+        var rows = [
+            listen("p1", source: plex, track: "p1", title: "Merged", at: "2026-11-28T09:00"),
+            listen("p2", source: plex, track: "p1", title: "Merged", at: "2026-11-28T10:00"),
+            listen("a1", source: apple, track: "a1", title: "merged", at: "2026-11-28T11:00"),
+            listen("a2", source: apple, track: "a1", title: "merged", at: "2026-11-28T12:00"),
+            listen("o1", track: "o", title: "Other", at: "2026-11-29T09:00"),
+            listen("o2", track: "o", title: "Other", at: "2026-11-29T10:00"),
+            listen("o3", track: "o", title: "Other", at: "2026-11-29T11:00"),
+        ]
+        // More than one scan page of other listening before and after the day in question.
+        for index in 0..<2_100 {
+            rows.append(listen("f\(index)", track: "f\(index)", title: "Filler \(index)", at: "2026-11-27T08:00", seconds: 5, completed: false))
+        }
+        let found = try await cards(rows)
+
+        XCTAssertTrue(found[.onRepeat]?.headline.lowercased().hasPrefix("you played merged 4 times on") ?? false, found[.onRepeat]?.headline ?? "")
+        guard case let .series(points, _, _)? = found[.onRepeat]?.chart else { return XCTFail("no series") }
+        XCTAssertEqual(points.map(\.value), [4])
     }
 
     func testAnEmptyLogHasNoCards() async throws {

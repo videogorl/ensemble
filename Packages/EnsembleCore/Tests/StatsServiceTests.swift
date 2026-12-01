@@ -177,7 +177,7 @@ final class StatsServiceTests: XCTestCase {
             listen("a", source: apple, track: "a1", at: "2026-11-30T09:10", seconds: 60),
         ])
         let all = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
-        let onlyApple = try await stats.snapshot(for: StatsPeriod(range: .week), sourceCompositeKey: apple, now: now)
+        let onlyApple = try await stats.snapshot(for: StatsPeriod(range: .week), sources: [apple], now: now)
 
         XCTAssertEqual(all.totalSeconds, 180)
         XCTAssertEqual(onlyApple.totalSeconds, 60)
@@ -337,5 +337,61 @@ final class StatsServiceTests: XCTestCase {
         XCTAssertEqual(items.visible(albums).map(\.title), ["Album 3", "Album 4"])
         XCTAssertEqual(snapshot.totalSeconds, 240)
         XCTAssertEqual(snapshot.songCount, 4)
+    }
+
+    // MARK: - Songs, sources, daylight saving
+
+    func testSongsWithTheSameTitleOnDifferentAlbumsStaySeparateButCopiesOfOneAlbumTrackMerge() async throws {
+        let stats = try await service([
+            listen("a", source: plex, track: "p1", title: "Intro", artist: "Band", album: "First", at: "2026-11-30T09:00", seconds: 60),
+            listen("b", source: plex, track: "p2", title: "Intro", artist: "Band", album: "Second", at: "2026-11-30T09:10", seconds: 60),
+            listen("c", source: apple, track: "a1", title: "intro", artist: "BAND", album: "first", at: "2026-11-30T09:20", seconds: 60),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+
+        XCTAssertEqual(snapshot.songCount, 2)
+        XCTAssertEqual(snapshot.topSongs(by: .minutes).map(\.seconds), [120, 60])
+    }
+
+    func testAllSourcesMeansOnlyTheConnectedOnes() async throws {
+        let stats = try await service([
+            listen("p", source: plex, track: "p1", at: "2026-11-30T09:00", seconds: 120),
+            listen("gone", source: "plex:old:server:1", track: "g1", at: "2026-11-30T09:10", seconds: 600),
+        ])
+        let connected: Set<String> = [plex]
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), sources: connected, now: now)
+        let everything = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let none = try await stats.snapshot(for: StatsPeriod(range: .week), sources: [], now: now)
+        let hasConnected = try await stats.hasListens(sources: connected)
+        let hasNone = try await stats.hasListens(sources: [])
+
+        XCTAssertEqual(snapshot.totalSeconds, 120)
+        XCTAssertEqual(everything.totalSeconds, 720)
+        XCTAssertTrue(none.isEmpty)
+        XCTAssertTrue(hasConnected)
+        XCTAssertFalse(hasNone)
+    }
+
+    func testTheChangeGenerationMovesWhenAListenIsStored() async throws {
+        let stats = try await service([])
+        let before = stats.changeGeneration
+        _ = try await service([listen("a", at: "2026-11-30T09:00")])
+        XCTAssertGreaterThan(stats.changeGeneration, before)
+    }
+
+    func testAWeekAcrossASkippedMidnightStillHasSevenDays() async throws {
+        // Santiago's clocks jumped from midnight to 01:00 on 6 September 2026.
+        let stats = try await service([
+            listen("a", at: "2026-09-05T16:00"), listen("b", track: "t2", at: "2026-09-06T15:00"),
+            listen("c", track: "t3", at: "2026-09-07T15:00"),
+        ], zone: "America/Santiago")
+        let at = date("2026-09-07T18:00")
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: at)
+        let earlier = try await stats.snapshot(for: StatsPeriod(range: .week, offset: -1), now: at)
+
+        XCTAssertEqual(snapshot.buckets.count, 7)
+        XCTAssertEqual(snapshot.buckets.map(\.seconds).filter { $0 > 0 }.count, 3)
+        XCTAssertEqual(earlier.buckets.count, 7)
+        XCTAssertEqual(snapshot.totalSeconds, 360)
     }
 }

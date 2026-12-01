@@ -10,38 +10,45 @@ struct StatsRankingView: View {
     @State private var metric: StatsMetric = .minutes
     @State private var items = StatsLibraryItems()
 
-    private var snapshot: StatsSnapshot? { viewModel.snapshot }
-
-    private var entries: [StatsEntry] { items.visible(rankedEntries) }
-
-    private var rankedEntries: [StatsEntry] {
-        guard let snapshot else { return [] }
+    private var entryKind: StatsEntry.Kind {
         switch kind {
-        case .songs: return snapshot.topSongs(by: metric)
-        case .artists: return snapshot.topArtists(by: metric)
-        case .albums: return snapshot.topAlbums(by: metric)
+        case .songs: return .song
+        case .artists: return .artist
+        case .albums: return .album
         }
     }
 
-    private var itemsKey: String {
-        "\(metric.rawValue)|\(viewModel.period.range.rawValue)|\(viewModel.period.offset)|\(viewModel.sourceCompositeKey ?? "")|\(snapshot?.totalSeconds ?? 0)|\(viewModel.hiddenRevision)"
-    }
+    private var rankedEntries: [StatsEntry] { viewModel.ranked(entryKind, by: metric) }
+
+    /// The rows resolved for exactly this snapshot and measure; rows for another are ignored, so a
+    /// source or range switch never leaves Play and Shuffle on the old copies.
+    private var itemsKey: String { "\(viewModel.revision)|\(metric.rawValue)" }
+    private var isResolved: Bool { items.key == itemsKey }
+    private var currentItems: StatsLibraryItems { isResolved ? items : StatsLibraryItems() }
+    private var entries: [StatsEntry] { isResolved ? items.visible(rankedEntries) : [] }
 
     var body: some View {
         Group {
             switch kind {
             case .songs:
-                StatsSongsList(entries: entries, items: items, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                StatsSongsList(entries: entries, items: currentItems, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
             case .artists, .albums:
-                StatsEntryList(kind: kind, entries: entries, items: items, metric: $metric, viewModel: viewModel)
+                StatsEntryList(kind: kind, entries: entries, items: currentItems, metric: $metric, viewModel: viewModel)
             }
         }
         .navigationTitle(kind.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .task { await viewModel.reload() }
-        .task(id: itemsKey) { items = await viewModel.libraryItems(for: rankedEntries) }
+        .task { await viewModel.reloadIfNeeded() }
+        .onChange(of: viewModel.hiddenSnapshot) {
+            Task { await viewModel.reload() }
+        }
+        .task(id: itemsKey) {
+            let key = itemsKey
+            let resolved = await viewModel.libraryItems(for: rankedEntries, key: key)
+            if !Task.isCancelled { items = resolved }
+        }
     }
 }
 
