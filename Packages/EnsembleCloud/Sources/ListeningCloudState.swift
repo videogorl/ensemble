@@ -54,6 +54,9 @@ struct ListeningCloudState: Codable, Equatable {
     /// This device's days with an edit the server has not confirmed. The number grows with each
     /// edit, so a save that was in flight when the day changed again does not clear it.
     var pendingSaves: [String: Int] = [:]
+    /// The last edit number handed out. It never goes back, not even on Clear, so a save that was
+    /// in flight across a Clear can never be mistaken for one of the edits made after it.
+    var editCounter = 0
     /// This device's records to delete from the server.
     var pendingDeletes: Set<String> = []
     /// Other devices' records that were downloaded but not yet applied to the log.
@@ -69,13 +72,18 @@ struct ListeningCloudState: Codable, Equatable {
         changeToken = try container.decodeIfPresent(Data.self, forKey: .changeToken)
         systemFields = try container.decodeIfPresent([String: Data].self, forKey: .systemFields) ?? [:]
         pendingSaves = try container.decodeIfPresent([String: Int].self, forKey: .pendingSaves) ?? [:]
+        editCounter = max(
+            try container.decodeIfPresent(Int.self, forKey: .editCounter) ?? 0,
+            pendingSaves.values.max() ?? 0
+        )
         pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
         unapplied = try container.decodeIfPresent(Set<String>.self, forKey: .unapplied) ?? []
     }
 
     mutating func markDirty(_ name: String) {
         pendingDeletes.remove(name)
-        pendingSaves[name, default: 0] += 1
+        editCounter += 1
+        pendingSaves[name] = editCounter
     }
 
     /// Clear: no day uploads any more, and every record this device has on the server goes. A

@@ -400,18 +400,13 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
         let scoped = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
         // Changes in a zone nobody hosts are left alone.
-        var changes = scoped.filter { $0.recordID.zoneID == Self.zoneID }
+        var changes: [CKSyncEngine.PendingRecordZoneChange] = []
         var records: [CKRecord.ID: CKRecord] = [:]
-        // Settings go out first and alone: another zone's payloads are built in a later batch, so
-        // they never delay a settings send.
-        if changes.isEmpty {
-            for (zoneID, handler) in zoneHandlers {
-                let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
-                changes += part.changes
-                records.merge(part.records) { current, _ in current }
+        for change in scoped where change.recordID.zoneID == Self.zoneID {
+            guard case .saveRecord(let id) = change else {
+                changes.append(change)
+                continue
             }
-        }
-        for case .saveRecord(let id) in changes where id.zoneID == Self.zoneID {
             let name = id.recordName
             if let sendFilter, !(await sendFilter(name)) {
                 EnsembleCloudLogger.info("Settings cloud: dropped the unsent \(name) edit because its sync switch is off")
@@ -421,8 +416,19 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             // Only a current app-side edit goes out, never one a newer schema or a merge replaced.
             if let record = makeRecord(name) {
                 records[id] = record
+                changes.append(change)
             } else {
-                syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+                syncEngine.state.remove(pendingRecordZoneChanges: [change])
+            }
+        }
+        // Settings go out first and alone: another zone's payloads are built in a later batch, so
+        // they never delay a settings send. When nothing of settings' is left to send (all pruned),
+        // the other zones take this pass.
+        if changes.isEmpty {
+            for (zoneID, handler) in zoneHandlers {
+                let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
+                changes += part.changes
+                records.merge(part.records) { current, _ in current }
             }
         }
         let built = records

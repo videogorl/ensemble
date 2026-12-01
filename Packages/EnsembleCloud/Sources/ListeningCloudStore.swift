@@ -133,7 +133,9 @@ public actor ListeningCloudStore: CloudZoneHandler {
         try await readZoneDirectly(container.privateCloudDatabase)
         let names = state.unapplied
         guard !names.isEmpty else { return }
+        let epochAtStart = epoch
         let results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
+        guard epoch == epochAtStart else { return } // the account changed while reading
         var days: [IncomingListeningDay] = []
         for (id, result) in results {
             switch result {
@@ -228,6 +230,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             epoch += 1
             state.forgetServerState(keepingDeletes: true)
             persist()
+            engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
             requeuePending(on: engine)
             await resetHandler?()
         case .signOut:
@@ -275,15 +278,19 @@ public actor ListeningCloudStore: CloudZoneHandler {
             inFlight[name] = nil
         }
         for id in deleted { state.confirmDeleted(id.recordName) }
+        var zoneMissing = false
         for failure in failedSaves {
-            await handleFailedSave(failure.record, error: failure.error, engine: engine)
+            if await handleFailedSave(failure.record, error: failure.error, engine: engine) { zoneMissing = true }
         }
-        for failure in failedDeletes where failure.value.code == .unknownItem {
+        // A record or its whole zone that is already gone is a finished delete.
+        for failure in failedDeletes where failure.value.code == .unknownItem || failure.value.code == .zoneNotFound {
             state.confirmDeleted(failure.key.recordName)
         }
         // A day edited while an older save was in flight is still unsent.
         requeuePending(on: engine)
         persist()
+        // One full re-scan however many records failed.
+        if zoneMissing { await resetHandler?() }
         EnsembleCloudLogger.info(
             "Listening cloud: sent \(saved.count) saved, \(deleted.count) deleted, \(failedSaves.count) failed saves"
         )
@@ -325,6 +332,13 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 if current == version {
                     state.pendingSaves[name] = nil
                     engine.state.remove(pendingRecordZoneChanges: [change])
+                    if state.systemFields[name] != nil {
+                        // The day has nothing to upload but the server still holds a record of it
+                        // (a Clear queued its delete and a re-queue cancelled it): delete it.
+                        state.pendingDeletes.insert(name)
+                        engine.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
+                        changes.append(.deleteRecord(id))
+                    }
                 }
                 continue
             }
@@ -371,17 +385,23 @@ public actor ListeningCloudStore: CloudZoneHandler {
     }
 
     /// Hands downloaded days to the handler; whatever it could not apply is retried by `fetchChanges`.
-    private func apply(_ days: [IncomingListeningDay]) async {
-        guard !days.isEmpty else { return }
+    @discardableResult
+    private func apply(_ days: [IncomingListeningDay]) async -> Bool {
+        guard !days.isEmpty else { return true }
         let names = Set(days.map(\.recordName))
         state.unapplied.formUnion(names)
         persist()
-        if let incomingHandler, await incomingHandler(days) {
-            state.unapplied.subtract(names)
-        }
+        guard let incomingHandler, await incomingHandler(days) else { return false }
+        state.unapplied.subtract(names)
+        return true
     }
 
-    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) async {
+    private static func isNewerSchema(_ record: CKRecord) -> Bool {
+        (record["schemaVersion"] as? Int64 ?? 1) > ListeningCloudRecord.schemaVersion
+    }
+
+    /// Returns true when the zone is gone from the server, so every day must be marked again.
+    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) async -> Bool {
         let name = record.recordID.recordName
         inFlight[name] = nil
         switch error.code {
@@ -389,16 +409,28 @@ public actor ListeningCloudStore: CloudZoneHandler {
             // Normally the server's copy is an earlier save of ours. If another install shares this
             // author id it holds rows this one lacks: merge them in by row id first, so the
             // resend (built from the local rows) is a union and replaces nothing.
-            if let server = error.serverRecord {
-                state.systemFields[name] = CloudKitSupport.systemFields(of: server)
-                if let day = incomingDay(from: server) { await apply([day]) }
+            guard let server = error.serverRecord else { return false }
+            if Self.isNewerSchema(server) {
+                // Never overwrite what this build cannot read.
+                EnsembleCloudLogger.info("Listening cloud: a day was written by a newer version; keeping it")
+                state.pendingSaves[name] = nil
+            } else if let day = incomingDay(from: server) {
+                if await apply([day]) {
+                    state.systemFields[name] = CloudKitSupport.systemFields(of: server)
+                } else {
+                    // The server's rows are not merged in yet; resending now would replace them.
+                    // The next edit of the day queues it again, after the retry applies them.
+                    state.pendingSaves[name] = nil
+                }
+            } else {
+                state.systemFields[name] = CloudKitSupport.systemFields(of: server) // unreadable: ours replaces it
             }
         case .zoneNotFound:
             EnsembleCloudLogger.info("Listening cloud: zone missing; recreating it and sending every day again")
             epoch += 1
             state.forgetServerState(keepingDeletes: false)
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
-            await resetHandler?()
+            return true
         case .unknownItem:
             state.systemFields[name] = nil
         case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
@@ -410,6 +442,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
             state.pendingSaves[name] = nil
             EnsembleCloudLogger.error("Listening cloud: could not save a day: \(CloudKitSupport.describe(error))")
         }
+        return false
     }
 
     private func requeuePending(on engine: CKSyncEngine) {

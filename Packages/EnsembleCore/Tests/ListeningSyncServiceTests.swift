@@ -222,6 +222,9 @@ final class ListeningSyncServiceTests: XCTestCase {
         locked.unreadable = true
         XCTAssertEqual(ListeningSyncService.deviceID(in: defaults, store: locked), id)
         XCTAssertNil(locked.stored)
+
+        // Locked before first unlock with no id known: no id is made; listening sync stays off.
+        XCTAssertNil(ListeningSyncService.deviceID(in: makeDefaults(), store: locked))
     }
 
     func testAnotherInstallSharingTheAuthorIDMergesInInsteadOfReplacing() async throws {

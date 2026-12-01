@@ -75,4 +75,17 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertEqual(state.unapplied, ["x.1"])
         XCTAssertFalse(state.zoneSaved, "the zone is requested once on the shared engine")
     }
+
+    func testASaveInFlightAcrossAClearIsNotTakenForAPostClearEdit() {
+        var state = ListeningCloudState()
+        state.markDirty("d.1")
+        let sent = state.pendingSaves["d.1"] // the pre-Clear payload is being built for this edit
+
+        state.deleteAllOwn()
+        state.markDirty("d.1") // the user plays again the same day
+        XCTAssertNotEqual(state.pendingSaves["d.1"], sent, "edit numbers never restart")
+
+        XCTAssertTrue(state.confirmSaved("d.1", systemFields: fields, sentVersion: sent), "the post-Clear edit is still unsent")
+        XCTAssertNotNil(state.pendingSaves["d.1"])
+    }
 }

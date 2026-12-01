@@ -3,6 +3,7 @@ import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import Foundation
+import os
 #if os(macOS)
 import Security
 #endif
@@ -57,17 +58,15 @@ public actor CloudSyncService {
             isEnabled: isAvailable
         )
         settingsStore = settings
+        // Without a readable author id (Keychain locked before first unlock) listening sync stays
+        // off for this launch rather than making a second id.
         listeningSync = listeningHistory.flatMap { history in
-            isAvailable
-                ? ListeningSyncService(
-                    store: ListeningCloudStore(
-                        deviceID: ListeningSyncService.deviceID(),
-                        host: settings,
-                        directory: directory
-                    ),
-                    repository: history
-                )
-                : nil
+            guard isAvailable, let deviceID = ListeningSyncService.deviceID() else { return nil }
+            return ListeningSyncService(
+                store: ListeningCloudStore(deviceID: deviceID, host: settings, directory: directory),
+                repository: history,
+                deviceID: deviceID
+            )
         }
         if !isAvailable {
             profileTransportState = .unavailable
@@ -91,8 +90,28 @@ public actor CloudSyncService {
         onRemoteSettingChanged = handler
     }
 
+    private enum Startup { case idle, wiring, started }
+    private nonisolated let startup = OSAllocatedUnfairLock(initialState: Startup.idle)
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Called synchronously before the handlers are wired asynchronously and `start()` follows:
+    /// until `start()` returns, fetches wait, so nothing can start the engine without the handlers.
+    public nonisolated func beginWiring() {
+        startup.withLock { if $0 == .idle { $0 = .wiring } }
+    }
+
+    private func waitForStart() async {
+        guard startup.withLock({ $0 == .wiring }) else { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
     /// Starts the sync engine and routes its remote changes to the handlers.
     public func start() async {
+        defer {
+            startup.withLock { $0 = .started }
+            startWaiters.forEach { $0.resume() }
+            startWaiters = []
+        }
         guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
         await settingsStore.setChangeHandler { [weak self] names in
             await self?.routeRemoteChanges(names)
@@ -135,6 +154,7 @@ public actor CloudSyncService {
     }
 
     private func performFetch() async -> Bool {
+        await waitForStart()
         let fetched: Bool
         do {
             if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }

@@ -1381,3 +1381,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   the order of audio-session activation, remote-command registration and the first Now Playing update
   (a background launch creates the audio engine and publishes a paused state before any foreground scene).
   Could be an iOS 27 bug.
+
+## Suspected: queued Clear deletes can be spent on another account (listening sync)
+
+- Evidence: deletes queued before an account switch are kept so signing back in finishes them, but on the new
+  account the same record names fail with `zoneNotFound` (or succeed on a same-named record) and are then counted as
+  done. Impact: the old account's records for those days can stay after switching back; the new account is
+  unaffected unless it holds records under this device's id. Next step: key the queued deletes by account (the
+  engine does not expose the user record ID cheaply) if two-account use shows up.
+- Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
+  it starts on the next launch. Fine unless launches before first unlock are common.
+

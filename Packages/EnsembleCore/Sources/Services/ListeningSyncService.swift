@@ -134,11 +134,15 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
     /// earlier build kept in `UserDefaults` is adopted into the Keychain once and removed from
     /// `UserDefaults`, so a later backup restore cannot copy it. Adoption cannot tell a restored
     /// copy from the original, which is why a conflict on a day record merges rows rather than
-    /// replacing them. When the Keychain is unavailable the id stays in `UserDefaults`.
-    static func deviceID(in defaults: UserDefaults = .standard, store: ListeningAuthorIDStoring = KeychainAuthorID()) -> String {
+    /// replacing them. When the Keychain cannot be written the id stays in `UserDefaults`.
+    ///
+    /// Nil when the Keychain cannot be read and no id is known (for example before the first
+    /// unlock after a restart): a new id must never be made then, because it would orphan the real
+    /// one. Listening sync stays off for that launch.
+    static func deviceID(in defaults: UserDefaults = .standard, store: ListeningAuthorIDStoring = KeychainAuthorID()) -> String? {
         let stored: String?
         do { stored = try store.read() } catch {
-            return defaults.string(forKey: deviceIDKey) ?? { let id = UUID().uuidString; defaults.set(id, forKey: deviceIDKey); return id }()
+            return defaults.string(forKey: deviceIDKey)
         }
         if let stored { return stored }
         let id = defaults.string(forKey: deviceIDKey) ?? UUID().uuidString
@@ -154,13 +158,13 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         store: ListeningCloudStoring,
         repository: ListeningHistoryRepositoryProtocol,
         defaults: UserDefaults = .standard,
-        deviceID: String? = nil,
+        deviceID: String,
         calendar: Calendar = ListeningDay.utc
     ) {
         self.store = store
         self.repository = repository
         self.defaults = defaults
-        self.deviceID = deviceID ?? Self.deviceID(in: defaults)
+        self.deviceID = deviceID
         self.calendar = calendar
         wasEnabled = SettingsManager.isListeningHistoryEnabled(in: defaults)
     }
