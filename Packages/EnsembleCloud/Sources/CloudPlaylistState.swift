@@ -141,15 +141,14 @@ struct CloudPlaylistFile: Codable, Equatable {
                 removeItem(name)
             }
         }
+        if read.deletions.contains(CloudPlaylistRecord.rootName) {
+            readOnlyReason = readOnlyReason ?? .rootDeleted
+        }
         for (name, record) in read.records {
             apply(record, to: name)
         }
-        for name in read.deletions {
-            if name == CloudPlaylistRecord.rootName {
-                readOnlyReason = readOnlyReason ?? .rootDeleted
-            } else {
-                removeItem(name)
-            }
+        for name in read.deletions where name != CloudPlaylistRecord.rootName {
+            removeItem(name)
         }
         zoneToken = token
         return true
@@ -174,6 +173,8 @@ struct CloudPlaylistFile: Codable, Equatable {
 
     private mutating func apply(_ record: CloudPlaylistFetched, to name: String) {
         let isRoot = name == CloudPlaylistRecord.rootName
+        // A retained copy must never pick up items added after its root was lost.
+        guard isRoot || readOnlyReason == nil || items[name] != nil else { return }
         switch record {
         case .decoded(.foreign, _):
             // Not ours: drop only a placeholder an earlier failure made for it.
@@ -215,6 +216,13 @@ extension CloudPlaylistDecoded {
     }
 }
 
+public enum CloudPlaylistCreateOutcome: Equatable, Sendable {
+    case succeeded
+    case deleted
+    case canFinish
+    case uncertain
+}
+
 /// A Create whose response may have been lost. Saved before each request.
 struct CloudPlaylistPendingCreate: Codable, Equatable {
     enum Step: String, Codable, Equatable {
@@ -222,19 +230,11 @@ struct CloudPlaylistPendingCreate: Codable, Equatable {
         case rootSent
     }
 
-    enum Outcome: Equatable {
-        case succeeded
-        case deleted
-        /// The zone exists without a root that was never sent; finish with the same IDs.
-        case canFinish
-        /// Stop and ask: creating again uses new IDs.
-        case uncertain
-    }
-
     var root: CloudPlaylistRoot
     /// The database token before the zone was sent.
     var startToken: Data?
     var step: Step
+    var sawEncryptedDataReset: Bool?
 
     /// What a direct lookup of the root found.
     enum RootLookup: Equatable {
@@ -248,11 +248,11 @@ struct CloudPlaylistPendingCreate: Codable, Equatable {
     /// Read-only resolution after finishing the database feed from `startToken`.
     /// Only evidence decides: a matching root, a deletion, or a complete feed with a
     /// confirmed zone and a confirmed absent root that was never sent.
-    func resolve(wasDeleted: Bool, feedComplete: Bool, root found: RootLookup) -> Outcome {
+    func resolve(wasDeleted: Bool, feedComplete: Bool, root found: RootLookup) -> CloudPlaylistCreateOutcome {
         if wasDeleted { return .deleted }
         switch found {
         case let .found(value): return value.createdAt == root.createdAt ? .succeeded : .uncertain
-        case .absent: return feedComplete && step == .zoneSent ? .canFinish : .uncertain
+        case .absent: return feedComplete && sawEncryptedDataReset != true && step == .zoneSent ? .canFinish : .uncertain
         case .unknown: return .uncertain
         }
     }
@@ -299,6 +299,7 @@ struct CloudPlaylistIndex: Codable, Equatable {
         }
         for (zone, reason) in deleted where CloudPlaylistRecord.playlistID(ofZone: zone) != nil {
             work[zone] = .deleted(reason)
+            if reason == .encryptedDataReset { creates[zone]?.sawEncryptedDataReset = true }
         }
         databaseToken = token
     }
@@ -355,25 +356,6 @@ struct CloudPlaylistIndex: Codable, Equatable {
     }
 }
 
-/// What a lost or unclear add response turned out to be, from the zone's feed.
-enum CloudPlaylistSendCheck: Equatable {
-    case saved
-    /// Saved, then deleted elsewhere. Never send it again.
-    case deletedElsewhere
-    /// A complete feed from a cursor older than the add doesn't have it.
-    case notSaved
-    /// No evidence either way; ask before adding again.
-    case unknown
-
-    /// - Parameter fromCursor: the feed started at a cursor saved before the add, so a
-    ///   save and later deletion would show as a deletion.
-    static func classify(found: Bool, deleted: Bool, feedComplete: Bool, fromCursor: Bool) -> Self {
-        if found { return .saved }
-        guard feedComplete, fromCursor else { return .unknown }
-        return deleted ? .deletedElsewhere : .notSaved
-    }
-}
-
 /// The confirmed iCloud account and whether a change is still being checked.
 /// Saved outside the account folders, so a pending check survives a relaunch.
 struct CloudPlaylistAccount: Codable, Equatable {
@@ -418,44 +400,70 @@ struct CloudPlaylistAccount: Codable, Equatable {
     }
 }
 
-/// The account generation and whether playlists are hidden, changed together under one
-/// lock by the account-change handler, outside the store's serial lane. Work captures a
-/// ticket when queued and drops its result when the ticket is old.
+/// Account visibility and its generation change together outside the store's lane.
 final class CloudPlaylistAccountGate: Sendable {
     struct Ticket: Equatable, Sendable {
         let generation: Int
-        /// Nil while hidden.
         let folder: String?
+        let isSignedOut: Bool
     }
 
-    private let state: OSAllocatedUnfairLock<(generation: Int, hidden: Bool)>
+    private let state: OSAllocatedUnfairLock<(generation: Int, account: CloudPlaylistAccount)>
 
-    init(hidden: Bool) {
-        state = OSAllocatedUnfairLock(initialState: (0, hidden))
+    init(account: CloudPlaylistAccount) {
+        state = OSAllocatedUnfairLock(initialState: (0, account))
     }
 
-    var generation: Int { state.withLock { $0.generation } }
-
-    /// An account change: old work becomes stale and playlists hide at once.
-    func hide() {
-        state.withLock { $0 = ($0.generation + 1, true) }
-    }
-
-    /// Shows playlists again, unless another change arrived after `generation`.
     @discardableResult
-    func reveal(ifStill generation: Int) -> Bool {
-        state.withLock { value in
-            guard value.generation == generation else { return false }
-            value.hidden = false
-            return true
+    func hide() -> Int {
+        state.withLock {
+            $0.generation += 1
+            $0.account.accountChanged()
+            return $0.generation
         }
     }
 
-    func ticket(folder: String?) -> Ticket {
-        state.withLock { Ticket(generation: $0.generation, folder: $0.hidden ? nil : folder) }
+    func ticket(forEdit: Bool = false) -> Ticket {
+        state.withLock {
+            Ticket(
+                generation: $0.generation,
+                folder: forEdit ? $0.account.editableFolder : $0.account.visibleFolder,
+                isSignedOut: $0.account.isSignedOut
+            )
+        }
     }
 
-    func isCurrent(_ ticket: Ticket) -> Bool {
-        state.withLock { $0.generation == ticket.generation }
+    func isCurrent(_ generation: Int) -> Bool {
+        state.withLock { $0.generation == generation }
+    }
+
+    func savePending(_ generation: Int, save: (CloudPlaylistAccount) throws -> Void) throws {
+        try state.withLock {
+            guard $0.generation == generation else { throw CloudPlaylistStoreError.accountChanged }
+            if $0.account.checkPending { try save($0.account) }
+        }
+    }
+
+    /// The account file is small. Commit it and publish the account under the same lock.
+    func settle(
+        _ status: CloudPlaylistAccount.Status, generation: Int, save: (CloudPlaylistAccount) throws -> Void
+    ) throws -> Bool {
+        try state.withLock {
+            guard $0.generation == generation else { throw CloudPlaylistStoreError.accountChanged }
+            var next = $0.account
+            next.settle(status)
+            if next != $0.account {
+                $0.generation += 1
+                do {
+                    try save(next)
+                    $0.account = next
+                } catch {
+                    $0.account.accountChanged()
+                    try? save($0.account)
+                    throw error
+                }
+            }
+            return next.visibleFolder != nil
+        }
     }
 }

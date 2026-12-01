@@ -32,19 +32,29 @@ struct CloudPlaylistFiles: Sendable {
     /// Nil when absent; throws when the file exists but can't be read or decoded.
     func loadFile(zone: String, folder: String) throws -> CloudPlaylistFile? {
         let url = fileURL(zone: zone, folder: folder)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try JSONDecoder().decode(CloudPlaylistFile.self, from: Data(contentsOf: url))
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+        let file = try JSONDecoder().decode(CloudPlaylistFile.self, from: data)
+        guard file.zoneName == zone else { throw CocoaError(.fileReadCorruptFile) }
+        return file
     }
 
-    func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
-        try save(file, to: fileURL(zone: file.zoneName, folder: folder))
+    func saveFile(_ file: CloudPlaylistFile, zone: String, folder: String) throws {
+        guard file.zoneName == zone else { throw CocoaError(.fileWriteInvalidFileName) }
+        try save(file, to: fileURL(zone: zone, folder: folder))
     }
 
     /// Only for an authorized deletion: a zone deleted in iCloud or confirmed here.
     func removeFile(zone: String, folder: String) throws {
         let url = fileURL(zone: zone, folder: folder)
-        if FileManager.default.fileExists(atPath: url.path) {
+        do {
             try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // Deletion can be replayed after a successful unlink.
         }
     }
 
@@ -72,7 +82,7 @@ struct CloudPlaylistFiles: Sendable {
         do {
             return try JSONDecoder().decode(Value.self, from: data)
         } catch {
-            EnsembleCloudLogger.error("Shared playlists: unreadable local file \(url.lastPathComponent); treating it as lost")
+            EnsembleCloudLogger.error("Shared playlists: unreadable account or index file")
             return nil
         }
     }

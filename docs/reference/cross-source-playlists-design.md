@@ -234,13 +234,15 @@ the database feed from the saved starting token, then look for the zone and root
 | Found | Result |
 |---|---|
 | Zone and matching root | The create succeeded |
-| A zone deletion, in the feed or saved | It was deleted. Stop |
+| A zone deletion marked `.deleted` or `.purged`, in the feed or saved | It was deleted. Stop |
 | Zone, no root, and the root was never sent | The user can finish it, with the same IDs |
-| Anything else: no zone or deletion, an expired starting token, or no root after one was sent | **Uncertain: stop and ask.** Creating again uses new IDs, so it can't bring back a deleted playlist |
+| Anything else: no zone or deletion, an encrypted-data reset without a matching root, an expired starting token, or no root after one was sent | **Uncertain: leave it pending for the user to discard.** Creating again uses new IDs |
 
 **Unclear adds** also read the zone first. Matching records mean success, and a deleted
-ID is never sent again. If neither appears, ask; adding again uses new IDs. Other edits
-that find no zone or root fail and refetch. They **never recreate either**.
+ID is never sent again. A definite server rejection is a failure. If the outcome is
+unknown, tell the user it could not be confirmed and refresh the playlist. Adding again
+uses new IDs. Other edits that find no zone or root fail and refetch. They **never
+recreate either**.
 
 ### 4.3 Local files, deletion safety and accounts
 

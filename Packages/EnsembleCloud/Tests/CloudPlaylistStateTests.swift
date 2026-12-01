@@ -112,9 +112,10 @@ final class CloudPlaylistStateTests: XCTestCase {
             }),
             ("root deletion keeps the playlist read-only", {
                 var file = Self.savedFile()
-                XCTAssertTrue(file.apply(Self.read([:], deletions: ["playlist"])))
+                XCTAssertTrue(file.apply(Self.read(["orphan": Self.songRecord], deletions: ["playlist"])))
                 XCTAssertEqual(file.readOnlyReason, .rootDeleted)
-                XCTAssertEqual(file.items.count, 2)
+                XCTAssertTrue(file.apply(Self.read(["anotherOrphan": Self.songRecord])))
+                XCTAssertEqual(Set(file.items.keys), ["a", "b"])
             }),
             ("database page saves deletions with the token and ignores other zones", {
                 var index = CloudPlaylistIndex()
@@ -177,7 +178,7 @@ final class CloudPlaylistStateTests: XCTestCase {
                 let other = CloudPlaylistRoot(title: "Mix", createdAt: Date(timeIntervalSince1970: 5))
                 typealias Create = CloudPlaylistPendingCreate
                 // (step, deleted, feed complete, root lookup, outcome)
-                let rows: [(Create.Step, Bool, Bool, Create.RootLookup, Create.Outcome)] = [
+                let rows: [(Create.Step, Bool, Bool, Create.RootLookup, CloudPlaylistCreateOutcome)] = [
                     (.rootSent, false, false, .found(Self.root), .succeeded),
                     (.rootSent, true, true, .unknown, .deleted),
                     (.zoneSent, false, true, .absent, .canFinish),
@@ -192,19 +193,28 @@ final class CloudPlaylistStateTests: XCTestCase {
                 }
             }),
             ("account changes hide playlists and old generations are dropped", {
-                let gate = CloudPlaylistAccountGate(hidden: false)
-                let ticket = gate.ticket(folder: "_userA")
-                XCTAssertTrue(gate.isCurrent(ticket))
-                let checkStarted = gate.generation
-                gate.hide()
-                XCTAssertFalse(gate.isCurrent(ticket))
-                XCTAssertNil(gate.ticket(folder: "_userA").folder, "hidden in the same step as the generation")
-                gate.hide()
-                XCTAssertFalse(gate.reveal(ifStill: checkStarted + 1), "an older check can't settle over a newer change")
-                XCTAssertNil(gate.ticket(folder: "_userA").folder)
-                XCTAssertTrue(gate.reveal(ifStill: gate.generation))
-                XCTAssertEqual(gate.ticket(folder: "_userA").folder, "_userA")
-                XCTAssertNil(CloudPlaylistAccountGate(hidden: true).ticket(folder: "_userA").folder, "a saved pending check hides at launch")
+                let gate = CloudPlaylistAccountGate(account: CloudPlaylistAccount(userRecordName: "_userA"))
+                let ticket = gate.ticket()
+                XCTAssertTrue(gate.isCurrent(ticket.generation))
+                let checkStarted = gate.hide()
+                XCTAssertFalse(gate.isCurrent(ticket.generation))
+                XCTAssertNil(gate.ticket().folder, "hidden in the same step as the generation")
+                let current = gate.hide()
+                do {
+                    _ = try gate.settle(.available(userRecordName: "_userA"), generation: checkStarted) { _ in
+                        XCTFail("A stale check may not persist")
+                    }
+                    XCTFail("Expected stale probe to fail")
+                } catch {
+                    XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
+                }
+                XCTAssertNil(gate.ticket().folder)
+                let settled = try? gate.settle(.available(userRecordName: "_userB"), generation: current, save: { _ in })
+                XCTAssertEqual(settled, true)
+                XCTAssertFalse(gate.isCurrent(current), "a hidden snapshot cannot publish after reveal")
+                XCTAssertEqual(gate.ticket().folder, "_userB")
+                let pending = CloudPlaylistAccount(userRecordName: "_userA", checkPending: true)
+                XCTAssertNil(CloudPlaylistAccountGate(account: pending).ticket().folder)
 
                 var account = CloudPlaylistAccount(userRecordName: "_userA")
                 account.accountChanged()
@@ -233,22 +243,6 @@ final class CloudPlaylistStateTests: XCTestCase {
                     file.removableItems([item, "playlist", "cloudkit.zoneshare", UUID().uuidString, "a"]), [item],
                     "a placeholder can be removed; the root, a share, unknown and non-UUID names can't"
                 )
-            }),
-            ("an unclear add is settled only by the zone's feed", {
-                // (found, deleted, feed complete, from a saved cursor, result)
-                let rows: [(Bool, Bool, Bool, Bool, CloudPlaylistSendCheck)] = [
-                    (true, false, false, false, .saved),
-                    (false, true, true, true, .deletedElsewhere),
-                    (false, false, true, true, .notSaved),
-                    (false, false, true, false, .unknown),
-                    (false, false, false, true, .unknown),
-                ]
-                for (found, deleted, complete, fromCursor, expected) in rows {
-                    XCTAssertEqual(
-                        CloudPlaylistSendCheck.classify(found: found, deleted: deleted, feedComplete: complete, fromCursor: fromCursor),
-                        expected
-                    )
-                }
             }),
         ]
         for testCase in cases {
