@@ -159,10 +159,10 @@ public struct DownloadTargetDetailView: View {
             bottomPadding: EnsembleDesign.Spacing.lg,
             isDisabled: viewModel.playableTracks.isEmpty,
             play: {
-                nowPlayingVM.play(tracks: viewModel.playableTracks)
+                nowPlayingVM.play(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
             },
             shuffle: {
-                nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks)
+                nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
             }
         ) {
             EmptyView()
@@ -199,7 +199,7 @@ public struct DownloadTargetDetailView: View {
                     currentQuality: downloadQuality,
                     retryDownload: { row in await viewModel.retryDownload(row: row) },
                     playTracks: { tracks, index in
-                        nowPlayingVM.play(tracks: tracks, startingAt: index)
+                        nowPlayingVM.play(tracks: tracks, startingAt: index, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
                     }
                 )
             }

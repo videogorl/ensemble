@@ -183,12 +183,21 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     public func resolvedTracksWithOrigins(
         using playlistRepository: PlaylistRepositoryProtocol
     ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
-        let bodies = try await Self.cachedBodies(for: playlists, using: playlistRepository)
-        let tracks = Self.interleave(bodies.map { $0.tracksArray.map { Track(from: $0) } })
-        let origins = PlaylistQueueOrigins(title: title, playlists: bodies.map {
-            (Playlist(from: $0), $0.playlistItemsArray.map(PlaylistItem.init(from:)))
-        })
-        return (tracks, origins)
+        try await Self.resolvedTracksWithOrigins(for: playlists, title: title, using: playlistRepository)
+    }
+
+    public static func resolvedTracksWithOrigins(
+        for playlists: [Playlist],
+        title: String,
+        using playlistRepository: PlaylistRepositoryProtocol
+    ) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+        let bodies = try await cachedBodies(for: playlists, using: playlistRepository)
+        // Entries come from the very rows the tracks do (those linked to a track), so counts line up.
+        let rows = bodies.map { body in
+            (playlist: Playlist(from: body), items: body.playlistItemsArray.filter { $0.track != nil }.map(PlaylistItem.init(from:)))
+        }
+        let tracks = interleave(rows.map { $0.items.map(\.track) })
+        return (tracks, PlaylistQueueOrigins(title: title, playlists: rows.map { ($0.playlist, $0.items) }))
     }
 
     /// Resolves every cached membership, including tracks whose library is not synced

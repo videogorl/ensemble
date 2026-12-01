@@ -32,6 +32,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         private(set) var lastQueuedTracks: [Track] = []
         private(set) var lastQueuedStartIndex: Int?
         private(set) var lastShufflePlayRequested = false
+        private(set) var lastContext: PlaybackStartContext?
 
         var currentTrack: Track? { currentTrackSubject.value }
         var playbackState: PlaybackState { playbackStateSubject.value }
@@ -130,6 +131,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         }
 
         func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async {
+            lastContext = context
             if let failStartMessage { playbackStateSubject.send(.failed(failStartMessage)); return }
             lastPlayedTrack = tracks.indices.contains(index) ? tracks[index] : nil
             lastQueuedTracks = tracks
@@ -138,6 +140,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         }
 
         func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
+            lastContext = context
             if let failStartMessage { playbackStateSubject.send(.failed(failStartMessage)); return }
             lastShufflePlayRequested = true
             lastQueuedTracks = tracks
@@ -324,12 +327,12 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
             ("a member this library does not hold", .init(kind: .album, members: [Member(id: "missing", sourceKey: library)]), nil)
         ]
         for testCase in cases {
-            let tracks = try? await fixture.coordinator.companionTracks(for: testCase.collection)
+            let tracks = try? await fixture.coordinator.companionPlayback(for: testCase.collection).tracks
             XCTAssertEqual(tracks?.map(\.id), testCase.expected, testCase.name)
         }
 
         // Every song of every library, in the Watch's Songs order, with nothing from a disabled source.
-        let songs = try await fixture.coordinator.companionTracks(for: .init(kind: .songs, members: [], order: .indexedTitleAscending))
+        let songs = try await fixture.coordinator.companionPlayback(for: .init(kind: .songs, members: [], order: .indexedTitleAscending)).tracks
         XCTAssertFalse(songs.contains { $0.id == "ghost-1" })
         XCTAssertEqual(songs.map(\.title), EnsembleCompanionCollection.arranged(
             songs, order: .indexedTitleAscending, favoritesOnly: false, id: \.id, title: \.title, artist: \.artistName, isFavorite: \.isFavorite
@@ -510,6 +513,31 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.playbackService.lastQueuedTracks.map(\.id), ["track-2", "track-1"])
         XCTAssertEqual(fixture.playbackService.lastQueuedStartIndex, 0)
         XCTAssertFalse(fixture.playbackService.lastShufflePlayRequested)
+    }
+
+    /// A playlist started by voice or Shortcuts carries its entries, so a queued song can offer Remove from the playlist.
+    func testPlaylistStartedBySiriCarriesItsEntriesWhetherShuffledOrNot() async throws {
+        let fixture = try await makeFixture()
+        try await fixture.playlistRepository.setPlaylistTrackSnapshots(
+            [("track-2", "i1"), ("track-1", "i2")].map {
+                PlaylistTrackSnapshot(ratingKey: $0.0, playlistItemID: $0.1, title: $0.0, sourceCompositeKey: fixture.librarySourceKey)
+            },
+            forPlaylist: "playlist-1",
+            sourceCompositeKey: fixture.serverSourceKey
+        )
+        for shuffle in [false, true] {
+            try await fixture.coordinator.executePlayPlaylist(
+                request: SiriPlaybackRequest(
+                    entityID: "playlist-1", sourceCompositeKey: fixture.serverSourceKey,
+                    displayName: "Playlist One", shuffle: shuffle
+                )
+            )
+            let origins = try XCTUnwrap(fixture.playbackService.lastContext).playlistOrigins
+            XCTAssertEqual(
+                origins.origins(for: fixture.playbackService.lastQueuedTracks).map { $0?.playlistItemID },
+                ["i1", "i2"], "shuffle \(shuffle)"
+            )
+        }
     }
 
     func testExecutePlayPlaylistHonorsShuffleRequest() async throws {

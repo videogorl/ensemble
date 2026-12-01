@@ -481,8 +481,8 @@ public struct PlaylistsView: View {
             },
             titleContent: { $0.title },
             subtitleContent: { "\($0.trackCount) tracks" },
-            resolvePlaybackTracks: { dp in
-                (try? await dp.resolvedTracks(using: deps.playlistRepository)) ?? []
+            resolvePlayback: { dp in
+                (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
             },
             selectedItem: selectedPlaylistBinding
         )
