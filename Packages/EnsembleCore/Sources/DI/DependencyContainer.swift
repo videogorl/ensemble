@@ -399,6 +399,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private static func buildCoreBootstrap() -> CoreBootstrap {
         let keychain = KeychainService.shared
         let coreDataStack = CoreDataStack.shared
+        let listeningHistoryRepository = ListeningHistoryRepository(coreDataStack: coreDataStack)
         let pinManager = MainActor.assumeIsolated { PinManager() }
         let artworkDownloadManager = ArtworkDownloadManager()
         Task.detached(priority: .utility) {
@@ -412,7 +413,7 @@ public final class DependencyContainer: @unchecked Sendable {
             libraryRepository: LibraryRepository(coreDataStack: coreDataStack),
             playlistRepository: PlaylistRepository(coreDataStack: coreDataStack),
             syncCursorRepository: SyncCursorRepository(coreDataStack: coreDataStack),
-            listeningHistoryRepository: ListeningHistoryRepository(coreDataStack: coreDataStack),
+            listeningHistoryRepository: listeningHistoryRepository,
             hubRepository: HubRepository(),
             moodRepository: MoodRepository(coreDataStack: coreDataStack),
             downloadManager: DownloadManager(coreDataStack: coreDataStack),
@@ -430,7 +431,7 @@ public final class DependencyContainer: @unchecked Sendable {
             powerStateMonitor: MainActor.assumeIsolated { PowerStateMonitor() },
             persistentLogService: MainActor.assumeIsolated { PersistentLogService() },
             userProfileStore: MainActor.assumeIsolated { UserProfileStore() },
-            cloudSyncService: CloudSyncService(),
+            cloudSyncService: CloudSyncService(listeningHistory: listeningHistoryRepository),
             syncSettingsManager: MainActor.assumeIsolated { SyncSettingsManager() },
             kvsSyncService: MainActor.assumeIsolated { KVSSyncService() }
         )
@@ -536,7 +537,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 foregroundWorkScheduler: foregroundWorkScheduler,
                 libraryChanges: core.libraryChanges,
                 toastCenter: core.toastCenter,
-                listeningHistoryRepository: core.listeningHistoryRepository
+                listeningHistoryRepository: core.listeningHistoryRepository,
+                listeningSync: core.cloudSyncService.listeningSync
             )
         }
         let cacheManager = MainActor.assumeIsolated {

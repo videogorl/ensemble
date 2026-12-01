@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Where a listen came from.
-public enum ListenOrigin: String, Sendable {
+public enum ListenOrigin: String, Codable, Sendable {
     /// Played in Ensemble and written by its recorder.
     case ensemble
     /// Read back from the Plex server's play history.
@@ -12,7 +12,15 @@ public enum ListenOrigin: String, Sendable {
     case appleCountDelta
 }
 
-public struct ListenRecord: Equatable, Sendable {
+extension ListenOrigin {
+    /// The origins that sync through iCloud. `plexHistory` and `appleCountDelta` rows are never
+    /// uploaded: every device derives those itself, from the server's history and from Apple's play
+    /// counts. A synced origin's row ids must name their author (see `ListenRecord.makeID`),
+    /// because an upload is "the rows this device wrote".
+    public static let synced: Set<ListenOrigin> = [.ensemble]
+}
+
+public struct ListenRecord: Equatable, Codable, Sendable {
     public let id: String
     public let sourceCompositeKey: String
     public let trackKey: String
@@ -95,6 +103,30 @@ public struct ListenRecord: Equatable, Sendable {
         )
     }
 
+    /// Separates the author's device id from the unique part in a synced row's id.
+    public static let authorSeparator = ":"
+
+    /// A new row id that names the device that wrote the row. That is how a device tells its own
+    /// rows (to upload) from rows another device sent it (never re-uploaded) without a column.
+    public static func makeID(deviceID: String?) -> String {
+        let unique = UUID().uuidString
+        return deviceID.map { "\($0)\(authorSeparator)\(unique)" } ?? unique
+    }
+
+    /// The row as another device should store it: an id from before ids named their author
+    /// belongs to the device that uploads it.
+    public func named(forAuthor deviceID: String) -> ListenRecord {
+        guard !id.contains(Self.authorSeparator) else { return self }
+        return ListenRecord(
+            id: "\(deviceID)\(Self.authorSeparator)\(id)",
+            sourceCompositeKey: sourceCompositeKey, trackKey: trackKey, title: title,
+            artistName: artistName, albumName: albumName, genreNames: genreNames, year: year,
+            duration: duration, startedAt: startedAt, secondsListened: secondsListened,
+            completed: completed, skipped: skipped, contextKind: contextKind, contextID: contextID,
+            deviceName: deviceName, devicePlatform: devicePlatform, origin: origin
+        )
+    }
+
     /// Genre names are stored as one string, the way the library rows store them.
     static let genreSeparator = ", "
 
@@ -113,6 +145,16 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// ids already stored and any play an `ensemble` row already covers (same source and track,
     /// started within the track's length of the imported time). Returns how many rows were added.
     func importListens(_ listens: [ListenRecord]) async throws -> Int
+    /// Stores rows another device uploaded: inserts, or replaces the stored row with the same id
+    /// (a device rewrites a row as more is heard). Rows that are not of a synced origin are
+    /// ignored. A row that arrives completed removes the one imported play it duplicates, the same
+    /// as a locally recorded row. Returns how many rows were stored or changed.
+    func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int
+    /// The synced-origin rows this device wrote that started in `from..<to`, oldest first. Rows
+    /// that arrived from another device are excluded.
+    func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord]
+    /// The start of every calendar day holding a row this device wrote, read in pages.
+    func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date>
     func count() async throws -> Int
     /// How many completed plays Ensemble itself recorded for each listed track of the source since
     /// `since`. Tracks with none are absent.
@@ -138,16 +180,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
 
     public func record(_ listen: ListenRecord) async throws {
         try await coreDataStack.performBackgroundContext { context in
-            let request = CDListen.fetchRequest()
-            request.predicate = NSPredicate(format: "id == %@", listen.id)
-            request.fetchLimit = 1
-            let stored = try context.fetch(request).first
-            let wasCompleted = stored?.completed ?? false
-            let row = stored ?? CDListen(context: context)
-            Self.fill(row, from: listen)
-            if listen.completed, !wasCompleted, listen.origin == .ensemble {
-                try Self.deleteImportedDuplicate(of: listen, in: context)
-            }
+            try Self.upsert(listen, in: context)
             if context.hasChanges {
                 try context.save()
                 Self.didChange()
@@ -173,6 +206,83 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                 if let key = row["trackKey"] as? String { counts[key, default: 0] += 1 }
             }
         }
+    }
+
+    public func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int {
+        let synced = listens.filter { ListenOrigin.synced.contains($0.origin) }
+        guard !synced.isEmpty else { return 0 }
+        return try await coreDataStack.performBackgroundContext { context in
+            var changed = 0
+            for listen in synced where try Self.upsert(listen, in: context) { changed += 1 }
+            if context.hasChanges {
+                try context.save()
+                Self.didChange()
+            }
+            return changed
+        }
+    }
+
+    /// Inserts or updates the row with this id. Returns whether anything differed.
+    @discardableResult
+    private static func upsert(_ listen: ListenRecord, in context: NSManagedObjectContext) throws -> Bool {
+        let request = CDListen.fetchRequest()
+        request.predicate = NSPredicate(format: "id == %@", listen.id)
+        request.fetchLimit = 1
+        let stored = try context.fetch(request).first
+        if let stored, ListenRecord(stored) == listen { return false }
+        let wasCompleted = stored?.completed ?? false
+        let row = stored ?? CDListen(context: context)
+        fill(row, from: listen)
+        if listen.completed, !wasCompleted, listen.origin == .ensemble {
+            try deleteImportedDuplicate(of: listen, in: context)
+        }
+        return true
+    }
+
+    public func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] {
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDListen.fetchRequest()
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                Self.ownSyncablePredicate(deviceID: deviceID),
+                NSPredicate(format: "startedAt >= %@ AND startedAt < %@", from as NSDate, to as NSDate),
+            ])
+            request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
+            return try context.fetch(request).map(ListenRecord.init)
+        }
+    }
+
+    public func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date> {
+        try await coreDataStack.performBackgroundContext { context in
+            var days = Set<Date>()
+            var offset = 0
+            let pageSize = 5_000
+            while true {
+                let request = NSFetchRequest<NSDictionary>(entityName: "CDListen")
+                request.resultType = .dictionaryResultType
+                request.propertiesToFetch = ["startedAt"]
+                request.predicate = Self.ownSyncablePredicate(deviceID: deviceID)
+                request.sortDescriptors = [NSSortDescriptor(key: "startedAt", ascending: true)]
+                request.fetchOffset = offset
+                request.fetchLimit = pageSize
+                let page = try context.fetch(request)
+                for case let date as Date in page.compactMap({ $0["startedAt"] }) {
+                    days.insert(calendar.startOfDay(for: date))
+                }
+                if page.count < pageSize { return days }
+                offset += pageSize
+            }
+        }
+    }
+
+    /// Synced-origin rows written by this device: ids that name it, or that name no one (rows
+    /// from before ids named their author, which only this device could have written).
+    private static func ownSyncablePredicate(deviceID: String) -> NSPredicate {
+        NSPredicate(
+            format: "origin IN %@ AND (NOT (id CONTAINS %@) OR id BEGINSWITH %@)",
+            ListenOrigin.synced.map(\.rawValue),
+            ListenRecord.authorSeparator,
+            deviceID + ListenRecord.authorSeparator
+        )
     }
 
     public func count() async throws -> Int {

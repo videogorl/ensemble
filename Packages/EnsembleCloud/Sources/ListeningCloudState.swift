@@ -1,0 +1,95 @@
+import Foundation
+
+/// Record names and the schema version of the `EnsembleListening` zone. Each device writes one
+/// `ListeningDay` record per local day, named `<deviceID>.<day>`, so a device only ever
+/// writes its own records and no two devices conflict.
+public enum ListeningCloudRecord {
+    public static let zoneName = "EnsembleListening"
+    public static let recordType = "ListeningDay"
+    /// The record layout this build writes. Readers skip a newer one.
+    public static let schemaVersion: Int64 = 1
+    /// The largest payload one record may carry; CloudKit caps a record at 1 MB.
+    static let maximumPayloadBytes = 900_000
+
+    public static func recordName(deviceID: String, day: String) -> String {
+        "\(deviceID).\(day)"
+    }
+
+    /// The day of one of this device's record names, or nil for another device's.
+    static func day(ofRecordNamed name: String, deviceID: String) -> String? {
+        let prefix = deviceID + "."
+        return name.hasPrefix(prefix) ? String(name.dropFirst(prefix.count)) : nil
+    }
+}
+
+/// Another device's day record, as downloaded.
+public struct IncomingListeningDay: Equatable, Sendable {
+    public let recordName: String
+    public let deviceID: String
+    public let day: String
+    public let payload: Data
+
+    public init(recordName: String, deviceID: String, day: String, payload: Data) {
+        self.recordName = recordName
+        self.deviceID = deviceID
+        self.day = day
+        self.payload = payload
+    }
+}
+
+/// What this device knows about the listening zone, plus work it has not finished. Pure value
+/// logic, persisted by `ListeningCloudStore` and tested directly.
+///
+/// Deletion safety: nothing here ever removes a local row. A deleted record, a deleted zone or
+/// an account change only forgets server bookkeeping; the device's own days are then uploaded
+/// again.
+struct ListeningCloudState: Codable, Equatable {
+    var engineState: Data?
+    /// This device's records the server holds, with their system fields.
+    var systemFields: [String: Data] = [:]
+    /// This device's days with an edit the server has not confirmed. The number grows with each
+    /// edit, so a save that was in flight when the day changed again does not clear it.
+    var pendingSaves: [String: Int] = [:]
+    /// This device's records to delete from the server.
+    var pendingDeletes: Set<String> = []
+    /// Other devices' records that were downloaded but not yet applied to the log.
+    var unapplied: Set<String> = []
+
+    mutating func markDirty(_ name: String) {
+        pendingDeletes.remove(name)
+        pendingSaves[name, default: 0] += 1
+    }
+
+    /// Clear: no day uploads any more, and every record this device has on the server goes.
+    mutating func deleteAllOwn() {
+        pendingSaves = [:]
+        pendingDeletes.formUnion(systemFields.keys)
+    }
+
+    /// Returns true when the day changed again while the save was in flight, so it is still unsent.
+    @discardableResult
+    mutating func confirmSaved(_ name: String, systemFields fields: Data, sentVersion: Int?) -> Bool {
+        systemFields[name] = fields
+        guard pendingSaves[name] == sentVersion else { return true }
+        pendingSaves[name] = nil
+        return false
+    }
+
+    mutating func confirmDeleted(_ name: String) {
+        pendingDeletes.remove(name)
+        systemFields[name] = nil
+    }
+
+    /// A record of this device's that the server sent back; keep it so it can be updated or deleted.
+    mutating func receiveOwn(_ name: String, systemFields fields: Data) {
+        guard !pendingDeletes.contains(name) else { return }
+        systemFields[name] = fields
+    }
+
+    /// The server lost or replaced this device's records (account change, zone deleted).
+    mutating func forgetServerState() {
+        systemFields = [:]
+        pendingDeletes = []
+        unapplied = []
+    }
+}

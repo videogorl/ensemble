@@ -32,3 +32,14 @@ Listening history is personal data about what the user plays.
   song's last-played date. The first pass for a source, and a song first seen later, only set a baseline: counts
   that predate the feature are never turned into plays. A lower count, an unread song, or the switch being off
   writes nothing, and a pass only moves the baseline after it was applied. Plays at or before the Clear are dropped.
+
+- History stays in the app's own store and is sent to no third party. The one exception is the user's private
+  iCloud database (the `EnsembleListening` zone), which carries only rows of a synced origin (`ensemble`, later
+  `appleCountDelta`), never rows imported from Plex.
+- Each device writes only its own iCloud day records. A row names its author in its id, a device uploads only the
+  rows it wrote, and a row from another device is never uploaded again or accepted under this device's name.
+- A downloaded row counts like a local one for the double-count rule, in either arrival order.
+- Clear deletes this device's iCloud records and local rows, never another device's records, and rows downloaded
+  from before the Clear are not applied. A missing, partial, or failed CloudKit response, a remote deletion, a
+  deleted zone, or an account change never deletes local rows; it only makes the device upload its days again.
+- With the switch off nothing new is recorded or uploaded; downloads still apply.

@@ -101,6 +101,57 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertTrue(stored[0].completed)
     }
 
+    func testSyncedRowsUpsertAndDropTheImportedPlayTheyDuplicateInEitherOrder() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        _ = try await repository.importListens([listen("plex:before", track: "t1", at: 10_190, origin: .plexHistory)])
+
+        // Another device's completed play arrives after the server's copy of it was imported.
+        var changed = try await repository.upsertSyncedListens([
+            listen("other:1", track: "t1", at: 10_000, origin: .ensemble),
+            listen("other:ignored", track: "t3", at: 20_000, origin: .plexHistory),
+        ])
+        XCTAssertEqual(changed, 1, "a plexHistory row is never taken from another device")
+        var ids = Set(try await repository.fetchListens(limit: 10).map(\.id))
+        XCTAssertEqual(ids, ["other:1"])
+
+        // Arriving again changes nothing, and the server's copy imported later is still covered.
+        changed = try await repository.upsertSyncedListens([listen("other:1", track: "t1", at: 10_000, origin: .ensemble)])
+        XCTAssertEqual(changed, 0)
+        let added = try await repository.importListens([listen("plex:after", track: "t1", at: 10_150, origin: .plexHistory)])
+        XCTAssertEqual(added, 0)
+
+        // A row that was a skip becomes a play on the other device: replaced by id.
+        _ = try await repository.upsertSyncedListens([listen("other:2", track: "t2", at: 30_000, completed: false, origin: .ensemble)])
+        _ = try await repository.upsertSyncedListens([listen("other:2", track: "t2", at: 30_000, origin: .ensemble)])
+        ids = Set(try await repository.fetchListens(limit: 10).map(\.id))
+        XCTAssertEqual(ids, ["other:1", "other:2"])
+    }
+
+    func testOnlyRowsThisDeviceWroteAreOfferedForUpload() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        try await repository.record(listen("me:1", at: 1_000, origin: .ensemble))
+        try await repository.record(listen("legacy-uuid", at: 1_100, origin: .ensemble)) // from before ids named an author
+        try await repository.record(listen("other:1", at: 1_200, origin: .ensemble)) // arrived from another device
+        _ = try await repository.importListens([listen("plex:1", at: 1_300, origin: .plexHistory)])
+
+        let own = try await repository.fetchOwnSyncableListens(
+            deviceID: "me", from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertEqual(own.map(\.id), ["me:1", "legacy-uuid"])
+
+        let bounded = try await repository.fetchOwnSyncableListens(
+            deviceID: "me", from: Date(timeIntervalSince1970: 1_050), to: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertEqual(bounded.map(\.id), ["legacy-uuid"])
+
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let days = try await repository.ownSyncableDayStarts(deviceID: "me", calendar: utc)
+        XCTAssertEqual(days, [Date(timeIntervalSince1970: 0)])
+        XCTAssertEqual(own.first?.named(forAuthor: "me").id, "me:1")
+        XCTAssertEqual(own.last?.named(forAuthor: "me").id, "me:legacy-uuid")
+    }
+
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {
         let stack = CoreDataStack.inMemory()
         try await stack.performBackgroundContext { context in
