@@ -180,7 +180,9 @@ private struct FailingHistory: ListeningHistoryRepositoryProtocol {
         return try await wrapping.importListens(listens)
     }
     func record(_ listen: ListenRecord) async throws { try await wrapping.record(listen) }
-    func upsertSyncedListens(_ listens: [ListenRecord]) async throws -> Int { try await wrapping.upsertSyncedListens(listens) }
+    func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {
+        try await wrapping.upsertSyncedListens(listens, clearedAt: clearedAt)
+    }
     func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] {
         try await wrapping.fetchOwnSyncableListens(deviceID: deviceID, from: from, to: to)
     }
