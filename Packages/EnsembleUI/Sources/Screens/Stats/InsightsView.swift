@@ -342,10 +342,13 @@ struct InsightChart: View {
         return Chart {
             ForEach(Array(weekdays.enumerated()), id: \.element) { row, weekday in
                 ForEach(0..<24, id: \.self) { hour in
+                    // Explicit bounds: `.ratio` sizes only against a categorical axis, so on these numeric
+                    // scales it left every cell zero-sized.
                     RectangleMark(
-                        x: .value("Hour", hour),
-                        y: .value("Day", 6 - row), // the first weekday on top
-                        width: .ratio(0.92), height: .ratio(0.9)
+                        xStart: .value("Hour start", Double(hour) - 0.46),
+                        xEnd: .value("Hour end", Double(hour) + 0.46),
+                        yStart: .value("Day start", Double(6 - row) - 0.45), // the first weekday on top
+                        yEnd: .value("Day end", Double(6 - row) + 0.45)
                     )
                     .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.08 + 0.92 * minutes[weekday * 24 + hour] / peak))
                 }
