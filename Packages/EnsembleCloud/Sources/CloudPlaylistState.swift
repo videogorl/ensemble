@@ -165,6 +165,9 @@ struct CloudPlaylistFile: Codable, Equatable {
     private mutating func apply(_ record: CloudPlaylistFetched, to name: String) {
         let isRoot = name == CloudPlaylistRecord.rootName
         switch record {
+        case .decoded(.foreign, _):
+            // Not ours: drop only a placeholder an earlier failure made for it.
+            if !isRoot, items[name]?.value == nil { items[name] = nil }
         case let .decoded(.root(root), systemFields) where isRoot:
             self.root = Entry(value: root, systemFields: systemFields, problem: nil)
         case let .decoded(.item(item), systemFields) where !isRoot:
@@ -192,7 +195,7 @@ extension CloudPlaylistDecoded {
     var isValidRoot: Bool {
         switch self {
         case .root, .unreadable(.newer): return true
-        case .item, .unreadable(.malformed): return false
+        case .item, .unreadable(.malformed), .foreign: return false
         }
     }
 
@@ -308,6 +311,7 @@ struct CloudPlaylistIndex: Codable, Equatable {
     /// Keep the playlist read-only; never upload it again automatically.
     mutating func zoneUnavailable(_ zone: String, encryptedDataReset: Bool, file: inout CloudPlaylistFile?) {
         file?.readOnlyReason = encryptedDataReset ? .encryptedDataReset : .noLongerInICloud
+        if file == nil { knownZones.remove(zone) }
         work[zone] = nil
     }
 

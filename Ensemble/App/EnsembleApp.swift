@@ -222,6 +222,9 @@ struct EnsembleApp: App {
         #if DEBUG && os(iOS)
         if SiriPlayMediaDebugRoute.handle(url) { return }
         #endif
+        #if DEBUG
+        if CloudPlaylistDebugRoute.handle(url, cloudSync: AppRoot.container.cloudSyncService) { return }
+        #endif
         guard let permalink = EnsemblePermalink(url: url) else {
             _ = NavigationCoordinator.handleDeepLinkInActiveScene(
                 url,

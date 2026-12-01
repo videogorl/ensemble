@@ -38,6 +38,8 @@ public enum CloudPlaylistRecord {
     /// Decodes a record from its fields. `field` returns a record's raw value, so this
     /// stays free of CloudKit. Unknown fields are ignored.
     static func decode(type: String, field: (String) -> Any?) -> CloudPlaylistDecoded {
+        // Other record types, such as `cloudkit.zoneshare`, are not ours.
+        guard type == rootType || type == itemType else { return .foreign }
         let version = field(Field.schemaVersion) as? Int64
         if let version, version > schemaVersion { return .unreadable(.newer) }
         switch type {
@@ -64,7 +66,7 @@ public enum CloudPlaylistRecord {
                 appleLibraryID: field(Field.appleLibraryID) as? String
             ))
         default:
-            return .unreadable(.malformed)
+            return .foreign
         }
     }
 
@@ -160,4 +162,6 @@ enum CloudPlaylistDecoded: Equatable {
     case root(CloudPlaylistRoot)
     case item(CloudPlaylistItem)
     case unreadable(CloudPlaylistUnreadable)
+    /// A record type this feature doesn't own; skipped.
+    case foreign
 }

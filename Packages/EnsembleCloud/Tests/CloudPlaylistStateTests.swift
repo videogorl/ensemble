@@ -67,8 +67,12 @@ final class CloudPlaylistStateTests: XCTestCase {
                 file.applyReread(.failed, for: "b")
                 XCTAssertEqual(file.items["b"]?.problem, .failed)
                 file.applyReread(Self.songRecord, for: "b")
-                file.applyReread(Self.songRecord, for: "d")
+                file.applyReread(.decoded(.foreign, systemFields: Self.fields), for: "d")
+                XCTAssertNil(file.items["d"], "a failed record that turns out not to be ours is dropped")
                 XCTAssertFalse(file.hasFailedRecords)
+                // Records of other types, such as a zone share, are skipped.
+                _ = file.apply(Self.read(["cloudkit.zoneshare": .decoded(.foreign, systemFields: Self.fields)]))
+                XCTAssertNil(file.items["cloudkit.zoneshare"])
             }),
             ("item deletions in the feed remove the item and its catalog match", {
                 var file = Self.savedFile()
