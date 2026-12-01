@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
+
+- Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at
+  `StreamingAudioDecoderTests.swift:180`, "cannot find 'Process' in scope". The ffmpeg fixture is skipped only on
+  tvOS. It was the only error: with the skip widened locally, the target built and the iOS search tests passed.
+  The workspace's `EnsembleCore` scheme contains no tests, so its test build succeeds without catching this.
+- Impact: tests inside `#if os(iOS)`, including the Apple Music search scope tests, can't run as checked in.
+- Next step: change that `#if os(tvOS)` to `#if !os(macOS)`, then run the whole package on an iOS simulator.
+
 ## Suspected: small iPhone UI findings from the step 6 close-out (2026-11-29)
 
 - Queue long-press menu: the system "Ask Siri" item draws over "Remove from Queue", so it cannot be tapped there;
