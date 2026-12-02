@@ -1443,3 +1443,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Also seen in the same database: three `CDTrack.artistName` values with a stray trailing character
   ("Panic! at the Disco愀", "…琀", "…t"), one track each. Next step: read those tracks' tags on their server to
   tell a server tagging fault from a decoding fault in the Plex mapper.
+
+## Confirmed: a merged artist's name is capitalized differently on the Artists grid than on its page (2026-12-02)
+
+- Evidence: on the iPhone 16 Pro (build 8ada82c8) one artist merged across 3 sources reads "Panic! at the Disco"
+  on the Artists grid and "Panic! At The Disco" on its artist page and in Search. The device database has three
+  `CDArtist` rows, one per source: "Panic! At The Disco", "Panic! At the Disco" and "Panic! at the Disco".
+  Impact: cosmetic; the same artist has two spellings depending on the screen. Next step: find where each screen
+  picks the display name for a merged artist and make them share one rule (for example the primary source's name).
