@@ -64,8 +64,23 @@ public final class CloudPlaylistService {
     private var pollTask: Task<Void, Never>?
     private static let pollInterval: Duration = .seconds(60)
 
+    #if DEBUG
+    /// Set when `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1` (with automation mode) replaces CloudKit.
+    @ObservationIgnored private(set) var memoryCloud: CloudPlaylistMemoryCloud?
+    #endif
+
     public init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {
         self.syncSettings = syncSettings
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if environment["ENSEMBLE_AUTOMATION_MODE"] == "1", environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY"] == "1" {
+            let cloud = CloudPlaylistMemoryCloud(user: Self.memoryUsers[0])
+            memoryCloud = cloud
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SharedPlaylists-" + UUID().uuidString)
+            store = cloud.makeStore(directory: folder, shouldProbeAccount: { await syncSettings.isMasterSyncEnabled })
+            return
+        }
+        #endif
         guard cloudSync.isCloudKitEnabled else {
             store = nil
             return
@@ -271,6 +286,24 @@ public final class CloudPlaylistService {
     }
 
     #if DEBUG
+    static let memoryUsers = ["user-a", "user-b"]
+
+    /// Adds `count` songs' worth of playlist to a memory-cloud user, then fetches. Nil without the memory cloud.
+    func seedMemoryCloud(user: String, title: String, count: Int) async {
+        guard let memoryCloud else { return }
+        let items = (1...max(1, min(count, 500))).map {
+            CloudPlaylistItem(addedAt: Date(), title: "\(title) Song \($0)", artist: "\(title) Artist", album: "\(title) Album",
+                              trackNumber: $0, discNumber: 1, durationMs: Int64(180_000 + $0))
+        }
+        await memoryCloud.seed(user: user, title: title, items: items)
+        await refresh(.debug)
+    }
+
+    /// Switches the memory cloud's signed-in user; the store reports the account change as it would a real one.
+    func switchMemoryCloudUser(_ user: String) async {
+        await memoryCloud?.switchUser(user)
+    }
+
     /// Settles the account and publishes, so the debug route can edit before any fetch.
     func settleAccount() async throws -> Bool {
         guard let store else { return false }

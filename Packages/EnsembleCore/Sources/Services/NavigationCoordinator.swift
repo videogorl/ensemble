@@ -49,6 +49,8 @@ public final class NavigationCoordinator {
         case playlistDetail(Playlist, includesHidden: Bool = false)
         case hidden
         case mergedPlaylist(title: String, isSmart: Bool)
+        /// A Shared Playlist, by its UUID.
+        case cloudPlaylist(id: UUID)
         case moodTracks(mood: Mood)
         case searchResults(section: SearchSection)
         case view(TabItem) // For pushing library views from the More menu
@@ -60,7 +62,8 @@ public final class NavigationCoordinator {
 
         /// Merged playlists open by title; a single playlist opens its concrete model.
         public static func playlist(for displayPlaylist: DisplayPlaylist) -> Destination {
-            displayPlaylist.isMerged
+            if let id = displayPlaylist.primaryPlaylist.cloudPlaylistID { return .cloudPlaylist(id: id) }
+            return displayPlaylist.isMerged
                 ? .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
                 : .playlistDetail(displayPlaylist.primaryPlaylist)
         }
@@ -75,6 +78,8 @@ public final class NavigationCoordinator {
                 return "album"
             case .playlist, .playlistDetail:
                 return "playlist"
+            case .cloudPlaylist:
+                return "cloudPlaylist"
             case .mergedPlaylist(_, let isSmart):
                 return isSmart ? "smartPlaylist" : "playlist"
             case .moodTracks:
@@ -174,7 +179,7 @@ public final class NavigationCoordinator {
             return .artists
         case .album, .albumDetail, .song:
             return .albums
-        case .playlist, .playlistDetail, .mergedPlaylist:
+        case .playlist, .playlistDetail, .mergedPlaylist, .cloudPlaylist:
             return .playlists
         case .moodTracks:
             return .home
@@ -328,6 +333,18 @@ public final class NavigationCoordinator {
         )
     }
     
+    /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
+    public func removeCloudPlaylistRoutes(except available: Set<UUID>) {
+        for tab in TabItem.allCases {
+            let path = path(for: tab)
+            let kept = path.filter {
+                if case .cloudPlaylist(let id) = $0 { return available.contains(id) }
+                return true
+            }
+            setPath(kept, for: tab)
+        }
+    }
+
     /// Pop to root for a specific tab
     public func popToRoot(tab: TabItem) {
         let previousDepth = path(for: tab).count

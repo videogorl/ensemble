@@ -16,6 +16,8 @@ struct SidebarPlaylistItem: Identifiable, Equatable {
     let title: String
     let isSmart: Bool
     let isMerged: Bool
+    /// The Shared Playlist this row stands for.
+    let cloudPlaylistID: UUID?
     let compositePath: String?
     let dropTargets: [PlaylistDropTargetReference]
 }

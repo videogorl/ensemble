@@ -162,6 +162,7 @@ public enum EnsembleDesign {
         public static let shareLink = "link"
         public static let shuffle = "shuffle"
         public static let smartPlaylist = "gearshape.fill"
+        public static let sharedPlaylist = "person.2.fill"
         public static let sort = "arrow.up.arrow.down"
         public static let speakerPlaying = "speaker.wave.3.fill"
         public static let unpin = "pin.slash"

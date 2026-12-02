@@ -1,3 +1,4 @@
+import EnsembleCloud
 import XCTest
 @testable import EnsembleCore
 
@@ -179,6 +180,32 @@ final class DisplayPlaylistGroupingTests: XCTestCase {
         XCTAssertEqual(displayPlaylists.count, 1)
         XCTAssertEqual(displayPlaylists[0].playlists.count, 2)
         XCTAssertEqual(displayPlaylists[0].title, "Café Mix")
+    }
+
+    /// A Shared Playlist is its own type: it never merges with a source playlist or another Shared Playlist,
+    /// merging on or off, and its row ID is stable.
+    func testSharedPlaylistsNeverMergeAndKeepTheirRowIDs() throws {
+        let firstID = UUID(), secondID = UUID()
+        func shared(_ id: UUID, _ title: String) throws -> Playlist {
+            let json = #"{"zoneName":"\#(CloudPlaylistRecord.zoneName(for: id))","title":"\#(title)","itemCount":2,"isNewerSchema":false}"#
+            return try XCTUnwrap(Playlist(cloudPlaylist: JSONDecoder().decode(CloudPlaylistSummary.self, from: Data(json.utf8))))
+        }
+        let source = [
+            Playlist(id: "a", key: "/a", title: "Mix", sourceCompositeKey: "plex:a:s:l"),
+            Playlist(id: "b", key: "/b", title: "Mix", sourceCompositeKey: "plex:b:s:l"),
+        ]
+        let cloud = [try shared(firstID, "Mix"), try shared(secondID, "Mix")]
+
+        for merge in [true, false] {
+            let rows = DisplayPlaylist.group(cloud + source, merge: merge)
+            XCTAssertEqual(rows.filter { $0.cloudPlaylistID != nil }.map(\.id), ["cloud:\(firstID.uuidString)", "cloud:\(secondID.uuidString)"])
+            XCTAssertTrue(rows.filter { $0.cloudPlaylistID != nil }.allSatisfy { $0.playlists.count == 1 })
+            XCTAssertEqual(rows.filter { $0.cloudPlaylistID == nil }.map { $0.playlists.count }, merge ? [2] : [1, 1])
+            XCTAssertTrue(DisplayPlaylist.detectNameCollisions(cloud).isEmpty)
+            XCTAssertEqual(DisplayPlaylist.single(cloud[0]).id, "cloud:\(firstID.uuidString)")
+            XCTAssertNil(DisplayPlaylist.displayedGroup(for: cloud[0], among: cloud + source, preferences: .default))
+        }
+        XCTAssertEqual(DisplayPlaylist.detectNameCollisions(cloud + source), ["Mix"])
     }
 
     /// A playlist opened from outside the app lands on what the list shows for it: the visible group (merged or a single

@@ -80,8 +80,10 @@ public struct PlaylistRow: View {
                 playlistRowContent
             }
             .buttonStyle(.plain)
+            .sharedPlaylistIdentifier(displayPlaylist.cloudPlaylistID)
         } else {
             playlistRowContent
+                .sharedPlaylistIdentifier(displayPlaylist.cloudPlaylistID)
         }
     }
 
@@ -106,6 +108,11 @@ public struct PlaylistRow: View {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.cardMetadata)
                     }
+                    if displayPlaylist.primaryPlaylist.cloudPlaylistID != nil {
+                        Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .accessibilityLabel("Shared Playlist")
+                    }
                     Text(statusText ?? "\(displayPlaylist.trackCount) songs")
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
@@ -127,8 +134,10 @@ public struct PlaylistRow: View {
         .contentShape(Rectangle())
         .opacity(isDisabled ? 0.55 : 1.0)
         #if !os(tvOS)
-        .onDrag {
-            MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+        .if(displayPlaylist.primaryPlaylist.cloudPlaylistID == nil) { view in
+            view.onDrag {
+                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+            }
         }
         #endif
     }
@@ -178,5 +187,13 @@ public struct PlaylistRowChip: View {
             }
         }
         .lineLimit(1)
+    }
+}
+
+private extension View {
+    /// Shared Playlist rows get a stable identifier carrying the playlist's UUID.
+    @ViewBuilder
+    func sharedPlaylistIdentifier(_ id: UUID?) -> some View {
+        if let id { accessibilityIdentifier("cloudPlaylist.row.\(id.uuidString)") } else { self }
     }
 }

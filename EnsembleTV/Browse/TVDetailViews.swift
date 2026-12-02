@@ -31,7 +31,8 @@ private struct TVDestinationView: View {
                 // The list model may not have loaded yet when a pin or search result opens this route.
                 await models.playlists.loadPlaylistsIfNeeded()
                 return models.playlists.displayPlaylists.first {
-                    DisplayPlaylist.normalizedTitle($0.title) == DisplayPlaylist.normalizedTitle(title) && $0.isSmart == isSmart
+                    $0.cloudPlaylistID == nil
+                        && DisplayPlaylist.normalizedTitle($0.title) == DisplayPlaylist.normalizedTitle(title) && $0.isSmart == isSmart
                 }
             } content: { TVPlaylistDetail(playlist: $0) }
         case .playlist(let id, let sourceKey):

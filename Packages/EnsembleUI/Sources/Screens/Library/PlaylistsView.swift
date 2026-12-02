@@ -256,13 +256,24 @@ public struct PlaylistsView: View {
                 viewModel.start()
                 await viewModel.loadPlaylistsIfNeeded()
             }
+            #if !os(tvOS)
+            .task {
+                deps.cloudPlaylistService.setSurface(.list, visible: true)
+                await deps.cloudPlaylistService.refresh(.listOpened)
+            }
+            .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false) }
+            #endif
             // Keep cached displayed playlists in sync (avoids recomputing grouping on every body eval)
             .onChange(of: viewModel.displayPlaylists, initial: true) { _, displayPlaylists in
                 // During pull-to-refresh, freeze the cached list so intermediate
                 // CoreData states (partial data while sync rebuilds records) can't
                 // clobber the display. The ViewModel does its own loadPlaylists()
                 // after sync finishes, which emits the final correct data.
-                guard !viewModel.isRefreshingFromServer else { return }
+                // An account change is the exception: the old account's rows must go at once.
+                let leftCloudRows = cachedDisplayedPlaylists?.contains { cached in
+                    cached.cloudPlaylistID != nil && !displayPlaylists.contains { $0.id == cached.id }
+                } ?? false
+                guard !viewModel.isRefreshingFromServer || leftCloudRows else { return }
 
                 let next = filteredDisplayedPlaylists(displayPlaylists)
                 updateDisplayedPlaylists(next)
@@ -382,7 +393,7 @@ public struct PlaylistsView: View {
                     statusText: isPendingCreation ? "Creating..." : nil
                 )
                     .contextMenu {
-                        if !isPendingCreation {
+                        if !isPendingCreation && dp.cloudPlaylistID == nil {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents
                                 MergedPlaylistActionsContextMenu(
@@ -461,7 +472,7 @@ public struct PlaylistsView: View {
     
     private var stageFlowView: some View {
         StageFlowView(
-            items: effectivePlaylists,
+            items: effectivePlaylists.filter { $0.cloudPlaylistID == nil },
             nowPlayingVM: nowPlayingVM,
             itemView: { dp in
                 StageFlowItemView(displayPlaylist: dp)
@@ -500,6 +511,7 @@ public struct PlaylistsView: View {
 
     /// Determines the chip style for a DisplayPlaylist row
     private func chipStyle(for dp: DisplayPlaylist) -> PlaylistRowChip.Style? {
+        if dp.cloudPlaylistID != nil { return nil }
         if dp.isMerged { return .merged }
         if viewModel.hasNameCollision(dp.title) {
             let name = accountManager.serverName(for: dp.primaryPlaylist.sourceCompositeKey ?? "") ?? "Unknown"

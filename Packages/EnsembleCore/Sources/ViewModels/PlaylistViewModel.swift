@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -99,6 +100,10 @@ public final class PlaylistViewModel {
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private let observesExternalChanges: Bool
     private var allPlaylists: [Playlist] = []
+    /// Shared Playlist rows. They stay apart from source playlists, `allPlaylists`, the last-good
+    /// snapshot and optimistic state, and join only the input of the presentation snapshot.
+    private var cloudPlaylists: [Playlist] = []
+    private let cloudPlaylistService: CloudPlaylistService?
     private var playlistPresentationGeneration: UInt64 = 0
     private var playlistPresentationTask: Task<Void, Never>?
     private var coalescedReloadTask: Task<Void, Never>?
@@ -129,9 +134,11 @@ public final class PlaylistViewModel {
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
         observesExternalChanges: Bool = true,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.cloudPlaylistService = cloudPlaylistService
         let settingsManager = settingsManager ?? SettingsManager()
         self.settingsManager = settingsManager
         self.playlistRepository = playlistRepository
@@ -156,6 +163,7 @@ public final class PlaylistViewModel {
 
         seedFromLastGoodSnapshotIfAvailable()
         seedFromPersistentCacheIfAvailable()
+        updateCloudPlaylists()
     }
 
     /// Starts visibility, merge-preference, and external-change observation.
@@ -165,6 +173,7 @@ public final class PlaylistViewModel {
         isStarted = true
         setupVisibilityObservation()
         setupPlaylistMergePreferenceObservation()
+        observeCloudPlaylists()
 
         if observesExternalChanges {
             observeExternalChanges()
@@ -236,8 +245,18 @@ public final class PlaylistViewModel {
         await reloadPlaylists(showLoading: playlists.isEmpty)
     }
 
-    /// Sync playlists from server, then reload from cache
+    /// Sync playlists from server, then reload from cache. Shared Playlists refresh alongside.
     public func refreshFromServer() async {
+        async let shared: Void = refreshSharedPlaylists()
+        await refreshSourcePlaylistsFromServer()
+        await shared
+    }
+
+    private func refreshSharedPlaylists() async {
+        await cloudPlaylistService?.refresh(.pullToRefresh)
+    }
+
+    private func refreshSourcePlaylistsFromServer() async {
         // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading playlists from cache only")
@@ -418,7 +437,7 @@ public final class PlaylistViewModel {
     private func schedulePlaylistPresentation() {
         playlistPresentationGeneration &+= 1
         let generation = playlistPresentationGeneration
-        let playlists = playlists
+        let playlists = playlists + cloudPlaylists
         let preferences = mergingPreferences
         let sortOption = playlistSortOption
         let filterOptions = filterOptions
@@ -590,9 +609,7 @@ public final class PlaylistViewModel {
         optimisticRenamedPlaylistTitlesByIdentity = [:]
         optimisticDeletedPlaylistIdentities = []
         publishPlaylistsIfChanged([])
-        displayPlaylists = []
-        sortedDisplayPlaylists = []
-        nameCollisionTitles = []
+        publishPresentation()
         isShowingStaleSnapshot = false
     }
 
@@ -619,16 +636,43 @@ public final class PlaylistViewModel {
             )
         }
         guard playlists != visiblePlaylists else { return }
-        playlistPresentationGeneration &+= 1
         playlists = visiblePlaylists
+        publishPresentation()
+    }
+
+    /// Publishes the presentation of source playlists and Shared Playlists now, superseding any pending one.
+    private func publishPresentation() {
+        playlistPresentationGeneration &+= 1
         publishPlaylistPresentationSnapshot(
             Self.makePlaylistPresentationSnapshot(
-                playlists: visiblePlaylists,
+                playlists: playlists + cloudPlaylists,
                 preferences: mergingPreferences,
                 sortOption: playlistSortOption,
                 filterOptions: filterOptions
             )
         )
+    }
+
+    // MARK: - Shared Playlists
+
+    /// Follows the service's list. An account change empties it at once, which removes the rows.
+    private func observeCloudPlaylists() {
+        guard let cloudPlaylistService else { return }
+        withObservationTracking {
+            _ = cloudPlaylistService.playlists
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.updateCloudPlaylists()
+                self?.observeCloudPlaylists()
+            }
+        }
+    }
+
+    private func updateCloudPlaylists() {
+        let next = (cloudPlaylistService?.playlists ?? []).compactMap(Playlist.init(cloudPlaylist:))
+        guard next != cloudPlaylists else { return }
+        cloudPlaylists = next
+        publishPresentation()
     }
 
     private func filterOptimisticallyDeletedPlaylists(_ playlists: [Playlist]) -> [Playlist] {

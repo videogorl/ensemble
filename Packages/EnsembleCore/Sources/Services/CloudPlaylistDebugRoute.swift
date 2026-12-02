@@ -15,6 +15,12 @@ import Foundation
 /// - `rename&zone=&title=`, `add&zone=&count=`, `remove&zone=&item=<record name>`
 /// - `delete&zone=`
 ///
+/// With `ENSEMBLE_AUTOMATION_MODE=1` and `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1`, an in-memory
+/// cloud with two users (`user-a` first, then `user-b`) replaces CloudKit and these actions seed it
+/// (the main iCloud Sync switch must still be on, e.g. launch argument `-<defaults key> YES`):
+/// - `memoryseed&user=user-a|user-b&title=&count=` (add a playlist with songs, then fetch)
+/// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
+///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
 public enum CloudPlaylistDebugRoute {
@@ -22,7 +28,7 @@ public enum CloudPlaylistDebugRoute {
     private static let titlePrefix = "ZZ Test"
 
     private enum Action: String {
-        case state, account, fetch, watch, create, seed, rename, add, remove, delete
+        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser
     }
 
     /// Returns true when the URL is this route.
@@ -69,6 +75,15 @@ public enum CloudPlaylistDebugRoute {
         case .watch:
             service.setSurface(.list, visible: query["on"] != "0")
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG list surface visible=\(query["on"] != "0")")
+        case .memoryseed:
+            await service.seedMemoryCloud(
+                user: query["user"] ?? CloudPlaylistService.memoryUsers[0], title: try testTitle(query["title"]),
+                count: Int(query["count"] ?? "") ?? 3
+            )
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded")
+        case .memoryuser:
+            await service.switchMemoryCloudUser(query["user"] ?? CloudPlaylistService.memoryUsers[0])
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory user switched")
         case .create, .seed:
             let title = try testTitle(query["title"])
             switch try await service.create(title: title) {
