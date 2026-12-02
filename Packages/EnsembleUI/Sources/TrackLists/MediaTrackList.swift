@@ -209,6 +209,7 @@ public class TrackTableViewCell: UITableViewCell {
         overflowButton.setImage(UIImage(systemName: EnsembleDesign.Icon.trackActions, withConfiguration: overflowSymbolConfiguration), for: .normal)
         overflowButton.tintColor = .secondaryLabel
         overflowButton.showsMenuAsPrimaryAction = true
+        setUpMenu()
         overflowButton.setContentHuggingPriority(.required, for: .horizontal)
         overflowButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         overflowButton.accessibilityLabel = "Track Actions"
@@ -302,17 +303,33 @@ public class TrackTableViewCell: UITableViewCell {
     /// The interaction showing the row button's menu.
     var menuInteraction: UIContextMenuInteraction? { overflowButton.contextMenuInteraction }
 
+    typealias MenuSource = (_ completion: @escaping ([UIMenuElement]) -> Void) -> Void
+
+    /// Builds the menu's items each time it opens. The button keeps one menu for the cell's life: replacing it while
+    /// it is open (a reload hands the cell to another row) makes UIKit rebuild the open menu with that row's actions,
+    /// so a tap would act on the wrong row. Now the open menu keeps the row it was opened for.
+    private var menuSource: MenuSource?
+
+    private func setUpMenu() {
+        overflowButton.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let source = self?.menuSource else { return completion([]) }
+                source(completion)
+            }
+        ])
+    }
+
     func configure(
         with track: Track,
         content: TrackRowContent,
-        menu: UIMenu?,
+        menuSource source: MenuSource?,
         rowHeight: CGFloat,
         artworkLoader: ArtworkLoaderProtocol
     ) {
         applyLayoutMetrics(for: rowHeight)
         titleLabel.text = content.title
-        overflowButton.menu = menu
-        overflowButton.isHidden = menu == nil
+        menuSource = source
+        overflowButton.isHidden = source == nil
 
         // Show/hide favorite heart (positioned in existing margin, no content shift)
         favoriteHeartView.isHidden = !content.isFavorited
@@ -781,7 +798,7 @@ struct MediaTrackList: UIViewRepresentable {
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
-                menu: makeDeferredContextMenu(
+                menuSource: makeMenuSource(
                     for: track,
                     at: indexPath,
                     interaction: { [weak cell] in cell?.menuInteraction }
@@ -984,30 +1001,28 @@ struct MediaTrackList: UIViewRepresentable {
             )
         }
 
-        func makeDeferredContextMenu(
+        func makeMenuSource(
             for track: Track,
             at indexPath: IndexPath,
             interaction: @escaping () -> UIContextMenuInteraction?
-        ) -> UIMenu? {
+        ) -> TrackTableViewCell.MenuSource? {
             guard configuration.interactionModel.hasContextMenu(for: track) || onRemoveFromPlaylist != nil else { return nil }
 
-            return UIMenu(children: [
-                UIDeferredMenuElement.uncached { [weak self] completion in
-                    guard let self else {
-                        completion([])
-                        return
-                    }
-
-                    let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
-                    let menu = self.makeContextMenu(
-                        for: track,
-                        at: indexPath,
-                        resolvedActions: resolvedActions,
-                        interaction: interaction
-                    )
-                    completion(menu?.children ?? [])
+            return { [weak self] completion in
+                guard let self else {
+                    completion([])
+                    return
                 }
-            ])
+
+                let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
+                let menu = self.makeContextMenu(
+                    for: track,
+                    at: indexPath,
+                    resolvedActions: resolvedActions,
+                    interaction: interaction
+                )
+                completion(menu?.children ?? [])
+            }
         }
 
         // MARK: - Drag Delegate (iPad drag-and-drop for media references)

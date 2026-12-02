@@ -145,7 +145,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         filterDetail("")
         XCTAssertTrue(waitFor { self.songRows().count == 4 }, "Expected 4 rows, got \(self.songRows().count)")
         let titles = try songRows().map(rowTitle)
-        XCTAssertEqual(titles.first, songA)
+        XCTAssertEqual(titles.first, songA, "The remaining rows are \(titles)")
         XCTAssertNotEqual(titles.last, songA, "The first copy was removed instead of the second: \(titles)")
 
         // Clean up.

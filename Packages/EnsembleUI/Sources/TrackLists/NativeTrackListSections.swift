@@ -43,6 +43,12 @@ extension Array where Element == NativeTrackListSection {
     var allTracks: [Track] {
         count == 1 ? self[0].tracks : flatMap(\.tracks)
     }
+
+    /// All row IDs in order, or nil unless every section has them.
+    var allRowIDs: [String]? {
+        let ids = compactMap(\.rowIDs)
+        return ids.count == count ? ids.flatMap { $0 } : nil
+    }
 }
 
 func arraysShareStorage<Element>(_ lhs: [Element], _ rhs: [Element]) -> Bool {

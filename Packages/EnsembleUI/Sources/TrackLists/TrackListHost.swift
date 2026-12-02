@@ -108,7 +108,7 @@ public struct TrackListHost: View {
         #if os(iOS)
         // iOS shows section headers only together with the section index.
         if !configuration.showsSectionIndex {
-            return [NativeTrackListSection(id: "all", title: "", tracks: sections.allTracks)]
+            return [NativeTrackListSection(id: "all", title: "", tracks: sections.allTracks, rowIDs: sections.allRowIDs)]
         }
         #endif
         return sections
