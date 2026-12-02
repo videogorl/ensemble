@@ -476,7 +476,8 @@ struct InsightCalendarView: View {
             HStack(alignment: .top, spacing: Self.gap) {
                 // Weekday letters stay put at the leading edge while the weeks scroll.
                 VStack(spacing: Self.gap) {
-                    Color.clear.frame(height: Self.cell)
+                    // A fixed width: a bare clear colour would take half the row.
+                    Color.clear.frame(width: Self.cell, height: Self.cell)
                     ForEach(0..<7, id: \.self) { offset in
                         Text(gridCalendar.veryShortWeekdaySymbols[(gridCalendar.firstWeekday - 1 + offset) % 7])
                             .font(EnsembleDesign.Typography.cardMetadata)
@@ -484,8 +485,7 @@ struct InsightCalendarView: View {
                             .frame(width: Self.cell, height: Self.cell)
                     }
                 }
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .top, spacing: Self.gap) {
                             ForEach(Array(weeks.enumerated()), id: \.element) { index, week in
                                 VStack(spacing: Self.gap) {
@@ -499,15 +499,14 @@ struct InsightCalendarView: View {
                                         cell(on: gridCalendar.date(byAdding: .day, value: offset, to: week), peak: peak)
                                     }
                                 }
-                                .id(week)
                             }
                         }
                         // Room for a month label that starts in the last column.
                         .padding(.trailing, Self.cell * 2)
-                    }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                    .onAppear { if let last = weeks.last { proxy.scrollTo(last, anchor: .trailing) } }
                 }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                // Opens on the most recent weeks.
+                .defaultScrollAnchor(.trailing)
             }
             if let note = calendar.note {
                 Text(note)

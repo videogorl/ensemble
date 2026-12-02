@@ -360,7 +360,7 @@ extension StatsService {
             number: "\(winner.plays.formatted())", numberCaption: "plays in one day",
             facts: [
                 "\(entry.title) by \(entry.subtitle ?? StatsService.unknownArtistName).",
-                "In all, \(Self.count(entry.plays, "play")) in this period.",
+                "\(entry.title) had \(Self.count(entry.plays, "play")) in all this period.",
             ],
             // Plays per bar of the period's natural unit (days, weeks or months), empty ones included.
             chart: .series(
