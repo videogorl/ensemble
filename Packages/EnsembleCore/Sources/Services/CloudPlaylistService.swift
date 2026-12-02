@@ -57,6 +57,42 @@ public final class CloudPlaylistService {
 
     public func isReadOnly(_ playlist: CloudPlaylistSummary) -> Bool { playlist.isNewerSchema || isSignedOut }
 
+    /// Why edits are off right now, for the explanation next to a disabled control; nil when they are on.
+    /// Pass a playlist's ID to include its own read-only state.
+    public func editBlockedReason(forPlaylist id: UUID? = nil) -> String? {
+        let zone = id.map(CloudPlaylistRecord.zoneName(for:))
+        let playlist = playlists.first { $0.zoneName == zone }
+        switch availability {
+        case .syncOff: return "Turn on iCloud Sync to edit Shared Playlists."
+        case .unavailable: return "Shared Playlists can’t be edited without iCloud."
+        case .available: break
+        }
+        if isSignedOut { return "Sign in to iCloud to edit Shared Playlists." }
+        if playlist?.isNewerSchema == true { return "Update Ensemble to edit this Shared Playlist." }
+        return nil
+    }
+
+    /// The Shared Playlists shown now as display rows. Take them together with `generation`.
+    public var playlistRows: [Playlist] { playlists.compactMap(Playlist.init(cloudPlaylist:)) }
+
+    /// The zone a Shared Playlist's edits name.
+    public static func zoneName(for playlistID: UUID) -> String { CloudPlaylistRecord.zoneName(for: playlistID) }
+
+    /// What a Rename or Delete needs, taken when the user chooses it so the generation is the one the list was showing.
+    public struct EditTarget: Equatable, Sendable {
+        public let zone: String
+        public let title: String
+        public let generation: Int
+    }
+
+    /// Nil when the playlist isn't in the list shown now or its edits are off.
+    public func editTarget(id: UUID) -> EditTarget? {
+        let zone = CloudPlaylistRecord.zoneName(for: id)
+        guard let generation, let summary = playlists.first(where: { $0.zoneName == zone }),
+              editBlockedReason(forPlaylist: id) == nil else { return nil }
+        return EditTarget(zone: zone, title: summary.title ?? "Shared Playlist", generation: generation)
+    }
+
     /// Nil when the build lacks the CloudKit entitlement.
     private let store: CloudPlaylistStore?
     private let syncSettings: SyncSettingsManager

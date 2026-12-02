@@ -25,12 +25,16 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     public private(set) var state: State = .loading
     /// The account generation these rows were read under; edits pass it back.
     public private(set) var generation: Int?
+    /// The generation `items` were published under. Removing a row passes this, never a newer one.
+    public private(set) var itemsGeneration: Int?
     /// One snapshot: a `PlaylistItem` per song, its ID the record name.
     public private(set) var items: [PlaylistItem] = []
     public private(set) var tracks: [Track] = [] {
         didSet { updateDerivedTrackState() }
     }
     public private(set) var filteredTracks: [Track] = []
+    /// The record name of each filtered row, in the same order. Rows carry it so an action never looks a song up by position.
+    public private(set) var filteredRowIDs: [String] = []
     public private(set) var totalDuration = "0 min"
     public private(set) var isLoading = true
     public private(set) var hasLoadedTracks = false
@@ -43,6 +47,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     public let service: CloudPlaylistService
+    /// The row playing now, so a song held twice highlights only the copy that was started.
+    public let playingRow = CloudPlaylistPlayingRow()
     private let context: CloudPlaylistResolverContext
     private let zone: String
     private var hasRefreshed = false
@@ -226,6 +232,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         snapshotItems = []
         queries = []
         rows = []
+        itemsGeneration = nil
         items = []
         tracks = []
         state = .failed
@@ -242,7 +249,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 ?? Self.placeholder(recordName: item.recordName, query: query)
             return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
         }
-        if items != chosen {
+        if items != chosen || itemsGeneration != generation {
+            itemsGeneration = generation
             items = chosen
             tracks = chosen.map(\.track)
         }
@@ -266,8 +274,18 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState() {
-        PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
-            .publishChanges(filteredTracks: &filteredTracks, totalDuration: &totalDuration)
+        let derived = PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
+        derived.publishChanges(filteredTracks: &filteredTracks, totalDuration: &totalDuration)
+        // Filtering keeps a subset in order and treats equal songs alike, so walking both lists together
+        // pairs every kept row with its own record, duplicates included.
+        var kept = derived.filteredTracks.makeIterator()
+        var next = kept.next()
+        let ids = items.compactMap { item -> String? in
+            guard let wanted = next, wanted == item.track else { return nil }
+            next = kept.next()
+            return item.id
+        }
+        if filteredRowIDs != ids { filteredRowIDs = ids }
     }
 }
 

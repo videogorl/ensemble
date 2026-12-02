@@ -876,9 +876,12 @@ public final class NowPlayingViewModel {
     public func play(tracks: [Track], startingAt index: Int = 0, context: PlaybackStartContext) {
         let visibleTracks = tracksForNewQueue(tracks)
         guard !visibleTracks.isEmpty else { return }
+        // A song the list holds twice starts at the tapped copy: hiding drops every copy or none, so the tapped one
+        // is the same-numbered copy among the songs that remain.
         let selectedIdentity = tracks.indices.contains(index) ? tracks[index].sourceScopedID : nil
+        let occurrence = selectedIdentity.map { selected in tracks[..<index].filter { $0.sourceScopedID == selected }.count } ?? 0
         let visibleIndex = selectedIdentity.flatMap { selected in
-            visibleTracks.firstIndex { $0.sourceScopedID == selected }
+            visibleTracks.indices.filter { visibleTracks[$0].sourceScopedID == selected }.dropFirst(occurrence).first
         } ?? 0
         requestPlayback(.play(
             tracks: tracksWithDisplayRatings(visibleTracks),
