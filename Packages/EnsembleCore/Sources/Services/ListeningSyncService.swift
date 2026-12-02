@@ -125,7 +125,7 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
     private let store: ListeningCloudStoring
     private let repository: ListeningHistoryRepositoryProtocol
     private let defaults: UserDefaults
-    private let calendar: Calendar
+    let calendar: Calendar
     private let lock = NSLock()
     private var wasEnabled: Bool
     private var observer: NSObjectProtocol?
@@ -221,6 +221,11 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         guard ListenOrigin.synced.contains(listen.origin) else { return }
         let day = ListeningDay.key(for: listen.startedAt, calendar: calendar)
         Task { [store] in await store.markDirty(days: [day]) }
+    }
+
+    /// Uploads the given days again, after a name refresh changed rows this device wrote.
+    func reupload(days starts: Set<Date>) async {
+        await store.markDirty(days: starts.map { ListeningDay.key(for: $0, calendar: calendar) })
     }
 
     /// Clear deletes this device's day records from iCloud and nothing else; other devices' records

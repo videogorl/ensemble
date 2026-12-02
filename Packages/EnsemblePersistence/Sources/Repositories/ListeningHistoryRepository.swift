@@ -175,12 +175,23 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     func deleteAll() async throws
     /// Removes the listens that started at or before `cutoff`, leaving ones a new listen began meanwhile.
     func deleteListens(startedThrough cutoff: Date) async throws
-    /// Brings the title, artist and album of the source's imported plays up to the library's current
-    /// values for tracks the library still has, so a rename or merge made at the source reaches past
-    /// plays. The artist is the album artist, as the source's history reports it. Rows whose track is
-    /// absent keep their snapshot, rows that already match are not written, and nothing is inserted.
-    /// Returns how many rows changed.
-    func refreshImportedNames(sourceCompositeKey: String) async throws -> Int
+    /// Brings the title, artist and album of the source's plays, of every origin, up to the library's
+    /// current values for tracks the library still has, so a rename or merge made at the source reaches
+    /// past plays. The artist is the album artist, which is what every play is credited to. Rows whose
+    /// track is absent keep their snapshot, rows that already match are not written, and nothing is
+    /// inserted. `ownDays` holds the start of each calendar day (in `calendar`) with a changed synced
+    /// row this device wrote (its id names `ownDeviceID`, or no one), which must be uploaded again.
+    func refreshNamesFromLibrary(
+        sourceCompositeKey: String,
+        ownDeviceID: String?,
+        calendar: Calendar
+    ) async throws -> ListenNameRefresh
+}
+
+/// What a name refresh changed.
+public struct ListenNameRefresh: Sendable, Equatable {
+    public var changed = 0
+    public var ownDays: Set<Date> = []
 }
 
 /// A running play count's gain for one track over one window, in plays.
@@ -213,7 +224,9 @@ public struct CountDelta: Sendable, Equatable {
 }
 
 extension ListeningHistoryRepositoryProtocol {
-    public func refreshImportedNames(sourceCompositeKey: String) async throws -> Int { 0 }
+    public func refreshNamesFromLibrary(
+        sourceCompositeKey: String, ownDeviceID: String?, calendar: Calendar
+    ) async throws -> ListenNameRefresh { ListenNameRefresh() }
 
     public func deleteListens(startedThrough cutoff: Date) async throws { try await deleteAll() }
 
@@ -385,16 +398,18 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
     }
 
-    public func refreshImportedNames(sourceCompositeKey: String) async throws -> Int {
+    public func refreshNamesFromLibrary(
+        sourceCompositeKey: String,
+        ownDeviceID: String?,
+        calendar: Calendar
+    ) async throws -> ListenNameRefresh {
         try await write { context in
             let pageSize = 500
             var offset = 0
-            var changed = 0
+            var result = ListenNameRefresh()
             while true {
                 let request = CDListen.fetchRequest()
-                request.predicate = NSPredicate(
-                    format: "origin == %@ AND sourceCompositeKey == %@", ListenOrigin.plexHistory.rawValue, sourceCompositeKey
-                )
+                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
                 request.sortDescriptors = [NSSortDescriptor(key: "id", ascending: true)]
                 request.fetchOffset = offset
                 request.fetchLimit = pageSize
@@ -415,7 +430,14 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                     if row.title != track.title { row.title = track.title; differs = true }
                     if let artist, row.artistName != artist { row.artistName = artist; differs = true }
                     if let album = track.albumName ?? track.album?.title, row.albumName != album { row.albumName = album; differs = true }
-                    if differs { changed += 1 }
+                    guard differs else { continue }
+                    result.changed += 1
+                    // Only a row this device wrote goes back up; each device corrects and uploads its own.
+                    if ListenOrigin.synced.map(\.rawValue).contains(row.origin),
+                       !row.id.contains(ListenRecord.authorSeparator)
+                        || ownDeviceID.map({ row.id.hasPrefix($0 + ListenRecord.authorSeparator) }) == true {
+                        result.ownDays.insert(calendar.startOfDay(for: row.startedAt))
+                    }
                 }
                 if context.hasChanges {
                     try context.save()
@@ -423,7 +445,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                 }
                 context.reset()
             }
-            return changed
+            return result
         }
     }
 

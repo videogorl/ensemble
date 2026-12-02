@@ -1596,12 +1596,19 @@ simulator or device.
 - Hide an Apple Music artist whose song is in Replay: the shelf and the list drop it (ranks renumber) and Play and
   Shuffle skip it.
 
-## Stats: imported plays follow Plex renames (feat/stats-replay-view)
+## Stats: plays follow library renames, credited to the album artist (feat/stats-replay-view)
 
 Unit-tested on an in-memory store only; not run against a real library.
 
+- First sync after this build: Ensemble's own past plays switch from the track artist to the album artist, and the
+  affected iCloud days upload again once. A second device shows the new names after it downloads them (or after its
+  own library sync). Features no longer count under the featured artist.
+- A compilation's plays count under "Various Artists".
+- Apple Music: rows carry the library song id, so they follow the library's names too (Apple's album artist is the
+  song's artist, so nothing visible changes).
+
 - After a Plex library sync, rename an artist in Plex (or merge two): once the sync finishes, Stats shows the new
-  name for the old plays of that artist's tracks (Top Artists, Insights). Plays of a deleted track keep the old name.
+  name for the old plays (imported and your own) of that artist's tracks (Top Artists, Insights). Plays of a deleted track keep the old name.
 - Unknown until the merge is done: whether Plex keeps each track's rating key when two artists merge. If keys change,
   old plays keep their old artist name (they only follow while the track's key still exists).
 - Cost: one pass over the imported rows per sync in pages of 500; a normal sync writes nothing.

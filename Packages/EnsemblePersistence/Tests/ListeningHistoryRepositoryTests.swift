@@ -218,7 +218,7 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(own.last?.named(forAuthor: "me").id, "me:legacy-uuid")
     }
 
-    func testRenamesInTheLibraryReachImportedPlaysOfTracksThatStillExist() async throws {
+    func testRenamesInTheLibraryReachEveryPlayOfTracksThatStillExist() async throws {
         let stack = CoreDataStack.inMemory()
         try await stack.performBackgroundContext { context in
             let album = CDAlbum(context: context)
@@ -237,29 +237,33 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
             try context.save()
         }
         let repository = ListeningHistoryRepository(coreDataStack: stack)
-        func row(_ id: String, track: String, artist: String, origin: ListenOrigin) -> ListenRecord {
+        func row(_ id: String, track: String, artist: String, origin: ListenOrigin, at: TimeInterval = 5) -> ListenRecord {
             ListenRecord(
                 id: id, sourceCompositeKey: source, trackKey: track, title: "Make Me Feel", artistName: artist,
-                albumName: "Old Album", startedAt: Date(timeIntervalSince1970: origin == .ensemble ? 90_000 : 5),
-                completed: true, origin: origin
+                albumName: "Old Album", startedAt: Date(timeIntervalSince1970: at), completed: true, origin: origin
             )
         }
         _ = try await repository.importListens([
             row("plex:1", track: "t1", artist: "Janelle Mon\u{FFFD}e", origin: .plexHistory),
             row("plex:2", track: "gone", artist: "Old Name", origin: .plexHistory),
         ])
-        try await repository.record(row("mine", track: "t1", artist: "Track Artist", origin: .ensemble))
+        try await repository.record(row("me:1", track: "t1", artist: "Janelle Monáe feat. X", origin: .ensemble, at: 200_000))
+        _ = try await repository.upsertSyncedListens([row("other:1", track: "t1", artist: "Track Artist", origin: .ensemble, at: 400_000)])
 
-        var changed = try await repository.refreshImportedNames(sourceCompositeKey: source)
-        XCTAssertEqual(changed, 1)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc)
+        XCTAssertEqual(refresh.changed, 3)
+        XCTAssertEqual(refresh.ownDays, [Date(timeIntervalSince1970: 172_800)], "only the row this device wrote is re-uploaded")
         let rows = Dictionary(uniqueKeysWithValues: try await repository.fetchListens(limit: 10).map { ($0.id, $0) })
         XCTAssertEqual(rows["plex:1"]?.artistName, "Janelle Monáe")
         XCTAssertEqual(rows["plex:1"]?.albumName, "New Album")
+        XCTAssertEqual(rows["me:1"]?.artistName, "Janelle Monáe")
+        XCTAssertEqual(rows["other:1"]?.artistName, "Janelle Monáe")
         XCTAssertEqual(rows["plex:2"]?.artistName, "Old Name", "a track the library lacks keeps its snapshot")
-        XCTAssertEqual(rows["mine"]?.artistName, "Track Artist", "Ensemble's own rows are not touched")
 
-        changed = try await repository.refreshImportedNames(sourceCompositeKey: source)
-        XCTAssertEqual(changed, 0)
+        refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc)
+        XCTAssertEqual(refresh, ListenNameRefresh())
     }
 
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {

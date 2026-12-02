@@ -12,6 +12,7 @@ public actor ListeningHistoryImporter {
     private let history: ListeningHistoryRepositoryProtocol
     private let cursors: SyncCursorRepositoryProtocol
     private let defaults: UserDefaults
+    private let sync: ListeningSyncService?
     private let now: () -> Date
     private var running: Set<String> = []
     private var lastStart: [String: Date] = [:]
@@ -20,6 +21,7 @@ public actor ListeningHistoryImporter {
         history: ListeningHistoryRepositoryProtocol,
         cursors: SyncCursorRepositoryProtocol,
         defaults: UserDefaults = .standard,
+        sync: ListeningSyncService? = nil,
         pageSize: Int = 200,
         now: @escaping () -> Date = Date.init
     ) {
@@ -27,16 +29,24 @@ public actor ListeningHistoryImporter {
         self.history = history
         self.cursors = cursors
         self.defaults = defaults
+        self.sync = sync
         self.now = now
     }
 
-    /// Carries the library's current names into the source's imported plays after its library synced,
-    /// for tracks that are still there. Only existing rows change; a source that read nothing changes nothing.
+    /// Carries the library's current names into the source's plays after its library synced, for tracks
+    /// that are still there. Only existing rows change; a source that read nothing changes nothing. Rows
+    /// this device uploads to iCloud are queued again.
     func refreshNames(source: MusicSourceIdentifier) async {
         guard SettingsManager.isListeningHistoryEnabled(in: defaults) else { return }
         do {
-            let changed = try await history.refreshImportedNames(sourceCompositeKey: source.compositeKey)
-            if changed > 0 { EnsembleLogger.info("Listening history names refreshed for \(changed) plays of a \(source.type.rawValue) source") }
+            let refresh = try await history.refreshNamesFromLibrary(
+                sourceCompositeKey: source.compositeKey, ownDeviceID: sync?.deviceID,
+                calendar: sync?.calendar ?? ListeningDay.utc
+            )
+            if !refresh.ownDays.isEmpty { await sync?.reupload(days: refresh.ownDays) }
+            if refresh.changed > 0 {
+                EnsembleLogger.info("Listening history names refreshed for \(refresh.changed) plays of a \(source.type.rawValue) source")
+            }
         } catch {
             EnsembleLogger.error("Listening history names were not refreshed: \(error.localizedDescription)")
         }

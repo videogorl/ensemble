@@ -60,6 +60,24 @@ final class ListeningRecorderTests: XCTestCase {
         }
     }
 
+    func testEveryPlayIsCreditedToTheAlbumArtist() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        var track = makeTrack(id: "1")
+        track = Track(
+            id: "1", key: track.key, title: track.title, artistName: "Guest Artist", albumArtistName: "Various Artists",
+            duration: 100, sourceCompositeKey: track.sourceCompositeKey
+        )
+        for second in 0...95 {
+            recorder.observe(track: track, time: Double(second), duration: 100)
+            clock.advance(1)
+        }
+        recorder.finish()
+        try await store.waitForRows(1)
+        XCTAssertEqual(store.rows.first?.artistName, "Various Artists")
+    }
+
     func testClearDropsTheListenInProgressAndTheNextOneCountsFromTheClear() async throws {
         let store = StubListeningStore()
         let clock = Clock()

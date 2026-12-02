@@ -136,7 +136,8 @@ final class ListeningRecorder {
             sourceCompositeKey: track.sourceCompositeKey ?? "",
             trackKey: track.id,
             title: track.title,
-            artistName: track.artistName ?? track.albumArtistName,
+            // Every play is credited to the album artist; a compilation counts under its own name.
+            artistName: track.albumArtistName ?? track.artistName,
             albumName: track.albumName,
             genreNames: track.genres,
             duration: listen.duration,

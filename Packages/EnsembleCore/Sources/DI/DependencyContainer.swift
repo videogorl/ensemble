@@ -500,7 +500,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 libraryChanges: core.libraryChanges,
                 listeningHistoryImporter: ListeningHistoryImporter(
                     history: core.listeningHistoryRepository,
-                    cursors: core.syncCursorRepository
+                    cursors: core.syncCursorRepository,
+                    sync: core.cloudSyncService.listeningSync
                 ),
                 listeningPlayCountImporter: ListeningPlayCountImporter(
                     history: core.listeningHistoryRepository,

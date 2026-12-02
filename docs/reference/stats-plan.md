@@ -251,9 +251,13 @@ check. Physical iPhone checks owed by each step go in
   plays from before the Clear are not imported again, from any source.
 - **Imported Plex plays** carry the device they were played on.
 - **Week** is the past seven days, not the calendar week.
-- **Imported plays follow the library's current names** (title, album artist, album) while their track still
-  exists in the source's library, so a Plex rename or merge reaches past plays. A play whose track is gone keeps
-  its snapshot. Plays Ensemble recorded itself keep the names they were recorded with.
+- **Every play is credited to the album artist**, matching Plex history and yearly recaps; a compilation counts
+  under "Various Artists". Ensemble records the album artist (falling back to the track artist).
+- **All plays follow the library's current names** (title, album artist, album) while their track exists in the
+  source's library, so a Plex rename or merge reaches past plays, Ensemble's own and imported alike. A play whose
+  track is gone keeps its snapshot. Rows this device wrote are uploaded to iCloud again when a refresh changes them;
+  another device's rows are corrected locally only, and a later download of its older copy can put the old name back
+  until the next library sync corrects it again.
 
 ## 7. Risks
 
