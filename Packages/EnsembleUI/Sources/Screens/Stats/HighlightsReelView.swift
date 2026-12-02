@@ -55,6 +55,12 @@ struct HighlightsBackdrop: View {
     private var hueShift: Angle { .degrees(Self.hueShifts[variant % Self.hueShifts.count]) }
 
     var body: some View {
+        // The photo is laid out inside a clear view of the proposed size. As a plain ZStack child, a filled,
+        // resizable photo reports its own (larger) size, and the whole reel was laid out that wide.
+        Color.clear.overlay { layers }.clipped()
+    }
+
+    private var layers: some View {
         ZStack {
             if let photo {
                 Color.black
@@ -76,7 +82,6 @@ struct HighlightsBackdrop: View {
             // A scrim under the text, for contrast on either backdrop.
             Color.black.opacity(photo == nil ? 0.32 : 0.45)
         }
-        .clipped()
     }
 }
 

@@ -406,6 +406,35 @@ struct StatsSourceMenu: View {
 
     private var sources: [(key: String, label: String)] { Self.sources(in: deps) }
 
+    /// The enabled sources by server, each with its libraries named by library alone; Apple Music is one row
+    /// of its own under no server.
+    private var serverSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
+        var sections: [(id: String, title: String?, libraries: [(key: String, name: String)])] = []
+        for source in deps.accountManager.enabledSources() {
+            let key = source.compositeKey
+            guard let presentation = deps.accountManager.sourcePresentation(for: key) else { continue }
+            let isAppleMusic = source.type == .appleMusic
+            let id = isAppleMusic ? key : "\(source.accountId)|\(source.serverId)"
+            let name = isAppleMusic ? presentation.serverName : presentation.libraryName
+            if let index = sections.firstIndex(where: { $0.id == id }) {
+                sections[index].libraries.append((key, name))
+            } else {
+                let title = isAppleMusic ? nil : DemoModeRedaction.serverName(
+                    presentation.serverName, isEnabled: deps.settingsManager.demoModeEnabled
+                )
+                sections.append((id, title, [(key, name)]))
+            }
+        }
+        return sections
+    }
+
+    @ViewBuilder
+    private func libraryRows(_ libraries: [(key: String, name: String)]) -> some View {
+        ForEach(libraries, id: \.key) { library in
+            Text(library.name).tag(String?.some(library.key))
+        }
+    }
+
     private var selectedLabel: String {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
@@ -421,8 +450,12 @@ struct StatsSourceMenu: View {
         Menu {
             Picker("Source", selection: sourceBinding) {
                 Text("All Sources").tag(String?.none)
-                ForEach(sources, id: \.key) { source in
-                    Text(source.label).tag(String?.some(source.key))
+                ForEach(serverSections, id: \.id) { section in
+                    if let title = section.title {
+                        Section(title) { libraryRows(section.libraries) }
+                    } else {
+                        Section { libraryRows(section.libraries) }
+                    }
                 }
             }
         } label: {

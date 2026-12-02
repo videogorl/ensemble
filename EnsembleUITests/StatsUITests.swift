@@ -395,6 +395,8 @@ final class StatsUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.2)
                 log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
+                let windowWidth = app.windows.firstMatch.frame.width
+                check(el(page).frame.width <= windowWidth + 1, "reel page \(name) is no wider than the screen (\(el(page).frame.width) of \(windowWidth))")
             }
             if page == "stats.highlights.page.summary" { break }
             let before = current
