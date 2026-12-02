@@ -29,21 +29,9 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         launch(user: "user-a")
         try seedLibrary(title: "ZZ Test Library", count: 3)
 
-        // Create from the New Playlist sheet, as a Shared Playlist.
+        // Create from the New Playlist menu's Shared Playlist item.
         clearListFilter()
-        app.buttons["New Playlist"].tap()
-        let name = app.textFields["Playlist name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 10), "No create sheet: \(excerpt())")
-        name.tap()
-        name.typeText("ZZ Test Edit One")
-        let shared = app.switches["createPlaylist.shared"]
-        XCTAssertTrue(shared.waitForExistence(timeout: 5), "No Shared Playlist choice: \(excerpt())")
-        XCTAssertTrue(shared.isEnabled)
-        // The switch fills its row: tap its knob end, not the label.
-        if shared.value as? String != "1" { shared.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        // Never create a real Plex playlist by mistake.
-        XCTAssertEqual(shared.value as? String, "1", "The Shared Playlist switch didn't turn on")
-        app.buttons["Create"].tap()
+        createSharedFromMenu(named: "ZZ Test Edit One")
         XCTAssertTrue(reveal("ZZ Test Edit One"), "The created playlist didn't appear")
 
         // Add a song from one place: a row of the library-seeded Shared Playlist.
@@ -106,6 +94,40 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         app.buttons["cloudPlaylist.detail.menu.delete"].tap()
         app.alerts.buttons["Delete"].tap()
         XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20))
+    }
+
+    // MARK: - Filter rows
+
+    func testCreateFromAFilterWithNoMatch() throws {
+        launch(user: "user-a")
+        link("debug/cloud-playlists?action=memoryseed&user=user-a&title=ZZ%20Test%20Mine&songs=Mine&count=2")
+        XCTAssertTrue(reveal("ZZ Test Mine"))
+
+        // A filter with matches shows no create rows.
+        setListFilter("ZZ Test Mi")
+        XCTAssertTrue(reveal("ZZ Test Mine"))
+        XCTAssertFalse(app.buttons["playlists.createFromFilter.shared"].exists, "Create rows show beside a match")
+
+        // No match: both rows, naming the text.
+        setListFilter("ZZ Test Filter Made")
+        let source = app.buttons["playlists.createFromFilter.source"]
+        let shared = app.buttons["playlists.createFromFilter.shared"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20), "No source row: \(excerpt())")
+        XCTAssertTrue(shared.exists)
+        XCTAssertEqual(shared.label, "Create Shared Playlist \"ZZ Test Filter Made\"")
+
+        // Create Playlist opens the sheet with the name filled in. Cancel: never create a real Plex playlist.
+        source.tap()
+        let field = app.textFields["Playlist name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No create sheet: \(excerpt())")
+        XCTAssertEqual(field.value as? String, "ZZ Test Filter Made")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(waitFor { !field.exists }, "The sheet stayed open")
+
+        // Create Shared Playlist creates at once, and the rows give way to the new row.
+        shared.tap()
+        XCTAssertTrue(reveal("ZZ Test Filter Made"), "The created playlist didn't appear")
+        XCTAssertTrue(waitFor { !self.app.buttons["playlists.createFromFilter.shared"].exists }, "The create rows stayed after a match appeared")
     }
 
     // MARK: - Repeated songs
@@ -174,22 +196,13 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         link("debug/cloud-playlists?action=memoryseed&user=user-a&title=ZZ%20Test%20Mine&songs=Mine&count=2")
         XCTAssertTrue(reveal("ZZ Test Mine"))
 
-        // A create sheet left open across the switch.
+        // A name prompt left open across the switch.
         clearListFilter()
-        app.buttons["New Playlist"].tap()
-        let name = app.textFields["Playlist name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 10))
-        name.tap()
-        name.typeText("ZZ Test Orphan")
-        let shared = app.switches["createPlaylist.shared"]
-        // The switch fills its row: tap its knob end, not the label.
-        if shared.value as? String != "1" { shared.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
-        // Never create a real Plex playlist by mistake.
-        XCTAssertEqual(shared.value as? String, "1", "The Shared Playlist switch didn't turn on")
+        let prompt = openSharedNamePrompt()
+        prompt.tap()
+        prompt.typeText("ZZ Test Orphan")
         link("debug/cloud-playlists?action=memoryuser&user=user-b")
-        XCTAssertTrue(app.staticTexts["Reopen New Playlist to use the current iCloud account."].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.buttons["Create"].isEnabled, "The old sheet can still create under a different iCloud account")
-        app.buttons["Cancel"].tap()
+        XCTAssertTrue(waitFor { !self.app.alerts.firstMatch.exists }, "The old name prompt stayed open under a different iCloud account: \(excerpt())")
 
         // A rename alert left open across the switch.
         link("debug/cloud-playlists?action=memoryuser&user=user-a")
@@ -216,13 +229,15 @@ final class SharedPlaylistEditingUITests: XCTestCase {
 
         // Signed out: editing is off, but the saved playlist stays readable.
         link("debug/cloud-playlists?action=memoryuser&signedout=1")
-        XCTAssertTrue(waitFor { !self.app.switches["createPlaylist.shared"].exists })
         clearListFilter()
-        app.buttons["New Playlist"].tap()
-        let toggle = app.switches["createPlaylist.shared"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-        XCTAssertFalse(toggle.isEnabled, "The Shared Playlist choice stayed on while signed out")
+        // The Shared Playlist options are hidden, so the button opens the New Playlist sheet directly.
+        app.buttons["playlists.new"].tap()
+        XCTAssertTrue(app.textFields["Playlist name"].waitForExistence(timeout: 10), "No New Playlist sheet: \(excerpt())")
+        XCTAssertFalse(app.buttons["playlists.new.shared"].exists)
         app.buttons["Cancel"].tap()
+        setListFilter("ZZ Test No Such Playlist")
+        XCTAssertTrue(app.buttons["playlists.createFromFilter.source"].waitForExistence(timeout: 10), "No source row: \(excerpt())")
+        XCTAssertFalse(app.buttons["playlists.createFromFilter.shared"].exists, "The Shared Playlist row shows while signed out")
         XCTAssertTrue(reveal("ZZ Test Mine"), "The saved playlist isn't readable while signed out")
         app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
         let rename = app.buttons["Rename…"]
@@ -232,6 +247,23 @@ final class SharedPlaylistEditingUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// New Playlist menu → New Shared Playlist…: the name prompt's field.
+    @discardableResult
+    private func openSharedNamePrompt() -> XCUIElement {
+        app.buttons["playlists.new"].tap()
+        app.buttons["playlists.new.shared"].tap()
+        let field = app.alerts.textFields["Playlist name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No name prompt: \(excerpt())")
+        return field
+    }
+
+    private func createSharedFromMenu(named name: String) {
+        let field = openSharedNamePrompt()
+        field.tap()
+        field.typeText(name)
+        app.alerts.buttons["Create"].tap()
+    }
 
     private func launch(user: String) {
         app.launchArguments = [

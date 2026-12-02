@@ -1875,6 +1875,17 @@ The simulator ran the seeded library (generated tones) and the in-memory iCloud 
   opening one relaunches the tvOS app).
 - Apple Music: a library-only song stays "Not playable on Apple TV" inside a Shared Playlist.
 
+## Shared Playlist create menu and filter rows
+
+The iPhone run drove the menu, the name prompt and the filter rows on the simulator. Still owed:
+
+- Mac window: the Playlists toolbar's New Playlist menu (New Playlist… and New Shared Playlist…), the name alert, and the
+  filter rows when nothing matches (`Create Playlist "…"`, `Create Shared Playlist "…"`). Signed out of iCloud, or with
+  iCloud Sync off, the button opens the New Playlist sheet directly.
+- iPad sidebar (selection column): the same filter rows under the Playlists filter, and the toolbar menu.
+- A real iCloud account: a Shared Playlist made from the menu and from the filter row appears after iCloud confirms, and
+  signing out of iCloud with the prompt open closes it with the "Reopen New Shared Playlist…" notice.
+
 ## Shared Playlists: whole-branch regression fixes, 2026-12-02
 
 - Mac: start resolving a large Shared Playlist in one window and start a source
