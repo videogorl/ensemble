@@ -1395,3 +1395,13 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Evidence: the Feed heading reads "Recently Played" while the ordering sheet row reads "Recent Plays"
   (`HubOrderingSheet.swift:247`); seen in the Stats UI test screenshots. Impact: cosmetic, the same hub has two
   names. Next step: have the sheet use the hub's own title unless the short name was deliberate.
+
+## Confirmed: the full EnsembleCore test suite hangs in `SyncCoordinatorExecutionTests` (2026-12-01)
+
+- Evidence: a plain `swift test` in `Packages/EnsembleCore` never finishes. It stops making progress inside
+  `SyncCoordinatorExecutionTests` (seen at `testReconciliationPreparationFinishesBeforeProviderCapture`, which first
+  fails at lines 458–459 with no "library"/"playlists" event, and at two neighbouring tests on other commits), with
+  the test process at 0% CPU. It reproduces on `origin/develop` (6284d98f) and on c6ad037a, the commit before Stats
+  step 1, so Stats did not introduce it. `swift test --filter SyncCoordinatorExecutionTests` passes all 12 tests
+  alone, so an earlier test in the full run leaves state behind. Impact: no agent can run the whole Core suite;
+  filtered runs hide it. Next step: bisect by test class to find the test that leaves the state.
