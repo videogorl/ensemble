@@ -16,6 +16,7 @@ public struct StatsView: View {
     @State private var shownCandidates: [StatsEntry] = []
     #if !os(tvOS)
     @State private var highlights: HighlightsSession?
+    @State private var replay: AppleMusicReplay?
     #endif
 
     private static let overviewSongCount = 4
@@ -112,6 +113,7 @@ public struct StatsView: View {
                 shownCandidates = candidates
             }
         }
+        .modifier(AppleMusicReplayLoading(viewModel: viewModel, replay: $replay))
         // The previous period's ranking arrives after the lists, which never wait for it.
         .task(id: viewModel.revision) { await viewModel.loadMovements() }
     }
@@ -133,7 +135,7 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
-                    AppleMusicReplayShelf(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                    if let replay { AppleMusicReplayShelf(replay: replay, nowPlayingVM: nowPlayingVM) }
                     InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
