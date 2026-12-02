@@ -217,7 +217,7 @@ discover Development playlists and the Debug route limits edits to `ZZ Test` pla
 Edits are online and carry the generation of the UI that initiated them. Create saves a
 new zone and then its root. A confirmed root save returns the zone. A definite root
 rejection triggers a best-effort delete of that call's fresh zone. An unclear create
-reports unknown. The next regular database fetch can discover the new zone. Retrying
+reports unknown and queues a refresh to discover the new zone. Retrying
 can create a second playlist with the same name.
 
 Add and Remove use non-atomic batches of up to 200. Add checks the live root before

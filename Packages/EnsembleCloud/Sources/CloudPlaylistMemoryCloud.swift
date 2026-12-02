@@ -25,12 +25,17 @@ public actor CloudPlaylistMemoryCloud {
 
     private var users: [String: User] = [:]
     private var current: String
-    /// Set once by `makeStore` before any use.
-    private var isHeld = false
+    private var isSignedOut = false
+    private enum Hold { case none, feeds, accountAndFeeds }
+    private var hold: Hold
     private var held: [CheckedContinuation<Void, Never>] = []
+    /// Set once by `makeStore` before any use.
     private nonisolated(unsafe) weak var store: CloudPlaylistStore?
 
-    public init(user: String) { current = user }
+    public init(user: String, startsHeld: Bool = false) {
+        current = user
+        hold = startsHeld ? .accountAndFeeds : .none
+    }
 
     /// A store reading and writing this cloud, caching under `directory`.
     public nonisolated func makeStore(directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool) -> CloudPlaylistStore {
@@ -41,22 +46,23 @@ public actor CloudPlaylistMemoryCloud {
 
     /// Changes the signed-in user the way an iCloud account change does: the store hides
     /// its rows, then probes the account.
-    public func switchUser(_ user: String) {
-        current = user
+    public func switchUser(_ user: String?) {
+        isSignedOut = user == nil
+        if let user { current = user }
         store?.accountDidChange()
     }
 
-    /// While held, both change feeds wait, so a test can look at the app between an account change and its fetch.
-    public func setHeld(_ on: Bool) {
-        isHeld = on
-        if !on {
-            held.forEach { $0.resume() }
-            held = []
-        }
+    /// Hold the probe and feeds, or just the feeds to inspect the cache after the probe.
+    public func setHeld(_ on: Bool, includingAccount: Bool = true) {
+        hold = on ? (includingAccount ? .accountAndFeeds : .feeds) : .none
+        held.forEach { $0.resume() }
+        held = []
     }
 
-    private func waitWhileHeld() async {
-        if isHeld { await withCheckedContinuation { held.append($0) } }
+    private func waitWhileHeld(accountProbe: Bool = false) async {
+        while hold == .accountAndFeeds || (!accountProbe && hold == .feeds) {
+            await withCheckedContinuation { held.append($0) }
+        }
     }
 
     /// Adds a playlist for `user` without going through the store; the next fetch discovers it.
@@ -90,8 +96,8 @@ public actor CloudPlaylistMemoryCloud {
 
     private nonisolated var transport: CloudPlaylistTransport {
         CloudPlaylistTransport(
-            accountStatus: { .available },
-            userName: { await self.current },
+            accountStatus: { await self.accountStatus() },
+            userName: { await self.waitWhileHeld(accountProbe: true); return await self.current },
             databaseChanges: { await self.waitWhileHeld(); return await self.databaseChanges(since: $0) },
             zoneChanges: { await self.waitWhileHeld(); return try await self.zoneChanges($0, since: $1) },
             record: { try await self.record($0) },
@@ -99,6 +105,11 @@ public actor CloudPlaylistMemoryCloud {
             deleteZone: { await self.deleteZone($0) },
             modify: { saves, deletes, _ in await self.modify(saves, deletes) }
         )
+    }
+
+    private func accountStatus() async -> CKAccountStatus {
+        await waitWhileHeld(accountProbe: true)
+        return isSignedOut ? .noAccount : .available
     }
 
     private func databaseChanges(since token: Data?) -> CloudPlaylistTransport.DatabasePage {

@@ -1613,3 +1613,5 @@ Still owed:
 
 - iPad: open a Shared Playlist in Slide Over or Split View (compact), widen to full screen, and the same playlist stays
   selected in the sidebar and in the detail.
+- iPad with a test iCloud account: select a Shared Playlist in the browse column, switch sections, and change the iCloud
+  account before returning to Playlists. Verify the saved browse selection clears even if the same rows return read-only.

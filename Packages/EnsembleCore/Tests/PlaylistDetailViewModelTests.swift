@@ -3,6 +3,7 @@ import XCTest
 @testable import EnsembleCore
 import Combine
 import EnsembleAPI
+import EnsembleCloud
 import CoreData
 import EnsemblePersistence
 
@@ -958,6 +959,51 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.displayPlaylists.isEmpty)
         XCTAssertFalse(viewModel.isShowingStaleSnapshot)
     }
+
+    #if DEBUG
+    func testPlaylistViewModelKeepsSharedPlaylistsAfterLibraryDataClearNotification() async throws {
+        PlaylistViewModel.resetLastGoodSnapshotForTesting()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let syncSettings = SyncSettingsManager()
+        let previousSyncSetting = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer { syncSettings.isMasterSyncEnabled = previousSyncSetting }
+        let cloud = CloudPlaylistMemoryCloud(user: "test")
+        let store = cloud.makeStore(directory: folder, isSyncAllowed: { true })
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
+        await cloud.seed(user: "test", title: "Shared", items: [])
+        await service.refresh(.launch)
+
+        let syncCoordinator = makeSyncCoordinator()
+        let repository = MockPlaylistRepository()
+        let context = CoreDataStack.inMemory().viewContext
+        let playlist = makePlaylist(id: "playlist-a", sourceCompositeKey: "plex:account-1:server-1")
+        repository.playlists[repository.playlistKey(
+            ratingKey: playlist.id,
+            sourceCompositeKey: playlist.sourceCompositeKey
+        )] = makeCachedPlaylist(playlist, tracks: [], context: context)
+        let libraryChanges = LibraryChanges()
+        let viewModel = PlaylistViewModel(
+            playlistRepository: repository,
+            syncCoordinator: syncCoordinator,
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator),
+            toastCenter: ToastCenter(),
+            libraryChanges: libraryChanges,
+            cloudPlaylistService: service
+        )
+        viewModel.start()
+        await viewModel.loadPlaylists()
+        XCTAssertEqual(viewModel.playlists.map(\.id), [playlist.id])
+        let sharedID = try XCTUnwrap(viewModel.sortedDisplayPlaylists.compactMap(\.cloudPlaylistID).first)
+
+        repository.playlists.removeAll()
+        libraryChanges.send(.libraryDataCleared)
+        try await waitForPlaylistIDs(viewModel: viewModel, expectedIDs: [])
+        XCTAssertEqual(viewModel.sortedDisplayPlaylists.map(\.cloudPlaylistID), [sharedID])
+        XCTAssertEqual(viewModel.displayPlaylists.map(\.cloudPlaylistID), [sharedID])
+    }
+    #endif
 
     func testPlaylistViewModelReloadsAfterSourceCleanupCompletion() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()

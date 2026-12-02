@@ -20,8 +20,9 @@ import Foundation
 /// (the main iCloud Sync switch must still be on, e.g. launch argument `-<defaults key> YES`):
 /// - `memoryseed&user=user-a|user-b&title=&songs=&count=` (add a playlist titled `title` with `count`
 ///   songs named "<songs> Song n" (default `title`), then fetch; any title, as nothing here is real data)
-/// - `memoryhold&on=1|0` (hold or release the fake's change feeds)
+/// - `memoryhold&on=1|0` (hold or release the account probe and feeds; use `probe=0` for feeds only)
 /// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
+/// - `memoryuser&signedout=1` (report sign-out while keeping the last confirmed local copy)
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
@@ -48,6 +49,16 @@ public enum CloudPlaylistDebugRoute {
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted action=\(action.rawValue)")
         guard service.availability == .available else {
             EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action.rawValue) skipped: iCloud Sync is off, CloudKit is disabled or set unreachable")
+            return true
+        }
+        // Releasing a hold must work while a command in the queue is waiting on it.
+        if action == .memoryhold {
+            let on = query["on"] != "0"
+            let includingAccount = query["probe"] != "0"
+            Task {
+                await service.memoryCloud?.setHeld(on, includingAccount: includingAccount)
+                EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory feeds held=\(on) account held=\(on && includingAccount)")
+            }
             return true
         }
         let previous = tail
@@ -89,10 +100,10 @@ public enum CloudPlaylistDebugRoute {
             )
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded")
         case .memoryhold:
-            await service.memoryCloud?.setHeld(query["on"] != "0")
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory feeds held=\(query["on"] != "0")")
+            break
         case .memoryuser:
-            await service.switchMemoryCloudUser(query["user"] ?? CloudPlaylistService.memoryUsers[0])
+            let user = query["signedout"] == "1" ? nil : query["user"] ?? CloudPlaylistService.memoryUsers[0]
+            await service.switchMemoryCloudUser(user)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory user switched")
         case .create, .seed:
             let title = try testTitle(query["title"])
@@ -206,8 +217,8 @@ extension CloudPlaylistService {
         await refresh(.debug)
     }
 
-    /// Switches the memory cloud's signed-in user; the store reports the account change as it would a real one.
-    func switchMemoryCloudUser(_ user: String) async {
+    /// Switches or signs out the memory account and sends an account-change event.
+    func switchMemoryCloudUser(_ user: String?) async {
         await memoryCloud?.switchUser(user)
     }
 }

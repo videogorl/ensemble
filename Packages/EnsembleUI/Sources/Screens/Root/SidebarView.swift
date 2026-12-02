@@ -401,11 +401,14 @@ public struct SidebarView: View {
             _ = await (libRefresh, pinsLoad, playlistsLoad)
             rebuildCachedSidebarPlaylists()
         }
-        .onChange(of: playlistsVM.sortedDisplayPlaylists) { _, rows in
+        .onChange(of: playlistsVM.sortedDisplayPlaylists) {
             rebuildCachedSidebarPlaylists()
-            if case .cloudPlaylist(let id) = selection, !rows.contains(where: { $0.cloudPlaylistID == id }) {
-                selectSidebar(.library(.playlists))
-            }
+        }
+        .onChange(of: deps.cloudPlaylistService.generation) {
+            clearCloudPlaylistSelections(except: [])
+        }
+        .onChange(of: deps.cloudPlaylistService.playlistIDs) { _, ids in
+            clearCloudPlaylistSelections(except: ids)
         }
         .onChange(of: libraryVM.hasEnabledLibraries) { _, _ in
             rebuildCachedSidebarPlaylists()
@@ -418,6 +421,15 @@ public struct SidebarView: View {
                 isApplyingAuthoritativePlaylistClear = true
                 rebuildCachedSidebarPlaylists()
             }
+        }
+    }
+
+    private func clearCloudPlaylistSelections(except ids: Set<UUID>) {
+        if let id = selectedPlaylist?.cloudPlaylistID, !ids.contains(id) {
+            selectedPlaylist = nil
+        }
+        if case .cloudPlaylist(let id) = selection, !ids.contains(id) {
+            selectSidebar(.library(.playlists))
         }
     }
 

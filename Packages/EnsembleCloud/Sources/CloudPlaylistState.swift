@@ -124,7 +124,8 @@ final class CloudPlaylistAccountGate: Sendable {
             do { try files.saveAccount(next) }
             catch {
                 state.withLock {
-                    if $0.generation == generation {
+                    // A pending check already hid the rows. Another hidden event would queue the same probe again.
+                    if $0.generation == generation, !$0.account.checkPending {
                         $0.generation += 1
                         $0.account.checkPending = true
                         events.yield(.hidden(generation: $0.generation))

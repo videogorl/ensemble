@@ -36,6 +36,11 @@ public final class CloudPlaylistService {
         case list, detail
     }
 
+    private struct VisibleSurface: Hashable {
+        let surface: Surface
+        let id: UUID?
+    }
+
     public var playlists: [CloudPlaylistSummary] { visibleList?.value ?? [] }
     public var isSignedOut: Bool { visibleList?.isSignedOut ?? false }
     /// Capture with the rows or when presenting Create. Pass it back with the action.
@@ -71,7 +76,7 @@ public final class CloudPlaylistService {
     private var accountTask: Task<Void, Never>?
     private var hasStarted = false
     private var isActive = false
-    private var visibleSurfaces: Set<Surface> = []
+    private var visibleSurfaces: Set<VisibleSurface> = []
     private var pollTask: Task<Void, Never>?
     private static let pollInterval: Duration = .seconds(60)
 
@@ -80,22 +85,24 @@ public final class CloudPlaylistService {
     @ObservationIgnored private(set) var memoryCloud: CloudPlaylistMemoryCloud?
     #endif
 
-    public init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {
-        self.syncSettings = syncSettings
+    public convenience init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         if environment["ENSEMBLE_AUTOMATION_MODE"] == "1", environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY"] == "1" {
-            // `..._USER` picks the starting user and `..._FOLDER` a cache folder that outlives the launch.
-            let cloud = CloudPlaylistMemoryCloud(user: environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_USER"] ?? Self.memoryUsers[0])
-            memoryCloud = cloud
+            let cloud = CloudPlaylistMemoryCloud(
+                user: environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_USER"] ?? Self.memoryUsers[0],
+                startsHeld: environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_HOLD"] == "1"
+            )
             let folder = environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_FOLDER"].map { URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("SharedPlaylists-" + UUID().uuidString)
-            store = cloud.makeStore(directory: folder, isSyncAllowed: { await syncSettings.isMasterSyncEnabled })
+            self.init(store: cloud.makeStore(directory: folder, isSyncAllowed: { await syncSettings.isMasterSyncEnabled }),
+                      syncSettings: syncSettings)
+            memoryCloud = cloud
             return
         }
         #endif
         guard cloudSync.isCloudKitEnabled else {
-            store = nil
+            self.init(store: nil, syncSettings: syncSettings)
             return
         }
         let container = CKContainer(identifier: "iCloud.com.videogorl.ensemble")
@@ -106,11 +113,17 @@ public final class CloudPlaylistService {
         #if DEBUG
         // Agent test runs keep their own cache, apart from the real account's playlists.
         if let session = ProcessInfo.processInfo.environment["ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION"].flatMap(UUID.init(uuidString:)) {
-            store = CloudPlaylistStore(container: container, debugSession: session, isSyncAllowed: isSyncAllowed)
+            self.init(store: CloudPlaylistStore(container: container, debugSession: session, isSyncAllowed: isSyncAllowed),
+                      syncSettings: syncSettings)
             return
         }
         #endif
-        store = CloudPlaylistStore(container: container, isSyncAllowed: isSyncAllowed)
+        self.init(store: CloudPlaylistStore(container: container, isSyncAllowed: isSyncAllowed), syncSettings: syncSettings)
+    }
+
+    init(store: CloudPlaylistStore?, syncSettings: SyncSettingsManager) {
+        self.store = store
+        self.syncSettings = syncSettings
     }
 
     /// Stages the saved copy and follows account changes. Initial publication waits for the launch probe.
@@ -153,9 +166,10 @@ public final class CloudPlaylistService {
         updatePolling()
     }
 
-    /// A screen that shows Shared Playlists appeared or disappeared.
-    public func setSurface(_ surface: Surface, visible: Bool) {
-        if visible { visibleSurfaces.insert(surface) } else { visibleSurfaces.remove(surface) }
+    /// Pass the same ID on appearance and disappearance for each screen instance.
+    public func setSurface(_ surface: Surface, visible: Bool, id: UUID? = nil) {
+        let key = VisibleSurface(surface: surface, id: id)
+        if visible { visibleSurfaces.insert(key) } else { visibleSurfaces.remove(key) }
         updatePolling()
     }
 
@@ -275,7 +289,9 @@ public final class CloudPlaylistService {
 
     /// Each command needs a connection and changes the list only after CloudKit confirms.
     public func create(title: String, generation: Int) async throws -> CloudPlaylistCreateResult {
-        try await edit(generation: generation) { try await $0.create(title: title, generation: generation) }
+        let result = try await edit(generation: generation) { try await $0.create(title: title, generation: generation) }
+        if result == .unknown { await refresh(.unconfirmedEdit) }
+        return result
     }
 
     public func rename(zone: String, title: String, generation: Int) async throws {
