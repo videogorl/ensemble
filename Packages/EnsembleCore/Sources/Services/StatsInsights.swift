@@ -17,6 +17,8 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case artistOrbit
     case milestones
     case playlists
+    case deepCuts
+    case charts
 
     public var id: String { rawValue }
 
@@ -24,7 +26,7 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
     /// decodable, so a layout saved with it still loads and simply no longer shows it.
     public static let allCases: [InsightKind] = [
         .listeningTime, .listeningClock, .discovery, .devices, .genres, .decades, .sources,
-        .onRepeat, .topAlbum, .mostSkipped, .artistOrbit, .milestones, .playlists,
+        .onRepeat, .topAlbum, .mostSkipped, .artistOrbit, .milestones, .playlists, .deepCuts, .charts,
     ]
 
     /// The small label at the top of a card.
@@ -44,6 +46,8 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
         case .artistOrbit: return "Artist Orbit"
         case .milestones: return "Milestones"
         case .playlists: return "Playlists & Stations"
+        case .deepCuts: return "Deep Cuts"
+        case .charts: return "Taste vs the Charts"
         }
     }
 }

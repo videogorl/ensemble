@@ -213,7 +213,7 @@ struct InsightDetailView: View {
     }
 
     /// Cards that list their contents themselves have no breakdown to wait for.
-    private var loadsBreakdown: Bool { ![.milestones, .playlists].contains(kind) }
+    private var loadsBreakdown: Bool { ![.milestones, .playlists, .deepCuts, .charts].contains(kind) }
 
     var body: some View {
         ScrollView {
@@ -243,7 +243,7 @@ struct InsightDetailView: View {
                     }
                     if case .trend = card.chart { InsightTrendLegend() }
                     if case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)), total > shares.count,
-                       kind != .mostSkipped, kind != .topAlbum {
+                       ![.mostSkipped, .topAlbum, .deepCuts, .charts].contains(kind) {
                         Text("The bars show the top \(shares.count) of \(total).")
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)

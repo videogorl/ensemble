@@ -27,6 +27,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let statsService: StatsService
     /// Apple's yearly top songs for the Stats shelf; loads once per session.
     public let appleMusicReplay = AppleMusicReplayLoader()
+    public let appleMusicCatalogInsights = AppleMusicCatalogInsightsLoader()
     public let hubRepository: HubRepositoryProtocol
     public let moodRepository: MoodRepository
     public let downloadManager: DownloadManagerProtocol
