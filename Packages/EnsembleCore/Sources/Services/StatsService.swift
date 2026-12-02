@@ -255,6 +255,10 @@ public struct StatsService: Sendable {
     private struct Accumulator {
         var title: String
         var subtitle: String?
+        /// Time heard under each spelling of the name and of the artist: the longest-heard one is shown,
+        /// ties going to the alphabetically first.
+        var titleVotes: [String: TimeInterval] = [:]
+        var subtitleVotes: [String: TimeInterval] = [:]
         var seconds: TimeInterval = 0
         var plays = 0
         var sourceCompositeKey: String
@@ -269,6 +273,16 @@ public struct StatsService: Sendable {
             trackKey = total.trackKey
             heaviestCopySeconds = total.seconds
             add(total, replacingCopy: false)
+            vote(title: title, subtitle: subtitle, seconds: total.seconds)
+        }
+
+        mutating func vote(title: String, subtitle: String?, seconds: TimeInterval) {
+            titleVotes[title, default: 0] += seconds
+            if let subtitle { subtitleVotes[subtitle, default: 0] += seconds }
+        }
+
+        private static func winner(_ votes: [String: TimeInterval]) -> String? {
+            votes.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
         }
 
         mutating func add(_ total: ListenTrackTotal, replacingCopy: Bool = true) {
@@ -284,7 +298,8 @@ public struct StatsService: Sendable {
         func entry(kind: StatsEntry.Kind, id: String) -> StatsEntry {
             StatsEntry(
                 kind: kind,
-                id: "\(kind.rawValue):\(id)", title: title, subtitle: subtitle, seconds: seconds, plays: plays,
+                id: "\(kind.rawValue):\(id)", title: Self.winner(titleVotes) ?? title,
+                subtitle: Self.winner(subtitleVotes) ?? subtitle, seconds: seconds, plays: plays,
                 sourceCompositeKey: sourceCompositeKey, trackKey: trackKey
             )
         }
@@ -299,10 +314,11 @@ public struct StatsService: Sendable {
         var groups: [String: Accumulator] = [:]
         for total in totals {
             guard let id = key(total) else { continue }
+            let names = label(total)
             if groups[id] != nil {
                 groups[id]?.add(total)
+                groups[id]?.vote(title: names.title, subtitle: names.subtitle, seconds: total.seconds)
             } else {
-                let names = label(total)
                 groups[id] = Accumulator(total, title: names.title, subtitle: names.subtitle)
             }
         }
@@ -320,7 +336,7 @@ public struct StatsService: Sendable {
         guard let title = EnsembleMergeIdentity.normalized(title) else { return nil }
         return [
             title,
-            EnsembleMergeIdentity.normalizedArtist(artist) ?? "",
+            StatsArtistKey.key(artist),
             EnsembleMergeIdentity.normalized(album) ?? "",
         ].joined(separator: "|")
     }
@@ -339,7 +355,7 @@ public struct StatsService: Sendable {
     }
 
     static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals, kind: .artist) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
+        grouped(totals, kind: .artist) { StatsArtistKey.key($0.artistName) } label: {
             (artistLabel($0.artistName), nil)
         }
     }
@@ -347,7 +363,7 @@ public struct StatsService: Sendable {
     static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .album) { total in
             guard let album = EnsembleMergeIdentity.normalized(total.albumName) else { return nil }
-            return "\(album)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
+            return "\(album)|\(StatsArtistKey.key(total.artistName))"
         } label: {
             ($0.albumName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", artistLabel($0.artistName))
         }

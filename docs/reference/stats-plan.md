@@ -238,7 +238,13 @@ check. Physical iPhone checks owed by each step go in
 - **All Sources** means the sources connected now. History from a
   disconnected source is kept but not counted.
 - **One song on two sources** counts together when its normalized title,
-  artist and album match.
+  artist and album match. Artist grouping ignores punctuation ("Panic At The
+  Disco" and "Panic! at the Disco" are one artist, as are "AC/DC" and "ACDC";
+  "AC DC" is not, and a name that is only punctuation such as "!!!" stays its
+  own artist). This is Stats only (`StatsArtistKey`); the library's merge
+  identity is unchanged. The spelling heard longest in the period is shown. A
+  name with a lost character (U+FFFD) groups with the one clean artist it
+  matches (`ArtistNameResolver`).
 - **Hidden media** never appears in Stats, but its time still counts in the
   totals.
 - **Clear Listening History** starts the log over from that moment. Plex

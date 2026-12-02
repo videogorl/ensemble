@@ -205,7 +205,7 @@ extension StatsService {
         let resolver = ArtistNameResolver(names: firsts.keys.map { Optional($0) } + snapshot.artists.map { Optional($0.title) })
         var firstByArtist: [String: Date] = [:]
         for (name, date) in firsts {
-            let key = EnsembleMergeIdentity.normalizedArtist(resolver.resolve(name)) ?? ""
+            let key = StatsArtistKey.key(resolver.resolve(name))
             firstByArtist[key] = min(firstByArtist[key] ?? date, date)
         }
         let prefix = "\(StatsEntry.Kind.artist.rawValue):"

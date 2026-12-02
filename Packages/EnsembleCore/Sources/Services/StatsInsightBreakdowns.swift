@@ -14,7 +14,7 @@ private struct BreakdownTally {
         plays += group.plays
         let name = StatsService.artistLabel(group.values["artistName"])
         guard name != StatsService.unknownArtistName else { return }
-        let key = EnsembleMergeIdentity.normalizedArtist(name) ?? name
+        let key = StatsArtistKey.key(name)
         // Spellings of one artist share a key. Show the one heard longest, and never one with a
         // replacement character (damaged source metadata) over a clean one.
         let seconds = group.seconds * scale
@@ -336,7 +336,7 @@ extension StatsService {
         let albumKey = String(album.id.dropFirst("\(StatsEntry.Kind.album.rawValue):".count))
         let totals = try await reader.trackTotals(in: interval, sources: sources).filter { total in
             guard let name = EnsembleMergeIdentity.normalized(total.albumName) else { return false }
-            return "\(name)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")" == albumKey
+            return "\(name)|\(StatsArtistKey.key(total.artistName))" == albumKey
         }
         let songs = Self.songs(from: totals).sorted { ($0.seconds, $1.title) > ($1.seconds, $0.title) }
         let hidden = await hiddenIDs(songs)
