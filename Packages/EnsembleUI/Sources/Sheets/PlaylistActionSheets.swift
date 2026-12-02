@@ -260,7 +260,7 @@ public struct PlaylistPickerSheet: View {
 
     private var filteredPlaylists: [DisplayPlaylist] {
         let preferences = settingsManager.mergingPreferences
-        let grouped = DisplayPlaylist.group(playlists,
+        let grouped = DisplayPlaylist.group(playlists + sharedPlaylists,
             merge: preferences.isEnabled && preferences.mergePlaylists, preferences: preferences)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }

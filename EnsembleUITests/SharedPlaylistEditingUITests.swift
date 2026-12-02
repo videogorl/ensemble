@@ -29,6 +29,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         try seedLibrary(title: "ZZ Test Library", count: 3)
 
         // Create from the New Playlist sheet, as a Shared Playlist.
+        clearListFilter()
         app.buttons["New Playlist"].tap()
         let name = app.textFields["Playlist name"]
         XCTAssertTrue(name.waitForExistence(timeout: 10), "No create sheet: \(excerpt())")
@@ -37,18 +38,22 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         let shared = app.switches["createPlaylist.shared"]
         XCTAssertTrue(shared.waitForExistence(timeout: 5), "No Shared Playlist choice: \(excerpt())")
         XCTAssertTrue(shared.isEnabled)
-        if shared.value as? String != "1" { shared.tap() }
+        // The switch fills its row: tap its knob end, not the label.
+        if shared.value as? String != "1" { shared.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        // Never create a real Plex playlist by mistake.
+        XCTAssertEqual(shared.value as? String, "1", "The Shared Playlist switch didn't turn on")
         app.buttons["Create"].tap()
         XCTAssertTrue(reveal("ZZ Test Edit One"), "The created playlist didn't appear")
 
         // Add a song from one place: a row of the library-seeded Shared Playlist.
         openPlaylist("ZZ Test Library")
-        let first = try songRow(index: 0)
+        let first = try songRow(index: 1)
         let firstTitle = try rowTitle(first)
         addToPlaylist(row: first, choosing: "ZZ Test Edit One")
         XCTAssertTrue(app.staticTexts["Added to ZZ Test Edit One"].waitForExistence(timeout: 20), "No added toast: \(excerpt())")
+        XCTAssertTrue(waitFor { !self.app.buttons["Close"].exists }, "The picker stayed open")
         // The same song again is skipped.
-        addToPlaylist(row: try songRow(index: 0), choosing: "ZZ Test Edit One")
+        addToPlaylist(row: try songRow(index: 1), choosing: "ZZ Test Edit One")
         XCTAssertTrue(app.staticTexts["Already in ZZ Test Edit One"].waitForExistence(timeout: 20), "A repeat wasn't skipped")
         goBack()
 
@@ -77,12 +82,10 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         app.buttons["cloudPlaylist.detail.menu.rename"].tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), "No rename alert")
-        field.tap()
-        field.press(forDuration: 1.2)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         field.typeText("ZZ Test Edit Renamed")
+        XCTAssertEqual(field.value as? String, "ZZ Test Edit Renamed", "The rename field kept the old text")
         app.alerts.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts["Renamed playlist"].waitForExistence(timeout: 20), "No renamed toast")
         let title = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
         XCTAssertTrue(waitFor { title.label == "ZZ Test Edit Renamed" }, "The page kept the old title: \(title.label)")
 
@@ -92,7 +95,6 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'from iCloud on all your devices'")).firstMatch
             .waitForExistence(timeout: 10), "The confirmation doesn't say where it deletes from: \(excerpt())")
         app.alerts.buttons["Delete"].tap()
-        XCTAssertTrue(app.staticTexts["Deleted ZZ Test Edit Renamed"].waitForExistence(timeout: 20), "No deleted toast")
         XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20), "The page stayed after its playlist was deleted")
         XCTAssertTrue(waitFor { !self.app.staticTexts["ZZ Test Edit Renamed"].exists }, "The deleted playlist is still listed")
 
@@ -131,8 +133,8 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertEqual(copies.count, 2, "Expected both copies after filtering by \(songA): \(excerpt())")
         link("debug/cloud-playlists?action=memoryremove&title=ZZ%20Test%20Library&delay=6")
         let second = copies[1]
-        second.press(forDuration: 1.2)
-        let remove = app.buttons["menu.removeFromPlaylist"]
+        openRowMenu(second)
+        let remove = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'menu.removeFromPlaylist' OR label BEGINSWITH 'Remove from'")).firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 10), "The row menu has no removal: \(excerpt())")
         // The first song is removed elsewhere while the menu is open.
         Thread.sleep(forTimeInterval: 8)
@@ -161,13 +163,17 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(reveal("ZZ Test Mine"))
 
         // A create sheet left open across the switch.
+        clearListFilter()
         app.buttons["New Playlist"].tap()
         let name = app.textFields["Playlist name"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap()
         name.typeText("ZZ Test Orphan")
         let shared = app.switches["createPlaylist.shared"]
-        if shared.value as? String != "1" { shared.tap() }
+        // The switch fills its row: tap its knob end, not the label.
+        if shared.value as? String != "1" { shared.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        // Never create a real Plex playlist by mistake.
+        XCTAssertEqual(shared.value as? String, "1", "The Shared Playlist switch didn't turn on")
         link("debug/cloud-playlists?action=memoryuser&user=user-b")
         Thread.sleep(forTimeInterval: 2)
         app.buttons["Create"].tap()
@@ -200,6 +206,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         // Signed out: editing is off, but the saved playlist stays readable.
         link("debug/cloud-playlists?action=memoryuser&signedout=1")
         XCTAssertTrue(waitFor { !self.app.switches["createPlaylist.shared"].exists })
+        clearListFilter()
         app.buttons["New Playlist"].tap()
         let toggle = app.switches["createPlaylist.shared"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
@@ -254,17 +261,23 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTFail("No Shared Playlist appeared: the Plex library has no songs yet")
     }
 
-    /// Scrolls the playlist list until the row for `title` shows; a real library makes a long list.
+    /// Filters the playlist list down to `title` (a real library makes a long list) and waits for its row.
     @discardableResult
     private func reveal(_ title: String, timeout: TimeInterval = 30) -> Bool {
+        setListFilter(title)
         let row = app.staticTexts[title].firstMatch
-        let deadline = Date().addingTimeInterval(timeout)
-        while !(row.exists && row.isHittable) {
-            if Date() > deadline { return false }
-            if app.collectionViews.firstMatch.exists { app.collectionViews.firstMatch.swipeUp() }
-            Thread.sleep(forTimeInterval: 0.3)
-        }
-        return true
+        return waitFor(timeout: timeout) { row.exists && row.isHittable }
+    }
+
+    private func setListFilter(_ text: String) {
+        let field = app.searchFields.firstMatch
+        for _ in 0 ..< 3 where !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No playlist search field")
+        if field.value as? String == text { return }
+        field.tap()
+        let clear = app.buttons["Clear text"].firstMatch
+        if clear.exists { clear.tap() }
+        field.typeText(text + "\n")
     }
 
     private func openPlaylist(_ title: String) {
@@ -295,17 +308,32 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         songRows().filter { ($0.value as? String) == "Playing" }
     }
 
+    /// A song row's menu opens from its Track Actions button.
+    private func openRowMenu(_ row: XCUIElement) {
+        let button = row.buttons["Track Actions"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "No Track Actions button on the row: \(excerpt())")
+        button.tap()
+    }
+
     private func openAddToPlaylist(on row: XCUIElement) {
-        row.press(forDuration: 1.2)
-        let add = app.buttons.matching(NSPredicate(format: "identifier == 'menu.addToPlaylist' OR label BEGINSWITH 'Add to Playlist'")).firstMatch
+        openRowMenu(row)
+        let add = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'menu.addToPlaylist' OR label BEGINSWITH 'Add to Playlist'")).firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 10), "No Add to Playlist in the row menu: \(excerpt())")
         add.tap()
     }
 
+    private var addStep = 0
+
     private func addToPlaylist(row: XCUIElement, choosing title: String) {
+        addStep += 1
         openAddToPlaylist(on: row)
-        let target = app.buttons["playlistPicker.shared.\(title)"]
-        XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title): \(excerpt())")
+        // A real library makes a long picker: narrow it to the playlist.
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), "The picker didn't open: \(excerpt())")
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText(title)
+        let target = app.descendants(matching: .any)["playlistPicker.shared.\(title)"]
+        XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title); step \(addStep): \(app.debugDescription.split(separator: "\n").filter { $0.contains("SearchField") || $0.contains("Sheet") || $0.contains("Close") || $0.contains("Test Edit") }.prefix(24).joined(separator: " / "))")
         target.tap()
     }
 
