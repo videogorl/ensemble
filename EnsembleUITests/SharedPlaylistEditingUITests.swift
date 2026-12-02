@@ -212,6 +212,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         XCTAssertFalse(toggle.isEnabled, "The Shared Playlist choice stayed on while signed out")
         app.buttons["Cancel"].tap()
+        XCTAssertTrue(reveal("ZZ Test Mine"), "The saved playlist isn't readable while signed out")
         app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
         let rename = app.buttons["Rename…"]
         XCTAssertTrue(rename.waitForExistence(timeout: 10))
