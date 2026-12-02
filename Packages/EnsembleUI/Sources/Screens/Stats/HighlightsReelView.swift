@@ -288,8 +288,9 @@ private struct HighlightsPageView: View {
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
-        .padding(.top, 90)
-        .padding(.bottom, page == .summary ? 120 : 90)
+        // The same region on every page: below the progress bars and Close, above the bottom controls.
+        .padding(.top, 150)
+        .padding(.bottom, 130)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .foregroundColor(.white)
         .accessibilityElement(children: .ignore)

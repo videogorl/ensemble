@@ -253,6 +253,48 @@ struct RankMovementMarker: View {
     }
 }
 
+/// One ranked song's row, shared by the Stats overview and the Top Songs page: rank and movement
+/// marker (a column of its own), artwork, title and artist, and optionally the figure it is ranked by.
+struct StatsSongRowLabel: View {
+    let rank: Int
+    let entry: StatsEntry
+    let items: StatsLibraryItems
+    let movement: RankMovement
+    let period: StatsPeriod
+    let subtitle: String
+    var trailing: String?
+
+    var body: some View {
+        HStack(spacing: EnsembleDesign.Spacing.md) {
+            HStack(spacing: 0) {
+                Text("\(rank)")
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                    .frame(width: 28)
+                RankMovementMarker(movement: movement, period: period)
+            }
+            StatsEntryArtwork(kind: .songs, entry: entry, items: items, size: .tiny, dimension: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(EnsembleDesign.Typography.rowPrimary)
+                    .foregroundColor(EnsembleDesign.Color.primaryText)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: EnsembleDesign.Spacing.sm)
+            if let trailing {
+                Text(trailing)
+                    .font(EnsembleDesign.Typography.cardSubtitle.monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 /// Artwork for a ranked entry from its library row, or a placeholder when the song left the library.
 struct StatsEntryArtwork: View {
     let kind: StatsRankingKind

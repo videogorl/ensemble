@@ -167,65 +167,40 @@ private struct StatsEntryList: View {
 
 // MARK: - Songs
 
-/// Top songs as a library track list: the shared header gives Play, Shuffle and Radio, and each
-/// row taps to play and carries the usual context menu. Songs no longer in the library follow
-/// the list, shown but not playable.
+/// Top songs as ranked rows (the same row as Stats' overview, plus the figure ranked by): the page's header
+/// gives Play, Shuffle and Radio, a row taps to play and carries the usual context menu. Songs no longer in
+/// the library stay in the list, dimmed. The native track table has no column for a rank movement marker or
+/// a ranking figure (and the Mac table shows no rank), so the page is a SwiftUI list of at most 100 rows.
 private struct StatsSongsList: View {
     let entries: [StatsEntry]
     let items: StatsLibraryItems
     @Binding var metric: StatsMetric
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
-    @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @State private var currentTrackId: String?
-    @State private var nvmRecentPlaylistTitle: String?
-    @State private var trackListSupplementalMetadataWidth: CGFloat = 0
 
     private var playableTracks: [Track] { entries.compactMap { items.tracks[$0.id] } }
-    /// Each row's rank in the whole ranking and what it is ranked by.
-    private var rowAnnotations: [String: TrackRowAnnotation] {
-        var annotations: [String: TrackRowAnnotation] = [:]
-        for (index, entry) in entries.enumerated() {
-            guard let track = items.tracks[entry.id] else { continue }
-            // The native table's number column is a fixed label, so movement rides with the measure.
-            let measure = metric == .plays ? StatsFormat.plays(entry.plays) : StatsFormat.minutes(entry.seconds)
-            let moved = viewModel.movement(of: entry, rank: index + 1, by: metric).shortText
-            annotations[track.playbackIdentity] = TrackRowAnnotation(
-                rank: index + 1,
-                measure: [measure, moved].compactMap { $0 }.joined(separator: " · ")
-            )
-        }
-        return annotations
-    }
-
-    private var missingEntries: [StatsEntry] { entries.filter { items.tracks[$0.id] == nil } }
 
     var body: some View {
-        TrackListHost(
-            tracks: playableTracks,
-            configuration: NativeTrackListConfiguration(
-                showTrackNumbers: true,
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
-                supplementalMetadataWidth: trackListSupplementalMetadataWidth,
-                rowAnnotations: rowAnnotations,
-                currentTrackId: currentTrackId,
-                availabilityGeneration: deps.trackAvailabilityResolver.availabilityGeneration,
-                activeDownloadTrackIdentities: deps.offlineDownloadService.activeDownloadTrackIdentities,
-                interactionModel: interactionModel
-            ),
-            tableHeaderContent: AnyView(header),
-            tableHeaderRevision: "\(metric.rawValue)|\(entries.count)|\(viewModel.period.offset)|\(viewModel.period.range.rawValue)",
-            tableFooterContent: missingEntries.isEmpty ? nil : AnyView(missingFooter)
-        ) { _, index in
-            nowPlayingVM.play(tracks: playableTracks, startingAt: index)
+        List {
+            Section {
+                header
+                    .listRowInsets(EdgeInsets())
+                    #if !os(tvOS)
+                    .listRowSeparator(.hidden)
+                    #endif
+            }
+            Section {
+                ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                    row(rank: index + 1, entry: entry)
+                }
+            }
         }
-        .measuredWidth(onChange: { width in
-            if abs(trackListSupplementalMetadataWidth - width) > 1 { trackListSupplementalMetadataWidth = width }
-        })
+        .listStyle(.plain)
+        .animation(.default, value: metric)
+        .miniPlayerBottomSpacing()
         .toolbar {
             ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             ToolbarItem {
@@ -246,27 +221,53 @@ private struct StatsSongsList: View {
                 }
             }
         }
-        .nowPlayingTrackListObservation(
-            nowPlayingVM: nowPlayingVM,
-            currentTrackId: $currentTrackId,
-            recentPlaylistTitle: $nvmRecentPlaylistTitle
-        )
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
     }
 
-    private var interactionModel: TrackRowInteractionModel {
-        .nowPlayingActions(
-            nowPlayingVM: nowPlayingVM,
-            deps: deps,
-            navigationCoordinator: navigationCoordinator,
-            recentPlaylistTitle: nvmRecentPlaylistTitle,
-            sourceActionPresenter: sourceActionPresenter
-        ) { tracks in
-            playlistActionRequest = PlaylistActionPresentationHost.request(for: tracks)
-        } onGetInfo: { track in
-            libraryItemInfoRequest = .track(track)
+    @ViewBuilder
+    private func row(rank: Int, entry: StatsEntry) -> some View {
+        let plays = StatsFormat.plays(entry.plays)
+        let minutes = StatsFormat.minutes(entry.seconds)
+        let label = StatsSongRowLabel(
+            rank: rank, entry: entry, items: items,
+            movement: viewModel.movement(of: entry, rank: rank, by: metric), period: viewModel.period,
+            subtitle: entry.subtitle ?? StatsService.unknownArtistName,
+            trailing: metric == .plays ? plays : minutes
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(StatsIdentifiers.row(.songs, rank: rank))
+
+        if let track = items.tracks[entry.id], let index = playableTracks.firstIndex(where: { $0.id == track.id }) {
+            Button { nowPlayingVM.play(tracks: playableTracks, startingAt: index) } label: { label }
+                .buttonStyle(.plain)
+                .contextMenu { menu(for: track) }
+        } else {
+            label.opacity(0.5)
         }
+    }
+
+    private func menu(for track: Track) -> some View {
+        TrackActionsContextMenu(
+            track: track,
+            nowPlayingVM: nowPlayingVM,
+            context: .library,
+            onAddToPlaylist: { selected in playlistActionRequest = PlaylistActionPresentationHost.request(for: [selected]) },
+            onGoToAlbum: {
+                if let destination = NavigationCoordinator.Destination.album(for: track) {
+                    navigationCoordinator.routeFromMenu(to: destination, in: navigationCoordinator.selectedTab)
+                }
+            },
+            onGoToArtist: {
+                if let artistId = track.artistRatingKey {
+                    navigationCoordinator.routeFromMenu(
+                        to: .artist(id: artistId, sourceKey: track.sourceCompositeKey),
+                        in: navigationCoordinator.selectedTab
+                    )
+                }
+            },
+            onGetInfo: { libraryItemInfoRequest = .track(track) }
+        )
     }
 
     private var header: some View {
@@ -295,29 +296,5 @@ private struct StatsSongsList: View {
             .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
             .accessibilityIdentifier(StatsIdentifiers.metricPicker)
         }
-    }
-
-    private var missingFooter: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            EnsembleContentSectionHeader("Not in Your Library")
-            ForEach(missingEntries) { entry in
-                HStack(spacing: EnsembleDesign.Spacing.md) {
-                    StatsEntryArtwork(kind: .songs, entry: entry, items: items, size: .tiny, dimension: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title)
-                            .font(EnsembleDesign.Typography.rowPrimary)
-                            .lineLimit(1)
-                        Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(entry.plays)) · \(StatsFormat.minutes(entry.seconds))")
-                            .font(EnsembleDesign.Typography.rowSecondary)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .opacity(0.5)
-            }
-        }
-        .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        .padding(.vertical, EnsembleDesign.Spacing.lg)
     }
 }

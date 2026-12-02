@@ -71,6 +71,10 @@ public struct StatsView: View {
             }
         }
         .navigationTitle("Stats")
+        // An inline title: a large one drew no title at rest under the pinned period bar and left a gap.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .accessibilityIdentifier(StatsIdentifiers.screen)
         #if !os(tvOS)
         .toolbar {
@@ -257,28 +261,10 @@ public struct StatsView: View {
             guard let track else { return }
             nowPlayingVM.play(tracks: [track])
         } label: {
-            HStack(spacing: EnsembleDesign.Spacing.md) {
-                HStack(spacing: 0) {
-                    Text("\(rank)")
-                        .font(.title3.weight(.bold).monospacedDigit())
-                        .foregroundColor(EnsembleDesign.Color.accent)
-                        .frame(width: 28)
-                    RankMovementMarker(movement: movement(entry, rank), period: viewModel.period)
-                }
-                StatsEntryArtwork(kind: .songs, entry: entry, items: currentItems, size: .tiny, dimension: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title)
-                        .font(EnsembleDesign.Typography.rowPrimary)
-                        .foregroundColor(EnsembleDesign.Color.primaryText)
-                        .lineLimit(1)
-                    Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+            StatsSongRowLabel(
+                rank: rank, entry: entry, items: currentItems, movement: movement(entry, rank), period: viewModel.period,
+                subtitle: "\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))"
+            )
         }
         .buttonStyle(.plain)
         .opacity(track == nil ? 0.5 : 1)
@@ -303,22 +289,17 @@ public struct StatsView: View {
     @ViewBuilder
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
         let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+            // The rank and its movement mark sit above the artwork, never over it or the text below.
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                Text("\(rank)")
+                    .font(.title3.weight(.heavy).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
+            }
             StatsEntryArtwork(
                 kind: .albums, entry: entry, items: currentItems, size: .card,
                 dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
             )
-            .overlay(alignment: .topLeading) {
-                HStack(spacing: 2) {
-                    Text("\(rank)")
-                        .font(.headline.weight(.heavy).monospacedDigit())
-                    RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 12)
-                }
-                    .foregroundColor(EnsembleDesign.Color.onAccent)
-                    .padding(.horizontal, EnsembleDesign.Spacing.sm)
-                    .padding(.vertical, EnsembleDesign.Spacing.xxs)
-                    .background(EnsembleDesign.Color.accent, in: Capsule())
-                    .padding(EnsembleDesign.Spacing.sm)
-            }
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)

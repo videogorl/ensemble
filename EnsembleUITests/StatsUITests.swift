@@ -158,6 +158,7 @@ final class StatsUITests: XCTestCase {
         let labels = (1..<min(4, app.cells.count)).map { cellText(app.cells.element(boundBy: $0)) }
         log("Top Songs rows (Minutes): \(labels)")
         check(minutesLabel.contains("min"), "row 1 shows a minutes measure: \(minutesLabel)")
+        check(minutesLabel.range(of: #"\d+ min"#, options: .regularExpression) != nil && !minutesLabel.contains(" play"), "under Minutes a row carries a minutes figure and no plays figure: \(minutesLabel)")
         check(minutesLabel.hasPrefix("1") || minutesLabel.contains("1,") || minutesLabel.contains("1 "), "row 1 shows its rank: \(minutesLabel)")
 
         let count = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH ' songs'")).allElementsBoundByIndex
@@ -173,6 +174,7 @@ final class StatsUITests: XCTestCase {
             let plays = cellText(app.cells.element(boundBy: 1))
             log("Top Songs rows (Plays): \(plays)")
             check(plays.contains("play"), "row 1 shows a plays measure: \(plays)")
+            check(plays.range(of: #"\d+ plays?"#, options: .regularExpression) != nil && !plays.contains(" min"), "under Plays a row carries a plays figure and no minutes figure: \(plays)")
             metric.buttons.element(boundBy: 0).tap()
             Thread.sleep(forTimeInterval: 2)
         } else {
@@ -442,9 +444,25 @@ final class StatsUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
             // On to what made the number up.
-            if !scrollFullyVisible("insights.detail.breakdown") { app.swipeUp() }
+            // The breakdown's top edge under the pinned bar. If that did not move the page, swipe.
+            let breakdown = el("insights.detail.breakdown")
+            let startY = breakdown.exists ? breakdown.frame.minY : 0
+            let barBottom = (el("stats.period.bar").exists ? el("stats.period.bar").frame.maxY : app.navigationBars.firstMatch.frame.maxY) + 8
+            _ = scrollTo("insights.detail.breakdown")
+            for _ in 0..<6 where breakdown.exists && abs(breakdown.frame.minY - barBottom) > 30 { scrollContent(by: breakdown.frame.minY - barBottom) }
+            if breakdown.exists, abs(breakdown.frame.minY - startY) < 5 { app.swipeUp() }
             Thread.sleep(forTimeInterval: 1)
             shot("\(prefix)-detail-scrolled")
+            // The end of a long list.
+            var previousEnd: Data?
+            for _ in 0..<12 {
+                app.swipeUp()
+                Thread.sleep(forTimeInterval: 0.6)
+                let png = XCUIScreen.main.screenshot().pngRepresentation
+                if png == previousEnd { break }
+                previousEnd = png
+            }
+            shot("\(prefix)-detail-end")
             if kind == "listeningTime" {
                 // The days-listened calendar grid between the pinned bar and the mini player.
                 for _ in 0..<6 { scrollContent(by: -250) }
@@ -500,7 +518,9 @@ final class StatsUITests: XCTestCase {
             if png == previous { break }
             previous = png
         }
-        check(el("stats.period.title").exists && el("stats.period.title").isHittable, "the period bar stays pinned while the page is scrolled")
+        let pinned = el("stats.period.bar")
+        let navBottom = app.navigationBars.firstMatch.frame.maxY
+        check(pinned.exists && abs(pinned.frame.minY - navBottom) < 24, "the period bar stays pinned under the navigation bar while the page is scrolled (bar minY \(Int(pinned.frame.minY)), nav bottom \(Int(navBottom)))")
         if let last = insightIdentifiers().last {
             check(el(last).frame.maxY <= visibleBottom + 1, "the Insights teaser's last card ends above the mini player (\(Int(el(last).frame.maxY)) vs \(Int(visibleBottom)))")
         }
@@ -513,8 +533,12 @@ final class StatsUITests: XCTestCase {
         try openStats()
         try tapRange(1)
         Thread.sleep(forTimeInterval: 5)
-        for (name, id) in [("artists", "stats.artists.row.1"), ("songs", "stats.songs.row.4"), ("albums", "stats.albums.row.1")] {
-            guard scrollFullyVisible(id) else { log("FAIL could not scroll \(id) into view"); XCTFail("could not scroll \(id) into view"); continue }
+        for (name, id, heading) in [("artists", "stats.artists.row.1", "Top Artists"), ("songs", "stats.songs.row.4", "Top Songs"), ("albums", "stats.albums.row.1", "Top Albums")] {
+            guard scrollTo(id) else { log("FAIL could not scroll \(id) into view"); XCTFail("could not scroll \(id) into view"); continue }
+            // The section's heading just under the pinned bar, so the whole section is above the mini player.
+            let title = app.staticTexts[heading].firstMatch
+            let top = (el("stats.period.bar").exists ? el("stats.period.bar").frame.maxY : app.navigationBars.firstMatch.frame.maxY) + 8
+            for _ in 0..<6 where title.exists && abs(title.frame.minY - top) > 24 { scrollContent(by: title.frame.minY - top) }
             Thread.sleep(forTimeInterval: 1)
             shot("10-stats-month-top-\(name)")
         }

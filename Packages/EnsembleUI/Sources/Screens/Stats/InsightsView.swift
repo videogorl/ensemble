@@ -220,6 +220,12 @@ struct InsightDetailView: View {
                         .frame(height: card.chart.isShares ? nil : kind == .artistOrbit ? 360 : 260)
                         .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
                     if case .trend = card.chart { InsightTrendLegend() }
+                    if case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)), total > shares.count,
+                       kind != .mostSkipped, kind != .topAlbum {
+                        Text("The bars show the top \(shares.count) of \(total); all \(total) are listed below.")
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    }
                     breakdownSection(card)
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
                         ForEach(card.facts.filter { !($0.contains("streak") && kind == .listeningTime) }, id: \.self) { fact in
@@ -400,7 +406,8 @@ struct InsightRowsList: View {
                     Text(subtitle)
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: EnsembleDesign.Spacing.sm)
@@ -461,24 +468,43 @@ struct InsightCalendarView: View {
     var body: some View {
         let gridCalendar = gridCalendar
         let peak = max(calendar.minutes.values.max() ?? 1, 1)
+        let monthLabels = monthLabels
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
             Text(streakLine)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: Self.gap) {
-                        ForEach(weeks, id: \.self) { week in
-                            VStack(spacing: Self.gap) {
-                                ForEach(0..<7, id: \.self) { offset in
-                                    cell(on: gridCalendar.date(byAdding: .day, value: offset, to: week), peak: peak)
-                                }
-                            }
-                            .id(week)
-                        }
+            HStack(alignment: .top, spacing: Self.gap) {
+                // Weekday letters stay put at the leading edge while the weeks scroll.
+                VStack(spacing: Self.gap) {
+                    Color.clear.frame(height: Self.cell)
+                    ForEach(0..<7, id: \.self) { offset in
+                        Text(gridCalendar.veryShortWeekdaySymbols[(gridCalendar.firstWeekday - 1 + offset) % 7])
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                            .frame(width: Self.cell, height: Self.cell)
                     }
                 }
-                .onAppear { if let last = weeks.last { proxy.scrollTo(last, anchor: .trailing) } }
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: Self.gap) {
+                            ForEach(Array(weeks.enumerated()), id: \.element) { index, week in
+                                VStack(spacing: Self.gap) {
+                                    Text(monthLabels[index])
+                                        .font(EnsembleDesign.Typography.cardMetadata)
+                                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                        .frame(width: Self.cell, height: Self.cell, alignment: .leading)
+                                    ForEach(0..<7, id: \.self) { offset in
+                                        cell(on: gridCalendar.date(byAdding: .day, value: offset, to: week), peak: peak)
+                                    }
+                                }
+                                .id(week)
+                            }
+                        }
+                    }
+                    .onAppear { if let last = weeks.last { proxy.scrollTo(last, anchor: .trailing) } }
+                }
             }
             if let note = calendar.note {
                 Text(note)
@@ -489,6 +515,20 @@ struct InsightCalendarView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(StatsIdentifiers.insightCalendar)
         .accessibilityLabel("Listening calendar. \(streakLine). Listened on \(calendar.minutes.count) days.")
+    }
+
+    /// The month's name over the first week that holds its 1st (and over the first column), skipping a
+    /// label that would run into the one before it.
+    private var monthLabels: [String] {
+        let gridCalendar = gridCalendar
+        var lastLabelled = -3
+        return weeks.enumerated().map { index, week in
+            let firstOfMonth = (0..<7).compactMap { gridCalendar.date(byAdding: .day, value: $0, to: week) }
+                .first { gridCalendar.component(.day, from: $0) == 1 }
+            guard let day = index == 0 ? week : firstOfMonth, index - lastLabelled >= 3 else { return "" }
+            lastLabelled = index
+            return day.formatted(Date.FormatStyle(calendar: gridCalendar).month(.abbreviated))
+        }
     }
 
     private func days(_ count: Int) -> String { count == 1 ? "1 day" : "\(count.formatted()) days" }

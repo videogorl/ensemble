@@ -24,8 +24,8 @@ extension StatsService {
         cards.append(try await discovery(snapshot, interval: interval, sources: sources))
         cards.append(try await devices(interval: interval, sources: sources, total: total))
         try Task.checkCancellation()
-        cards.append(try await genres(interval: interval, sources: sources))
-        cards.append(try await decades(interval: interval, sources: sources))
+        cards.append(try await genres(interval: interval, sources: sources, overall: total))
+        cards.append(try await decades(interval: interval, sources: sources, overall: total))
         cards.append(try await sourceShares(interval: interval, sources: sources, labels: sourceLabels))
         try Task.checkCancellation()
         cards.append(try await onRepeat(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs))
@@ -243,7 +243,7 @@ extension StatsService {
         )
     }
 
-    private func genres(interval: DateInterval, sources: Set<String>?) async throws -> InsightCard? {
+    private func genres(interval: DateInterval, sources: Set<String>?, overall: TimeInterval) async throws -> InsightCard? {
         let groups = try await reader.groups(by: ["genreNames"], matching: .all, in: interval, sources: sources)
         var byGenre: [String: TimeInterval] = [:]
         for group in groups {
@@ -251,10 +251,10 @@ extension StatsService {
             // A listen with several genres splits its time between them.
             for name in names { byGenre[name, default: 0] += group.seconds / Double(names.count) }
         }
-        return shareCard(.genres, from: byGenre, noun: "genre", sentence: { "\($0) made up \($1) of your listening time." })
+        return shareCard(.genres, from: byGenre, noun: "genre", overall: overall, qualifier: "with a genre", sentence: { "\($0) made up \($1) of your listening time." })
     }
 
-    private func decades(interval: DateInterval, sources: Set<String>?) async throws -> InsightCard? {
+    private func decades(interval: DateInterval, sources: Set<String>?, overall: TimeInterval) async throws -> InsightCard? {
         let groups = try await reader.groups(by: ["year"], matching: .withYear, in: interval, sources: sources)
         var byDecade: [Int: TimeInterval] = [:]
         for group in groups {
@@ -262,7 +262,7 @@ extension StatsService {
             byDecade[year / 10 * 10, default: 0] += group.seconds
         }
         let labelled = Dictionary(uniqueKeysWithValues: byDecade.map { ("\($0.key)s", $0.value) })
-        return shareCard(.decades, from: labelled, noun: "decade", chronological: true,
+        return shareCard(.decades, from: labelled, noun: "decade", chronological: true, maxRows: 12, overall: overall, qualifier: "with a known year",
                          sentence: { "Music from the \($0) made up \($1) of your listening time." })
     }
 
@@ -288,17 +288,21 @@ extension StatsService {
         from values: [String: TimeInterval],
         noun: String,
         chronological: Bool = false,
+        maxRows: Int = 6,
+        overall: TimeInterval? = nil,
+        qualifier: String = "",
         sentence: (String, String) -> String
     ) -> InsightCard? {
         let total = values.values.reduce(0, +)
         guard total > 0, let top = values.max(by: { $0.value < $1.value }) else { return nil }
-        var ranked = values.sorted { $0.value > $1.value }.prefix(6).map { $0 }
+        var ranked = values.sorted { $0.value > $1.value }.prefix(maxRows).map { $0 }
         if chronological { ranked.sort { $0.key < $1.key } }
         return InsightCard(
             kind: kind,
             headline: sentence(top.key, Self.percent(top.value / total)),
             number: "\(values.count.formatted())", numberCaption: values.count == 1 ? noun : "\(noun)s",
-            facts: ["\(top.key) led with \(Self.minutes(top.value)) of \(Self.minutes(total))."],
+            // Say so when only part of the listening has this attribute, so the total agrees with the others.
+            facts: ["\(top.key) led with \(Self.minutes(top.value)) of \(Self.minutes(total))\(overall.map { total < $0 * 0.995 } == true ? " \(qualifier)" : "")."],
             chart: .shares(valueName: "Minutes", ranked.map {
                 InsightShare(label: $0.key, value: $0.value / 60, fraction: $0.value / total)
             })

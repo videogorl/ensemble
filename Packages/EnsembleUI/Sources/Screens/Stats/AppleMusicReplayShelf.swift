@@ -119,7 +119,7 @@ private struct AppleMusicReplayPage: View {
 
     private var rowAnnotations: [String: TrackRowAnnotation] {
         Dictionary(
-            replay.tracks.enumerated().map { ($1.playbackIdentity, TrackRowAnnotation(rank: $0 + 1, measure: nil)) },
+            replay.tracks.enumerated().map { ($1.playbackIdentity, TrackRowAnnotation(rank: $0 + 1)) },
             uniquingKeysWith: { first, _ in first }
         )
     }
