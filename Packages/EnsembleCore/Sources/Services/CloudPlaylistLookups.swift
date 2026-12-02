@@ -95,13 +95,13 @@ final class CloudPlaylistLookups {
         self.supportsCatalogSearch = supportsCatalogSearch
     }
 
-    /// iOS only: a library match on tvOS has just a library ID and can't play, and the Mac is Plex-only.
+    /// iOS 18 only, where `AppleMusicConnector` exists: a library match on tvOS has just a library ID and can't
+    /// play, and the Mac is Plex-only.
     nonisolated static var platformSupportsLibraryLookup: Bool {
         #if os(iOS)
-        true
-        #else
-        false
+        if #available(iOS 18, *) { return true }
         #endif
+        return false
     }
 
     /// iOS 18 and tvOS.
@@ -194,7 +194,8 @@ struct LiveCloudPlaylistLookupClient: CloudPlaylistLookupClient {
 
     func librarySongs(titled title: String) async throws -> [AppleMusicLookupSong] {
         #if os(iOS) || os(tvOS)
-        try await AppleMusicCatalogRequestBoundary.run(timeoutNanoseconds: Self.timeoutNanoseconds) {
+        guard #available(iOS 18, *) else { throw CloudPlaylistLookupError.unavailable }
+        return try await AppleMusicCatalogRequestBoundary.run(timeoutNanoseconds: Self.timeoutNanoseconds) {
             try await AppleMusicConnector.librarySongs(titled: title)
         }
         #else
