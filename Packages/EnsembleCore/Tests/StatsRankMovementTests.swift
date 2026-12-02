@@ -11,7 +11,7 @@ extension StatsInsightsTests {
     ) async throws -> [String: RankMovement]? {
         let stats = try await makeService(rows)
         let snapshot = try await stats.snapshot(for: StatsPeriod(range: range), now: now)
-        guard let previous = try await stats.previousRanking(for: snapshot, now: now) else { return nil }
+        guard let previous = try await stats.previousRanking(for: snapshot) else { return nil }
         return Dictionary(uniqueKeysWithValues: snapshot.topSongs(by: metric).enumerated().map { index, entry in
             (entry.title, previous.movement(of: entry, rank: index + 1, by: metric))
         })
@@ -67,5 +67,35 @@ extension StatsInsightsTests {
         XCTAssertEqual(previous.movement(of: entry, rank: 60, by: .minutes), .up(places: 90, from: 150))
         // Heard last period but without a completed play: not ranked by plays, so no "new" marker either.
         XCTAssertEqual(previous.movement(of: entry, rank: 60, by: .plays), RankMovement.same)
+    }
+
+    func testHeardCountsEitherMeasure() {
+        func entry(_ id: String, seconds: TimeInterval, plays: Int) -> StatsEntry {
+            StatsEntry(kind: .song, id: id, title: id, subtitle: nil, seconds: seconds, plays: plays, sourceCompositeKey: "s", trackKey: id)
+        }
+        // Heard last period for a completed play of unknown length: unranked by minutes, but not "new".
+        let unknownLength = entry("song:u", seconds: 0, plays: 2)
+        let previous = StatsPreviousRanking(StatsSnapshot(
+            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 60, previousSeconds: nil,
+            songCount: 2, artistCount: 0, buckets: [], songs: [unknownLength, entry("song:k", seconds: 60, plays: 1)],
+            artists: [], albums: [], sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
+        ))
+        XCTAssertEqual(previous?.movement(of: unknownLength, rank: 3, by: .minutes), RankMovement.same)
+    }
+
+    func testThePreviousPeriodIsTheSnapshotsOwnAndIdentitiesComeFromBothPeriods() async throws {
+        // Last week holds "June"; this week "Jane" and a damaged "J\u{FFFD}ne". Read alone, this week would fold the
+        // damaged name into Jane; with last week's June in the union it matches two clean names and stays apart.
+        let stats = try await makeService([
+            listen("a", artist: "June", at: "2026-11-18T09:00"),
+            listen("b", track: "t2", artist: "Jane", at: "2026-11-25T09:00"),
+            listen("c", track: "t3", artist: "J\u{FFFD}ne", at: "2026-11-26T09:00"),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        XCTAssertEqual(snapshot.previousInterval, DateInterval(start: date("2026-11-17T00:00"), end: date("2026-11-24T00:00")))
+        XCTAssertEqual(snapshot.artistCount, 2)
+        let previous = try await stats.previousRanking(for: snapshot)
+        let jane = try XCTUnwrap(snapshot.topArtists(by: .minutes).first { $0.title == "Jane" })
+        XCTAssertEqual(previous?.movement(of: jane, rank: 1, by: .minutes), .new)
     }
 }

@@ -23,7 +23,7 @@ enum StatsArtistKey {
 /// "Janelle Monáe". A damaged name matches a clean name that has the same normalised form with U+FFFD
 /// standing for any single character, and only when exactly one such clean artist exists. Stored rows are
 /// never rewritten; Stats applies this when it groups.
-struct ArtistNameResolver {
+struct ArtistNameResolver: Equatable, Sendable {
     private static let replacement: Character = "\u{FFFD}"
     /// Normalised clean names with their display spelling, by length (in characters).
     private let candidates: [Int: [String: String]]

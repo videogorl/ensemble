@@ -244,7 +244,15 @@ check. Physical iPhone checks owed by each step go in
   own artist). This is Stats only (`StatsArtistKey`); the library's merge
   identity is unchanged. The spelling heard longest in the period is shown. A
   name with a lost character (U+FFFD) groups with the one clean artist it
-  matches (`ArtistNameResolver`).
+  matches (`ArtistNameResolver`). Merging "A+B" with "AB" is an accepted
+  trade-off of the punctuation rule. One identity mapping, built from the
+  artist names of the shown period and the period before it, serves a load's
+  snapshot, previous-period ranking, cards and breakdowns, so an artist has
+  the same key in all of them; a damaged name that matches two clean names in
+  that union stays its own artist. The library copy used for artwork and
+  playback is the heaviest one heard under the spelling shown.
+- **Hidden artists** are never named in a breakdown row's subtitle; their
+  time stays in the row's numbers.
 - **Hidden media** never appears in Stats, but its time still counts in the
   totals.
 - **Clear Listening History** starts the log over from that moment. Plex

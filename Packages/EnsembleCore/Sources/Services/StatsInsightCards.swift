@@ -30,7 +30,7 @@ extension StatsService {
         try Task.checkCancellation()
         cards.append(try await onRepeat(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs))
         cards.append(await topAlbum(snapshot, hiddenIDs: hiddenIDs))
-        cards.append(try await mostSkipped(interval: interval, sources: sources, hiddenIDs: hiddenIDs))
+        cards.append(try await mostSkipped(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs))
         try Task.checkCancellation()
         cards.append(await artistOrbit(snapshot, hiddenIDs: hiddenIDs))
         cards.append(try await milestones(snapshot, interval: interval, sources: sources, profile: profile))
@@ -65,10 +65,11 @@ extension StatsService {
 
     private func listeningTime(_ snapshot: StatsSnapshot, profile: ListenTimeProfile, interval: DateInterval, now: Date) -> InsightCard? {
         let bars = snapshot.buckets
-        guard bars.count >= 2 else { return nil }
+        guard !bars.isEmpty else { return nil }
+        // One bar (all time over a single year) has nothing to compare: it keeps the streak and the calendar.
         let split = bars.count / 2
         let earlier = bars[..<split], recent = bars[split...]
-        let earlierAverage = earlier.reduce(0) { $0 + $1.minutes } / Double(earlier.count)
+        let earlierAverage = earlier.isEmpty ? 0 : earlier.reduce(0) { $0 + $1.minutes } / Double(earlier.count)
         let recentAverage = recent.reduce(0) { $0 + $1.minutes } / Double(recent.count)
         let range = snapshot.period.range
         let (noun, unit): (String, Calendar.Component) = switch range {
@@ -78,9 +79,12 @@ extension StatsService {
         case .allTime: ("year", .year)
         }
         let headline: String
-        let trend: StatsTrend
+        let trend: StatsTrend?
         let recentSpan = recent.count == 1 ? noun : Self.count(recent.count, noun)
-        if recentAverage > earlierAverage * 1.05 {
+        if bars.count == 1 {
+            headline = "You listened for \(Self.minutes(snapshot.totalSeconds)) this \(noun)."
+            trend = nil
+        } else if recentAverage > earlierAverage * 1.05 {
             headline = "On average, you listened more over the past \(recentSpan)."
             trend = .up
         } else if recentAverage < earlierAverage * 0.95 {
@@ -96,10 +100,12 @@ extension StatsService {
                 ? "Current streak \(Self.count(streak.current, "day")) · longest \(Self.count(streak.longest, "day"))"
                 : "Longest streak \(Self.count(streak.longest, "day")) · no current streak")
         }
-        facts += [
-            "Earlier \(Self.count(earlier.count, noun)): \(Int(earlierAverage.rounded()).formatted()) min a \(noun) on average.",
-            "Past \(Self.count(recent.count, noun)): \(Int(recentAverage.rounded()).formatted()) min a \(noun) on average.",
-        ]
+        if bars.count > 1 {
+            facts += [
+                "Earlier \(Self.count(earlier.count, noun)): \(Int(earlierAverage.rounded()).formatted()) min a \(noun) on average.",
+                "Past \(Self.count(recent.count, noun)): \(Int(recentAverage.rounded()).formatted()) min a \(noun) on average.",
+            ]
+        }
         if let busiest = profile.daySeconds.max(by: { $0.value < $1.value }) {
             facts.append("Busiest day: \(dayName(busiest.key)), \(Self.minutes(busiest.value)).")
         }
@@ -113,10 +119,12 @@ extension StatsService {
             number: "\(Int((snapshot.totalMinutes / Double(bars.count)).rounded()).formatted())",
             numberCaption: "minutes a \(noun), on average",
             facts: facts,
-            chart: .trend(
-                points: bars.map { InsightPoint(date: $0.start, value: $0.minutes) },
-                splitIndex: split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
-            ),
+            chart: bars.count == 1
+                ? .series(points: bars.map { InsightPoint(date: $0.start, value: $0.minutes) }, unit: unit, valueName: "Minutes")
+                : .trend(
+                    points: bars.map { InsightPoint(date: $0.start, value: $0.minutes) },
+                    splitIndex: split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
+                ),
             trend: trend
         )
     }
@@ -201,8 +209,7 @@ extension StatsService {
     ) async throws -> (newArtists: [StatsEntry], firstByEntry: [String: Date])? {
         let firsts = try await reader.firstListens(before: interval.end, sources: sources)
         guard let earliest = firsts.values.min(), earliest < interval.start else { return nil }
-        // A damaged spelling in the history is read as the clean one the period's artists hold.
-        let resolver = ArtistNameResolver(names: firsts.keys.map { Optional($0) } + snapshot.artists.map { Optional($0.title) })
+        let resolver = snapshot.artistNames
         var firstByArtist: [String: Date] = [:]
         for (name, date) in firsts {
             let key = StatsArtistKey.key(resolver.resolve(name))
@@ -325,15 +332,12 @@ extension StatsService {
         sources: Set<String>?,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> InsightCard? {
+        let resolver = snapshot.artistNames
         let best = try await reader.reduceCompletedDays(
             in: interval, sources: sources, calendar: calendar, initial: [String: RepeatDay]()
         ) { best, day, counts in
             var plays: [String: Int] = [:]
-            for count in counts {
-                let key = Self.songKey(title: count.key.title, artist: count.key.artistName, album: count.key.albumName)
-                    ?? "unknown|\(count.key.sourceCompositeKey)|\(count.key.trackKey)"
-                plays[key, default: 0] += count.plays
-            }
+            for count in counts { plays[Self.songKey(count.key, resolver: resolver), default: 0] += count.plays }
             for (key, total) in plays where total >= 2 {
                 if let known = best[key], known.plays >= total { continue }
                 best[key] = RepeatDay(songKey: key, day: day, plays: total, entryID: "\(StatsEntry.Kind.song.rawValue):\(key)")
@@ -348,10 +352,7 @@ extension StatsService {
         let perDay = try await reader.reduceCompletedDays(
             in: interval, sources: sources, calendar: calendar, initial: [Date: Int]()
         ) { perDay, day, counts in
-            let plays = counts.filter {
-                Self.songKey(title: $0.key.title, artist: $0.key.artistName, album: $0.key.albumName)
-                    ?? "unknown|\($0.key.sourceCompositeKey)|\($0.key.trackKey)" == key
-            }.reduce(0) { $0 + $1.plays }
+            let plays = counts.filter { Self.songKey($0.key, resolver: resolver) == key }.reduce(0) { $0 + $1.plays }
             if plays > 0 { perDay[day] = plays }
         }
         return InsightCard(
@@ -408,6 +409,7 @@ extension StatsService {
     /// The songs skipped most, each with its skip count, hidden ones passed over. Copies of one song on
     /// two sources count together.
     func skippedSongs(
+        _ snapshot: StatsSnapshot,
         interval: DateInterval,
         sources: Set<String>?,
         limit: Int,
@@ -417,7 +419,7 @@ extension StatsService {
             by: ["sourceCompositeKey", "trackKey", "title", "artistName", "albumName"], matching: .skippedOnly,
             in: interval, sources: sources
         )
-        let groups = ArtistNameResolver(names: fetched.map { $0.values["artistName"] }).resolving(fetched)
+        let groups = snapshot.artistNames.resolving(fetched)
         var bySong: [String: (entry: StatsEntry, skips: Int)] = [:]
         for group in groups {
             guard let sourceKey = group.values["sourceCompositeKey"], let trackKey = group.values["trackKey"],
@@ -435,11 +437,12 @@ extension StatsService {
     }
 
     private func mostSkipped(
+        _ snapshot: StatsSnapshot,
         interval: DateInterval,
         sources: Set<String>?,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> InsightCard? {
-        let visible = try await skippedSongs(interval: interval, sources: sources, limit: 15, hiddenIDs: hiddenIDs)
+        let visible = try await skippedSongs(snapshot, interval: interval, sources: sources, limit: 15, hiddenIDs: hiddenIDs)
         guard let top = visible.first else { return nil }
         let total = Double(visible.prefix(5).reduce(0) { $0 + $1.skips })
         return InsightCard(

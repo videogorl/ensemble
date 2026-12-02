@@ -16,7 +16,7 @@ public enum RankMovement: Equatable, Sendable {
 public struct StatsPreviousRanking: Equatable, Sendable {
     /// Rank (1 is first) by `StatsEntry.id`, keyed `"<kind>|<metric>"`.
     let ranks: [String: [String: Int]]
-    /// Everything heard in the previous period, whatever the measure.
+    /// Everything heard in the previous period, by either measure: a play of unknown length still counts.
     let heard: Set<String>
 
     init(ranks: [String: [String: Int]], heard: Set<String>) {
@@ -39,7 +39,7 @@ public struct StatsPreviousRanking: Equatable, Sendable {
                 ranks["\(kind.rawValue)|\(metric.rawValue)"] = Dictionary(
                     uniqueKeysWithValues: entries.enumerated().map { ($1.id, $0 + 1) }
                 )
-                if metric == .minutes { heard.formUnion(entries.map(\.id)) }
+                heard.formUnion(entries.map(\.id))
             }
         }
         self.init(ranks: ranks, heard: heard)
@@ -57,24 +57,19 @@ public struct StatsPreviousRanking: Equatable, Sendable {
 }
 
 extension StatsService {
-    /// The ranking of the period before `snapshot`'s, from one grouped fetch. Nil for all time, and when the
-    /// previous period has no listening (the first period of history), so nothing is flagged new.
-    public func previousRanking(
-        for snapshot: StatsSnapshot,
-        sources: Set<String>? = nil,
-        now: Date = Date()
-    ) async throws -> StatsPreviousRanking? {
-        let period = snapshot.period
-        guard period.range.isSteppable, let earliest = try await reader.earliestListen(sources: sources),
-              let interval = interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest),
-              interval.end > earliest else { return nil }
-        let fetched = try await reader.trackTotals(in: interval, sources: sources)
-        let totals = ArtistNameResolver(names: fetched.map(\.artistName)).resolving(fetched)
+    /// The ranking of the period before `snapshot`'s, from one grouped fetch over the span and sources the
+    /// snapshot was built for, with its artist identities. Nil for all time, and when the previous period
+    /// has no listening (the first period of history), so nothing is flagged new.
+    public func previousRanking(for snapshot: StatsSnapshot) async throws -> StatsPreviousRanking? {
+        guard let interval = snapshot.previousInterval else { return nil }
+        let fetched = try await reader.trackTotals(in: interval, sources: snapshot.sources)
+        let totals = snapshot.artistNames.resolving(fetched)
         let songs = Self.songs(from: totals)
         let previous = StatsSnapshot(
-            period: period, interval: interval, totalSeconds: totals.reduce(0) { $0 + $1.seconds }, previousSeconds: nil,
+            period: snapshot.period, interval: interval, totalSeconds: totals.reduce(0) { $0 + $1.seconds }, previousSeconds: nil,
             songCount: songs.count, artistCount: 0, buckets: [],
-            songs: songs, artists: Self.artists(from: totals), albums: Self.albums(from: totals)
+            songs: songs, artists: Self.artists(from: totals), albums: Self.albums(from: totals),
+            sources: snapshot.sources, previousInterval: nil, artistNames: snapshot.artistNames
         )
         return StatsPreviousRanking(previous)
     }

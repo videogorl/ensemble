@@ -9,7 +9,8 @@ final class HighlightReelTests: XCTestCase {
     private func snapshot(seconds: TimeInterval = 3_600) -> StatsSnapshot {
         StatsSnapshot(
             period: StatsPeriod(range: .week), interval: nil, totalSeconds: seconds, previousSeconds: nil,
-            songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: []
+            songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: [],
+            sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         )
     }
 

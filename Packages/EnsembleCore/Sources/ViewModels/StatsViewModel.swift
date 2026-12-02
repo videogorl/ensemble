@@ -145,8 +145,7 @@ public final class StatsViewModel {
         guard let snapshot, movementsRevision != revision else { return }
         let revision = revision
         movementsRevision = revision
-        let scope = sourceCompositeKey.map { [$0] } ?? connectedSources()
-        let ranking = try? await service.previousRanking(for: snapshot, sources: scope)
+        let ranking = try? await service.previousRanking(for: snapshot)
         // A newer snapshot replaced this one while the fetch ran.
         if revision == self.revision { previousRanking = ranking }
     }
@@ -154,9 +153,8 @@ public final class StatsViewModel {
     /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
     public func breakdown(for kind: InsightKind) async -> InsightBreakdown? {
         guard let snapshot else { return nil }
-        let scope = sourceCompositeKey.map { [$0] } ?? connectedSources()
         return try? await service.breakdown(
-            for: kind, snapshot: snapshot, sources: scope, sourceLabels: sourceLabels,
+            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels,
             hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
         )
     }
