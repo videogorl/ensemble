@@ -362,6 +362,8 @@ public class TrackTableViewCell: UITableViewCell {
         }
 
         contentView.alpha = content.isDimmed ? TrackListLayoutMetrics.unavailableRowAlpha : 1
+        // The dimming is also what assistive technologies and UI tests can read.
+        if content.isDimmed { accessibilityTraits.insert(.notEnabled) } else { accessibilityTraits.remove(.notEnabled) }
 
         if showArtwork {
             artwork.show(track, artworkLoader: artworkLoader) { [weak artworkImageView] image in
@@ -936,8 +938,8 @@ struct MediaTrackList: UIViewRepresentable {
                         ToastPayload(
                             style: .warning,
                             iconSystemName: "wifi.slash",
-                            title: availability.userMessage ?? "Not available offline",
-                            message: "Download this track before going offline.",
+                            title: track.unavailableReason ?? availability.userMessage ?? "Not available offline",
+                            message: track.unavailableReason == nil ? "Download this track before going offline." : nil,
                             dedupeKey: "table-offline-track-blocked-\(track.sourceScopedID)"
                         )
                     )

@@ -21,6 +21,8 @@ public struct MediaHeaderData {
     let ratingKey: String?
     let artistRatingKey: String? // Added for cross-navigation
     let trackSourceLabels: [String: String]
+    /// Lets UI tests find the header's title text.
+    let titleIdentifier: String?
 
     public init(
         title: String,
@@ -30,7 +32,8 @@ public struct MediaHeaderData {
         sourceKey: String?,
         ratingKey: String? = nil,
         artistRatingKey: String? = nil,
-        trackSourceLabels: [String: String] = [:]
+        trackSourceLabels: [String: String] = [:],
+        titleIdentifier: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -40,6 +43,7 @@ public struct MediaHeaderData {
         self.ratingKey = ratingKey
         self.artistRatingKey = artistRatingKey
         self.trackSourceLabels = trackSourceLabels
+        self.titleIdentifier = titleIdentifier
     }
 }
 
@@ -94,6 +98,11 @@ public struct PlaylistDetailMenuActions {
     let onRename: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+    let onPlayNext: () -> Void
+    let onPlayLast: () -> Void
+}
+
+public struct CloudDetailMenuActions {
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
 }
@@ -246,6 +255,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private var isAlbum: Bool { configuration.mediaType == .album }
     private var playlistMenuActions: PlaylistDetailMenuActions? {
         if case .playlist(let actions) = configuration.menu { return actions }
+        return nil
+    }
+    private var cloudMenuActions: CloudDetailMenuActions? {
+        if case .cloud(let actions) = configuration.menu { return actions }
         return nil
     }
     private var albumMenuActions: AlbumDetailMenuActions? {
@@ -830,6 +843,28 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
+    /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
+    private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
+        Menu {
+            Button {
+                actions.onPlayNext()
+            } label: {
+                MediaActionLabel(kind: .playNext)
+            }
+            .disabled(playableTracks.isEmpty)
+
+            Button {
+                actions.onPlayLast()
+            } label: {
+                MediaActionLabel(kind: .playLast)
+            }
+            .disabled(playableTracks.isEmpty)
+        } label: {
+            Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
+        }
+        .accessibilityIdentifier("cloudPlaylist.detail.menu")
+    }
+
     private var hasHiddenMediaAction: Bool {
         hiddenIdentity != nil || !hiddenCandidates.isEmpty
     }
@@ -988,6 +1023,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             if let mediaType = mediaType,
                let ratingKey = headerData.ratingKey {
                 pinMenuButton(ratingKey: ratingKey, mediaType: mediaType)
+            } else if let cloudMenuActions {
+                cloudMenuButton(cloudMenuActions)
             }
         } content: {
             detailContent
@@ -1281,6 +1318,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 .font(EnsembleDesign.Typography.sectionTitle)
                 .multilineTextAlignment(textAlignment)
                 .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
+                .if(headerData.titleIdentifier != nil) { $0.accessibilityIdentifier(headerData.titleIdentifier ?? "") }
 
             subtitleView(alignment: textAlignment)
 

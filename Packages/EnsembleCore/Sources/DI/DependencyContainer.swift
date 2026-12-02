@@ -81,6 +81,8 @@ public final class DependencyContainer: @unchecked Sendable {
     public let kvsSyncService: KVSSyncService
     /// Shared Playlists' list and commands; not built on watchOS.
     public let cloudPlaylistService: CloudPlaylistService
+    /// What Shared Playlist pages need to choose the copy that plays on this device.
+    public let cloudPlaylistResolverContext: CloudPlaylistResolverContext
     private let cloudSyncCoordinator: CloudSyncCoordinator
     private var hasScheduledDeferredSyncStartup = false
     private var hasDeferredCloudBootstrap = false
@@ -253,6 +255,15 @@ public final class DependencyContainer: @unchecked Sendable {
         serverHealthChecker = network.serverHealthChecker
         webSocketCoordinator = network.webSocketCoordinator
         trackAvailabilityResolver = network.trackAvailabilityResolver
+        cloudPlaylistResolverContext = MainActor.assumeIsolated {
+            CloudPlaylistResolverContext(
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                settingsManager: core.settingsManager,
+                libraryRepository: core.libraryRepository,
+                availabilityResolver: network.trackAvailabilityResolver
+            )
+        }
 
         syncCoordinator = sync.syncCoordinator
 

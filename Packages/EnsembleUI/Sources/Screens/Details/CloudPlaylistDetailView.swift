@@ -2,80 +2,71 @@ import EnsembleCore
 import EnsembleDesignTokens
 import SwiftUI
 
-/// The basic Shared Playlist page: title, share icon and the songs as plain rows. Playback, menus and
-/// edits arrive with the full detail model.
+/// A Shared Playlist's page: the shared track page with Play, Shuffle and a menu of Play Next and Play Last.
+/// Rows show the copy this device plays; a song none of its sources has stays dimmed and says why when tapped.
 struct CloudPlaylistDetailView: View {
     @State private var viewModel: CloudPlaylistDetailViewModel
+    let nowPlayingVM: NowPlayingViewModel
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(playlistID: UUID, dependencies: DependencyContainer) {
+    init(playlistID: UUID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
-            playlistID: playlistID, service: dependencies.cloudPlaylistService
+            playlistID: playlistID,
+            service: dependencies.cloudPlaylistService,
+            context: dependencies.cloudPlaylistResolverContext,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            settingsManager: dependencies.settingsManager,
+            availabilityResolver: dependencies.trackAvailabilityResolver,
+            libraryChanges: dependencies.libraryChanges
         ))
+        self.nowPlayingVM = nowPlayingVM
     }
 
     var body: some View {
         content
-            .navigationTitle(viewModel.title)
             .accessibilityIdentifier("cloudPlaylist.detail")
             .task { await viewModel.appeared() }
-            .onChange(of: viewModel.service.revision) { Task { await viewModel.load() } }
+            .onChange(of: viewModel.service.revision) { Task { await viewModel.savedCopyChanged() } }
+            // Apple Music authorization changes in Settings, which backgrounds the app.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await viewModel.loadTracks() } }
+            }
             .onDisappear { viewModel.disappeared() }
     }
 
     @ViewBuilder
     private var content: some View {
-        switch viewModel.state {
-        case .loading:
-            EnsembleStateScaffold(kind: .loading, title: "Loading…")
-                .accessibilityIdentifier("cloudPlaylist.detail.loading")
-        case .failed:
+        if viewModel.state == .failed {
             EnsembleStateScaffold(
                 kind: .error, title: "Couldn't Load Playlist",
                 message: "This Shared Playlist isn't available right now."
             )
             .accessibilityIdentifier("cloudPlaylist.detail.failed")
-        case .loaded:
-            List {
-                header
-                if viewModel.songs.isEmpty {
-                    Text("No songs yet")
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .accessibilityIdentifier("cloudPlaylist.detail.empty")
-                }
-                ForEach(viewModel.songs) { song in
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                        Text(song.title)
-                            .font(EnsembleDesign.Typography.rowPrimary)
-                            .lineLimit(1)
-                            .foregroundColor(EnsembleDesign.Color.primaryText)
-                        if let detail = [song.artist, song.album].compactMap({ $0 }).joined(separator: " — ").nilIfEmpty {
-                            Text(detail)
-                                .font(EnsembleDesign.Typography.rowSecondary)
-                                .lineLimit(1)
-                                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("cloudPlaylist.song.\(song.id)")
-                }
-            }
-            .listStyle(.plain)
-            .miniPlayerBottomSpacing()
+        } else {
+            MediaDetailView(
+                viewModel: viewModel,
+                nowPlayingVM: nowPlayingVM,
+                headerData: MediaHeaderData(
+                    title: viewModel.title,
+                    metadataLine: metadataLine,
+                    artworkPath: nil,
+                    sourceKey: nil,
+                    titleIdentifier: "cloudPlaylist.detail.title"
+                ),
+                navigationTitle: viewModel.title,
+                configuration: DetailConfiguration(
+                    menu: .cloud(CloudDetailMenuActions(
+                        onPlayNext: { nowPlayingVM.playNext(viewModel.playableTracks) },
+                        onPlayLast: { nowPlayingVM.playLast(viewModel.playableTracks) }
+                    ))
+                )
+            )
         }
     }
 
-    private var header: some View {
-        HStack(spacing: EnsembleDesign.Spacing.sm) {
-            Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
-                .accessibilityLabel("Shared Playlist")
-            Text(viewModel.title)
-                .font(EnsembleDesign.Typography.rowPrimary)
-                .accessibilityIdentifier("cloudPlaylist.detail.title")
-            Spacer()
-        }
+    private var metadataLine: String {
+        let count = viewModel.tracks.count
+        return "Shared Playlist · \(count) \(count == 1 ? "song" : "songs") · \(viewModel.totalDuration)"
     }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

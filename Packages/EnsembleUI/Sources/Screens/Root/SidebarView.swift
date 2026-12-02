@@ -755,7 +755,7 @@ public struct SidebarView: View {
                 playlistsVM: playlistsVM
             )
         case .cloudPlaylist(let id):
-            CloudPlaylistDetailView(playlistID: id, dependencies: deps)
+            CloudPlaylistDetailView(playlistID: id, nowPlayingVM: nowPlayingVM, dependencies: deps)
         case .pin(let id, let sourceKey, let type):
             pinnedDetailRootView(id: id, sourceKey: sourceKey, type: type)
         case .hidden:

@@ -120,7 +120,7 @@ struct NavigationDestinationFactory {
             detailView
             #endif
         case .cloudPlaylist(let id):
-            CloudPlaylistDetailView(playlistID: id, dependencies: viewModels.dependencies)
+            CloudPlaylistDetailView(playlistID: id, nowPlayingVM: nowPlayingVM, dependencies: viewModels.dependencies)
         case .mergedPlaylist(let title, let isSmart):
             if let displayPlaylist = viewModels.playlists.displayPlaylists.first(where: {
                 $0.cloudPlaylistID == nil
@@ -197,7 +197,7 @@ struct NavigationDestinationFactory {
     @ViewBuilder
     static func selectionDetail(playlist: DisplayPlaylist, nowPlayingVM: NowPlayingViewModel, viewModels: RootScreenModels) -> some View {
         if let id = playlist.cloudPlaylistID {
-            CloudPlaylistDetailView(playlistID: id, dependencies: viewModels.dependencies)
+            CloudPlaylistDetailView(playlistID: id, nowPlayingVM: nowPlayingVM, dependencies: viewModels.dependencies)
                 .id(playlist.id)
         } else if playlist.isMerged {
             MergedPlaylistDetailView(displayPlaylist: playlist, nowPlayingVM: nowPlayingVM, dependencies: viewModels.dependencies)

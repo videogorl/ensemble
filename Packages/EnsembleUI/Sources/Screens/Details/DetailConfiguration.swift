@@ -11,6 +11,8 @@ struct DetailConfiguration {
         case none
         case album(AlbumDetailMenuActions)
         case playlist(PlaylistDetailMenuActions)
+        /// A Shared Playlist: Play Next and Play Last. Rename and Delete arrive with its edit actions.
+        case cloud(CloudDetailMenuActions)
     }
 
     /// Pin behaviour for screens whose item is a group of source items.
