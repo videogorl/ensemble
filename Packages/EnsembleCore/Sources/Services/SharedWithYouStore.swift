@@ -1,9 +1,7 @@
 import EnsembleSiriShared
 import Foundation
 import Observation
-#if canImport(SharedWithYou)
 import SharedWithYou
-#endif
 
 /// Ensemble links that people shared in Messages, as surfaced by Shared with You and matched to the library.
 @MainActor
@@ -12,10 +10,8 @@ public final class SharedWithYouStore {
     public struct Entry: Identifiable, Equatable {
         public let url: URL
         public let displayItem: DisplayHubItem
-        #if canImport(SharedWithYou)
         /// The system highlight that drives the sender attribution. Nil only for debug-injected links.
         public let highlight: SWHighlight?
-        #endif
 
         public var id: String { displayItem.id }
     }
@@ -28,10 +24,8 @@ public final class SharedWithYouStore {
 
     @ObservationIgnored private let resolver: EnsemblePermalinkResolver
     @ObservationIgnored private var resolveTask: Task<Void, Never>?
-    #if canImport(SharedWithYou)
     @ObservationIgnored private var center: SWHighlightCenter?
     @ObservationIgnored private var centerDelegate: CenterDelegate?
-    #endif
 
     public init(resolver: EnsemblePermalinkResolver) {
         self.resolver = resolver
@@ -50,17 +44,10 @@ public final class SharedWithYouStore {
         )
     }
 
-    public static var title: String {
-        #if canImport(SharedWithYou)
-        SWHighlightCenter.highlightCollectionTitle
-        #else
-        "Shared with You"
-        #endif
-    }
+    public static var title: String { SWHighlightCenter.highlightCollectionTitle }
 
     /// Starts watching highlights on first call, then re-matches the current links against the library.
     public func refresh() {
-        #if canImport(SharedWithYou)
         if center == nil {
             let center = SWHighlightCenter()
             let delegate = CenterDelegate { [weak self] in
@@ -70,7 +57,6 @@ public final class SharedWithYouStore {
             self.center = center
             centerDelegate = delegate
         }
-        #endif
 
         let links = currentLinks()
         resolveTask?.cancel()
@@ -85,7 +71,7 @@ public final class SharedWithYouStore {
                         EnsembleLogger.debug("SHARED_WITH_YOU: no match kind=\(permalink.kind.rawValue)")
                         continue
                     }
-                    let entry = link.entry(DisplayHubItem(items: items))
+                    let entry = Entry(url: link.url, displayItem: DisplayHubItem(items: items), highlight: link.highlight)
                     if seen.insert(entry.id).inserted { resolved.append(entry) }
                 } catch is CancellationError {
                     return
@@ -99,42 +85,16 @@ public final class SharedWithYouStore {
         }
     }
 
-    private struct Link {
-        let url: URL
-        #if canImport(SharedWithYou)
-        let highlight: SWHighlight?
-        #endif
-
-        func entry(_ displayItem: DisplayHubItem) -> Entry {
-            #if canImport(SharedWithYou)
-            Entry(url: url, displayItem: displayItem, highlight: highlight)
-            #else
-            Entry(url: url, displayItem: displayItem)
-            #endif
-        }
-    }
-
-    private func currentLinks() -> [Link] {
+    private func currentLinks() -> [(url: URL, highlight: SWHighlight?)] {
         #if DEBUG
         if let injected = ProcessInfo.processInfo.environment["ENSEMBLE_AUTOMATION_SHARED_WITH_YOU_URLS"] {
-            return injected.split(separator: ",").compactMap { URL(string: String($0)) }.map {
-                #if canImport(SharedWithYou)
-                Link(url: $0, highlight: nil)
-                #else
-                Link(url: $0)
-                #endif
-            }
+            return injected.split(separator: ",").compactMap { URL(string: String($0)) }.map { ($0, nil) }
         }
         #endif
-        #if canImport(SharedWithYou)
-        return (center?.highlights ?? []).map { Link(url: $0.url, highlight: $0) }
-        #else
-        return []
-        #endif
+        return (center?.highlights ?? []).map { ($0.url, $0) }
     }
 }
 
-#if canImport(SharedWithYou)
 private final class CenterDelegate: NSObject, SWHighlightCenterDelegate {
     private let onChange: @Sendable () -> Void
 
@@ -146,4 +106,3 @@ private final class CenterDelegate: NSObject, SWHighlightCenterDelegate {
         onChange()
     }
 }
-#endif

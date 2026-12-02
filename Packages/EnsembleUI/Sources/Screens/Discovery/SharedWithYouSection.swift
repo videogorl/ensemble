@@ -13,14 +13,22 @@ struct SharedWithYouSection: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var dependencies
 
+    private var entries: [SharedWithYouStore.Entry] { dependencies.sharedWithYouStore.entries }
+
     var body: some View {
+        if !entries.isEmpty {
+            section
+        }
+    }
+
+    private var section: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
             EnsembleContentSectionHeader(title)
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(dependencies.sharedWithYouStore.entries) { entry in
+                    ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
                             HubItemCard(
                                 displayItem: entry.displayItem,

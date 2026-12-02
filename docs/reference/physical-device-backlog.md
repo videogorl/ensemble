@@ -95,6 +95,21 @@ Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` ro
 - Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
   is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
 
+### Shared with You Feed hub, `feat/shared-with-you-hub`
+
+Needs the iPhone 16 Pro: real highlights exist only on Felicity's phone (links sent to and from Moriah and Lula).
+The simulator proved placement, matching and navigation with injected links (`ENSEMBLE_AUTOMATION_SHARED_WITH_YOU_URLS`),
+which carry no sender, so nothing below ran there.
+
+- Signing: the device build provisions with the new `com.apple.developer.shared-with-you` entitlement (the App ID
+  may need the capability added through automatic signing).
+- Feed shows "Shared with You" third, with a "From …" attribution pill under each card, for Ensemble links received
+  in Messages. Settings › Apps › Messages › Shared with You must be on for Ensemble.
+- Whether links Felicity sent (not only received) appear; the system decides, and the log line
+  `SHARED_WITH_YOU: links=… matched=…` gives the counts.
+- Tapping the pill offers the Messages actions; a link not in the library or Apple Music is left out.
+- The same on the Mac build.
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three
