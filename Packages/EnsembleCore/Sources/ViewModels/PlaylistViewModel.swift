@@ -291,16 +291,7 @@ public final class PlaylistViewModel {
 
     /// Sync playlists from server, then reload from cache. Shared Playlists refresh alongside.
     public func refreshFromServer() async {
-        async let shared: Void = refreshSharedPlaylists()
-        await refreshSourcePlaylistsFromServer()
-        await shared
-    }
-
-    private func refreshSharedPlaylists() async {
-        await cloudPlaylistService?.refresh(.pullToRefresh)
-    }
-
-    private func refreshSourcePlaylistsFromServer() async {
+        cloudPlaylistService?.scheduleRefresh(.pullToRefresh)
         // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading playlists from cache only")

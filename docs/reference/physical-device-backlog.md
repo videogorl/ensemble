@@ -1685,3 +1685,6 @@ MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of
 - iPhone and Mac: open Remove on a Plex playlist row, then refresh so another
   server's track with the same rating key occupies its place. Confirm the menu
   removes only the original membership if it still exists.
+- iPhone and Mac: delay iCloud during foreground activation and pull-to-refresh.
+  Verify Plex refresh, Spotlight on iPhone, and the Mac sync timer proceed while
+  the Shared Playlist pass is still pending.
