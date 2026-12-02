@@ -78,7 +78,7 @@ public final class CloudPlaylistService {
     /// The zone a Shared Playlist's edits name.
     public static func zoneName(for playlistID: UUID) -> String { CloudPlaylistRecord.zoneName(for: playlistID) }
 
-    /// What a Rename or Delete needs, taken when the user chooses it so the generation is the one the list was showing.
+    /// The playlist and generation an edit action was built for.
     public struct EditTarget: Equatable, Sendable {
         public let zone: String
         public let title: String

@@ -396,6 +396,7 @@ public struct PlaylistsView: View {
         return List {
             ForEach(displayedPlaylists) { dp in
                 let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
+                let sharedTarget = dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) }
                 PlaylistRow(
                     displayPlaylist: dp,
                     chipStyle: chipStyle(for: dp),
@@ -405,7 +406,10 @@ public struct PlaylistsView: View {
                 )
                     .contextMenu {
                         if let cloudID = dp.cloudPlaylistID {
-                            SharedPlaylistEditButtons(playlistID: cloudID, renaming: $sharedRenaming, deleting: $sharedDeleting)
+                            SharedPlaylistEditButtons(
+                                target: sharedTarget, reason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: cloudID),
+                                renaming: $sharedRenaming, deleting: $sharedDeleting
+                            )
                         } else if !isPendingCreation {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents
@@ -434,10 +438,8 @@ public struct PlaylistsView: View {
                             }
                         }
                     }
-                    .if(dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) } != nil) { row in
-                        row.standardDeleteSwipeAction {
-                            sharedDeleting = dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) }
-                        }
+                    .if(sharedTarget != nil) { row in
+                        row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
                     }
                     .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
                         row.standardDeleteSwipeAction {

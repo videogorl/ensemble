@@ -1,13 +1,10 @@
 import EnsembleCore
 import SwiftUI
 
-/// Rename and Delete for Shared Playlists, shared by the list, the sidebar and the page. A target is taken when the
-/// user chooses the action, so it carries the generation the screen was showing then; the alert confirms that edit
-/// and no other. Whether iCloud really made the change is the service's answer, shown as a toast.
+/// Rename and Delete for Shared Playlists. The alert confirms the target captured by the action.
 private struct SharedPlaylistEditing: ViewModifier {
     @Binding var renaming: CloudPlaylistService.EditTarget?
     @Binding var deleting: CloudPlaylistService.EditTarget?
-    let onDeleted: () -> Void
     @Environment(DependencyContainer.self) private var deps
     @State private var newTitle = ""
 
@@ -45,10 +42,9 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     private func delete(_ target: CloudPlaylistService.EditTarget) {
         Task {
-            let deleted = await deps.mutationCoordinator.deleteCloudPlaylist(
+            _ = await deps.mutationCoordinator.deleteCloudPlaylist(
                 zone: target.zone, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
             )
-            if deleted { onDeleted() }
         }
     }
 }
@@ -56,33 +52,29 @@ private struct SharedPlaylistEditing: ViewModifier {
 extension View {
     func sharedPlaylistEditing(
         renaming: Binding<CloudPlaylistService.EditTarget?>,
-        deleting: Binding<CloudPlaylistService.EditTarget?>,
-        onDeleted: @escaping () -> Void = {}
+        deleting: Binding<CloudPlaylistService.EditTarget?>
     ) -> some View {
-        modifier(SharedPlaylistEditing(renaming: renaming, deleting: deleting, onDeleted: onDeleted))
+        modifier(SharedPlaylistEditing(renaming: renaming, deleting: deleting))
     }
 }
 
-/// Rename and Delete for a Shared Playlist's row menu. Off, with the reason as a hint, while edits are.
+/// Rename and Delete for a Shared Playlist's row menu, using the target captured with the row.
 struct SharedPlaylistEditButtons: View {
-    let playlistID: UUID
+    let target: CloudPlaylistService.EditTarget?
+    let reason: String?
     @Binding var renaming: CloudPlaylistService.EditTarget?
     @Binding var deleting: CloudPlaylistService.EditTarget?
-    @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
-        let service = deps.cloudPlaylistService
-        let target = service.editTarget(id: playlistID)
-        let reason = service.editBlockedReason()
         Button {
-            renaming = service.editTarget(id: playlistID)
+            renaming = target
         } label: {
             MediaActionLabel(kind: .rename)
         }
         .disabled(target == nil)
         .accessibilityHint(reason ?? "")
         Button(role: .destructive) {
-            deleting = service.editTarget(id: playlistID)
+            deleting = target
         } label: {
             MediaActionLabel(kind: .deletePlaylist)
         }
