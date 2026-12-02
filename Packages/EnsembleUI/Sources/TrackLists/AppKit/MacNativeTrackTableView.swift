@@ -444,7 +444,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         @objc func tableDoubleClicked(_ sender: NSTableView) {
             guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: sender.clickedRow) else { return }
             if configuration.rechecksPlaybackOnTap, !track.isLibraryAvailable {
-                toastCenter.show(TrackActionPresentation.unavailablePlaybackToast(for: track, availability: .unavailableLibraryNotSynced))
+                toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: .unavailableLibraryNotSynced))
                 return
             }
             onTrackTap(track, globalIndex, rowID)

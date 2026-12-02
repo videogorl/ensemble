@@ -921,7 +921,9 @@ public final class NowPlayingViewModel {
         action: SharedPlaylistPlaybackAction,
         confirmed: Bool
     ) {
-        model.withFreshPlayback(request) { [weak self, weak model] tracks, rowIDs, index in
+        model.withFreshPlayback(request, onUnavailable: { [toastCenter] track, availability in
+            toastCenter.show(.unavailablePlayback(for: track, availability: availability))
+        }) { [weak self, weak model] tracks, rowIDs, index in
             guard let self, let model else { return }
             let selected = tracks[index]
             switch action {

@@ -951,7 +951,7 @@ struct MediaTrackList: UIViewRepresentable {
             let availability = trackAvailabilityResolver.availability(for: track)
             if !availability.canPlay && !(configuration.rechecksPlaybackOnTap && track.isLibraryAvailable) {
                 Task { @MainActor in
-                    toastCenter.show(TrackActionPresentation.unavailablePlaybackToast(for: track, availability: availability))
+                    toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: availability))
                 }
                 return
             }

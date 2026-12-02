@@ -1038,7 +1038,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
 
             func assertChoice(_ expected: String?, _ reason: String) async {
                 var chosen: String?
-                await model.withFreshPlayback(request) { tracks, _, index in
+                await model.withFreshPlayback(request, onUnavailable: { _, _ in }) { tracks, _, index in
                     chosen = tracks[index].sourceCompositeKey
                 }?.value
                 XCTAssertEqual(chosen, expected, reason)
