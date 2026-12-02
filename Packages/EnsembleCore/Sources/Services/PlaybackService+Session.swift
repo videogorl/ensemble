@@ -821,6 +821,7 @@ extension PlaybackService {
             )
             : context
         resolvedContext.queueItemIDs = context.queueItemIDs
+        resolvedContext.request = context.request
         await play(tracks: [track], startingAt: 0, context: resolvedContext)
     }
 
@@ -830,7 +831,8 @@ extension PlaybackService {
 
     @MainActor
     public func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async {
-        guard !tracks.isEmpty, index >= 0, index < tracks.count else { return }
+        guard !tracks.isEmpty, tracks.indices.contains(index), isCurrentPlaybackRequest(context) else { return }
+        if context.request == nil { beginPlaybackRequest() }
         listeningRecorder?.context = ListeningRecorder.Context(context)
         playbackPreparationCount += 1
         updateNetworkWorkPressure()
@@ -846,6 +848,7 @@ extension PlaybackService {
                 scheduleAudioCriticalInteractionEnd()
             }
         }
+        guard isCurrentPlaybackRequest(context) else { return }
         UserJourneyLogger.log(
             context: "playback",
             event: "startRequested",
@@ -865,7 +868,9 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index) else {
+        let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index)
+        guard isCurrentPlaybackRequest(context) else { return }
+        guard let playableQueue = resolvedQueue else {
             // Stop any currently playing audio before showing error state
             await stop()
             queue = makeQueueItems(
@@ -990,7 +995,8 @@ extension PlaybackService {
     }
 
     public func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
-        guard !tracks.isEmpty else { return }
+        guard !tracks.isEmpty, isCurrentPlaybackRequest(context) else { return }
+        if context.request == nil { beginPlaybackRequest() }
         listeningRecorder?.context = ListeningRecorder.Context(context)
 
         let startedAt = Date()
@@ -1000,6 +1006,7 @@ extension PlaybackService {
                 scheduleAudioCriticalInteractionEnd()
             }
         }
+        guard isCurrentPlaybackRequest(context) else { return }
         UserJourneyLogger.log(
             context: "playback",
             event: "startRequested",
@@ -1019,7 +1026,9 @@ extension PlaybackService {
             setInstrumentalMode(false)
         }
 
-        guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0) else {
+        let resolvedQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0)
+        guard isCurrentPlaybackRequest(context) else { return }
+        guard let playableQueue = resolvedQueue else {
             await stop()
             queue = makeQueueItems(
                 tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins, ids: context.queueItemIDs
@@ -1239,6 +1248,7 @@ extension PlaybackService {
 
     public func playQueueIndex(_ index: Int) async {
         guard index >= 0, index < queue.count else { return }
+        beginPlaybackRequest()
 
         // Block playback of tracks from offline servers
         let track = queue[index].track
@@ -1278,6 +1288,7 @@ extension PlaybackService {
 
     public func playFromHistory(at historyIndex: Int) async {
         guard historyIndex >= 0, historyIndex < playbackHistory.count else { return }
+        beginPlaybackRequest()
 
         let historyItem = playbackHistory[historyIndex]
         let trackId = historyItem.track.playbackIdentity
@@ -1347,6 +1358,7 @@ extension PlaybackService {
     @MainActor
     func resumeCore() {
         guard playbackState == .paused || playbackState == .buffering else { return }
+        beginPlaybackRequest()
 
         #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
@@ -1558,6 +1570,7 @@ extension PlaybackService {
 
     /// Retry playing the current track (useful after network errors)
     public func retryCurrentTrack() async {
+        beginPlaybackRequest()
         await MainActor.run { clearItemFailureMarkers() }
         await retryCurrentTrack(forceConnectionRefresh: true, reason: "manual")
     }

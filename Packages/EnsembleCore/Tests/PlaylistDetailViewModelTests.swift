@@ -2537,6 +2537,94 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+    #if DEBUG
+    func testSharedPlaylistResolutionRespectsNewerPlaybackAndQueueConfirmation() async throws {
+        enum Race: CaseIterable { case playOvertaken, additionOvertaken, confirmedPlayOvertaken, confirmedQueueChanged }
+        for race in Race.allCases {
+            try await withSharedPlaylist { model, _, repository, account, _, _ in
+                await model.appeared()
+                let sourceTrack = makeTrack(
+                    id: "source-track", sourceCompositeKey: try XCTUnwrap(account.enabledSources().first?.compositeKey)
+                )
+                let queueFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: queueFolder) }
+                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(repository: repository, queueFolder: queueFolder)
+                playback.queue = [QueueItem(track: sourceTrack, source: .upNext)]
+                playback.currentQueueIndex = 0
+                playback.playbackState = .playing
+                playback.hasUserQueueEdits = true
+
+                let needsConfirmation = race == .confirmedPlayOvertaken || race == .confirmedQueueChanged
+                if needsConfirmation {
+                    let initial = try XCTUnwrap(nowPlaying.playSharedPlaylist(model, action: .play))
+                    await initial.value
+                    XCTAssertTrue(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                }
+
+                let gate = CandidateReadGate(fails: false)
+                repository.candidateRead = gate
+                let resolution = try XCTUnwrap(needsConfirmation
+                    ? nowPlaying.confirmQueueReplacement()
+                    : nowPlaying.playSharedPlaylist(model, action: race == .additionOvertaken ? .playLast : .play))
+                await gate.waitForRead()
+
+                if race == .confirmedQueueChanged {
+                    // A queue replacement without a newer start leaves the request current,
+                    // but invalidates the approval for the original protected queue.
+                    playback.queue = [QueueItem(track: sourceTrack, source: .upNext)]
+                } else {
+                    // Bypass the view model, as Siri and the watch do.
+                    await playback.play(track: sourceTrack, context: PlaybackStartContext(origin: .siri))
+                }
+                let expectedQueue = playback.queue.map(\.id)
+                await gate.release()
+                await resolution.value
+
+                XCTAssertEqual(playback.queue.map(\.id), expectedQueue, "\(race)")
+                XCTAssertEqual(nowPlaying.isQueueReplacementConfirmationPresented, race == .confirmedQueueChanged, "\(race)")
+            }
+        }
+    }
+
+    private func makeSharedPlaylistPlaybackHarness(
+        repository: MockLibraryRepository, queueFolder: URL
+    ) -> (NowPlayingViewModel, PlaybackService) {
+        let stack = CoreDataStack.inMemory()
+        let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
+        let sync = makeSyncCoordinator(providers: [])
+        let network = NetworkMonitor()
+        network.injectNetworkStateForTesting(.offline, debounced: false)
+        let artwork = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: EmptyArtworkDownloadManager())
+        let playback = PlaybackService(
+            syncCoordinator: sync,
+            networkMonitor: network,
+            artworkLoader: artwork,
+            downloadManager: DownloadManager(coreDataStack: stack),
+            queueStore: PlaybackQueueStore(
+                snapshotURL: queueFolder.appendingPathComponent("queue.json"),
+                progressURL: queueFolder.appendingPathComponent("progress.json")
+            ),
+            trackRatingLocalStore: ratingStore
+        )
+        let viewModel = NowPlayingViewModel(
+            playbackService: playback,
+            syncCoordinator: sync,
+            libraryRepository: repository,
+            navigationCoordinator: NavigationCoordinator(),
+            toastCenter: ToastCenter(),
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: sync),
+            trackRatingLocalStore: ratingStore,
+            trackAvailabilityResolver: TrackAvailabilityResolver(
+                networkMonitor: network,
+                serverHealthChecker: ServerHealthChecker(accountManager: sync.accountManager, networkMonitor: network)
+            ),
+            lyricsService: LyricsService(syncCoordinator: sync),
+            artworkLoader: artwork,
+            foregroundWorkScheduler: ForegroundWorkScheduler()
+        )
+        return (viewModel, playback)
+    }
+    #endif
 
 }
 

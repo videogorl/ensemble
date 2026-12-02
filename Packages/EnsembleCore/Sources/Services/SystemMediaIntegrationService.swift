@@ -61,6 +61,14 @@ public enum PlaybackStartSource: String, Codable, Sendable, Equatable {
 }
 
 public struct PlaybackStartContext: Sendable, Equatable {
+    enum Request: Sendable, Equatable {
+        case recorded
+        case sharedPlaylist(UInt64)
+    }
+
+    /// Set when the UI recorded the request before scheduling playback work.
+    var request: Request?
+
     public let origin: PlaybackStartOrigin
     public let source: PlaybackStartSource
     public let reference: SystemMediaReference?

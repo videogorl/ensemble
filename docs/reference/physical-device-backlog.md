@@ -1676,3 +1676,9 @@ MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of
 - Leaving the page mid-lookup stops it; a timeout (Airplane Mode) is retried the next time the page opens, not cached as a
   miss.
 - Apple TV: no library lookup runs; catalog search resolves and plays a catalog-only song.
+
+## Shared Playlists: whole-branch regression fixes, 2026-12-02
+
+- Mac: start resolving a large Shared Playlist in one window and start a source
+  playlist in another. Repeat after confirming a protected queue replacement.
+  Verify the newer queue stays in place and no stale prompt appears.
