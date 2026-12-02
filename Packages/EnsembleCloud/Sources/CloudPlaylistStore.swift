@@ -548,7 +548,7 @@ public actor CloudPlaylistStore {
                 throw error
             }
             value.title = title
-            file.root = .init(value: value, systemFields: Self.systemFields(of: saved))
+            file.root = .init(value: value)
             store.cacheEdit(file, folder: folder, ticket: ticket)
         }
     }
@@ -1059,8 +1059,7 @@ public actor CloudPlaylistStore {
     }
 
     private static func apply(_ record: CKRecord, name: String, to file: inout CloudPlaylistFile) {
-        let fields = name == CloudPlaylistRecord.rootName ? systemFields(of: record) : nil
-        file.apply(decode(record), name: name, systemFields: fields)
+        file.apply(decode(record), name: name)
     }
 
     private static func matches(_ record: CKRecord, _ item: CloudPlaylistItem) -> Bool {
@@ -1080,13 +1079,6 @@ public actor CloudPlaylistStore {
             default: break
             }
         }
-    }
-
-    private static func systemFields(of record: CKRecord) -> Data {
-        let coder = NSKeyedArchiver(requiringSecureCoding: true)
-        record.encodeSystemFields(with: coder)
-        coder.finishEncoding()
-        return coder.encodedData
     }
 
     private static func describe(_ error: Error) -> String {

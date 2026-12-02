@@ -5,7 +5,6 @@ struct CloudPlaylistFile: Codable, Equatable {
     struct Root: Codable, Equatable {
         /// Nil for a correctly typed newer schema.
         var value: CloudPlaylistRoot?
-        var systemFields: Data?
     }
 
     let zoneName: String
@@ -31,10 +30,10 @@ struct CloudPlaylistFile: Codable, Equatable {
                                     isNewerSchema: root.value == nil, share: share)
     }
 
-    mutating func apply(_ decoded: CloudPlaylistDecoded?, name: String, systemFields: Data? = nil) {
+    mutating func apply(_ decoded: CloudPlaylistDecoded?, name: String) {
         if name == CloudPlaylistRecord.rootName {
             switch decoded {
-            case let .root(value): root = Root(value: value, systemFields: systemFields)
+            case let .root(value): root = Root(value: value)
             case .unreadable(.newer): root = Root()
             default: root = nil
             }

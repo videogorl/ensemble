@@ -501,13 +501,8 @@ private struct Fixture {
         var index = CloudPlaylistIndex()
         index.databaseToken = Self.databaseToken
         for id in [zone, other] {
-            let root = Self.root(id)
-            let coder = NSKeyedArchiver(requiringSecureCoding: true)
-            root.encodeSystemFields(with: coder)
-            coder.finishEncoding()
             var file = CloudPlaylistFile(id)
-            file.root = .init(value: CloudPlaylistRoot(title: "Cached", createdAt: Date(timeIntervalSince1970: 100)),
-                              systemFields: coder.encodedData)
+            file.root = .init(value: CloudPlaylistRoot(title: "Cached", createdAt: Date(timeIntervalSince1970: 100)))
             if id == zone {
                 for _ in 0..<itemCount {
                     file.items[UUID().uuidString] = CloudPlaylistItem(addedAt: Date(), title: "Song")
@@ -522,11 +517,8 @@ private struct Fixture {
 
     /// A playlist joined through the shared database, cached with its own token.
     func cacheShared(_ id: CloudPlaylistID, share: CloudPlaylistShareInfo? = nil, databaseToken: Data? = Fixture.databaseToken) throws {
-        let coder = NSKeyedArchiver(requiringSecureCoding: true)
-        Self.root(id).encodeSystemFields(with: coder)
-        coder.finishEncoding()
         var file = CloudPlaylistFile(id)
-        file.root = .init(value: CloudPlaylistRoot(title: "Cached", createdAt: Date(timeIntervalSince1970: 100)), systemFields: coder.encodedData)
+        file.root = .init(value: CloudPlaylistRoot(title: "Cached", createdAt: Date(timeIntervalSince1970: 100)))
         file.share = share
         var index = sharedIndex
         index.databaseToken = databaseToken

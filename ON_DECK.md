@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
+
+- Evidence: the focused Core run (`--filter 'CloudPlaylist|PlaylistDetailViewModelTests|MergedPlaylist|NowPlayingViewModel|Playlist'`)
+  passed once and then failed a different 1 to 4 tests in `NowPlayingViewModelFavoriteTests` on each of five reruns
+  (playback projection, SmartMix state, chord mode, initial artwork), on unchanged code, while other agents were building.
+  One `PlaylistDetailViewModelTests` rating test failed once too.
+- Impact: noise in the Shared Playlist verification run; a real regression could hide in it.
+- Next step: rerun one failing test alone and in a loop on an idle Mac; if it only fails under load, find the wait
+  or main-actor hop the assertion races (suspected timing, not confirmed).
+
 ## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
 
 - Evidence: [PlaybackService+Session.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Session.swift)
