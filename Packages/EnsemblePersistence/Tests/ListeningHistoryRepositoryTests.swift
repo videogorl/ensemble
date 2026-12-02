@@ -252,7 +252,7 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
 
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
-        var refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc)
+        var refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc, refreshesArtist: true)
         XCTAssertEqual(refresh.changed, 3)
         XCTAssertEqual(refresh.ownDays, [Date(timeIntervalSince1970: 172_800)], "only the row this device wrote is re-uploaded")
         let rows = Dictionary(uniqueKeysWithValues: try await repository.fetchListens(limit: 10).map { ($0.id, $0) })
@@ -262,8 +262,79 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(rows["other:1"]?.artistName, "Janelle Monáe")
         XCTAssertEqual(rows["plex:2"]?.artistName, "Old Name", "a track the library lacks keeps its snapshot")
 
-        refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc)
+        refresh = try await repository.refreshNamesFromLibrary(sourceCompositeKey: source, ownDeviceID: "me", calendar: utc, refreshesArtist: true)
         XCTAssertEqual(refresh, ListenNameRefresh())
+    }
+
+    func testRefreshNeverBlanksNamesNeverRelabelsAnotherSongAndLeavesTheArtistWhenAsked() async throws {
+        let stack = CoreDataStack.inMemory()
+        try await stack.performBackgroundContext { context in
+            let artist = CDArtist(context: context)
+            artist.ratingKey = "ar1"
+            artist.key = "/library/metadata/ar1"
+            artist.name = "Current Artist"
+            let album = CDAlbum(context: context)
+            album.ratingKey = "al1"
+            album.key = "/library/metadata/al1"
+            album.title = "Current Album"
+            album.albumArtist = "Stale Album Artist"
+            album.artist = artist
+            func track(_ key: String, title: String, albumName: String?) {
+                let track = CDTrack(context: context)
+                track.ratingKey = key
+                track.key = "/library/metadata/\(key)"
+                track.title = title
+                track.albumName = albumName
+                track.sourceCompositeKey = self.source
+                track.album = album
+            }
+            track("same", title: "Make Me Feel", albumName: "")      // empty track album name loses to the album row
+            track("reused", title: "A Different Song", albumName: "Other") // the key now names another song
+            track("blank", title: "  ", albumName: nil)               // a blank library title never overwrites
+            try context.save()
+        }
+        let repository = ListeningHistoryRepository(coreDataStack: stack)
+        func play(_ id: String, track: String, title: String) -> ListenRecord {
+            ListenRecord(
+                id: id, sourceCompositeKey: source, trackKey: track, title: title, artistName: "Old", albumName: "Old Album",
+                startedAt: Date(timeIntervalSince1970: 5), completed: true, origin: .plexHistory
+            )
+        }
+        _ = try await repository.importListens([
+            play("p1", track: "same", title: "make me feel!"),
+            play("p2", track: "reused", title: "Original Song"),
+            play("p3", track: "blank", title: "Blank"),
+        ])
+        let refresh = try await repository.refreshNamesFromLibrary(
+            sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: true
+        )
+        XCTAssertEqual(refresh.changed, 1)
+        let rows = Dictionary(uniqueKeysWithValues: try await repository.fetchListens(limit: 10).map { ($0.id, $0) })
+        XCTAssertEqual(rows["p1"]?.title, "Make Me Feel")
+        XCTAssertEqual(rows["p1"]?.artistName, "Current Artist", "the album's artist row is read first")
+        XCTAssertEqual(rows["p1"]?.albumName, "Current Album", "an empty track album name never wins")
+        XCTAssertEqual(rows["p2"]?.artistName, "Old", "a reused key never relabels another song's play")
+        XCTAssertEqual(rows["p3"]?.title, "Blank")
+
+        // A source that does not know its album artists keeps the play's own.
+        _ = try await repository.importListens([play("p4", track: "same", title: "Make Me Feel")])
+        _ = try await repository.refreshNamesFromLibrary(
+            sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: false
+        )
+        let kept = try await repository.fetchListens(limit: 10).first { $0.id == "p4" }
+        XCTAssertEqual(kept?.artistName, "Old")
+        XCTAssertEqual(kept?.albumName, "Current Album")
+
+        // Updating a play's progress does not write its snapshot's names back over a correction.
+        var again = play("p1", track: "same", title: "make me feel!")
+        again = ListenRecord(
+            id: again.id, sourceCompositeKey: source, trackKey: "same", title: "stale", artistName: "stale",
+            albumName: "stale", startedAt: again.startedAt, completed: true, origin: .ensemble
+        )
+        try await repository.record(again)
+        let updated = try await repository.fetchListens(limit: 10).first { $0.id == "p1" }
+        XCTAssertEqual(updated?.title, "Make Me Feel")
+        XCTAssertEqual(updated?.artistName, "Current Artist")
     }
 
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {

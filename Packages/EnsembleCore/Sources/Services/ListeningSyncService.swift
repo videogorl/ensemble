@@ -242,7 +242,10 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         guard isEnabled else { throw ListeningSyncPaused() }
         guard let (day, chunk) = ListeningDay.split(key),
               let span = ListeningDay.interval(forKey: key, calendar: calendar) else { return nil }
-        let rows = try await repository.fetchOwnSyncableListens(deviceID: deviceID, from: span.start, to: span.end)
+        let fetched = try await repository.fetchOwnSyncableListens(deviceID: deviceID, from: span.start, to: span.end)
+        // Read after the await: nothing at or before a Clear that landed while the rows were read goes up.
+        let cutoff = SettingsManager.listeningHistoryClearedAt(in: defaults)
+        let rows = fetched.filter { row in cutoff.map { row.startedAt > $0 } ?? true }
         let size = ListeningDay.maximumRowsPerRecord
         let chunks = stride(from: 0, to: rows.count, by: size).map { Array(rows[$0..<min($0 + size, rows.count)]) }
         if chunk == 0, chunks.count > 1 {
