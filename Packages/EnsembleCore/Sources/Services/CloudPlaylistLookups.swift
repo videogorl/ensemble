@@ -38,13 +38,10 @@ struct CloudPlaylistCatalogMatchStore {
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
-    func load() -> Matches {
+    func load() -> Matches? {
         guard let stored = defaults.object(forKey: key) else { return [:] }
-        if let data = stored as? Data, let matches = try? PropertyListDecoder().decode(Matches.self, from: data) {
-            return matches
-        }
-        clear()
-        return [:]
+        guard let data = stored as? Data else { return nil }
+        return try? PropertyListDecoder().decode(Matches.self, from: data)
     }
 
     func save(_ matches: Matches) {
@@ -147,19 +144,16 @@ final class CloudPlaylistLookups {
         zone: String, knownZones: Set<String>, items: [(recordName: String, query: TrackCopyQuery)], epoch: Epoch
     ) -> [Saved] {
         prepare(epoch)
-        let matches = store.load()
-        var kept: CloudPlaylistCatalogMatchStore.Matches = [:]
-        if epoch.isAppleMusicEnabled {
-            kept = matches.filter { knownZones.contains($0.key) }
-            if let stored = kept[zone] {
-                let owned = items.compactMap { item -> (String, CloudPlaylistCatalogMatchStore.Match)? in
-                    guard let match = stored[item.recordName], match.identity == item.query.identity else { return nil }
-                    return (item.recordName, match)
-                }
-                kept[zone] = owned.isEmpty ? nil : Dictionary(owned, uniquingKeysWith: { first, _ in first })
+        let stored = store.load()
+        var kept = epoch.isAppleMusicEnabled ? (stored ?? [:]).filter { knownZones.contains($0.key) } : [:]
+        if let matches = kept[zone] {
+            let owned = items.compactMap { item -> (String, CloudPlaylistCatalogMatchStore.Match)? in
+                guard let match = matches[item.recordName], match.identity == item.query.identity else { return nil }
+                return (item.recordName, match)
             }
+            kept[zone] = owned.isEmpty ? nil : Dictionary(owned, uniquingKeysWith: { first, _ in first })
         }
-        if kept != matches { store.save(kept) }
+        if kept != stored { store.save(kept) }
 
         let catalogIDsByIdentity = Dictionary(
             (kept[zone] ?? [:]).values.map { ($0.identity, $0.catalogID) },
@@ -186,17 +180,18 @@ final class CloudPlaylistLookups {
 
         let query = target.query
         guard let identity = query.identity, libraryMatches[identity] == nil else { return .skipped }
-        var missedLibrary = false
-        if target.searchesLibrary, supportsLibraryLookup, !libraryMisses.contains(identity) {
+        let searchesLibrary = target.searchesLibrary && !libraryMisses.contains(identity)
+        if searchesLibrary {
+            guard supportsLibraryLookup, canContinue() else { return .skipped }
             do {
                 let songs = try await client.librarySongs(titled: query.title)
+                let song = CloudPlaylistResolver.exactMatch(in: songs, for: query)
                 guard canContinue() else { return .skipped }
-                if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
+                if let song {
                     remember(libraryMatch: CloudPlaylistResolver.libraryTrack(for: song), identity: identity)
                     return .matched
                 }
                 libraryMisses.insert(identity)
-                missedLibrary = true
             } catch {
                 guard canContinue() else { return .skipped }
                 let failure = error as NSError
@@ -204,17 +199,19 @@ final class CloudPlaylistLookups {
                 return .failed
             }
         }
-        guard canContinue() else { return .skipped }
         guard target.searchesCatalog, supportsCatalogSearch, libraryMatches[identity] == nil, !catalogMisses.contains(identity),
-              store.load()[zone]?.values.contains(where: { $0.identity == identity }) != true else {
-            return missedLibrary ? .missed : .skipped
+              store.load()?[zone]?.values.contains(where: { $0.identity == identity }) != true else {
+            return searchesLibrary ? .missed : .skipped
         }
+        guard canContinue() else { return .skipped }
         do {
             let songs = try await client.catalogSongs(title: query.title, artist: query.artist)
+            let song = CloudPlaylistResolver.exactMatch(in: songs, for: query)
             guard canContinue() else { return .skipped }
-            if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
-                var matches = store.load()
+            if let song {
+                var matches = store.load() ?? [:]
                 matches[zone, default: [:]][target.recordName] = .init(identity: identity, catalogID: song.id)
+                guard canContinue() else { return .skipped }
                 store.save(matches)
                 return .matched
             }

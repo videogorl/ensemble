@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
@@ -55,12 +56,11 @@ public final class CloudPlaylistResolverContext {
         self.libraryRepository = libraryRepository
         self.availabilityResolver = availabilityResolver
         #if os(iOS) || os(tvOS)
-        sourceChanges = accountManager.snapshots().observe(self) { context, snapshot in
-            if !snapshot.isAppleMusicEnabled {
+        sourceChanges = accountManager.snapshots().map(\.isAppleMusicEnabled).removeDuplicates()
+            .filter { !$0 }.observe(self) { context, _ in
                 context.lookups.clearCatalogMatches()
                 context.updateSubscription(canPlayCatalog: false)
             }
-        }
         #endif
     }
 

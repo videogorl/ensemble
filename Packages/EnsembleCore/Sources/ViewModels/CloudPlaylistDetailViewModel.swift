@@ -272,11 +272,12 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         lookupTask?.cancel()
         lookupTask = nil
         guard !targets.isEmpty else { return }
+        let epoch = Self.lookupEpoch(inputs)
         lookupTask = Task { [weak self] in
             var consecutiveErrors = 0
             for target in targets {
                 guard let self, isCurrent(inputs) else { return }
-                let outcome = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs)) {
+                let outcome = await context.lookups.lookUp(target, zone: zone, epoch: epoch) {
                     self.isCurrent(inputs)
                 }
                 switch outcome {
@@ -331,24 +332,25 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
 
         let eligibility = context.eligibility(for: inputs.sources)
+        let knownZones = Set(service.playlists.map(\.zoneName))
+        let itemQueries = zip(snapshot.items, queries).map { ($0.recordName, $1) }
         guard isCurrent(inputs) else { return nil }
         // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
         let saved = context.lookups.saved(
             zone: zone,
-            knownZones: Set(service.playlists.map(\.zoneName)),
-            items: zip(snapshot.items, queries).map { ($0.recordName, $1) },
+            knownZones: knownZones,
+            items: itemQueries,
             epoch: Self.lookupEpoch(inputs)
         )
         let rowsWithLibraryMatches = zip(rows, saved).map { $0 + [$1.libraryCopy].compactMap { $0 } }
-        guard isCurrent(inputs),
-              let ranked = await CloudPlaylistResolverContext.rankedCopies(
-                for: queries, rows: rowsWithLibraryMatches, eligibility: eligibility, preferences: inputs.candidates.preferences
-              ),
-              isCurrent(inputs) else { return nil }
+        guard let ranked = await CloudPlaylistResolverContext.rankedCopies(
+            for: queries, rows: rowsWithLibraryMatches, eligibility: eligibility, preferences: inputs.candidates.preferences
+        ), isCurrent(inputs) else { return nil }
+        let collectsLookupTargets = startingLookups && nextCandidates != nil
         var targets: [CloudPlaylistLookups.Target] = []
         let items = zip(snapshot.items, queries).enumerated().map { index, pair in
             let (item, query) = pair
-            if startingLookups, nextCandidates != nil {
+            if collectsLookupTargets {
                 let needs = CloudPlaylistResolver.lookupNeeds(
                     for: query, copies: ranked[index], eligibility: eligibility, preferences: inputs.candidates.preferences,
                     supportsLibraryLookup: context.lookups.supportsLibraryLookup,

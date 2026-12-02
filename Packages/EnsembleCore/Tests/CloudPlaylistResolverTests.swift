@@ -418,6 +418,13 @@ final class CloudPlaylistResolverTests: XCTestCase {
         ) { true }
         XCTAssertEqual(outcome, .matched)
         XCTAssertEqual(saved(epoch).catalogID, "777")
+        let repeated = CloudPlaylistLookups.Target(recordName: "b", query: song, searchesLibrary: false, searchesCatalog: true)
+        let catalogCalls = client.catalogCalls
+        outcome = await lookups.lookUp(repeated, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertEqual(client.catalogCalls, catalogCalls)
+        let repeatedItems = lookups.saved(zone: "z", knownZones: ["z"], items: [("a", song), ("b", song)], epoch: epoch)
+        XCTAssertEqual(repeatedItems.map(\.catalogID), ["777", "777"])
         let relaunched = CloudPlaylistLookups(client: client, store: .init(defaults: defaults), supportsLibraryLookup: true, supportsCatalogSearch: true)
         let afterRelaunch = relaunched.saved(zone: "z", knownZones: ["z"], items: [("a", song)], epoch: epoch)[0]
         XCTAssertEqual(afterRelaunch, .init(catalogID: "777"), "memory results are gone, the saved catalog ID stays")
@@ -447,7 +454,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let items = [("a", query(title: "Stadium Love"))]
 
         XCTAssertNil(lookups.saved(zone: "z", knownZones: ["z"], items: items, epoch: epoch)[0].catalogID)
-        XCTAssertTrue(store.load().isEmpty)
+        XCTAssertEqual(store.load(), [:])
     }
 
     @MainActor
