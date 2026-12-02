@@ -1615,3 +1615,15 @@ Still owed:
   selected in the sidebar and in the detail.
 - iPad with a test iCloud account: select a Shared Playlist in the browse column, switch sections, and change the iCloud
   account before returning to Playlists. Verify the saved browse selection clears even if the same rows return read-only.
+
+## Shared Playlists: playback of mixed queues, 2026-12-01 (slice 4b)
+
+The simulator ran Plex copies only (a seeded playlist with a missing song and a wrong rating-key hint: the queue skipped the
+missing song and the hint check chose the right copy). Not provable there:
+
+- iPhone: a Shared Playlist queue mixing Plex and Apple Music songs keeps playing with the app in the background.
+- iPhone: a Plex server offline (or Wi-Fi off, cellular streaming disabled): songs on it are skipped, a copy on another
+  server or in Apple Music plays instead, and the rows dim.
+- iPhone with an Apple Music test account: Apple Music hidden, disabled, unauthorized (Settings > Privacy) and unsubscribed
+  each remove Apple copies, including a library-only song, with the page choosing again on return to the app; catalog-only
+  copies need a current subscription.

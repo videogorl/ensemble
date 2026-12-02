@@ -46,6 +46,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let context: CloudPlaylistResolverContext
     private let zone: String
     private var hasRefreshed = false
+    /// This page instance, so another visible Shared Playlist screen can't hide it from the Mac's periodic fetch.
+    private let surfaceID = UUID()
 
     // What the rows were chosen from.
     private var snapshotItems: [CloudPlaylistSnapshot.Item] = []
@@ -129,7 +131,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     /// The page is visible: fetch once and keep the Mac's periodic fetch running.
     public func appeared() async {
-        service.setSurface(.detail, visible: true)
+        service.setSurface(.detail, visible: true, id: surfaceID)
         await loadTracks()
         await service.refresh(.playlistOpened)
         hasRefreshed = true
@@ -137,7 +139,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     public func disappeared() {
-        service.setSurface(.detail, visible: false)
+        service.setSurface(.detail, visible: false, id: surfaceID)
     }
 
     /// Reads the saved copy and checks eligibility, which authorization changes while the app is away.
