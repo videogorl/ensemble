@@ -769,7 +769,7 @@ public actor CloudPlaylistStore {
     /// The owner opening their own link accepts nothing. A zone that is not a playlist zone
     /// is refused before any request.
     func accept(
-        zoneID: CKRecordZone.ID, role: CKShare.Participant.Role, generation: Int,
+        zoneID: CKRecordZone.ID, role: CKShare.ParticipantRole, generation: Int,
         accepting: @escaping @Sendable () async throws -> Void
     ) async throws -> CloudPlaylistID {
         guard let id = CloudPlaylistID(zoneID: zoneID, database: role == .owner ? .private : .shared)
