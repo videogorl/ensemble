@@ -369,10 +369,13 @@ public struct PlaylistsView: View {
     private var filterCreateRows: some View {
         if let name = filterCreateName {
             let options = createOptions
+            // Offline, these rows are off like the New Playlist button.
+            let isOffline = deps.syncCoordinator.isOffline
             if hasPlaylistSources {
                 Button { sourceCreate = SourceCreateRequest(name: name) } label: {
                     Label("Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add)
                 }
+                .disabled(isOffline)
                 .accessibilityIdentifier("playlists.createFromFilter.source")
             }
             if options.offersShared {
@@ -382,7 +385,7 @@ public struct PlaylistsView: View {
                 } label: {
                     Label("Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
                 }
-                .disabled(!options.canCreateShared)
+                .disabled(!options.canCreateShared || isOffline)
                 .accessibilityIdentifier("playlists.createFromFilter.shared")
             }
         }

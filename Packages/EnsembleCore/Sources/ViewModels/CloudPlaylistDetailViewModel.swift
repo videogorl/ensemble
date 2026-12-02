@@ -411,7 +411,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 guard let result else { return }
                 // Rows keep their record names through filtering, so a repeated song starts at the tapped copy.
                 let filtered = PlaylistDetailTrackDerivation.filter(result.items.map(\.track), with: filterOptions)
-                let playable = zip(filtered, Self.rowIDs(of: result.items, keeping: filtered)).filter { context.canPlay($0.0) }
+                let playable = zip(filtered, Self.rowIDs(of: result.items, keeping: filtered)).filter { self.context.canPlay($0.0) }
                 let tracks = playable.map(\.0)
                 let rowIDs = playable.map(\.1)
                 let index: Int
