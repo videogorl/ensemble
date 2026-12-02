@@ -410,6 +410,7 @@ final class StatsUITests: XCTestCase {
             check(currentReelPage() == "stats.highlights.page.summary", "the reel stays on summary and does not loop (\(currentReelPage()))")
         }
         check(el("stats.highlights.share").exists, "the reel has its share button")
+        check(el("stats.highlights.sound").exists, "the reel has its speaker button (\(label("stats.highlights.sound")))")
         guard el("stats.highlights.close").exists else { throw StepFailure("the reel's close button not found") }
         el("stats.highlights.close").tap()
         check(waitFor("stats.screen", 20) && !el("stats.highlights.reel").exists, "closing the reel returns to Stats")

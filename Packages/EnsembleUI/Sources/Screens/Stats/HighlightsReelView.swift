@@ -7,6 +7,7 @@ extension StatsIdentifiers {
     static let highlightsOpen = "stats.highlights.open"
     static let highlightsReel = "stats.highlights.reel"
     static let highlightsClose = "stats.highlights.close"
+    static let highlightsSound = "stats.highlights.sound"
     static let highlightsShare = "stats.highlights.share"
     static func highlightsPage(_ name: String) -> String { "stats.highlights.page.\(name)" }
 }
@@ -115,6 +116,8 @@ struct HighlightsReelView: View {
     @State private var progress = 0.0
     @State private var isHolding = false
     @State private var touchStart: Date?
+    /// The music; created when the reel opens, ended when it closes or the app leaves the foreground.
+    @State private var audio: ReelAudioController?
     @FocusState private var hasFocus: Bool
 
     private static let pageDuration = 5.0
@@ -162,6 +165,26 @@ struct HighlightsReelView: View {
         .onKeyPress(.space) { isHolding.toggle(); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
         .onAppear { hasFocus = true }
+        .task {
+            let controller = ReelAudioController.make(playback: deps.playbackService, syncCoordinator: deps.syncCoordinator)
+            audio = controller
+            controller.begin()
+            controller.show(ReelClipPlanner.track(for: pages[index], in: reel))
+        }
+        .onChange(of: index) { audio?.show(ReelClipPlanner.track(for: pages[index], in: reel)) }
+        // A short touch is a tap to move on; only a hold pauses the music, with the page.
+        .task(id: isHolding) {
+            if isHolding {
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled { audio?.setHolding(true) }
+            } else {
+                audio?.setHolding(false)
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase != .active { Task { await audio?.end(fadeOut: 0.2) } }
+        }
+        .onDisappear { Task { await audio?.end() } }
         .task(id: isPlaying) {
             guard isPlaying else { return }
             let clock = ContinuousClock()
@@ -234,8 +257,21 @@ struct HighlightsReelView: View {
                 }
             }
             .accessibilityHidden(true)
-            HStack {
+            HStack(spacing: 0) {
                 Spacer()
+                if let audio {
+                    Button { audio.toggleMute() } label: {
+                        Image(systemName: audio.canPlaySound && !audio.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.body.weight(.bold))
+                            .foregroundColor(.white.opacity(audio.canPlaySound ? 1 : 0.5))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!audio.canPlaySound)
+                    .accessibilityLabel(!audio.canPlaySound ? "Sound off" : audio.isMuted ? "Unmute" : "Mute")
+                    .accessibilityIdentifier(StatsIdentifiers.highlightsSound)
+                }
                 Button { dismiss() } label: {
                     Image(systemName: EnsembleDesign.Icon.close)
                         .font(.body.weight(.bold))

@@ -1327,6 +1327,38 @@ extension PlaybackService {
         }
     }
 
+    /// Pauses the queue for audio that plays outside it (the Stats highlight reel), keeping its place. Returns
+    /// whether the queue was playing, which is the only case `endExternalPreview(resume:)` puts back. The
+    /// pause is an ordinary one: the queue, history, Now Playing and the listening log are not touched
+    /// beyond it, and the preview's own audio never goes through this service.
+    @MainActor
+    public func beginExternalPreview() -> Bool {
+        guard playbackState == .playing || playbackState == .buffering, let track = currentTrack else {
+            externalPreviewPause = nil
+            return false
+        }
+        pauseInternally(source: .system)
+        externalPreviewPause = (sessionGeneration, track.playbackIdentity)
+        return true
+    }
+
+    /// Ends an external preview. With `resume`, the queue continues only if it is still exactly what
+    /// `beginExternalPreview` paused: the same session and song, still paused by that call. If the track
+    /// ended, the queue was replaced or cleared, the source went away, or the user pressed play, it does nothing.
+    @MainActor
+    public func endExternalPreview(resume: Bool) {
+        let held = externalPreviewPause
+        externalPreviewPause = nil
+        guard resume, let held,
+              sessionGeneration == held.generation,
+              currentTrack?.playbackIdentity == held.trackIdentity,
+              playbackState == .paused,
+              currentPauseReason == .system else { return }
+        // The audio session the queue plays under, which the preview changed.
+        _ = ensureAudioSessionConfigured(mixWithOthers: currentTrack?.isAppleMusic == true)
+        resumeInternally(source: .system)
+    }
+
     @MainActor
     func resumeInternally(source: PlaybackHandoffCoordinator.CommandSource) {
         let outcome = handoffCoordinator.handle(
