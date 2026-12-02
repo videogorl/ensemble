@@ -1,6 +1,6 @@
 # Cross-source playlists design
 
-Stage 1 implementation is underway. Stage 2 is an outline.
+Stage 1 implementation is underway. Stage 2 is designed in 7.2 and awaits its decisions.
 Written 2026-12-01 against `bcb01046`. Section 8 lists decisions and an open question.
 
 ## 1. Goal
@@ -347,26 +347,300 @@ between sources, a server offline, real lookups, and Apple Music hidden, disable
 unauthorized and unsubscribed (including a library-only song). On Apple TV: playback,
 purged files and switching profiles.
 
-### 7.2 Stage 2 outline (provisional)
+### 7.2 Stage 2: sharing
 
-The two-account spike passed on 2026-12-01; see
-[the spike note](../investigations/2026-12-01-cloudkit-sharing-spike.md). This outline
-predates it and is to be revised with its findings when stage 2 is designed.
+Designed 2026-12-02 against `20739faa`. It follows
+[the two-account spike](../investigations/2026-12-01-cloudkit-sharing-spike.md), cited
+here as "spike 1" to "spike 8" by its result rows. Owners share from iPhone, iPad and
+Mac. Participants join on those; Apple TV shows and plays what its account has joined;
+Watch comes later. There is no server, package, new record type or second `CKSyncEngine`.
+Section 8's decisions stand; the choices still open are at the end of this section.
 
-- **Share:** `CKShare(recordZoneID:)`, with `UICloudSharingController` (iPhone and iPad
-  only) and `NSSharingService.Name.cloudSharing` (Mac).
-- **Accept:** set `CKSharingSupported` in each accepting app. iOS uses the scene
-  callback and cold-launch metadata (check with SwiftUI scenes); the Mac uses its
-  `NSApplication` callback. Confirm TV and Watch can read a share accepted on a phone.
-- **Fetch:** another store on `sharedCloudDatabase`, with its own tokens and files.
-  Identify playlists by database scope, zone owner and zone name.
-- **Access:** handle read-only access, leaving, removal and stopped shares. Only owners
-  delete zones. Define lost access before applying the deletion rules in 4.2.
-- **Privacy:** a zone share exposes every hint. Accept that, or move hints to a private
-  zone first. Catalog IDs need a cross-country check.
-- **Merging:** decide whether Shared Playlists merge with each other.
+#### Store: one store, two databases
 
-Deploy the schema to Production before TestFlight, including for stage 1.
+Participants read and write the owner's zone through `sharedCloudDatabase`. **Use the
+same `CloudPlaylistStore`** with a second `CloudPlaylistTransport` on that database, not a
+second store and not a `CKSyncEngine`. Apple would allow an engine on the shared database,
+but it brings its own pending-edit queue and offline sends, which 4.3 deliberately avoids,
+and spike 3 and 6 showed the record code is identical in both databases. One store keeps
+one account gate, generation and lane, so an account change hides owned and joined rows
+together and no edit crosses accounts. A fetch pass reads the private database, then the
+shared one.
+
+**Identity.** A Shared Playlist is a `CloudPlaylistID`: its UUID plus `owner`, which is nil
+for this account's private database, or the owner's user record name from the shared zone's
+ID. The database follows from `owner`. Zone names are unique only per owner, so a joined
+zone never collides with an owned one or with another owner's. A UUID alone would let a
+crafted zone name stand in for another playlist.
+
+| Stage 1 code | Stage 2 change |
+|---|---|
+| `CloudPlaylistRecord` | No change to names, fields or the schema version. The zone read keeps the share record (`CKRecordNameZoneWideShare`, type `cloudkit.share`) instead of skipping it |
+| `CloudPlaylistTransport` | Built once per database with the same closures. Its zone page also returns the share as `CloudPlaylistShareInfo`: this user's role and permission, the other accepted participants, and the owner's name. One live-only function reads it from the `CKShare`, so the fake and memory transports can supply it. Two new closures: `acceptShare` (`CKContainer.accept`) and `saveSubscription`. Saving a share and leaving use the existing `modify` |
+| `CloudPlaylistStore` | Each zone parameter becomes a `CloudPlaylistID`; `zoneID` uses its owner instead of `CKCurrentUserDefaultName`. 4.1 and 4.2 apply to each database separately. Create stays private-only. New commands: `prepareShare` (owner), `accept` and `leave` (participant). Edits refuse a view-only playlist locally, before any request, and `delete` refuses a joined one |
+| `CloudPlaylistFiles` | Private paths don't change, so stage 1 caches stay valid. Joined playlists live under `<user>/Shared/`: an `index.json` with the database token, zones keyed by owner and zone name, work, and whether the subscription is saved; then one folder per owner |
+| `CloudPlaylistState` | `CloudPlaylistFile` keeps the share info. `CloudPlaylistIndex` keeps its shape, one per database. `CloudPlaylistAccountGate` doesn't change |
+| `CloudPlaylistSummary` | Adds optional `owner`, `access` (`owner`, `edit`, `view`), `sharedWith` (other accepted participants) and `ownerName`. Missing keys decode as today's private playlists |
+| `CloudPlaylistService` | Takes a `CloudPlaylistID` wherever it takes a UUID or zone, including `playlistIDs`, `editTarget(id:)` and `playlist(zone:)`. `editBlockedReason` adds view-only. Adds `prepareShare`, `accept`, `leave`, and the refresh reasons `push` and `shareChanged` |
+| `Playlist`, `DisplayPlaylist` | `init?(cloudPlaylist:)` keeps `id` = the UUID for owned playlists and uses `<UUID>/<owner>` for joined ones. `cloudPlaylistID` returns a `CloudPlaylistID`. `single`'s row ID becomes `cloud:<Playlist.id>`, so owned row IDs don't change |
+| Routes | `.cloudPlaylist(id:)` in `NavigationCoordinator.Destination` and `SidebarSelection` carries a `CloudPlaylistID`. `removeCloudPlaylistRoutes(except:)` and `RootView` use sets of them |
+| Detail, picker, menus | `CloudPlaylistDetailViewModel.playlistID` becomes a `CloudPlaylistID`. `MutationCoordinator+CloudPlaylists` takes the ID, adds Leave, and maps `playlistMissing` on a joined playlist to "No longer shared with you" (today it falls to "Try again later"). Menus and the picker follow **Access** below |
+| Apple TV | `TVLibraryView` and `TVDetailViews` take the new route type. Nothing else |
+| Debug | `CloudPlaylistDebugRoute` takes `owner=` beside `zone=` and adds `share` (puts the link on the pasteboard, never in the log), `accept&url=` (the spike's programmatic accept) and `leave`. `CloudPlaylistMemoryCloud` gains a shared database (**Debug stand-in** below) |
+
+#### Share
+
+- Owned Shared Playlists get **Share Playlist…** in the list, sidebar and detail menus on
+  iPhone, iPad and Mac. It is disabled with `editBlockedReason`, like Rename.
+- `prepareShare` reads the zone's share. If there is none, it saves
+  `CKShare(recordZoneID:)` with the playlist's title and `publicPermission = .none` (spike 1).
+  A zone has one share, so a second tap reuses it. If the title has changed, it saves the
+  new one, so invitations use the current name; Rename itself never touches the share.
+  An unclear save is "couldn't confirm" plus a refresh, as in 4.3.
+- With the saved share, present the system UI from `ShareSheetPresenter`
+  (`EnsembleUI/Sources/Sheets/ShareSheet.swift`), which already finds the topmost
+  controller on iOS and has a Mac path. iPhone and iPad: `UICloudSharingController(share:container:)`
+  with `availablePermissions` from decision 1. It invites through Messages, Mail or a
+  copied link, and lists participants with their status. Mac: `NSSharingService(named: .cloudSharing)`
+  with an `NSItemProvider` that registers the existing share and the same options.
+- **Stop sharing** is the controllers' own button. It deletes the share; the owner's zone
+  and songs stay (spike 7). When the controller closes, or on
+  `cloudSharingControllerDidStopSharing`, call `scheduleRefresh(.shareChanged)`.
+- **What the owner sees:** participants and their status only in the system controller.
+  An owned detail page says "Shared with N people" when `sharedWith > 0`. Delete then
+  says "from iCloud for you and everyone it's shared with".
+- **To check in slice C:** that `UICloudSharingController(share:container:)` can invite
+  into a share with no participants yet, and that the Mac service manages an existing
+  share. If either fails, a first share uses the share sheet with
+  `NSItemProvider.registerCKShare(container:allowedSharingOptions:preparationHandler:)`.
+
+#### Accept
+
+- Set `CKSharingSupported` in `Ensemble/Info.plist`, which the iOS and Mac targets share.
+  The spike accepted without it only because it fetched the metadata itself; the system
+  needs it to hand an `icloud.com/share` link to the app. tvOS and watchOS don't set it.
+- **iPhone and iPad:** `WindowGroup` has no hook for this. In
+  `AppDelegate.application(_:configurationForConnecting:options:)`
+  (`AppDelegate+SceneOrientation.swift`), set `delegateClass` on the default configuration
+  to a small scene delegate. It implements `windowScene(_:userDidAcceptCloudKitShareWith:)`
+  while running and reads `connectionOptions.cloudKitShareMetadata` in
+  `scene(_:willConnectTo:options:)` on a cold launch. The external display configuration
+  doesn't change. **Check in slice D** that SwiftUI still owns the window with that class,
+  and where the cold-launch metadata arrives.
+- **Mac:** `MacDockMenuAppDelegate` (`EnsembleApp.swift`), already the app's
+  `NSApplicationDelegateAdaptor`, implements `application(_:userDidAcceptCloudKitShareWith:)`.
+  **Check in slice D** that a cold launch delivers it.
+- Both hand the metadata to `CloudPlaylistService.accept`. It waits for the launch account
+  check, then carries that generation. The store requires a playlist zone
+  (`CloudPlaylistRecord.playlistID(ofZone:)`). An **owner** opening their own link skips
+  accepting and opens their playlist. Otherwise it accepts, runs a shared-database pass,
+  and returns the `CloudPlaylistID`.
+- **What the user sees:** a progress toast, "Joining “Title”…", like `openPermalink`'s,
+  using the share's title. Then the playlist's page opens in the active scene through
+  `NavigationCoordinator.routeExternalSearchInActiveScene(to:)`. A failure replaces the toast:
+
+| Case | Shown |
+|---|---|
+| Not a playlist zone | "This link isn't for an Ensemble Shared Playlist." |
+| iCloud Sync off or CloudKit unavailable | "Turn on iCloud Sync to join Shared Playlists." Nothing is accepted (assumed) |
+| Network, throttling or service error | "Couldn't join “Title”. Check your connection and open the link again." |
+| A definite rejection, such as a share since removed | "This playlist is no longer shared." |
+| The account changed during the accept | 4.3's "couldn't confirm", and a refresh |
+| A newer-schema root | Joins and opens read-only: "Update Ensemble to edit" |
+
+- **Apple TV and Watch** have no sharing UI or callback. Accepting adds the zone to the
+  Apple Account's shared database, so an Apple TV on the same account lists it on its next
+  fetch (launch, foreground or list open) and plays it as in stage 1. **Check in slice D.**
+  Watch comes later and reads the same store.
+
+#### Access
+
+| Who | Can | Can't |
+|---|---|---|
+| Owner | Everything in stage 1, Share, Stop Sharing, Delete (for everyone) | Leave |
+| Edit access | Play, Add, Remove, Rename (decision 2), Leave | Delete, Share, change permissions |
+| View only | Play, Leave | Add, Remove, Rename. The picker hides the playlist; other controls are disabled with "You can view this Shared Playlist but not change it.", as stage 1 does for a newer schema |
+
+- Access comes from the share record on every zone read: the owner role means owner,
+  otherwise this user's permission. Until the first read finds it, a joined playlist is
+  view-only. If access is lowered meanwhile, a save fails with `permissionFailure`, which
+  4.3 already counts as rejected; queue a refresh.
+- **Only owners delete zones.** Joined playlists never offer Delete.
+- **Leave** asks first: "Leave “Title”? It will be removed from your devices." The store
+  deletes the zone's share record in the shared database. Once that is confirmed and the
+  account rechecked, remove the cached zone, as Delete does. An unclear outcome is "couldn't
+  confirm" plus a refresh. **Assumption, checked in slice B:** a participant deleting the
+  share removes only themselves.
+- **Removed, unshared or deleted** look the same to a participant (spike 7): a database
+  deletion with reason `.deleted`, and `zoneNotFound` on reads. The app says **"No longer
+  shared with you"**: in place of the rows on an open page (`CloudPlaylistDetailViewModel`'s
+  `.failed` for a joined ID) and as the message of a failed edit. The list just loses the row.
+  The spike didn't remove a single participant; **assumed the same, checked in slice B.**
+- **4.2's evidence, per database.** Only a deletion in the shared database's feed or a
+  complete nil-token shared listing that omits a zone removes a joined playlist's cache.
+  A missing zone on one read keeps the cache and clears the tokens until the listing
+  confirms. Network and account errors never remove anything. Neither database's listing
+  removes the other's caches. A participant's own writes come back in its next fetch
+  (spike lessons); apply them by record, as stage 1 does.
+- **Account generation:** unchanged, one generation covers both databases. Accept, Leave
+  and Share carry the generation of the screen or callback that began them. Recheck the
+  account before committing a nil-token shared listing or a shared deletion, and before
+  treating a missing zone as gone.
+
+#### Conflicts
+
+Shared zones behave like private ones (spike 3 and 6), so the store's conflict code
+doesn't change.
+
+- **Adds** never conflict: each song is a new record. Items sort by `addedAt`, then record
+  name (section 2), so device clocks decide how two people's adds interleave. If two
+  people add the same song, both copies stay.
+- **Removes:** deleting an item someone already removed returns `unknownItem`, which 4.3
+  counts as removed after the account check.
+- **Rename:** the later save gets `serverRecordChanged` with the server's root in
+  `userInfo`, and stage 1 retries once from it, so the later rename wins, owner or participant.
+- **An edit racing Stop Sharing, a removal or Delete** fails with `zoneNotFound`, which
+  becomes `playlistMissing`: "No longer shared with you" on a joined playlist.
+
+#### Privacy
+
+A participant can read everything in the zone: the title, every item's fields and hints,
+`addedAt`, and each record's creator and last editor as opaque user record IDs. Apple's
+sharing UI also shows them the owner's and other participants' names. Of the hints,
+`plexServerID` is the owner's Plex server's machine ID and `plexRatingKey` an item number
+on it; neither grants access without a Plex token, and both help a participant who uses
+the same server. `appleLibraryID` only works in the adder's library. `appleCatalogID` is public.
+
+**Recommendation: share every hint as stage 1 writes it** (decision 3), and don't show who
+added a song (collaborator activity is out of scope, section 8). The cached owner name stays
+on the device and is never written to a record.
+
+#### Display
+
+- Owned and joined Shared Playlists appear together wherever Shared Playlists appear
+  today, with the same rows and `person.2.fill` icon. As policy already says, they never
+  merge, with each other or with source playlists, so same-named playlists are separate rows.
+- Recommended (decision 4): a joined row's second line reads "From Alex · 12 songs" through
+  `PlaylistRow`'s existing `statusText`, falling back to the song count when the name is
+  unknown. A joined page's header says "Shared by Alex"; an owned one says "Shared with N people".
+- Apple TV keeps its stage 1 rows.
+
+#### Refresh
+
+- The existing triggers cover both databases, since one pass reads both: launch,
+  foreground, list or detail open, pull-to-refresh, and the Mac's 60-second timer while a
+  list or detail is visible (`CloudPlaylistService.updatePolling`).
+- Add a `CKDatabaseSubscription` on the shared database with a fixed ID and
+  content-available pushes. The first successful shared pass for each account saves it
+  and notes it in the shared index. In spike 8 it pushed about 0.4 s after an owner's save
+  and lasted across launches.
+- Today `CloudSyncService.handleRemoteNotification` sends every CloudKit push to the
+  settings refresh. It also calls a new playlist hook for shared- or private-database
+  notifications, which runs `scheduleRefresh(.push)`; overlapping triggers share a pass.
+  Private pushes are for owners, whose zones take participants' edits: the settings
+  engine's private database subscription should cover them, but that is unmeasured
+  (**slice D**). The iOS, Mac and tvOS app delegates already forward pushes there.
+- Nothing relies on background delivery or on the Mac's delayed low-priority pushes
+  (`MacDockMenuAppDelegate`), so the timer stays.
+
+#### Schema, Production and TestFlight
+
+- No new record types or fields. `cloudkit.share` is CloudKit's own. The app never
+  queries, so it needs no indexes.
+- **Deploying to Production needs Felicity's go-ahead,** because Production fields can't be
+  removed:
+  1. In Development, save a root and an item with every field in section 2, including both
+     Plex and Apple hints, through the Debug route.
+  2. In CloudKit Console, deploy the schema changes. Check that they add only
+     `CloudPlaylist`, `CloudPlaylistItem` and their fields.
+  3. On a TestFlight build with two accounts: create, add, share, accept from Messages,
+     edit both ways, rename at once, stop sharing, leave and delete.
+- **Before TestFlight:** the schema is deployed (stage 1 needs this too); `CKSharingSupported`
+  is set; decisions 1 to 3 are made; `shared-playlists.md`, `mutations.md` and
+  `sync-and-refresh.md` describe sharing, and `VOCABULARY.md` has Share, Leave and joined;
+  owed device checks are in `physical-device-backlog.md`. Development and Production never
+  mix: a Debug build's link is a Development share, which a TestFlight build can't accept.
+
+#### Debug stand-in for two people
+
+`CloudPlaylistMemoryCloud` already holds several users and switches between them like an
+account change. Add, Debug only:
+
+- A shared database per user, listing the other users' zones they have joined, with a feed
+  and deletions like the private one.
+- Members and their permission per zone. A view-only member's writes fail with
+  `permissionFailure`. Removing a member, stopping sharing or deleting the zone gives each
+  member a shared-feed deletion and `zoneNotFound` on reads, as in spike 7.
+- Share info supplied directly, because `CKShare.Participant` can't be built offline.
+- Actions: `memoryshare&title=&with=user-b&permission=edit|view`, `memoryunshare&title=&with=`
+  (also a removal), and `user=` on `memoryremove` and a new `memoryadd`, so the other person
+  edits while this one watches.
+
+`CKShare.Metadata` can't be built either, so the store's accept takes the zone ID and role,
+which package tests cover, and the callbacks are checked only on devices.
+
+#### Slices
+
+Add only the tests named here. This Mac allows **two simulators at once** across agents.
+Live runs use Development; the owner is the Mac or iPad on Felicity's account and the
+participant the iPhone SE on the second account, and the reverse for Apple TV.
+
+| # | Work and owned files | Must not touch | Cheapest proof |
+|---|---|---|---|
+| **A** | **Store:** `EnsembleCloud`: `CloudPlaylistStore`, `CloudPlaylistFiles`, `CloudPlaylistState`, `CloudPlaylistRecords`, `CloudPlaylistMemoryCloud`, new `CloudPlaylistID` and share-info types, and their tests | `EnsembleCore`, `EnsembleUI`, app targets, `SettingsCloudStore` | Package tables with the fake transport: one pass over both databases; 4.2 per database, including a shared nil-token listing that omits a zone and a private one that must leave shared caches alone; one zone name under two owners; access from share info; view-only edits refused with no request; `permissionFailure` after a downgrade; accept and leave outcomes, including the owner role and a non-playlist zone; an account change across a suspended shared request; a stage 1 cache folder still read; 3,000 items over several `moreComing` pages |
+| **B** | **Identity and service:** `EnsembleCore`: `CloudPlaylistService`, `Playlist`, `DisplayPlaylist`, `NavigationCoordinator`, `CloudPlaylistDetailViewModel`, `MutationCoordinator+CloudPlaylists`, `CloudPlaylistDebugRoute`, `CloudSyncService`'s push hook, `DependencyContainer`; only the matching type changes in `EnsembleUI` and `EnsembleTV` | Resolver, lookups, store internals, screen behaviour | iOS, macOS and tvOS builds and the existing playlist grouping tests. One scripted iPhone run with the memory cloud: owned and joined playlists with the same name stay separate and open correctly, also after an account switch. **Live two-account run** through the Debug route: share, accept, a participant's add seen by the owner, simultaneous renames, a view-only refusal, removing one participant, stop sharing, leave, delete, and joining a 2,000-song playlist (time and memory) |
+| **C** | **Screens:** `EnsembleUI`: `SharedPlaylistEditing` (Share Playlist…, Leave), `PlaylistsView`, `SidebarView`, `PlaylistActionSheets` (hide view-only), `MediaDetailView`'s cloud menu and header, `CloudPlaylistDetailView` ("No longer shared with you"), `PlaylistCard`'s line, sharing controllers in `ShareSheet.swift` | `EnsembleCloud`, Core services, app targets, `EnsembleTV` | iOS and macOS builds. One scripted iPhone run with the memory cloud: view-only hides edits and the picker row, Leave confirms and removes, an open page says "No longer shared with you" after `memoryunshare`, another user's add appears. One iPad run in the sidebar. On devices: each sharing controller's options, invites and Stop Sharing |
+| **D** | **Accept:** `Ensemble/Info.plist`, the new scene delegate and `AppDelegate+SceneOrientation`, `MacDockMenuAppDelegate` | Packages | iOS and macOS builds. On devices: open a link from Messages, warm and cold, on iPhone, iPad and Mac; offline and sync-off messages; push timing to owner and participant, in front and in the background; Apple TV lists and plays a playlist joined on the iPhone |
+| **E** | **Release:** Production schema, policy and vocabulary updates, device backlog entries | Code | Felicity approves the deploy; the TestFlight two-account run above |
+
+**Order:** A, then B. **C and D can then run at once** in separate worktrees without
+sharing files. E comes last. Each slice adds the device checks it couldn't make to
+`physical-device-backlog.md` on delivery.
+
+#### Decisions needed from Felicity
+
+1. **Who can join a Shared Playlist?**
+   - **A. Only people the owner invites, each with view or edit access (recommended).** A
+     forwarded link can't let a stranger in, and access is set per person.
+   - B. Also anyone with the link, all with the same access.
+   - C. Invited people only, all with edit access.
+2. **What can people with edit access change?**
+   - **A. Add or remove any song and rename; only the owner shares and deletes
+     (recommended).** CloudKit allows it, so there are no extra rules.
+   - B. Add or remove any song; only the owner renames.
+   - C. Add songs and remove only their own, which needs creator checks on every row.
+3. **What song details do participants receive?**
+   - **A. Everything stage 1 writes, including Plex server and item IDs and Apple Music IDs
+     (recommended).** They grant no access and help people on the same Plex server.
+   - B. Stop writing Plex hints and Apple library IDs for every Shared Playlist. Matching
+     then relies on title, artist, album, numbers and duration, even on the owner's devices.
+   - C. Keep those hints in a private record only the adder's devices read. It's the most work.
+4. **How do joined playlists look in lists?**
+   - **A. Same rows and icon, with "From Alex" on the row's second line and "Shared by
+     Alex" on the page (recommended).** It tells same-named playlists apart.
+   - B. Only the page says who shared it.
+   - C. A separate "Shared with You" group in the list and sidebar.
+
+**Assumed, unless Felicity says otherwise:** joining needs iCloud Sync on, and otherwise
+nothing is accepted; participants can't share a playlist onward; view-only playlists aren't
+in Add to Playlist; Apple TV doesn't offer Leave; owned list rows look as they do now.
+
+#### Risks and unknowns
+
+| Unknown | How it's found |
+|---|---|
+| Thousands of songs: paging, `moreComing`, join time and memory. The spike's zones held at most 6 records | A's paging table; B's 2,000-song join on the iPhone SE |
+| An iCloud data reset as a participant sees it, including `userDeletedZone` or `.encryptedDataReset` in the shared database | Needs a disposable Apple Account, so no slice covers it. Any zone deletion already removes the cache (4.2), so the worst case is a stale copy until the next listing. Owed in the device backlog |
+| Apple TV as a participant: shared-database reads, profiles and pushes on tvOS | D, with the iPhone SE account as owner and the TV on Felicity's account |
+| CloudKit JS reading the shared database for a later web player | Not in stage 2. Section 2's plain fields keep it possible |
+| SwiftUI scenes with a custom delegate class, and cold-launch metadata on iOS and Mac | D, on devices |
+| Sharing controllers: inviting into a fresh share, limiting permissions, the Mac service with an existing share | C, on devices; Share names the fallback |
+| Leaving by deleting the share; removing one participant | B's live run |
+| The owner's name and a participant's permission as read from `CKShare` | B's live run |
+| Pushes to the owner for participants' edits, and to a backgrounded app | D |
+| A catalog ID added in another country may not play in the participant's storefront, since 3.2 uses stored catalog IDs without a lookup | No second-storefront account. Playback skips a song that fails; owed in the device backlog |
+| The owner's zone after an accept (forum 822937), not reproduced in the spike | Watched in B and E |
+| Development against Production | E |
 
 ## 8. Decisions
 
