@@ -2546,10 +2546,23 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 let sourceTrack = makeTrack(
                     id: "source-track", sourceCompositeKey: try XCTUnwrap(account.enabledSources().first?.compositeKey)
                 )
-                let queueFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                defer { try? FileManager.default.removeItem(at: queueFolder) }
-                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(repository: repository, queueFolder: queueFolder)
-                playback.queue = [QueueItem(track: sourceTrack, source: .upNext)]
+                let suite = UUID().uuidString
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                let queueFolder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+                let queueStore = PlaybackQueueStore(
+                    defaults: defaults,
+                    snapshotURL: queueFolder.appendingPathComponent("queue.json"),
+                    progressURL: queueFolder.appendingPathComponent("progress.json")
+                )
+                defer {
+                    queueStore.flush()
+                    _ = try? queueStore.load()
+                    defaults.removePersistentDomain(forName: suite)
+                    try? FileManager.default.removeItem(at: queueFolder)
+                }
+                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(repository: repository, queueStore: queueStore)
+                let initialTrack = makeTrack(id: "initial-track", sourceCompositeKey: sourceTrack.sourceCompositeKey ?? "")
+                playback.queue = [QueueItem(track: initialTrack, source: .upNext)]
                 playback.currentQueueIndex = 0
                 playback.playbackState = .playing
                 playback.hasUserQueueEdits = true
@@ -2575,6 +2588,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 } else {
                     // Bypass the view model, as Siri and the watch do.
                     await playback.play(track: sourceTrack, context: PlaybackStartContext(origin: .siri))
+                    XCTAssertEqual(playback.queue.map(\.track.sourceScopedID), [sourceTrack.sourceScopedID], "\(race)")
                 }
                 let expectedQueue = playback.queue.map(\.id)
                 await gate.release()
@@ -2587,7 +2601,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
 
     private func makeSharedPlaylistPlaybackHarness(
-        repository: MockLibraryRepository, queueFolder: URL
+        repository: MockLibraryRepository, queueStore: PlaybackQueueStore
     ) -> (NowPlayingViewModel, PlaybackService) {
         let stack = CoreDataStack.inMemory()
         let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
@@ -2600,10 +2614,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             networkMonitor: network,
             artworkLoader: artwork,
             downloadManager: DownloadManager(coreDataStack: stack),
-            queueStore: PlaybackQueueStore(
-                snapshotURL: queueFolder.appendingPathComponent("queue.json"),
-                progressURL: queueFolder.appendingPathComponent("progress.json")
-            ),
+            queueStore: queueStore,
             trackRatingLocalStore: ratingStore
         )
         let viewModel = NowPlayingViewModel(
