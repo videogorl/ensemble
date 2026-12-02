@@ -223,6 +223,7 @@ struct EnsembleApp: App {
         if SiriPlayMediaDebugRoute.handle(url) { return }
         #endif
         #if DEBUG
+        if CloudPlaylistDebugRoute.handleLibrarySeed(url, container: AppRoot.container) { return }
         if CloudPlaylistDebugRoute.handle(
             url, service: AppRoot.container.cloudPlaylistService
         ) { return }

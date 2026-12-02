@@ -446,7 +446,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         app.buttons[id].tap()
         XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20), "Row \(id) did not open: \(hierarchyExcerpt())")
         XCTAssertEqual(app.descendants(matching: .any)["cloudPlaylist.detail.title"].label, title)
-        let songs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cloudPlaylist.song.'"))
+        let songs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Alpha Song' OR label BEGINSWITH 'Beta Song'"))
         XCTAssertTrue(waitFor { songs.count >= 2 })
         let first = songs.element(boundBy: 0).label
         let prefix = String(try XCTUnwrap(first.split(separator: " ").first))
