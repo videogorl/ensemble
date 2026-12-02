@@ -400,7 +400,8 @@ crafted zone name stand in for another playlist.
 - With the saved share, present the system UI from `ShareSheetPresenter`
   (`EnsembleUI/Sources/Sheets/ShareSheet.swift`), which already finds the topmost
   controller on iOS and has a Mac path. iPhone and iPad: `UICloudSharingController(share:container:)`
-  with `availablePermissions` from decision 1. It invites through Messages, Mail or a
+  with `availablePermissions` offering invited-only and anyone-with-the-link, view and edit
+  (decision 1). A new share starts invited-only. It invites through Messages, Mail or a
   copied link, and lists participants with their status. Mac: `NSSharingService(named: .cloudSharing)`
   with an `NSItemProvider` that registers the existing share and the same options.
 - **Stop sharing** is the controllers' own button. It deletes the share; the owner's zone
@@ -597,29 +598,17 @@ participant the iPhone SE on the second account, and the reverse for Apple TV.
 sharing files. E comes last. Each slice adds the device checks it couldn't make to
 `physical-device-backlog.md` on delivery.
 
-#### Decisions needed from Felicity
+#### Decisions (Felicity, 2026-12-02)
 
-1. **Who can join a Shared Playlist?**
-   - **A. Only people the owner invites, each with view or edit access (recommended).** A
-     forwarded link can't let a stranger in, and access is set per person.
-   - B. Also anyone with the link, all with the same access.
-   - C. Invited people only, all with edit access.
-2. **What can people with edit access change?**
-   - **A. Add or remove any song and rename; only the owner shares and deletes
-     (recommended).** CloudKit allows it, so there are no extra rules.
-   - B. Add or remove any song; only the owner renames.
-   - C. Add songs and remove only their own, which needs creator checks on every row.
-3. **What song details do participants receive?**
-   - **A. Everything stage 1 writes, including Plex server and item IDs and Apple Music IDs
-     (recommended).** They grant no access and help people on the same Plex server.
-   - B. Stop writing Plex hints and Apple library IDs for every Shared Playlist. Matching
-     then relies on title, artist, album, numbers and duration, even on the owner's devices.
-   - C. Keep those hints in a private record only the adder's devices read. It's the most work.
-4. **How do joined playlists look in lists?**
-   - **A. Same rows and icon, with "From Alex" on the row's second line and "Shared by
-     Alex" on the page (recommended).** It tells same-named playlists apart.
-   - B. Only the page says who shared it.
-   - C. A separate "Shared with You" group in the list and sidebar.
+1. **Who can join:** people the owner invites, and also anyone with the link when the owner
+   chooses that in the system sharing controller. Invited people get view or edit access
+   each; everyone who joins by link gets the same access.
+2. **What editors change:** add or remove any song and rename. Only the owner shares and
+   deletes.
+3. **What participants receive:** everything stage 1 writes, including Plex server and item
+   IDs and Apple Music IDs.
+4. **Joined playlists in lists:** the same rows and icon, with "From Alex" on the row's
+   second line and "Shared by Alex" on the page.
 
 **Assumed, unless Felicity says otherwise:** joining needs iCloud Sync on, and otherwise
 nothing is accepted; participants can't share a playlist onward; view-only playlists aren't
