@@ -2638,6 +2638,30 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
     #endif
 
+    /// Entries without an entry ID (Apple Music playlists) are told apart by which copy they are.
+    func testRemovalTargetsTheChosenCopyOfARepeatedSongWithoutEntryIDs() {
+        let a = makeTrack(id: "a")
+        let b = makeTrack(id: "b")
+        func item(_ track: Track, _ index: Int) -> PlaylistItem {
+            PlaylistItem(id: "\(track.id)-\(index)", playlistItemID: nil, track: track)
+        }
+        let items = [item(a, 0), item(b, 1), item(a, 2)]
+        let ids = PlaylistDetailTrackDerivation.rowIDs(for: items.map(\.track), in: items)
+        XCTAssertEqual(Set(ids ?? []).count, 3, "Each row needs its own ID")
+
+        let secondA = ids?[2]
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: ids?[0], in: items), 0)
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: items), 2)
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: nil, in: items), "Two copies and no row: refuse")
+        // The first copy went away elsewhere: the one copy left is the same song.
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1), item(a, 2)]), 1)
+        // The song is gone: nothing is removed in its place.
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1)]))
+        // An entry with its own ID is never matched by a copy number.
+        let keyed = [PlaylistItem(id: "k", playlistItemID: "99", track: a)]
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: keyed))
+    }
+
     func testRemovingFromStalePlaylistRowUsesCapturedMembership() async throws {
         for (merged, entrySurvives) in [(true, true), (true, false), (false, true), (false, false)] {
             let firstProvider = makeRecordingPlaylistProvider()

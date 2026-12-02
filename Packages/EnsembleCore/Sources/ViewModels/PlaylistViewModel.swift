@@ -30,43 +30,40 @@ struct PlaylistDetailTrackDerivation: Equatable {
 
     /// The filtered tracks keep playlist order. Match each to its own membership, including repeated songs.
     static func rowIDs(for filteredTracks: [Track], in items: [PlaylistItem]) -> [String]? {
-        var unkeyedTracks = Set<String>()
-        var ambiguousTracks = Set<String>()
-        for item in items where item.playlistItemID == nil {
-            let identity = item.track.sourceScopedID
-            if !unkeyedTracks.insert(identity).inserted { ambiguousTracks.insert(identity) }
-        }
-
+        let allIDs = rowIDs(of: items)
         var rows = filteredTracks.makeIterator()
         var next = rows.next()
-        let ids = items.compactMap { item -> String? in
+        let ids = zip(items, allIDs).compactMap { item, id -> String? in
             guard item.track == next else { return nil }
             next = rows.next()
-            if item.playlistItemID == nil, ambiguousTracks.contains(item.track.sourceScopedID) {
-                // There is no stable membership to target, even if a refresh leaves one copy.
-                return ""
-            }
-            return rowID(for: item)
+            return id
         }
         return next == nil ? ids : nil
     }
 
     static func removalIndex(for track: Track, rowID: String?, in items: [PlaylistItem]) -> Int? {
-        func matches(_ index: Int) -> Bool {
-            let item = items[index]
-            return item.track.sourceScopedID == track.sourceScopedID
-                && (rowID == nil || rowID == Self.rowID(for: item))
-        }
-
-        guard let index = items.indices.first(where: matches),
-              !items.indices.dropFirst(index + 1).contains(where: matches) else { return nil }
-        return index
+        let copies = items.indices.filter { items[$0].track.sourceScopedID == track.sourceScopedID }
+        guard let rowID else { return copies.count == 1 ? copies[0] : nil }
+        let ids = rowIDs(of: items)
+        if let exact = copies.first(where: { ids[$0] == rowID }) { return exact }
+        // Copies without an entry ID are numbered by position. If that numbering shifted and one such copy is
+        // left, it is the same song with nothing else to tell it apart.
+        if rowID.hasPrefix(unkeyedPrefix), copies.count == 1, items[copies[0]].playlistItemID == nil { return copies[0] }
+        return nil
     }
 
-    private static func rowID(for item: PlaylistItem) -> String {
-        let source = item.track.sourceScopedID
-        if let membership = item.playlistItemID { return "item:\(source)|\(membership)" }
-        return "track:\(source)"
+    private static let unkeyedPrefix = "track:"
+
+    /// One ID per entry: its playlist entry ID where the source gives one, otherwise the song and which copy it is.
+    private static func rowIDs(of items: [PlaylistItem]) -> [String] {
+        var unkeyedCopies: [String: Int] = [:]
+        return items.map { item in
+            let source = item.track.sourceScopedID
+            if let membership = item.playlistItemID { return "item:\(source)|\(membership)" }
+            let copy = unkeyedCopies[source, default: 0]
+            unkeyedCopies[source] = copy + 1
+            return "\(unkeyedPrefix)\(source)#\(copy)"
+        }
     }
 
     func publishChanges(
