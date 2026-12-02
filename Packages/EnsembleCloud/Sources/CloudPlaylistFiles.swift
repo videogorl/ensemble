@@ -2,15 +2,20 @@ import EnsembleSupport
 import Foundation
 
 /// Shared Playlists' local JSON files: `account.json` at the root, then one folder per
-/// iCloud user with `index.json` and one `<zone>.json` per playlist. Only
-/// `CloudPlaylistStore` calls this, inside its serial lane. Every write is atomic.
+/// iCloud user with `index.json` and one `<zone>.json` per playlist.
+/// The store and account gate write these files atomically.
 struct CloudPlaylistFiles: Sendable {
     let root: URL
 
     static var defaultRoot: URL {
-        EnsembleDirectories.applicationSupport
+        #if DEBUG
+        let name = "Playlists-Debug"
+        #else
+        let name = "Playlists"
+        #endif
+        return EnsembleDirectories.applicationSupport
             .appendingPathComponent("EnsembleCloud", isDirectory: true)
-            .appendingPathComponent("Playlists", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
     }
 
     func loadAccount() -> CloudPlaylistAccount? {
@@ -22,29 +27,40 @@ struct CloudPlaylistFiles: Sendable {
     }
 
     func loadIndex(folder: String) -> CloudPlaylistIndex? {
-        load(directory(folder).appendingPathComponent("index.json"))
+        guard let index: CloudPlaylistIndex = load(directory(folder).appendingPathComponent("index.json")),
+              index.zones.allSatisfy({ zone, entry in
+                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil && entry.summary.zoneName == zone
+              }),
+              index.work.keys.allSatisfy({ CloudPlaylistRecord.playlistID(ofZone: $0) != nil })
+        else { return nil }
+        return index
     }
 
     func saveIndex(_ index: CloudPlaylistIndex, folder: String) throws {
         try save(index, to: directory(folder).appendingPathComponent("index.json"))
     }
 
-    /// Nil when absent; throws when the file exists but can't be read or decoded.
-    func loadFile(zone: String, folder: String) throws -> CloudPlaylistFile? {
-        let url = fileURL(zone: zone, folder: folder)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try JSONDecoder().decode(CloudPlaylistFile.self, from: Data(contentsOf: url))
+    /// Nil for an absent, unreadable or mismatched file.
+    func loadFile(zone: String, folder: String) -> CloudPlaylistFile? {
+        let file: CloudPlaylistFile? = load(fileURL(zone: zone, folder: folder))
+        return file?.zoneName == zone ? file : nil
     }
 
-    func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
-        try save(file, to: fileURL(zone: file.zoneName, folder: folder))
+    func saveFile(_ file: CloudPlaylistFile, zone: String, folder: String) throws {
+        guard file.zoneName == zone else { throw CocoaError(.fileWriteInvalidFileName) }
+        try save(file, to: fileURL(zone: zone, folder: folder))
     }
 
     /// Only for an authorized deletion: a zone deleted in iCloud or confirmed here.
     func removeFile(zone: String, folder: String) throws {
-        let url = fileURL(zone: zone, folder: folder)
-        if FileManager.default.fileExists(atPath: url.path) {
+        try remove(fileURL(zone: zone, folder: folder))
+    }
+
+    private func remove(_ url: URL) throws {
+        do {
             try FileManager.default.removeItem(at: url)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            // Deletion can be replayed after a successful unlink.
         }
     }
 
@@ -67,14 +83,13 @@ struct CloudPlaylistFiles: Sendable {
         directory(folder).appendingPathComponent("\(zone).json")
     }
 
+    func removeAccount() throws {
+        try remove(root.appendingPathComponent("account.json"))
+    }
+
     private func load<Value: Decodable>(_ url: URL) -> Value? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        do {
-            return try JSONDecoder().decode(Value.self, from: data)
-        } catch {
-            EnsembleCloudLogger.error("Shared playlists: unreadable local file \(url.lastPathComponent); treating it as lost")
-            return nil
-        }
+        return try? JSONDecoder().decode(Value.self, from: data)
     }
 
     private func save(_ value: some Encodable, to url: URL) throws {

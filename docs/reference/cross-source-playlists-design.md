@@ -1,6 +1,6 @@
 # Cross-source playlists design
 
-Status: stage 1 is approved to build and not started; stage 2 is only an outline.
+Stage 1 implementation is underway. Stage 2 is an outline.
 Written 2026-12-01 against `bcb01046`. Section 8 lists decisions and an open question.
 
 ## 1. Goal
@@ -50,9 +50,10 @@ they interleave.
 
 **Schema version 1.** Optional fields don't change it; new meanings do. Readers ignore
 unknown fields, and edits start from the saved server record to keep them. A newer root
-makes the playlist read-only ("Update Ensemble to edit") with its last readable copy;
-only the user can delete it. A newer or malformed item keeps its last readable copy, or
-a placeholder if there is none. Either can be removed, and is never rewritten.
+with the correct record type and name makes the playlist read-only ("Update Ensemble to edit").
+The user can still delete the zone. Skip newer and malformed items. A build that adds
+schema 2 support must reread zones whose newer items were skipped, for example by
+tracking the reader's schema version in the index.
 
 ## 3. One matcher
 
@@ -141,7 +142,7 @@ Errors and timeouts aren't misses. Play from a list row uses only saved results.
 | Cached on this device | Cleared when |
 |---|---|
 | Copies and the winner, in the open detail model | Preferred Libraries order changes; a source is enabled, disabled, hidden, shown or removed (including by Focus); the library changes (`.catalogChanged`, `.libraryDataCleared`); or items change. Availability and eligibility changes only choose again |
-| Catalog matches (IDs), in the playlist's local file, never CloudKit | The item is removed or Apple Music is turned off. Steps 1 to 4 always run first, so a saved match can't beat another copy |
+| Catalog matches (IDs), in the resolver's local cache | The item is removed or Apple Music is turned off. Steps 1 to 4 always run first, so a saved match can't beat another copy |
 | Library matches and all misses, in memory | Relaunch, or any library, source, visibility or authorization change |
 
 The winner is never saved. Matching misses other albums, different track or disc
@@ -172,133 +173,87 @@ changes; never for the list, sidebar or Add to Playlist.
 
 ## 4. Sync
 
-### 4.1 Transport and fetches
+### 4.1 Cache and lane
 
-`CloudPlaylistStore`, an `EnsembleCloud` actor, makes plain calls on a given
-`CKDatabase`, so stage 2 can reuse it. It doesn't use `CKSyncEngine`: 4.4 covers the
-conflict, a manual engine fetch does nothing without a push (`8580723c`), and
-online-only edits don't need its queue. An **index file** holds the database token,
-known zones, unfinished work, deleted zone IDs and unresolved creates.
+iCloud is the source of truth. The playlist cache holds only data that can be rebuilt
+from iCloud. Per-account folders contain a JSON index with summaries, change tokens and
+outstanding work, plus one JSON file per cached playlist. List reads load the index only.
+Detail reads load and sort one playlist. Both cached reads run directly on the actor
+and return without waiting for the request lane. If detail is missing or unreadable,
+repair rechecks the summary and file in the lane before queueing a nil-token zone read.
+An unreadable index starts database discovery at nil. Catalog matches belong to the resolver.
 
-**Finding zones.** Read `databaseChanges(since:)` until `moreComing` is false. Save each
-page's changed zones, deletions (with reasons) and token in **one atomic write**, so the
-token never passes unsaved work. Then work zone by zone, clearing each entry only after
-its playlist file is saved. Every step can be repeated. A failed zone keeps its entry
-for every later fetch, without holding up other zones, deletions or discovery.
+Use plain calls on the private database. One serial lane covers cache writes, requests
+and account probes. Combine overlapping fetches within a generation. Persist each
+complete database listing and its outstanding work together. Save or remove a zone's file
+before committing its summary and token. Network, sign-in, throttling and service errors
+stop the pass, preserve the zone token and carry CloudKit's retry delay. `zoneBusy` keeps
+work for that zone and lets the pass continue. The transport sets a 20-second resource timeout.
 
-**Reading a zone.** Read `recordZoneChanges` until `moreComing` is false, holding pages
-in memory. Then save records, deletions, markers and the zone token in one atomic write.
-If a page fails, save nothing. Each record ID is one of these:
+### 4.2 Reads and deletion evidence
 
-- **Readable:** replace the saved copy and clear its marker.
-- **Unreadable** (newer or malformed): keep the last good copy, or a placeholder, with a
-  marker. The token won't return it again, so reread it by ID once per launch.
-- **Failed** (its own `Result` is an error): do the same, but also keep the zone's work
-  entry and reread the record by ID on every fetch. `unknownItem` on a reread changes
-  nothing; only a deletion in the feed does.
-
-**Starting from a nil token** (first read, expired token or lost file): replace saved
-data only with a **valid root and a complete inventory**: every page arrived and every
-record ID is accounted for, including unreadable and failed ones, whose saved copies
-stay. Remove only IDs missing from it. Otherwise, keep the file, token and work entry.
-
-**When:** launch, foreground, opening the list or a playlist, and pull-to-refresh. Use
-each app's active phase; today only the Mac calls `reconcileSyncOnForeground()`. The Mac
-also fetches every 60 s while either screen is visible. Pushes can trigger a fetch, but
-nothing depends on them, as they can be late (`98405398`).
-
-**One serial lane** runs every fetch, edit, account switch and **file write**, including
-catalog matches. An actor alone isn't enough, because other work can run during an
-`await`. Each write loads the current file after its last `await`, changes it and saves.
-The resolver asks the store to save a match, which is dropped if its item is gone.
-Combine overlapping fetches. Respect the main iCloud Sync switch, entitlement check and
-Debug "unreachable" option. If sync is off, playlists are read-only and the UI says why.
-
-### 4.2 Edits
-
-Edits need a connection and change the displayed playlist only after CloudKit confirms.
-Launching, signing in or joining sync **never writes to CloudKit**.
-
-| Edit | Rule |
+| Evidence | Cache result |
 |---|---|
-| Create | Save its IDs, title, starting database token and step locally **before** sending the zone, and again before the root. Clear them once both are confirmed |
-| Rename | Use the root's change tag. On `serverRecordChanged`, put the title on the server's record and retry once; the last rename wins |
-| Add | Save new records in batches of up to 200 (the SDK's engine docs say 250 per request). On `serverRecordChanged`, check that the record matches. Report partial adds |
-| Remove | Delete by record name; `unknownItem` is success. Adds elsewhere are unaffected |
-| Delete | Confirm, then delete the zone. On `zoneNotFound`, first check `CKErrorUserDidResetEncryptedDataKey`. If it is set, keep a read-only copy; otherwise the delete succeeded |
+| Database zone deletion of any reason, or omission from a complete nil-token database listing | Remove the zone's file, summary and token |
+| Missing zone on read | Keep the previous cache and clear the database and zone tokens. The next complete listing can confirm absence |
+| Other zone-local failure, including `zoneBusy` or a failed record read | Keep the previous detail and summary, clear the zone token and retry later |
+| Complete zone read with no valid root | Remove its detail, summary, zone token and work. Read again when the database feed lists it |
+| Complete zone read with a readable or correctly typed newer root | Apply its records and deletions. A newer root is read-only. Skip unreadable items and ignore errors and deletions for unrelated record names |
 
-**Unclear creates.** A lost response doesn't mean failure: the playlist may have been
-created, then deleted elsewhere. Before any retry, and at launch, **read only**: finish
-the database feed from the saved starting token, then look for the zone and root.
+A database token rejected with a non-service CloudKit error restarts the listing once
+at nil. An expired zone token starts a fresh inventory. Recheck the CloudKit user before
+committing a nil-token read or database deletion, handling zone absence, or accepting
+a missing-zone error from an explicit Delete.
+This narrows the race if iCloud switches accounts before delivering its notification.
 
-| Found | Result |
-|---|---|
-| Zone and matching root | The create succeeded |
-| A zone deletion, in the feed or saved | It was deleted. Stop |
-| Zone, no root, and the root was never sent | The user can finish it, with the same IDs |
-| Anything else: no zone or deletion, an expired starting token, or no root after one was sent | **Uncertain: stop and ask.** Creating again uses new IDs, so it can't bring back a deleted playlist |
+Fetch on launch, foreground, list or detail open, and pull-to-refresh. While a Mac list
+or detail is visible, refresh every 60 seconds. Honor the iCloud Sync switch, entitlement
+check and Debug unreachable option. Push can trigger a fetch. For live route tests,
+`ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION` selects a disposable cache. Debug sessions
+discover Development playlists and the Debug route limits edits to `ZZ Test` playlists.
 
-**Unclear adds** also read the zone first. Matching records mean success, and a deleted
-ID is never sent again. If neither appears, ask; adding again uses new IDs. Other edits
-that find no zone or root fail and refetch. They **never recreate either**.
+### 4.3 Edits and accounts
 
-### 4.3 Local files, deletion safety and accounts
+Edits are online and carry the generation of the UI that initiated them. Create saves a
+new zone and then its root. A confirmed root save returns the zone. A definite root
+rejection triggers a best-effort delete of that call's fresh zone. An unclear create
+reports unknown. The next regular database fetch can discover the new zone. Retrying
+can create a second playlist with the same name.
 
-Pure `CloudPlaylistState` rules, modeled on `SettingsCloudState`, manage the index and
-one JSON file per playlist: root, items, markers, system fields, zone owner, database
-scope, zone token and catalog matches. The list loads only summaries. Files are under
-`EnsembleDirectories.applicationSupport/EnsembleCloud/Playlists/<user record name>/`,
-which is purgeable Caches on tvOS; clearing the library cache leaves them alone. A lost
-playlist file queues a nil-token read. A lost index resets the database token and queues
-every zone that has a file.
+Add and Remove use non-atomic batches of up to 200. Add checks the live root before
+sending and before updating the cache. Confirm unclear adds from matching records or
+deleted IDs in the zone feed. Leave the other IDs unknown and queue a fetch. Never
+resend an ID. Remove checks the live root, returns `failed` if the root or zone is
+missing, and retains earlier confirmations after a later batch fails. It counts
+`unknownItem` from a batch as removed after checking the account. Add and Rename throw
+`playlistMissing` when the root or zone is missing. Rename retries one change-tag
+conflict using the server's root. Delete removes the zone after user confirmation.
+A confirmed edit stays successful after a local write failure. Clear the affected
+token and retry the cache work.
 
-| Event | Local result |
-|---|---|
-| Failed or partial fetch | Keep |
-| Missing zone, `zoneNotFound`, `userDeletedZone` (except a confirmed Delete, 4.2) | Keep read-only ("No longer in iCloud"), clear its work entry and offer Remove from This Device |
-| Item deletion | Remove that item and its marker |
-| Root deletion, zone deletion reason `.encryptedDataReset`, or the reset flag | Keep read-only; never upload automatically |
-| Zone deletion reason `.deleted` or `.purged`, or a delete confirmed here | Remove the playlist and keep its zone ID as deleted. `.purged` means the user deleted the app's iCloud data |
-| Expired zone token | Reread from nil (4.1); until that succeeds, nothing changes. This is the only exception to explicit deletion. No unsent edits can be lost, and without it, songs deleted elsewhere could remain forever |
-| Expired database token | Reread from nil and queue every known zone. A zone not listed is **not** a deletion |
+If any edit throws `accountChanged`, or Rename or Delete fails with an error other than
+a known rejection or a local refusal, tell the user the outcome could not be confirmed
+and refresh. Never retry automatically or publish IDs from the old generation, even
+if the same iCloud user signs back in.
 
-**Account changes** can't wait in the lane behind the work they must stop:
-
-1. The `CKAccountChanged` handler **immediately** advances a lock-protected account
-   generation, outside the lane. It then hides cached playlists, clears the open page
-   and queues the account check.
-2. Work captures the generation and account folder **when queued**. Check it before each
-   request, after each `await`, before each file save, and on the main actor with each
-   UI update. If it is old, drop the result. Requests already sent can't be recalled, so
-   a Create stays unresolved in its original folder.
-3. Playlists stay hidden until `accountStatus()` and `userRecordID()` settle the
-   account. The pending check is saved, so this includes an offline relaunch. Then show
-   the same account again or switch folders.
-
-Also compare `userRecordID()` before each fetch and edit; a different ID starts step 1.
-Offline launches with no pending check use the last confirmed account. After a confirmed
-sign-out, its playlists are read-only. Other accounts' files are never shown or moved.
+An account-change notification immediately hides the old rows and advances the
+generation. Save the pending check before probing. The store emits hide and settlement
+events so the UI can clear or reload rows and detail. Check the generation around
+requests, before saves and before main-actor publication. Compare the live user before
+fetches and edits. Every permitted fetch trigger calls `checkAccount()` first.
+`fetch()` refuses an unsettled account. Cached reads return independently of that
+check. Offline launch can show the last confirmed folder if no check is pending.
+Confirmed sign-out shows that folder read-only.
 
 ### 4.4 Sharing the private database
 
-This branch has one private-database engine, `SettingsCloudStore`. Stats
-(`feat/stats-replay-view`, `50f315d0`, not merged) **adds a second**,
-`ListeningCloudStore`, with its own `EnsembleListening` zone, files and engine state.
-Both ignore other zones' records and deletions, so playlists can't change their data.
-Neither limits what it fetches.
-
-- **Playlists work correctly without changing either engine**, and don't add a third.
-  The only cost is that each engine downloads and discards playlist records, including
-  the settings engine on the watch.
-- `CKSyncEngine.h` describes multiple engines in one process as using different
-  databases, but these share one. Any effect is untested. Raise it with Stats, which
-  owns that decision.
-- **Slice 8 (later, optional, agreed with Stats):** `nextFetchChangesOptions` is
-  available on every minimum OS. Start from `context.options` and change only `scope`,
-  to `.zoneIDs([Self.zoneID])`. Keep the saved engine state and send queue. Don't assume
-  database discovery or pushes stop.
-- Reuse Stats' `CloudKitSupport` helpers once merged, but not its zone recovery, which
-  recreates deleted zones.
+The playlist store coexists with Settings and Listening. Each ignores records and
+deletions it doesn't own. Slice 8 can scope those engines' fetch options to their zones
+while keeping their saved state and pending mutations. Shared Playlists use
+`Playlists-Debug` for Debug and `Playlists` for other builds. Two processes of the same
+build type can still race on the same cache. A development-signed Release build could
+share TestFlight's cache. What happens then depends on how CloudKit handles the other
+environment's user ID and change token. That behavior is unproven.
 
 ## 5. UI
 
@@ -358,22 +313,21 @@ package tests and builds: this Mac allows **two simulators at once** across all 
 
 | # | Work and owned files | Must not touch | Cheapest proof |
 |---|---|---|---|
-| **1a** | **State:** `EnsembleCloud`: `CloudPlaylistRecords`, `CloudPlaylistState` and its test. Record, index, problem-record, inventory, create and account rules | CloudKit calls, file I/O, existing files | One table-driven package test: paging; unreadable and failed records, with and without a saved copy; nil-token reads with a missing root or page; deletions saved with the token; one stuck zone; reset flag; unclear creates; old generation |
-| **1b** | **Transport:** `EnsembleCloud`: `CloudPlaylistStore`, `CloudPlaylistFiles`. **Debug entry point:** `EnsembleCore`'s new `CloudPlaylistDebugRoute` for `ensemble://debug/cloud-playlists` (seed, fetch, every edit, print state), plus one `#if DEBUG` call in `EnsembleApp.handleIncomingURL` | `SettingsCloudStore`, Stats files, `DependencyContainer`, `NavigationCoordinator`, 4a's files | Package and Mac builds. Live run of the exact built Mac app: every edit, then relaunch. No simulator |
+| **1a** | **State:** `EnsembleCloud`: `CloudPlaylistRecords`, `CloudPlaylistState` and its test. Record decoding and cache types | CloudKit calls, file I/O, existing files | Table-driven decoding and item timestamp checks |
+| **1b** | **Transport:** `EnsembleCloud`: `CloudPlaylistStore`, `CloudPlaylistFiles`. **Debug entry point:** `EnsembleCore`'s new `CloudPlaylistDebugRoute` for `ensemble://debug/cloud-playlists` (seed, fetch, every edit, print state), plus one `#if DEBUG` call in `EnsembleApp.handleIncomingURL` | `SettingsCloudStore`, Stats files, `DependencyContainer`, `NavigationCoordinator`, 4a's files | Package tables for reads and edits through fake requests, plus account events across a suspended request. Package and Mac builds. Live run of the exact built Mac app: every edit, then relaunch. No simulator |
 | **4a** | **Match:** `EnsembleCore`: `MergingProjection` and new `TrackCopyQuery` and `CloudPlaylistResolver` files and test (pure rules, with eligibility passed in). `EnsemblePersistence`: `LibraryRepository`, `LibraryRepository+Tracks` and test doubles | `EnsembleCloud` and its types, app targets, view models, `DependencyContainer` | Existing merging tests and one table-driven resolver test: Songs off, fallback, hidden source, one-second miss, half-second duration, missing disc, reused key with the same duration, conflicting hint, unauthorized or unsubscribed Apple copy against Plex, Apple unlisted, catalog-only copy ranked, **added from Apple but Plex ranks higher, and added from Plex but Apple's library ranks higher**. One-off 500-item package run, not committed: correct matches, time and memory |
 | **2** | **App sync:** `EnsembleCore`'s new `CloudPlaylistService` (list state and commands), `DependencyContainer`, `CloudSyncService` and app lifecycle hooks | `EnsembleUI`, playlist view models, 4a's files | iOS, macOS and tvOS builds. Mac logs: one fetch per trigger, no timer when hidden, and the seed stays when CloudKit is unreachable |
 | **3** | **Rows and routes:** `DomainModels` (`Playlist`), `DisplayPlaylist`, `PlaylistViewModel`, `NavigationCoordinator`; `EnsembleUI` list, sidebar, icon, routes and a basic detail page; the `TVDetailViews` guard | Resolver, store, picker, track tables | iOS, macOS and tvOS builds, then one scripted iPhone run: same-named playlists stay separate and open correctly, including after search, reset and an account change. One iPad run from compact to wide |
 | **4b** | **Play:** item-to-`TrackCopyQuery` conversion, live eligibility, `SearchViewModel`'s shared check, resolver setup in `DependencyContainer`; full detail model (publishing `PlaylistItem` rows) and page, unavailable rows | `EnsembleCloud`, persistence, picker | Builds, plus one scripted iPhone run: mixed queue skips an unavailable song |
 | **5** | **Edit:** `MutationCoordinator`, `CreatePlaylistView`, `PlaylistActionSheets`, cloud menus, `MediaDetailView` and track-table removal; Debug fake transport in `CloudPlaylistService` | Resolver, `AppleMusicConnector`, `DependencyContainer`, `EnsembleTV` | One scripted iPhone run with the fake, including removing the right duplicate after filtering, sorting and refreshing with its menu open. Live Mac run, including its table |
-| **6** | **Lookups:** resolver and its test, a new lookup file, `AppleMusicConnector`, cloud detail model, `DependencyContainer`. Library-only, then catalog; saved matches | `EnsembleCloud`, `EnsembleUI`, `EnsembleTV` | Resolver test cases with fake clients: library lookup only when Apple ranks higher and has no copy, **never the catalog if any copy exists**, exact key only, nil disc rejected, errors aren't misses, a saved match loses to a new copy. Live iPhone check of library fields and hit rates |
+| **6** | **Lookups:** resolver and its test, a new lookup file, `AppleMusicConnector`, cloud detail model, `DependencyContainer`. Library-only, then catalog and its local resolver cache | `EnsembleCloud`, `EnsembleUI`, `EnsembleTV` | Resolver test cases with fake clients: library lookup only when Apple ranks higher and has no copy, **never the catalog if any copy exists**, exact key only, nil disc rejected, errors aren't misses, a saved match loses to a new copy. Live iPhone check of library fields and hit rates |
 | **7** | **Apple TV:** `EnsembleTV` grid, icon, detail page, playback | Shared packages | tvOS build and one seeded simulator run: open, play, skip |
 | **8** | **Later, optional:** fetch scope (4.4) in `SettingsCloudStore` and, with Stats, `ListeningCloudStore` | Playlist files | Package tests. Settings and listening sync both ways on two upgraded devices, with saved state and unsent changes |
 
 **Order:** commit 1a's types first; 1b branches from that commit. Then **1a, 1b and 4a
 can run at once** in separate worktrees without sharing files. 1b's live run waits for
 1a's rules. Next are 2 (after 1b), 3, and 4b (after 3 and 4a), one at a time. **5, 6 and
-7 can then run at once.** Slice 8 follows Stats' merge. 1b builds the saved-match write
-that 6 uses. A fake transport proves the UI, not CloudKit.
+7 can then run at once.** Slice 8 follows Stats' merge. Use live runs to verify CloudKit behavior alongside the fake transport tests.
 
 **Physical devices** (add each to `physical-device-backlog.md` on delivery): iPhone and
 Mac competing edits, offline copies and deletions, and switching iCloud accounts without
@@ -396,7 +350,7 @@ predates it and is to be revised with its findings when stage 2 is designed.
 - **Fetch:** another store on `sharedCloudDatabase`, with its own tokens and files.
   Identify playlists by database scope, zone owner and zone name.
 - **Access:** handle read-only access, leaving, removal and stopped shares. Only owners
-  delete zones. Define lost access before applying 4.3's zone-deletion rule.
+  delete zones. Define lost access before applying the deletion rules in 4.2.
 - **Privacy:** a zone share exposes every hint. Accept that, or move hints to a private
   zone first. Catalog IDs need a cross-country check.
 - **Merging:** decide whether Shared Playlists merge with each other.
@@ -415,9 +369,17 @@ Preferred Libraries picks the copy; origin doesn't. If Apple Music ranks higher,
 further only in the user's library. Search the catalog only when there is no copy, with
 exact keys and no version screen. The Mac plays only Plex copies in stage 1.
 
+**Felicity, 2026-12-01. Delete cached copies on authoritative removal.**
+Remove the retained missing-zone and encryption-reset copies and the local-only removal action.
+A failed read keeps the current cache and schedules another read.
+
+**Felicity, 2026-12-01. Simplify create recovery.**
+Create reports saved, rejected or unknown. An unknown outcome queues a refresh.
+A later attempt uses a fresh zone, so duplicate titles are possible.
+
 **Assumptions:** Shared Playlists don't merge with each other in stage 1 (orchestrator;
 revisit in stage 2). One zone per playlist, no manual order, online-only edits, JSON
-files, only the main sync switch, 4.3's nil-token exception, and skipped exact
+files, only the main sync switch, and skipped exact
 duplicates. The resolver ignores the Songs switch, falls through to a playable copy,
 uses 3.2's tie and subscription rules, and saves only catalog matches.
 

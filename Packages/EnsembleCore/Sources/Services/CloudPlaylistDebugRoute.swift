@@ -9,17 +9,21 @@ import Foundation
 /// with the `CLOUD_PLAYLIST_DEBUG` prefix. Zone and record names are in the local files.
 ///
 /// - `state`: the account, index and every saved playlist
-/// - `fetch`, `account`, `resolve`
+/// - `fetch`, `account`
 /// - `watch&on=1|0` (a list screen is visible; the Mac then fetches every 60 s while active)
 /// - `create&title=`, `seed&title=&count=` (create, then add `count` sample songs)
 /// - `rename&zone=&title=`, `add&zone=&count=`, `remove&zone=&item=<record name>`
-/// - `delete&zone=`, `finish&zone=`, `discard&zone=`
+/// - `delete&zone=`
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
 public enum CloudPlaylistDebugRoute {
     @MainActor private static var tail: Task<Void, Never>?
     private static let titlePrefix = "ZZ Test"
+
+    private enum Action: String {
+        case state, account, fetch, watch, create, seed, rename, add, remove, delete
+    }
 
     /// Returns true when the URL is this route.
     @MainActor
@@ -29,99 +33,83 @@ public enum CloudPlaylistDebugRoute {
             (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
             uniquingKeysWith: { $1 }
         )
-        let action = query["action"] ?? "state"
-        EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted action=\(action)")
-        guard service.availability == .available, let store = service.store else {
-            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action) skipped: iCloud Sync is off, CloudKit is disabled or set unreachable")
+        guard let action = Action(rawValue: query["action"] ?? "state") else {
+            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG invalidAction")
+            return true
+        }
+        EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted action=\(action.rawValue)")
+        guard service.availability == .available else {
+            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action.rawValue) skipped: iCloud Sync is off, CloudKit is disabled or set unreachable")
             return true
         }
         let previous = tail
         tail = Task {
             await previous?.value
             do {
-                try await run(action, query: query, service: service, store: store)
+                try await run(action, query: query, service: service)
             } catch {
-                EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action) refused or failed: \(describe(error))")
+                EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action.rawValue) refused or failed: \(describe(error))")
             }
         }
         return true
     }
 
     @MainActor
-    private static func run(
-        _ action: String,
-        query: [String: String],
-        service: CloudPlaylistService,
-        store: CloudPlaylistStore
-    ) async throws {
-        let zone = query["zone"] ?? ""
-        // Refuse a non-playlist zone before anything, including the account check, is sent.
-        if ["rename", "add", "remove", "delete", "finish", "discard"].contains(action) {
-            try CloudPlaylistStore.requirePlaylistZone(zone)
-        }
-        let visible = try await store.checkAccount()
+    private static func run(_ action: Action, query: [String: String], service: CloudPlaylistService) async throws {
+        var zone = query["zone"] ?? ""
+        if [.rename, .add, .remove, .delete].contains(action) { try CloudPlaylistStore.requirePlaylistZone(zone) }
+        let visible = try await service.settleAccount()
         switch action {
-        case "state":
+        case .state:
             break
-        case "account":
+        case .account:
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG account visible=\(visible)")
-        case "fetch":
+        case .fetch:
             await service.refresh(.debug)
-        case "watch":
+        case .watch:
             service.setSurface(.list, visible: query["on"] != "0")
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG list surface visible=\(query["on"] != "0")")
-        case "create", "seed":
+        case .create, .seed:
             let title = try testTitle(query["title"])
-            // A lost create must be resolved first; creating again would use new IDs.
-            let resolved = try await service.resolveCreates()
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG resolved before create \(resolved.sorted { $0.key < $1.key })")
-            let created = try await service.create(title: title)
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG created a playlist")
-            if action == "seed" {
-                try await add(count: Int(query["count"] ?? "") ?? 3, to: created, service: service)
+            switch try await service.create(title: title) {
+            case let .saved(created):
+                zone = created
+                EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG created a playlist")
+                if action == .seed {
+                    try await add(count: Int(query["count"] ?? "") ?? 3, zone: zone, service: service)
+                }
+            case .rejected:
+                EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create rejected")
+            case .unknown:
+                EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create unknown")
             }
-        case "rename":
-            try requireTestPlaylist(zone, service: service)
+        case .rename:
+            try await requireTestPlaylist(zone, service: service)
             try await service.rename(zone: zone, title: testTitle(query["title"]))
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG renamed a playlist")
-        case "add":
-            try requireTestPlaylist(zone, service: service)
-            try await add(count: Int(query["count"] ?? "") ?? 1, to: zone, service: service)
-        case "remove":
-            try requireTestPlaylist(zone, service: service)
-            let removed = try await service.remove([query["item"] ?? ""], from: zone)
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG removed count=\(removed.count)")
-        case "delete":
-            try requireTestPlaylist(zone, service: service)
+        case .add:
+            try await requireTestPlaylist(zone, service: service)
+            try await add(count: Int(query["count"] ?? "") ?? 1, zone: zone, service: service)
+        case .remove:
+            try await requireTestPlaylist(zone, service: service)
+            let result = try await service.remove([query["item"] ?? ""], from: zone)
+            EnsembleLogger.info(
+                "CLOUD_PLAYLIST_DEBUG removed count=\(result.removed.count) failed=\(result.failed) unknown=\(result.unknown)"
+            )
+        case .delete:
+            try await requireTestPlaylist(zone, service: service)
             try await service.delete(zone: zone)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG deleted a playlist")
-        case "resolve":
-            let outcomes = try await service.resolveCreates()
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG resolved \(outcomes.sorted { $0.key < $1.key })")
-        case "finish":
-            try await service.finishCreate(zone: zone)
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG finished a create")
-        case "discard":
-            try await service.discardCreate(zone: zone)
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG discarded a create")
-        default:
-            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG unknown action=\(action)")
-            return
         }
-        await logState(store)
+        await logState(zone: zone, service: service)
     }
 
     @MainActor
-    private static func add(count: Int, to zone: String, service: CloudPlaylistService) async throws {
+    private static func add(count: Int, zone: String, service: CloudPlaylistService) async throws {
         let items = (1...max(1, min(count, 500))).map { number in
             CloudPlaylistItem(
-                addedAt: Date(),
-                title: "\(titlePrefix) Song \(number)",
-                artist: "\(titlePrefix) Artist",
-                album: "\(titlePrefix) Album",
-                trackNumber: number,
-                discNumber: 1,
-                durationMs: Int64(180_000 + number)
+                addedAt: Date(), title: "\(titlePrefix) Song \(number)", artist: "\(titlePrefix) Artist",
+                album: "\(titlePrefix) Album", trackNumber: number, discNumber: 1, durationMs: Int64(180_000 + number)
             )
         }
         let result = try await service.add(items, to: zone)
@@ -131,19 +119,12 @@ public enum CloudPlaylistDebugRoute {
         )
     }
 
-    private static func logState(_ store: CloudPlaylistStore) async {
-        let index = await store.indexDescription()
-        EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG index \(index)")
-        let playlists = await store.playlists()
-        EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(playlists.count)")
-        for (number, playlist) in playlists.enumerated() {
-            EnsembleLogger.info(
-                "CLOUD_PLAYLIST_DEBUG playlist #\(number) testTitle=\(playlist.title?.hasPrefix(titlePrefix) == true) "
-                    + "editable=\(playlist.isEditable) readOnly=\(playlist.readOnlyReason ?? "no") "
-                    + "zoneCursor=\(playlist.hasChangeCursor) items=\(playlist.items.count) "
-                    + "problems=\(playlist.items.filter { $0.problem != nil }.count)"
-            )
+    @MainActor
+    private static func logState(zone: String, service: CloudPlaylistService) async {
+        if !zone.isEmpty, let detail = await service.playlist(zone: zone) {
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.items.count)")
         }
+        EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(service.playlists.count)")
     }
 
     private static func testTitle(_ title: String?) throws -> String {
@@ -153,9 +134,10 @@ public enum CloudPlaylistDebugRoute {
 
     /// Edits only touch playlists this route created.
     @MainActor
-    private static func requireTestPlaylist(_ zone: String, service: CloudPlaylistService) throws {
-        let playlist = service.playlists.first { $0.zoneName == zone }
-        guard playlist?.title?.hasPrefix(titlePrefix) == true else { throw DebugRouteError.notATestPlaylist }
+    private static func requireTestPlaylist(_ zone: String, service: CloudPlaylistService) async throws {
+        guard await service.playlist(zone: zone)?.summary.title?.hasPrefix(titlePrefix) == true else {
+            throw DebugRouteError.notATestPlaylist
+        }
     }
 
     private enum DebugRouteError: Error {
@@ -164,8 +146,20 @@ public enum CloudPlaylistDebugRoute {
     }
 
     private static func describe(_ error: Error) -> String {
-        if let error = error as? CKError { return "CKError \(error.code.rawValue)" }
-        return String(describing: error)
+        switch error {
+        case CloudPlaylistStoreError.notAPlaylistZone: return "notAPlaylistZone"
+        case CloudPlaylistStoreError.accountChanged: return "accountChanged"
+        case CloudPlaylistStoreError.accountNotSettled: return "accountNotSettled"
+        case CloudPlaylistStoreError.notEditable: return "notEditable"
+        case CloudPlaylistStoreError.playlistMissing: return "playlistMissing"
+        case CloudPlaylistStoreError.unexpectedResponse: return "unexpectedResponse"
+        case CloudPlaylistServiceError.syncUnavailable: return "syncUnavailable"
+        case CloudPlaylistServiceError.couldNotConfirm: return "couldNotConfirm"
+        case DebugRouteError.titleMustStartWithZZTest: return "titleMustStartWithZZTest"
+        case DebugRouteError.notATestPlaylist: return "notATestPlaylist"
+        case let error as CKError: return "CKError \(error.code.rawValue)"
+        default: return "error \((error as NSError).code)"
+        }
     }
 }
 #endif

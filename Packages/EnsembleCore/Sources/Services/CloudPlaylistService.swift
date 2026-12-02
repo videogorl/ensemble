@@ -3,30 +3,19 @@ import EnsembleCloud
 import Foundation
 import Observation
 
-/// One row of the Shared Playlists list. The index holds no titles, so these are
-/// built from the saved playlist files.
-public struct CloudPlaylistSummary: Identifiable, Equatable, Sendable {
-    /// The playlist's UUID, which is also in its zone name.
-    public let id: UUID
-    public let zoneName: String
-    /// Nil only while the root is unreadable.
-    public let title: String?
-    public let itemCount: Int
-    /// The playlist itself can't be edited (deleted elsewhere, newer format, reset iCloud data).
-    /// Editing is also off while `CloudPlaylistService.availability` isn't `.available`.
-    public let isReadOnly: Bool
-    public let readOnlyReason: String?
-}
-
 public enum CloudPlaylistServiceError: Error, Equatable {
     /// iCloud Sync is off or CloudKit is unavailable; edits need a connection.
     case syncUnavailable
+    /// The edit may or may not have happened: the account changed during it, or CloudKit gave
+    /// no clear answer. The list was refreshed; show "couldn't confirm" and never retry
+    /// automatically. Create, add and remove report the same notion as `.unknown` results.
+    case couldNotConfirm
 }
 
 /// Shared Playlists' list state and commands. Owns the one `CloudPlaylistStore` and
-/// fetches at the moments design section 4.1 names. The saved local copy stays
-/// visible whatever the sync switch or the network says; only an authoritative
-/// answer from the store changes it.
+/// fetches at the moments design section 4.1 names. iCloud is the truth and the device
+/// files are a cache: the saved copy stays visible whatever the sync switch or the
+/// network says, and only an authoritative answer from the store changes it.
 @MainActor
 @Observable
 public final class CloudPlaylistService {
@@ -39,7 +28,7 @@ public final class CloudPlaylistService {
     }
 
     public enum RefreshReason: String, Sendable {
-        case launch, foreground, listOpened, playlistOpened, pullToRefresh, timer, account, debug
+        case launch, foreground, listOpened, playlistOpened, pullToRefresh, timer, account, unconfirmedEdit, debug
     }
 
     /// Screens whose visibility keeps the Mac's periodic fetch running.
@@ -47,7 +36,10 @@ public final class CloudPlaylistService {
         case list, detail
     }
 
+    /// Identify rows by `zoneName`. A row is read-only when `isNewerSchema` or `isSignedOut`.
     public private(set) var playlists: [CloudPlaylistSummary] = []
+    /// The last published read was made while signed out of iCloud.
+    public private(set) var isSignedOut = false
     public private(set) var isRefreshing = false
 
     public var availability: Availability {
@@ -55,13 +47,17 @@ public final class CloudPlaylistService {
         return syncSettings.isMasterSyncEnabled ? .available : .syncOff
     }
 
-    /// Nil when the build lacks the CloudKit entitlement. Debug route only.
-    let store: CloudPlaylistStore?
+    public func isReadOnly(_ playlist: CloudPlaylistSummary) -> Bool { playlist.isNewerSchema || isSignedOut }
+
+    /// Nil when the build lacks the CloudKit entitlement.
+    private let store: CloudPlaylistStore?
     private let syncSettings: SyncSettingsManager
     private var refreshTask: Task<Void, Never>?
-    /// Advances on an account change so a read that started before it can't publish.
-    private var epoch = 0
+    /// The account generation of the last published read, passed into every edit.
+    private var generation = 0
+    private var retryAfter: Date?
     private var accountObserver: NSObjectProtocol?
+    private var accountTask: Task<Void, Never>?
     private var hasStarted = false
     private var isActive = false
     private var visibleSurfaces: Set<Surface> = []
@@ -70,21 +66,48 @@ public final class CloudPlaylistService {
 
     public init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {
         self.syncSettings = syncSettings
-        store = cloudSync.isCloudKitEnabled
-            ? CloudPlaylistStore(container: CKContainer(identifier: "iCloud.com.videogorl.ensemble"))
-            : nil
+        guard cloudSync.isCloudKitEnabled else {
+            store = nil
+            return
+        }
+        let container = CKContainer(identifier: "iCloud.com.videogorl.ensemble")
+        let shouldProbe: @Sendable () async -> Bool = { await syncSettings.isMasterSyncEnabled }
+        #if DEBUG
+        // Agent test runs keep their own cache, apart from the real account's playlists.
+        if let session = ProcessInfo.processInfo.environment["ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION"].flatMap(UUID.init(uuidString:)) {
+            store = CloudPlaylistStore(container: container, debugSession: session, shouldProbeAccount: shouldProbe)
+            return
+        }
+        #endif
+        store = CloudPlaylistStore(container: container, shouldProbeAccount: shouldProbe)
     }
 
-    /// Shows the saved copy and watches for account changes. Idempotent; never touches CloudKit.
+    /// Shows the saved copy and follows account changes. Idempotent; never touches CloudKit.
     public func start() {
         guard !hasStarted, let store else { return }
         hasStarted = true
-        accountObserver = NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { [weak self] _ in
-            // Outside the lane and the main actor, so queued work is stale at once.
+        accountObserver = NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { _ in
             store.accountDidChange()
-            Task { @MainActor in await self?.accountDidChange() }
+        }
+        accountTask = Task { [weak self] in
+            for await event in store.accountEvents {
+                guard let self else { return }
+                await self.handle(event)
+            }
         }
         Task { await reload() }
+    }
+
+    /// Hides the old account's rows at once; reloads and fetches once the new one settles.
+    private func handle(_ event: CloudPlaylistAccountEvent) async {
+        switch event {
+        case .hidden:
+            playlists = []
+            isSignedOut = false
+        case .settled:
+            await refreshTask?.value
+            await refresh(.account)
+        }
     }
 
     // MARK: - Lifecycle
@@ -121,8 +144,9 @@ public final class CloudPlaylistService {
 
     // MARK: - Fetch
 
-    /// Fetches and republishes the list. A trigger that arrives during a fetch waits for it.
-    /// With sync off or CloudKit unreachable, only the saved copy is reloaded.
+    /// Fetches and republishes the list. A trigger that arrives during a fetch waits for it,
+    /// and none starts a fetch before CloudKit's retry delay has passed. With sync off or
+    /// CloudKit unreachable, only the saved copy is reloaded.
     public func refresh(_ reason: RefreshReason) async {
         if let refreshTask {
             EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) joined the running fetch")
@@ -142,12 +166,22 @@ public final class CloudPlaylistService {
         let availability = availability
         EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) availability=\(String(describing: availability))")
         if availability == .available {
-            do {
-                try await store.checkAccount()
-                try await store.fetch()
-            } catch {
-                // The store keeps everything on a failed or partial fetch.
-                EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) failed: \(Self.describe(error)); keeping the saved copy")
+            if let retryAfter, retryAfter > Date() {
+                EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) waits for CloudKit's retry delay")
+            } else {
+                do {
+                    try await store.checkAccount()
+                    let summary = try await store.fetch()
+                    EnsembleLogger.info(
+                        "Shared playlists: fetch done reason=\(reason.rawValue) pages=\(summary.databasePages) "
+                            + "zonesRead=\(summary.zonesRead) records=\(summary.recordsRead) stuck=\(summary.stuckZones)"
+                    )
+                    retryAfter = nil
+                } catch {
+                    // The store keeps everything on a failed or partial fetch.
+                    if let seconds = (error as? CKError)?.retryAfterSeconds { retryAfter = Date().addingTimeInterval(seconds) }
+                    EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) failed: \(Self.describe(error)); keeping the saved copy")
+                }
             }
         }
         await reload()
@@ -155,92 +189,96 @@ public final class CloudPlaylistService {
 
     private func reload() async {
         guard let store else { return }
-        let started = epoch
-        publish(await store.playlists(), readAt: started)
+        publish(await store.summaries())
     }
 
-    /// The one place a read reaches main-actor state: dropped when an account change
-    /// came after the read began.
-    private func publish(_ snapshots: [CloudPlaylistSnapshot], readAt readEpoch: Int) {
-        guard readEpoch == epoch else { return }
-        playlists = snapshots.compactMap(Self.summary)
-        EnsembleLogger.info("Shared playlists: list shows \(playlists.count)")
+    /// The one place a read reaches main-actor state: dropped when its account is no longer current.
+    private func publish(_ read: CloudPlaylistRead<[CloudPlaylistSummary]>) {
+        guard let store, store.isCurrent(generation: read.generation) else { return }
+        generation = read.generation
+        isSignedOut = read.isSignedOut
+        playlists = read.value
+        EnsembleLogger.info("Shared playlists: list shows \(playlists.count) signedOut=\(isSignedOut)")
     }
 
-    /// Hides the old account's playlists at once, then shows the new account's.
-    private func accountDidChange() async {
-        epoch += 1
-        playlists = []
-        guard let store else { return }
-        _ = try? await store.checkAccount()
-        await refreshTask?.value
-        await refresh(.account)
-    }
-
-    private static func summary(_ snapshot: CloudPlaylistSnapshot) -> CloudPlaylistSummary? {
-        guard let id = CloudPlaylistRecord.playlistID(ofZone: snapshot.zoneName) else { return nil }
-        return CloudPlaylistSummary(
-            id: id,
-            zoneName: snapshot.zoneName,
-            title: snapshot.title,
-            itemCount: snapshot.items.count,
-            isReadOnly: !snapshot.isEditable,
-            readOnlyReason: snapshot.readOnlyReason
-        )
+    /// One playlist's songs, read on demand. Nil when it isn't saved or the account changed.
+    public func playlist(zone: String) async -> CloudPlaylistSnapshot? {
+        guard let store else { return nil }
+        let read = await store.playlist(zone: zone)
+        return store.isCurrent(generation: read.generation) ? read.value : nil
     }
 
     // MARK: - Edits
 
     /// Each command needs a connection and changes the list only after CloudKit confirms.
-    /// The store refuses a playlist that can't be edited.
-    public func create(title: String) async throws -> String {
-        try await edit { try await $0.create(title: title) }
+    public func create(title: String) async throws -> CloudPlaylistCreateResult {
+        try await edit { try await $0.create(title: title, generation: $1) }
     }
 
     public func rename(zone: String, title: String) async throws {
-        try await edit { try await $0.rename(zone: zone, title: title) }
+        try await edit(unclearIsUnconfirmed: true) { try await $0.rename(zone: zone, title: title, generation: $1) }
     }
 
     public func add(_ items: [CloudPlaylistItem], to zone: String) async throws -> CloudPlaylistAddResult {
-        try await edit { try await $0.add(items, to: zone) }
+        try await edit { try await $0.add(items, to: zone, generation: $1) }
     }
 
-    @discardableResult
-    public func remove(_ recordNames: [String], from zone: String) async throws -> [String] {
-        try await edit { try await $0.remove(recordNames, from: zone) }
+    public func remove(_ recordNames: [String], from zone: String) async throws -> CloudPlaylistRemoveResult {
+        try await edit { try await $0.remove(recordNames, from: zone, generation: $1) }
     }
 
     /// Call only after the user confirmed.
     public func delete(zone: String) async throws {
-        try await edit { try await $0.delete(zone: zone) }
+        try await edit(unclearIsUnconfirmed: true) { try await $0.delete(zone: zone, generation: $1) }
     }
 
-    /// Reads only; see `CloudPlaylistStore.resolveCreates`.
-    public func resolveCreates() async throws -> [String: Int] {
-        try await edit { try await $0.resolveCreates() }
-    }
-
-    public func finishCreate(zone: String) async throws {
-        try await edit { try await $0.finishCreate(zone: zone) }
-    }
-
-    /// Never touches CloudKit.
-    public func discardCreate(zone: String) async throws {
-        try await edit { try await $0.discardCreate(zone: zone) }
-    }
-
-    /// Runs an edit, then republishes the list even when the edit failed part-way.
-    private func edit<T>(_ work: (CloudPlaylistStore) async throws -> T) async throws -> T {
+    /// Runs an edit against the last published read's account, then republishes the list
+    /// even when the edit failed part-way. A result from an account that is no longer current
+    /// is dropped, so its IDs are never published.
+    private func edit<T>(unclearIsUnconfirmed: Bool = false, _ work: (CloudPlaylistStore, Int) async throws -> T) async throws -> T {
         guard availability == .available, let store else { throw CloudPlaylistServiceError.syncUnavailable }
+        let used = generation
         do {
-            let result = try await work(store)
+            let result = try await work(store, used)
+            guard store.isCurrent(generation: used) else { throw CloudPlaylistStoreError.accountChanged }
             await reload()
             return result
         } catch {
-            await reload()
-            throw error
+            guard Self.isUnconfirmed(error, unclearIsUnconfirmed: unclearIsUnconfirmed) else {
+                await reload()
+                throw error
+            }
+            await refresh(.unconfirmedEdit)
+            throw CloudPlaylistServiceError.couldNotConfirm
         }
     }
+
+    /// An account change may hide a success. For rename and delete, any error that isn't a
+    /// local refusal or a known rejection leaves the outcome unclear too.
+    private static func isUnconfirmed(_ error: Error, unclearIsUnconfirmed: Bool) -> Bool {
+        if error as? CloudPlaylistStoreError == .accountChanged { return true }
+        guard unclearIsUnconfirmed else { return false }
+        switch error {
+        case CloudPlaylistStoreError.notAPlaylistZone, CloudPlaylistStoreError.notEditable,
+             CloudPlaylistStoreError.playlistMissing, CloudPlaylistStoreError.accountNotSettled,
+             CloudPlaylistServiceError.syncUnavailable:
+            return false
+        case let error as CKError:
+            return ![.invalidArguments, .permissionFailure, .quotaExceeded, .limitExceeded].contains(error.code)
+        default:
+            return true
+        }
+    }
+
+    #if DEBUG
+    /// Settles the account and publishes, so the debug route can edit before any fetch.
+    func settleAccount() async throws -> Bool {
+        guard let store else { return false }
+        let visible = try await store.checkAccount()
+        await reload()
+        return visible
+    }
+    #endif
 
     private static func describe(_ error: Error) -> String {
         if let error = error as? CKError { return "CKError \(error.code.rawValue)" }
