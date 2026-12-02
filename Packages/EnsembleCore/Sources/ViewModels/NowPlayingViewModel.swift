@@ -888,9 +888,15 @@ public final class NowPlayingViewModel {
     /// at the tapped copy: hiding drops every copy or none, so it is the same-numbered copy among those that remain.
     static func visibleIndex(of index: Int, in tracks: [Track], visible: [Track]) -> Int? {
         guard tracks.indices.contains(index) else { return nil }
+        if visible.count == tracks.count { return index }
         let selected = tracks[index].sourceScopedID
-        let occurrence = tracks[..<index].filter { $0.sourceScopedID == selected }.count
-        return visible.indices.filter { visible[$0].sourceScopedID == selected }.dropFirst(occurrence).first
+        var remainingMatches = tracks[..<index].lazy.filter { $0.sourceScopedID == selected }.count
+        return visible.firstIndex { track in
+            guard track.sourceScopedID == selected else { return false }
+            if remainingMatches == 0 { return true }
+            remainingMatches -= 1
+            return false
+        }
     }
 
     public func shufflePlay(tracks: [Track]) {
