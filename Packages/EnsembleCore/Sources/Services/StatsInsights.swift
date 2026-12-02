@@ -110,6 +110,8 @@ public struct InsightRow: Equatable, Identifiable, Sendable {
     public let section: String?
     /// The playlist the row opens, when it is one still in the library.
     public let playlist: StatsPlaylist?
+    /// What the row belongs to when its section header shows only on the first row of a run.
+    public let group: String?
     public let id: String
 
     public init(
@@ -118,7 +120,8 @@ public struct InsightRow: Equatable, Identifiable, Sendable {
         subtitle: String? = nil,
         entryID: String? = nil,
         section: String? = nil,
-        playlist: StatsPlaylist? = nil
+        playlist: StatsPlaylist? = nil,
+        group: String? = nil
     ) {
         self.title = title
         self.detail = detail
@@ -126,7 +129,8 @@ public struct InsightRow: Equatable, Identifiable, Sendable {
         self.entryID = entryID
         self.section = section
         self.playlist = playlist
-        id = [section, entryID, title, detail].compactMap { $0 }.joined(separator: "|")
+        self.group = group
+        id = [group, section, entryID, title, detail].compactMap { $0 }.joined(separator: "|")
     }
 }
 
@@ -174,12 +178,12 @@ public enum InsightChartData: Equatable, Sendable {
 public struct InsightCard: Equatable, Identifiable, Sendable {
     public let kind: InsightKind
     /// One plain sentence saying what was found.
-    public let headline: String
+    public internal(set) var headline: String
     /// The large number on the detail page, and what it counts.
-    public let number: String
-    public let numberCaption: String
-    public let facts: [String]
-    public let chart: InsightChartData
+    public internal(set) var number: String
+    public internal(set) var numberCaption: String
+    public internal(set) var facts: [String]
+    public internal(set) var chart: InsightChartData
     /// Set when the headline compares with an earlier stretch.
     public var trend: StatsTrend?
     /// The detail page's list, when the card has one.

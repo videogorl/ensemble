@@ -153,10 +153,10 @@ public final class StatsViewModel {
     }
 
     /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
-    public func breakdown(for kind: InsightKind) async -> InsightBreakdown? {
+    public func breakdown(for kind: InsightKind, artistID: String? = nil) async -> InsightBreakdown? {
         guard let snapshot else { return nil }
         return try? await service.breakdown(
-            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels,
+            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels, artistID: artistID,
             hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
         )
     }

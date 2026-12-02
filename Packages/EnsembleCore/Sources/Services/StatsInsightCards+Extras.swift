@@ -210,3 +210,20 @@ extension StatsService {
         )
     }
 }
+
+extension InsightCard {
+    /// This Artist Orbit card with the artist `entryID` in the middle and the others, in their order, around it,
+    /// with the headline and number about that artist. The same card when `entryID` is not in the orbit.
+    public func recentred(on entryID: String) -> InsightCard {
+        guard kind == .artistOrbit, case let .orbit(shares) = chart,
+              let index = shares.firstIndex(where: { $0.entryID == entryID }), index > 0 else { return self }
+        let centre = shares[index]
+        var copy = self
+        copy.chart = .orbit([centre] + shares.enumerated().filter { $0.offset != index }.map(\.element))
+        copy.headline = "\(centre.label) is at the center of this orbit, \(StatsService.percent(centre.fraction)) of your time."
+        copy.number = "\(Int(centre.value.rounded()).formatted())"
+        copy.numberCaption = "minutes with \(centre.label)"
+        copy.facts = ["\(centre.label) was your number \(index + 1) artist this period."] + facts
+        return copy
+    }
+}
