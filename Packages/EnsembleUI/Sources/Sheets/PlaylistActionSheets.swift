@@ -272,7 +272,10 @@ public struct PlaylistPickerSheet: View {
 
     private var sharedPlaylists: [Playlist] {
         guard sharedGeneration != nil else { return [] }
-        return (sharedSnapshot?.playlists ?? []).filter { $0.cloudPlaylistID.map { !deps.cloudPlaylistService.isViewOnly($0) } ?? true }
+        let editableIDs = Set(deps.cloudPlaylistService.playlists.lazy.filter { $0.access != .view }.map(\.id))
+        return (sharedSnapshot?.playlists ?? []).filter { playlist in
+            playlist.cloudPlaylistID.map { editableIDs.contains($0) } ?? false
+        }
     }
 
     private var canCreateShared: Bool {

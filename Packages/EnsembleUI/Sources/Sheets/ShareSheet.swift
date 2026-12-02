@@ -1,3 +1,4 @@
+import CloudKit
 import EnsembleCore
 import SwiftUI
 
@@ -38,32 +39,36 @@ public enum ShareSheetPresenter {
             completion?()
         }
 
-        // Find the topmost presented view controller
-        guard let windowScene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }),
-              let rootVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+        guard let presenter = activePresenter else {
             completion?()
             return
         }
+        presentIOS(activityVC, from: presenter)
+    }
 
-        var topVC = rootVC
-        while let presented = topVC.presentedViewController {
-            topVC = presented
+    @MainActor
+    private static var activePresenter: UIViewController? {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let root = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            return nil
         }
+        var presenter = root
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        return presenter
+    }
 
-        // iPad requires a sourceView for popover presentation
-        if let popover = activityVC.popoverPresentationController {
-            popover.sourceView = topVC.view
-            popover.sourceRect = CGRect(
-                x: topVC.view.bounds.midX,
-                y: topVC.view.bounds.midY,
-                width: 0, height: 0
-            )
+    @MainActor
+    private static func presentIOS(_ controller: UIViewController, from presenter: UIViewController) {
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
             popover.permittedArrowDirections = []
         }
-
-        topVC.present(activityVC, animated: true)
+        presenter.present(controller, animated: true)
     }
     #endif
 
@@ -88,3 +93,138 @@ public enum ShareSheetPresenter {
     }
     #endif
 }
+
+#if os(iOS) || os(macOS)
+extension ShareSheetPresenter {
+    @MainActor
+    static func prepareCloudPlaylistShare(
+        target: SharedPlaylistActionTarget, service: CloudPlaylistService, toasts: ToastCenter
+    ) {
+        #if os(iOS)
+        guard let presenter = activePresenter else { return }
+        #else
+        guard let presenter = NSApplication.shared.keyWindow else { return }
+        #endif
+
+        let reportFailure: @MainActor (String?) -> Void = { message in
+            toasts.show(ToastPayload(
+                style: .error, iconSystemName: "exclamationmark.triangle",
+                title: "Could not share playlist", message: message,
+                dedupeKey: "cloud-playlist-share-error"
+            ))
+        }
+
+        Task { @MainActor [weak presenter] in
+            do {
+                let share = try await service.prepareShare(target.id, generation: target.generation)
+                guard service.generation == target.generation, let presenter else { return }
+                let refresh: @MainActor () -> Void = { service.scheduleRefresh(.shareChanged) }
+                #if os(iOS)
+                guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
+                let controller = PlaylistCloudSharingController(share: share, container: .default())
+                controller.availablePermissions = [.allowPrivate, .allowPublic, .allowReadOnly, .allowReadWrite]
+                controller.playlistTitle = target.title
+                controller.refresh = refresh
+                controller.onFailure = { reportFailure(nil) }
+                controller.delegate = controller
+                controller.modalPresentationStyle = .formSheet
+                presentIOS(controller, from: presenter)
+                #else
+                guard presenter.isVisible else { return }
+                guard let sharingService = NSSharingService(named: .cloudSharing) else {
+                    reportFailure("iCloud sharing is unavailable.")
+                    return
+                }
+                let provider = NSItemProvider()
+                provider.registerCKShare(share, container: .default(), allowedSharingOptions: CKAllowedSharingOptions(
+                    allowedParticipantPermissionOptions: .any, allowedParticipantAccessOptions: .any
+                ))
+                guard sharingService.canPerform(withItems: [provider]) else {
+                    reportFailure("iCloud sharing is unavailable.")
+                    return
+                }
+                PlaylistCloudSharingDelegate.perform(
+                    sharingService, provider: provider, window: presenter, refresh: refresh,
+                    onFailure: { reportFailure(nil) }
+                )
+                #endif
+            } catch CloudPlaylistServiceError.couldNotConfirm {
+                reportFailure("Couldn’t confirm the share. Refresh the playlist and try again.")
+            } catch {
+                reportFailure("Check your connection and try again.")
+            }
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+private final class PlaylistCloudSharingController: UICloudSharingController, UICloudSharingControllerDelegate {
+    var playlistTitle: String?
+    var refresh: (() -> Void)?
+    var onFailure: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil { refresh?() }
+    }
+
+    func itemTitle(for csc: UICloudSharingController) -> String? { playlistTitle }
+
+    func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
+        onFailure?()
+    }
+
+    func cloudSharingControllerDidSaveShare(_ csc: UICloudSharingController) { refresh?() }
+
+    func cloudSharingControllerDidStopSharing(_ csc: UICloudSharingController) { refresh?() }
+}
+#elseif os(macOS)
+@MainActor
+private final class PlaylistCloudSharingDelegate: NSObject, NSCloudSharingServiceDelegate {
+    // AppKit holds its delegate weakly. Keep each window's operation alive until it completes.
+    private static var active: [ObjectIdentifier: PlaylistCloudSharingDelegate] = [:]
+
+    private let service: NSSharingService
+    private weak var window: NSWindow?
+    private let refresh: () -> Void
+    private let onFailure: () -> Void
+
+    private init(service: NSSharingService, window: NSWindow, refresh: @escaping () -> Void, onFailure: @escaping () -> Void) {
+        self.service = service
+        self.window = window
+        self.refresh = refresh
+        self.onFailure = onFailure
+    }
+
+    static func perform(
+        _ service: NSSharingService, provider: NSItemProvider, window: NSWindow,
+        refresh: @escaping () -> Void, onFailure: @escaping () -> Void
+    ) {
+        let delegate = PlaylistCloudSharingDelegate(service: service, window: window, refresh: refresh, onFailure: onFailure)
+        active[ObjectIdentifier(service)] = delegate
+        service.delegate = delegate
+        service.perform(withItems: [provider])
+    }
+
+    func sharingService(
+        _ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+        sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>
+    ) -> NSWindow? { window }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didCompleteForItems items: [Any], error: Error?) {
+        let failure = (error as NSError?).map {
+            $0.domain != NSCocoaErrorDomain || $0.code != NSUserCancelledError
+        } ?? false
+        Task { @MainActor in
+            refresh()
+            if failure { onFailure() }
+            Self.active.removeValue(forKey: ObjectIdentifier(service))
+        }
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didStopSharing share: CKShare) {
+        Task { @MainActor in refresh() }
+    }
+}
+#endif

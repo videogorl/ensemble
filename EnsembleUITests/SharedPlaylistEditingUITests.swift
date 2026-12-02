@@ -189,6 +189,78 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         app.alerts.buttons["Delete"].tap()
     }
 
+    func testJoinedPlaylistAccessLeaveAndRevocation() throws {
+        let shared = "ZZ Test C Shared"
+        let owned = "ZZ Test C Owned"
+        let sharedTitle = escaped(shared)
+        let detailTitle = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
+        let menu = app.buttons["cloudPlaylist.detail.menu"]
+        let leave = app.buttons["cloudPlaylist.detail.menu.leave"]
+        let confirmLeave = app.alerts.buttons.matching(NSPredicate(
+            format: "identifier == 'cloudPlaylist.leave.confirm' OR label == 'Leave'"
+        )).firstMatch
+
+        launch(user: "user-a")
+        try seedLibrary(title: shared, count: 2)
+        link("debug/cloud-playlists?action=memoryshare&title=\(sharedTitle)&with=user-b&permission=view")
+        link("debug/cloud-playlists?action=memoryseed&user=user-b&title=\(escaped(owned))&count=1")
+        link("debug/cloud-playlists?action=memoryuser&user=user-b")
+        openPlaylist(shared)
+
+        menu.tap()
+        XCTAssertTrue(leave.waitForExistence(timeout: 10))
+        for action in ["rename", "delete", "share"] {
+            XCTAssertFalse(app.buttons["cloudPlaylist.detail.menu.\(action)"].exists)
+        }
+        leave.tap()
+        XCTAssertTrue(confirmLeave.waitForExistence(timeout: 10))
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(detailTitle.exists)
+
+        let track = try songRow(index: 1)
+        openRowMenu(track)
+        let add = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'menu.addToPlaylist' OR label BEGINSWITH 'Add to Playlist'"
+        )).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'menu.removeFromPlaylist' OR label BEGINSWITH 'Remove from'"
+        )).firstMatch.exists)
+        add.tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 15))
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("ZZ Test C")
+        let pickerRows = app.descendants(matching: .any)
+        XCTAssertTrue(pickerRows["playlistPicker.shared.\(owned)"].waitForExistence(timeout: 15))
+        XCTAssertFalse(pickerRows["playlistPicker.shared.\(shared)"].exists)
+        close.tap()
+
+        link("debug/cloud-playlists?action=memoryadd&title=\(sharedTitle)&user=user-a&songs=Remote")
+        XCTAssertTrue(app.staticTexts["Remote Song 1"].waitForExistence(timeout: 20))
+
+        menu.tap()
+        leave.tap()
+        XCTAssertTrue(confirmLeave.waitForExistence(timeout: 10))
+        confirmLeave.tap()
+        XCTAssertTrue(waitFor { !detailTitle.exists }, "Leave did not close the open playlist")
+        setListFilter("ZZ Test C")
+        XCTAssertTrue(app.staticTexts[owned].waitForExistence(timeout: 15))
+        XCTAssertTrue(waitFor { !self.app.staticTexts[shared].exists })
+
+        link("debug/cloud-playlists?action=memoryuser&user=user-a")
+        link("debug/cloud-playlists?action=memoryshare&title=\(sharedTitle)&with=user-b&permission=view")
+        link("debug/cloud-playlists?action=memoryuser&user=user-b")
+        openPlaylist(shared)
+
+        // Requires memoryunshare to forward the acting owner to the memory cloud without switching accounts.
+        link("debug/cloud-playlists?action=memoryunshare&title=\(sharedTitle)&with=user-b&user=user-a")
+        XCTAssertTrue(app.staticTexts["“\(shared)” is no longer shared with you."].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor { !detailTitle.exists })
+        XCTAssertTrue(waitFor { !self.app.staticTexts[shared].exists })
+    }
+
     // MARK: - Account change and sign-out
 
     func testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff() throws {
