@@ -177,8 +177,7 @@ public struct StatsView: View {
                     Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
                         .font(EnsembleDesign.Typography.chipLabel)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(EnsembleDesign.Color.accent)
+                .statsActionButtonStyle(prominent: true)
                 .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
             }
             #endif

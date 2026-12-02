@@ -463,3 +463,33 @@ struct StatsSourceMenu: View {
         .accessibilityIdentifier(StatsIdentifiers.sourceMenu)
     }
 }
+
+// MARK: - Time-of-day sky
+
+extension StatsTimeOfDay {
+    /// The sky behind the Listening Clock reel page, top to bottom. White text sits over it under the reel's usual scrim.
+    var gradientColors: [Color] {
+        switch self {
+        case .night: return [Color(red: 0.05, green: 0.06, blue: 0.20), Color(red: 0.12, green: 0.12, blue: 0.38)]
+        case .dawn: return [Color(red: 0.36, green: 0.25, blue: 0.62), Color(red: 0.93, green: 0.50, blue: 0.62)]
+        case .morning: return [Color(red: 0.98, green: 0.80, blue: 0.40), Color(red: 0.45, green: 0.72, blue: 0.95)]
+        case .midday: return [Color(red: 0.16, green: 0.50, blue: 0.95), Color(red: 0.42, green: 0.76, blue: 0.98)]
+        case .evening: return [Color(red: 0.98, green: 0.72, blue: 0.22), Color(red: 0.96, green: 0.42, blue: 0.22), Color(red: 0.74, green: 0.22, blue: 0.52)]
+        case .dusk: return [Color(red: 0.43, green: 0.24, blue: 0.62), Color(red: 0.12, green: 0.14, blue: 0.40)]
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass on iOS 26 and macOS 26 (the style the detail screens' actions use), a bordered button before it.
+    @ViewBuilder
+    func statsActionButtonStyle(prominent: Bool) -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            mediaDetailActionButtonStyle(role: prominent ? .primary : .secondary)
+        } else if prominent {
+            buttonStyle(.borderedProminent).tint(EnsembleDesign.Color.accent)
+        } else {
+            buttonStyle(.bordered)
+        }
+    }
+}
