@@ -428,34 +428,27 @@ struct StatsSourceMenu: View {
         return sections
     }
 
-    @ViewBuilder
-    private func libraryRows(_ libraries: [(key: String, name: String)]) -> some View {
-        ForEach(libraries, id: \.key) { library in
-            Text(library.name).tag(String?.some(library.key))
-        }
+    /// One menu row with the native checkmark. Rows are toggles, not one `Picker`, because a picker in a
+    /// menu drops its section headers.
+    private func row(_ title: String, key: String?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { viewModel.sourceCompositeKey == key },
+            set: { isOn in if isOn { Task { await viewModel.select(sourceCompositeKey: key) } } }
+        ))
     }
 
     private var selectedLabel: String {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
 
-    private var sourceBinding: Binding<String?> {
-        Binding(
-            get: { viewModel.sourceCompositeKey },
-            set: { key in Task { await viewModel.select(sourceCompositeKey: key) } }
-        )
-    }
-
     var body: some View {
         Menu {
-            Picker("Source", selection: sourceBinding) {
-                Text("All Sources").tag(String?.none)
-                ForEach(serverSections, id: \.id) { section in
-                    if let title = section.title {
-                        Section(title) { libraryRows(section.libraries) }
-                    } else {
-                        Section { libraryRows(section.libraries) }
-                    }
+            row("All Sources", key: nil)
+            ForEach(serverSections, id: \.id) { section in
+                Section {
+                    ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
+                } header: {
+                    if let title = section.title { Text(title) }
                 }
             }
         } label: {
