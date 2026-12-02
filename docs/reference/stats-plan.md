@@ -286,12 +286,17 @@ country chart and the global one. Hidden media is never looked up or shown.
 
 - **Deep Cuts.** The period's top 20 artists by minutes, kept if they have at least 10 minutes over 3 songs and are not
   hidden; the first 8 are looked up. Each: a catalog artist search by name (5 results), accepted only when its
-  `StatsArtistKey` equals ours; then one `MusicCatalogResourceRequest<Artist>` for `topSongs` (plus one `nextBatch`
-  when Apple pages them). A played song is a deep cut when its normalized title (case, accents, punctuation, and
-  "(Remastered 2011)", "- Single Version", "(feat. X)" removed; live and acoustic kept apart) is not among them. The
-  share is minutes on deep cuts over minutes on the artist's 60 longest-heard songs; the headline is the minutes-weighted
-  share over matched artists plus the highest-share artist. Fewer than 2 matched artists: no card. At most 8 searches and
-  16 fetches (24 requests, one at a time) per load; Apple's answers are kept for the session by artist, so a new period
+  `StatsArtistKey` equals ours; then one `MusicCatalogResourceRequest<Artist>` for `topSongs`, read on with up to 4
+  `nextBatch` calls until 50 songs (Apple's first batch is short, so a hit was counted as a deep cut). N, the songs
+  Apple returned (at most 50), is what a deep cut is judged against and is named on the detail. The artist's played
+  songs are merged by normalized title (case, accents, punctuation, "(Remastered 2011)", "- Single Version",
+  "(feat. X)" removed; live and acoustic kept apart) so a credit variant is one song, shown under the shortest title.
+  A song is a deep cut when its *base* title, which also drops live/acoustic/demo/remix/edit/version/"from …" marks, is not
+  among Apple's N: a live take of a hit is not a deep cut, and a take of a non-top song is listed under its own title
+  (lead's decision, open to change). The share is minutes on deep cuts over minutes on the artist's 60 longest-heard
+  songs; the headline is the minutes-weighted share over matched artists plus the highest-share artist, named only
+  if it has at least 30 minutes over 5 songs (else the overall share alone). Fewer than 2 matched artists: no card.
+  At most 8 searches, 8 fetches and 32 further batches (48 requests, one at a time) per load; Apple's answers are kept for the session by artist, so a new period
   only looks up artists not seen yet, and the card itself is worked out again each load. A failed lookup is not kept.
 - **Taste vs the Charts.** The top 50 songs and top 25 artists by minutes (hidden left out) against the user's
   storefront chart (`MusicCatalogChartsRequest` `.mostPlayed`, songs, 50 a page via `limit`/`offset`, up to 4 pages: the
@@ -300,8 +305,8 @@ country chart and the global one. Hidden media is never looked up or shown.
   any chart credit names them. Charts are cached for six hours; they are today's, not the period's, and the detail says so.
   The SDK does not say what `.dailyGlobalTop` returns for songs: Apple publishes it as a playlist chart ("Top 100:
   Global"). The loader asks for songs and playlists together and, when the song chart is empty, reads the first playlist's
-  tracks as the ranking (one more request). **Unverified without a real account**: if Apple returns neither, the card
-  shows the country line alone.
+  tracks as the ranking (one more request). Both shapes loaded on a real account (first device run); the detail also
+  names the top artists on each chart with their best position.
 - **Privacy.** Only the artists' names go to Apple (the searches); the charts comparison is done on the device.
   `app-policies/listening-history.md` carries the invariant. Logs hold counts and error codes only.
 - **Platforms.** MusicKit catalog calls follow the existing Apple catalog gating (`#if os(iOS) || os(tvOS)`); on macOS

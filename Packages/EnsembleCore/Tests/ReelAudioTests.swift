@@ -9,15 +9,19 @@ final class ReelAudioTests: XCTestCase {
     final class FakeHost: ReelPlaybackHosting {
         var wasPlaying: Bool
         var began = 0
+        /// `resume` for each `endExternalPreview`; a stale claim (`accepts` false) does nothing.
         var ended: [Bool] = []
+        var accepts = true
+        var log: [String] = []
         private var continuation: AsyncStream<PlaybackState>.Continuation?
         init(wasPlaying: Bool) { self.wasPlaying = wasPlaying }
-        func beginExternalPreview() -> Bool { began += 1; return wasPlaying }
-        func endExternalPreview(resume: Bool) { ended.append(resume) }
+        func beginExternalPreview() -> UUID? { began += 1; log.append("host.begin"); return wasPlaying ? UUID() : nil }
+        func endExternalPreview(_ token: UUID, resume: Bool) -> Bool { ended.append(resume); return resume && accepts }
         func playbackStates() -> AsyncStream<PlaybackState> {
             AsyncStream { continuation in
                 self.continuation = continuation
-                continuation.yield(self.wasPlaying ? .playing : .paused)
+                // The real service has paused the queue by the time anyone listens.
+                continuation.yield(.paused)
             }
         }
         func emit(_ state: PlaybackState) { continuation?.yield(state) }
@@ -26,11 +30,19 @@ final class ReelAudioTests: XCTestCase {
     final class FakeSession: ReelAudioSessionManaging {
         var began = 0
         var overrides = 0
+        /// `restorePrevious` for each `end`; the session is never deactivated.
         var ended: [Bool] = []
         var onVolumeUp: (@MainActor () -> Void)?
-        func begin(onVolumeUp: @escaping @MainActor () -> Void) { began += 1; self.onVolumeUp = onVolumeUp }
+        var onDisturbed: (@MainActor () -> Void)?
+        var host: FakeHost?
+        func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void) {
+            began += 1
+            host?.log.append("session.begin")
+            self.onVolumeUp = onVolumeUp
+            self.onDisturbed = onDisturbed
+        }
         func allowOverSilentSwitch() { overrides += 1 }
-        func end(deactivate: Bool) { ended.append(deactivate) }
+        func end(restorePrevious: Bool) { ended.append(restorePrevious) }
     }
 
     struct FakeResolver: ReelClipResolving {
@@ -46,7 +58,16 @@ final class ReelAudioTests: XCTestCase {
         var volume: Float = 0
         var paused = false
         var stopped = false
-        func start(_ clip: ReelClip) async -> Bool { started = clip; return true }
+        /// While true, `start` waits (a slow load) until the player is stopped.
+        var slowStart = false
+        var playing = false
+        func start(_ clip: ReelClip) async -> Bool {
+            started = clip
+            while slowStart && !stopped { await Task.yield() }
+            guard !stopped else { return false }
+            playing = true
+            return true
+        }
         func fade(to volume: Float, over seconds: TimeInterval) async { self.volume = volume }
         func pause() { paused = true }
         func resume() { paused = false }
@@ -62,13 +83,14 @@ final class ReelAudioTests: XCTestCase {
         let players: () -> [FakePlayer]
     }
 
-    private func rig(queuePlaying: Bool, known: Set<String> = ["a", "b"]) -> Rig {
+    private func rig(queuePlaying: Bool, known: Set<String> = ["a", "b"], slowStart: Bool = false) -> Rig {
         let host = FakeHost(wasPlaying: queuePlaying)
         let session = FakeSession()
+        session.host = host
         var made: [FakePlayer] = []
         let controller = ReelAudioController(
             host: host, session: session, resolver: FakeResolver(known: known),
-            makePlayer: { let player = FakePlayer(); made.append(player); return player }
+            makePlayer: { let player = FakePlayer(); player.slowStart = slowStart; made.append(player); return player }
         )
         return Rig(controller: controller, host: host, session: session, players: { made })
     }
@@ -83,14 +105,14 @@ final class ReelAudioTests: XCTestCase {
         playing.controller.begin()
         await playing.controller.end()
         XCTAssertEqual(playing.host.ended, [true])
-        XCTAssertEqual(playing.session.ended, [false], "the queue plays on, so the session is not deactivated")
+        XCTAssertEqual(playing.session.ended, [false], "the resuming queue configures the session itself")
         XCTAssertTrue(playing.controller.summary.queueWasPlaying && playing.controller.summary.queueResumed)
 
         let idle = rig(queuePlaying: false)
         idle.controller.begin()
         await idle.controller.end()
-        XCTAssertEqual(idle.host.ended, [false], "a queue that was not playing is left alone")
-        XCTAssertEqual(idle.session.ended, [true])
+        XCTAssertEqual(idle.host.ended, [], "a queue that was not playing is left alone")
+        XCTAssertEqual(idle.session.ended, [true], "with the queue idle, the app's own category is put back")
 
         let again = rig(queuePlaying: true)
         again.controller.begin()
@@ -98,6 +120,23 @@ final class ReelAudioTests: XCTestCase {
         await again.controller.end()
         XCTAssertEqual(again.host.ended.count, 1, "ending twice resumes once")
         XCTAssertEqual(again.host.began, 1)
+        XCTAssertEqual(again.session.ended.count, 1)
+    }
+
+    func testAStaleClaimIsNotReportedAsAResume() async {
+        let rig = rig(queuePlaying: true)
+        rig.host.accepts = false  // the queue changed under the reel (Clear Queue, a skip, a source removed)
+        rig.controller.begin()
+        await rig.controller.end()
+        XCTAssertEqual(rig.host.ended, [true], "the resume was requested")
+        XCTAssertFalse(rig.controller.summary.queueResumed, "but it is not logged as having happened")
+        XCTAssertEqual(rig.session.ended, [true], "the app's own category goes back when nothing resumed")
+    }
+
+    func testTheQueuePausesBeforeTheSessionChangesCategory() {
+        let rig = rig(queuePlaying: true)
+        rig.controller.begin()
+        XCTAssertEqual(rig.host.log, ["host.begin", "session.begin"])
     }
 
     func testThePlayingQueueTakesOverFromTheReel() async {
@@ -114,19 +153,62 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertTrue(rig.controller.queueTookOver)
         XCTAssertFalse(rig.controller.canPlaySound)
         XCTAssertEqual(rig.players().first?.volume, 0, "the clip fades out")
+        XCTAssertEqual(rig.session.ended, [false], "the reel lets go of the session at once, leaving the queue's category")
 
         rig.controller.show(track("b"))
         await settle()
         XCTAssertEqual(rig.players().count, 1, "no new clip starts")
         await rig.controller.end()
         XCTAssertEqual(rig.host.ended, [false], "it does not resume a queue the user already resumed")
+        XCTAssertEqual(rig.session.ended, [false], "closing neither restores the category nor deactivates the session")
     }
 
-    func testTheStateBeforeTheReelsOwnPauseIsNotATakeover() async {
+    func testAnythingUnusualSilencesTheReelAndGivesUpTheResume() async {
         let rig = rig(queuePlaying: true)
         rig.controller.begin()
+        rig.controller.show(track("a"))
         await settle()
-        XCTAssertFalse(rig.controller.queueTookOver, "the first, still-playing state is from before the pause")
+        rig.session.onDisturbed?()  // an interruption beginning or a route change
+        await settle()
+        XCTAssertFalse(rig.controller.canPlaySound)
+        XCTAssertEqual(rig.players().first?.volume, 0)
+        XCTAssertEqual(rig.session.ended, [false], "the audio session is let go of, not restored")
+
+        rig.controller.show(track("b"))
+        await settle()
+        XCTAssertEqual(rig.players().count, 1, "no new clip")
+        await rig.controller.end()
+        XCTAssertEqual(rig.host.ended, [false], "closing resumes nothing")
+        XCTAssertEqual(rig.session.ended, [false])
+    }
+
+    func testAnyChangeToTheQueueOrTheAppGoingToBackgroundIsUnusual() async {
+        for change in [PlaybackState.loading, .stopped, .failed("x")] {
+            let rig = rig(queuePlaying: true)
+            rig.controller.begin()
+            await settle()
+            rig.host.emit(change)
+            await settle()
+            XCTAssertFalse(rig.controller.canPlaySound, "\(change)")
+        }
+        let rig = rig(queuePlaying: true)
+        rig.controller.begin()
+        rig.controller.abandon()  // the view calls this when the app goes to the background
+        XCTAssertFalse(rig.controller.canPlaySound)
+        await rig.controller.end()
+        XCTAssertEqual(rig.host.ended, [false])
+    }
+
+    func testNothingPlaysAfterTheReelIsTornDownMidLoad() async {
+        let rig = rig(queuePlaying: false, slowStart: true)
+        rig.controller.begin()
+        rig.controller.show(track("a"))
+        await settle()
+        XCTAssertEqual(rig.players().count, 1, "the clip is still loading")
+        await rig.controller.end()
+        await settle()
+        XCTAssertEqual(rig.players().first?.stopped, true, "the pending player is stopped with the reel")
+        XCTAssertEqual(rig.players().first?.playing, false, "and never starts")
     }
 
     // MARK: Sound
@@ -205,6 +287,37 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(rig.players().first?.paused, true)
         rig.controller.setHolding(false)
         XCTAssertEqual(rig.players().first?.paused, false)
+    }
+
+    func testInactivePausesTheClipAndActiveResumesIt() async {
+        let rig = rig(queuePlaying: false)
+        rig.controller.begin()
+        rig.controller.show(track("a"))
+        await settle()
+        rig.controller.setSuspended(true)
+        XCTAssertEqual(rig.players().first?.paused, true)
+        rig.controller.show(track("b"))
+        await settle()
+        XCTAssertEqual(rig.players().last?.paused, true, "a clip that starts while inactive waits")
+        rig.controller.setSuspended(false)
+        XCTAssertEqual(rig.players().last?.paused, false)
+        XCTAssertEqual(rig.controller.phase, .active, "inactive does not end the viewing")
+    }
+
+    // MARK: Resolver
+
+    func testOnlyFormatsThePlayerCanReadAsItArrivesAreStreamed() {
+        func streamKey(_ key: String?) -> Track {
+            Track(id: "t", key: "t", title: "t", streamKey: key)
+        }
+        for (key, expected) in [
+            ("/library/parts/1/2/file.flac", true), ("/library/parts/1/2/file.mp3", true), ("/library/parts/1/2/file.m4a", true),
+            ("/library/parts/1/2/file.ogg", false), ("/library/parts/1/2/file.opus", false), ("/library/parts/1/2/file", false),
+            ("", false),
+        ] {
+            XCTAssertEqual(ReelClipResolver.isDirectPlayable(streamKey(key)), expected, key)
+        }
+        XCTAssertFalse(ReelClipResolver.isDirectPlayable(streamKey(nil)))
     }
 
     // MARK: Isolation

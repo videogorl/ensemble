@@ -1802,19 +1802,11 @@ Built and unit-tested with a fake catalog; not run against Apple Music. Owed on 
 - A hidden artist or song never shows and the hidden artist is not searched.
 ## Highlights reel music (built and unit-tested; never heard on a device)
 
-`ReelAudioController` plays clips outside the queue; unit tests cover its decisions with fakes. Owed on the iPhone:
+`ReelAudioController` plays clips outside the queue; one rule covers anything unusual (the queue changing, an
+interruption, a route change, the app going to the background): the reel goes silent, lets go of the audio session and
+gives up its resume. Owed on the iPhone:
 
-- Silent switch: with the switch on silent, the reel starts quiet (the speaker icon still shows "on", since iOS gives no
-  switch state). One volume-up press, or speaker tap (mute) then tap (unmute), makes it audible. The switch off plays at once.
-- The queue: playing at open, it pauses and resumes at the same position when the reel closes (Close, swipe down,
-  backgrounding). Paused at open, nothing resumes. Same track, position and history afterwards, for a Plex and an
-  Apple Music queue; no Plex timeline report or listening-log row for any clip; the lock screen and Control Center
-  never show the reel.
-- Lock-screen or AirPods play mid-reel: the queue plays, the reel goes quiet, the speaker shows muted and disabled.
-- Phone call mid-reel, headphones unplugged mid-reel, Bluetooth and AirPlay routes: the reel stays quiet, the queue is
-  not resumed by the end of a call, and closing resumes it only if it was playing at open.
-- Backgrounding mid-reel ends the audio and resumes a queue that was playing; returning, the reel is silent.
-- Clips: a Plex song starts about 35% in from its original file (and a downloaded one from the file), an Opus/OGG or
-  transcode-only song is skipped silently, offline plays only downloaded songs, Apple Music plays its 30 s preview, a
-  library-only Apple song (no catalog id) is silent. Cross-fade between pages, fade-out on close, hold-to-pause pauses
-  the clip and releasing resumes it.
+- Queue playing, open the reel, close it: the queue resumes at the same spot. Queue paused, open and close: it stays paused.
+- Lock-screen or AirPods play mid-reel, then close: the queue keeps sounding and its controls work.
+- Mute and unmute; with the silent switch on, the reel starts quiet and one volume-up press or unmute makes it audible.
+- After the reel, normal play and pause work.

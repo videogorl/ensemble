@@ -256,6 +256,10 @@ struct HighlightsReelView: View {
             audio = controller
             controller.begin()
             controller.show(ReelClipPlanner.track(for: pages[index], in: reel))
+            // The viewing lasts as long as this task: whatever cancels it (closing, navigating away, the view
+            // going), the music ends exactly once, in a task of its own so the fade-out is not cancelled too.
+            try? await Task.sleep(nanoseconds: .max)
+            await Task { await controller.end() }.value
         }
         .task { await loadHeroImages() }
         .onChange(of: index) { audio?.show(ReelClipPlanner.track(for: pages[index], in: reel)) }
@@ -272,10 +276,15 @@ struct HighlightsReelView: View {
                 audio?.setHolding(false)
             }
         }
+        // Inactive (Control Center, a call banner) only pauses the clip; the app leaving the screen is unusual, so
+        // the reel goes silent and gives up its resume.
         .onChange(of: scenePhase) {
-            if scenePhase != .active { Task { await audio?.end(fadeOut: 0.2) } }
+            switch scenePhase {
+            case .background: audio?.abandon()
+            case .inactive: audio?.setSuspended(true)
+            default: audio?.setSuspended(false)
+            }
         }
-        .onDisappear { Task { await audio?.end() } }
         .task(id: isPlaying) {
             guard isPlaying else { return }
             let clock = ContinuousClock()
@@ -504,10 +513,13 @@ private struct HighlightsPageView: View {
         .padding(.bottom, 84)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundColor(.white)
-        .background { if page == .total { mosaic } }
+        // The page's accessibility element is its content alone. The mosaic bleeds past the page on purpose
+        // (rotated and scaled, clipped to the page), and as part of the element it widened the element's frame to
+        // 593 pt on a 402 pt screen; behind the element, hidden, it adds nothing to it.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityIdentifier(StatsIdentifiers.highlightsPage(page.name))
+        .background { if page == .total { mosaic } }
         .onAppear(perform: reveal)
     }
 
