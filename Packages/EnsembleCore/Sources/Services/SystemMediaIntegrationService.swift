@@ -66,6 +66,8 @@ public struct PlaybackStartContext: Sendable, Equatable {
     public let reference: SystemMediaReference?
     /// The playlist entries behind the songs being started, when they came from a playlist.
     public let playlistOrigins: PlaylistQueueOrigins
+    /// When supplied, one queue item ID per input track, assigned before the queue is filtered or shuffled.
+    var queueItemIDs: [String]?
 
     public init(
         origin: PlaybackStartOrigin = .appUI,

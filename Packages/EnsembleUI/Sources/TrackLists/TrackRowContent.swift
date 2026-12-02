@@ -32,11 +32,8 @@ struct TrackRowContent: Equatable {
     let albumColumnWidth: CGFloat?
 
     init(track: Track, rowID: String? = nil, configuration: NativeTrackListConfiguration, isDimmed: Bool) {
-        let isPlaying = if let rowID, let currentRowID = configuration.currentRowID {
-            rowID == currentRowID
-        } else {
-            track.playbackIdentity == configuration.currentTrackId
-        }
+        let isPlaying = track.playbackIdentity == configuration.currentTrackId
+            && (configuration.currentRowID == nil || rowID == configuration.currentRowID)
         let sourceLabel = track.sourceCompositeKey.flatMap { configuration.trackSourceLabels[$0] }
         let columnWidths = TrackListLayoutMetrics.metadataColumnWidths(for: configuration.supplementalMetadataWidth)
 

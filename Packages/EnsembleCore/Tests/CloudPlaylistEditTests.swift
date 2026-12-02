@@ -38,10 +38,10 @@ final class CloudPlaylistEditTests: XCTestCase {
     func testPlayingRowFollowsTheStartedCopy() {
         let tracks = [plex("a"), plex("b"), plex("a"), plex("c")]
         let rows = ["r0", "r1", "r2", "r3"]
-        let queue = tracks.map { QueueItem(track: $0) }
         let playing = CloudPlaylistPlayingRow()
+        let ids = playing.willStart(rowIDs: rows)
+        let queue = zip(ids, tracks).map { QueueItem(id: $0, track: $1) }
 
-        playing.willStart(tracks: tracks, rowIDs: rows)
         playing.queueChanged(queue, currentIndex: 2)
         XCTAssertEqual(playing.rowID, "r2")
         playing.queueChanged(queue, currentIndex: 0)
@@ -53,11 +53,9 @@ final class CloudPlaylistEditTests: XCTestCase {
         unrelated.queueChanged(queue, currentIndex: 2)
         XCTAssertNil(unrelated.rowID, "a queue that didn't start here highlights by song")
 
-        let dropped = CloudPlaylistPlayingRow()
-        dropped.willStart(tracks: tracks, rowIDs: rows)
         let withoutB = [queue[0], queue[2], queue[3]]
-        dropped.queueChanged(withoutB, currentIndex: 1)
-        XCTAssertEqual(dropped.rowID, "r2", "a song the queue dropped doesn't shift later copies")
+        playing.queueChanged(withoutB, currentIndex: 1)
+        XCTAssertEqual(playing.rowID, "r2", "a song the queue dropped doesn't shift later copies")
     }
 
     /// A tap on the second copy of a repeated song starts there, with or without hidden songs dropped.
