@@ -266,6 +266,13 @@ check. Physical iPhone checks owed by each step go in
   track is gone keeps its snapshot. Rows this device wrote are uploaded to iCloud again when a refresh changes them;
   another device's rows are corrected locally only, and a later download of its older copy can put the old name back
   until the next library sync corrects it again.
+  A play is refreshed only when its stored title still loosely matches the library track's (case, accents and
+  punctuation ignored), so a Plex rating key reused for another song never relabels it; a pure song-title rename
+  therefore does not carry to past plays. An empty name never replaces a stored one. The artist is read from the
+  album's artist row first. Apple Music's library API does not expose the album artist, so Apple plays keep the
+  artist they were recorded with. The scan runs when a library sync changed something, and once per launch.
+  A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and a day's save never cancels
+  the delete the Clear queued unless that day has plays after it.
 
 ## 7. Risks
 

@@ -3693,7 +3693,7 @@ private extension SyncCoordinator {
         if libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true {
             libraryChanges?.send(.catalogChanged)
         }
-        requestListeningHistoryImport(for: source)
+        requestListeningHistoryImport(for: source, libraryChanged: libraryResult?.hasMaterialChanges == true)
         if playlistResult?.rejectedAsStale == true {
             return .partial(message: "A newer playlist read superseded this one; playlists will be read again.")
         }
@@ -3706,11 +3706,11 @@ private extension SyncCoordinator {
 
     /// After the library synced: reads the source's own play history, then brings imported plays up to the
     /// library's names, so Stats sees plays made elsewhere under today's names.
-    private func requestListeningHistoryImport(for source: MusicSourceIdentifier) {
+    private func requestListeningHistoryImport(for source: MusicSourceIdentifier, libraryChanged: Bool) {
         guard let importer = listeningHistoryImporter, let provider = syncProviders[source.compositeKey] else { return }
         Task(priority: .utility) {
             await importer.importHistory(source: source, provider: provider)
-            await importer.refreshNames(source: source)
+            await importer.refreshNames(source: source, libraryChanged: libraryChanged)
         }
     }
 

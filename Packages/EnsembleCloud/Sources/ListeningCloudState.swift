@@ -80,8 +80,10 @@ struct ListeningCloudState: Codable, Equatable {
         unapplied = try container.decodeIfPresent(Set<String>.self, forKey: .unapplied) ?? []
     }
 
+    /// Queues the day's save. It never cancels a delete a Clear queued for the record: the delete is
+    /// dropped only when a save with rows is actually built for it (`ListeningCloudStore.nextBatch`),
+    /// so a stale mark cannot bring back a day that was cleared.
     mutating func markDirty(_ name: String) {
-        pendingDeletes.remove(name)
         editCounter += 1
         pendingSaves[name] = editCounter
     }

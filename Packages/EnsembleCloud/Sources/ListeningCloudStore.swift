@@ -82,8 +82,6 @@ public actor ListeningCloudStore: CloudZoneHandler {
         let names = days.map { ListeningCloudRecord.recordName(deviceID: deviceID, day: $0) }
         names.forEach { state.markDirty($0) }
         persist()
-        // A day played again after a Clear is saved over its record instead of deleted.
-        engine?.state.remove(pendingRecordZoneChanges: names.map { .deleteRecord(Self.recordID($0)) })
         engine?.state.add(pendingRecordZoneChanges: names.map { .saveRecord(Self.recordID($0)) })
     }
 
@@ -332,15 +330,21 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 if current == version {
                     state.pendingSaves[name] = nil
                     engine.state.remove(pendingRecordZoneChanges: [change])
-                    if state.systemFields[name] != nil {
-                        // The day has nothing to upload but the server still holds a record of it
-                        // (a Clear queued its delete and a re-queue cancelled it): delete it.
+                    // Nothing to upload: a delete a Clear queued stays, and a record the server still
+                    // holds (known by its system fields) is deleted.
+                    if state.pendingDeletes.contains(name) || state.systemFields[name] != nil {
                         state.pendingDeletes.insert(name)
                         engine.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
-                        changes.append(.deleteRecord(id))
+                        if !changes.contains(.deleteRecord(id)) { changes.append(.deleteRecord(id)) }
                     }
                 }
                 continue
+            }
+            // Rows exist for the day: a day played again after a Clear is saved over its record,
+            // so the delete the Clear queued goes.
+            if state.pendingDeletes.remove(name) != nil {
+                engine.state.remove(pendingRecordZoneChanges: [.deleteRecord(id)])
+                changes.removeAll { $0 == .deleteRecord(id) }
             }
             guard payload.count <= ListeningCloudRecord.maximumPayloadBytes else {
                 EnsembleCloudLogger.error("Listening cloud: a day record is too large to upload")

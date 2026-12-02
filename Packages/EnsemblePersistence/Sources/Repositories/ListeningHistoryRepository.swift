@@ -175,22 +175,29 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     func deleteAll() async throws
     /// Removes the listens that started at or before `cutoff`, leaving ones a new listen began meanwhile.
     func deleteListens(startedThrough cutoff: Date) async throws
-    /// Brings the title, artist and album of the source's plays, of every origin, up to the library's
-    /// current values for tracks the library still has, so a rename or merge made at the source reaches
-    /// past plays. The artist is the album artist, which is what every play is credited to. Rows whose
-    /// track is absent keep their snapshot, rows that already match are not written, and nothing is
-    /// inserted. `ownDays` holds the start of each calendar day (in `calendar`) with a changed synced
-    /// row this device wrote (its id names `ownDeviceID`, or no one), which must be uploaded again.
+    /// Brings the artist and album (and the spelling of the title) of the source's plays, of every origin,
+    /// up to the library's current values for tracks the library still has, so a rename or merge made at
+    /// the source reaches past plays. The artist is the album artist, which is what every play is credited
+    /// to; `refreshesArtist` is false for a source whose library does not know the real album artist.
+    /// A row is refreshed only when its stored title matches the library track's under a loose comparison,
+    /// so a track key the source reused for another song never relabels a play. An empty value never
+    /// replaces a stored one. Rows whose track is absent keep their snapshot, rows that already match are
+    /// not written, and nothing is inserted. `ownDays` holds the start of each calendar day (in
+    /// `calendar`) with a changed synced row this device wrote (its id names `ownDeviceID`, or no one),
+    /// which must be uploaded again; it is filled even when a later page fails (`completed` is false).
     func refreshNamesFromLibrary(
         sourceCompositeKey: String,
         ownDeviceID: String?,
-        calendar: Calendar
+        calendar: Calendar,
+        refreshesArtist: Bool
     ) async throws -> ListenNameRefresh
 }
 
 /// What a name refresh changed.
 public struct ListenNameRefresh: Sendable, Equatable {
     public var changed = 0
+    /// False when a page failed; what was committed before it is still reported.
+    public var completed = true
     public var ownDays: Set<Date> = []
 }
 
@@ -225,7 +232,7 @@ public struct CountDelta: Sendable, Equatable {
 
 extension ListeningHistoryRepositoryProtocol {
     public func refreshNamesFromLibrary(
-        sourceCompositeKey: String, ownDeviceID: String?, calendar: Calendar
+        sourceCompositeKey: String, ownDeviceID: String?, calendar: Calendar, refreshesArtist: Bool
     ) async throws -> ListenNameRefresh { ListenNameRefresh() }
 
     public func deleteListens(startedThrough cutoff: Date) async throws { try await deleteAll() }
@@ -307,7 +314,11 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
         let wasCompleted = stored?.completed ?? false
         let row = stored ?? CDListen(context: context)
+        // Names are set when a play is first stored and corrected from the library afterwards;
+        // updating its progress or completion must not write the snapshot's names back over them.
+        let names = stored.map { ($0.title, $0.artistName, $0.albumName) }
         fill(row, from: listen)
+        if let names { (row.title, row.artistName, row.albumName) = names }
         if listen.completed, !wasCompleted, listen.origin == .ensemble {
             try deleteImportedDuplicate(of: listen, in: context)
             try deleteCountRow(coveredBy: listen, in: context)
@@ -401,52 +412,103 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     public func refreshNamesFromLibrary(
         sourceCompositeKey: String,
         ownDeviceID: String?,
-        calendar: Calendar
+        calendar: Calendar,
+        refreshesArtist: Bool
     ) async throws -> ListenNameRefresh {
         try await write { context in
             let pageSize = 500
             var offset = 0
             var result = ListenNameRefresh()
             while true {
-                let request = CDListen.fetchRequest()
-                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
-                request.sortDescriptors = [NSSortDescriptor(key: "id", ascending: true)]
-                request.fetchOffset = offset
-                request.fetchLimit = pageSize
-                let page = try context.fetch(request)
-                if page.isEmpty { break }
-                offset += page.count
-
-                let tracks = CDTrack.fetchRequest()
-                tracks.predicate = NSPredicate(
-                    format: "sourceCompositeKey == %@ AND ratingKey IN %@", sourceCompositeKey, Set(page.map(\.trackKey))
-                )
-                tracks.relationshipKeyPathsForPrefetching = ["album"]
-                let library = Dictionary(try context.fetch(tracks).map { ($0.ratingKey, $0) }) { first, _ in first }
-                for row in page {
-                    guard let track = library[row.trackKey] else { continue }
-                    let artist = track.album?.albumArtist ?? track.album?.artistName
-                    var differs = false
-                    if row.title != track.title { row.title = track.title; differs = true }
-                    if let artist, row.artistName != artist { row.artistName = artist; differs = true }
-                    if let album = track.albumName ?? track.album?.title, row.albumName != album { row.albumName = album; differs = true }
-                    guard differs else { continue }
-                    result.changed += 1
-                    // Only a row this device wrote goes back up; each device corrects and uploads its own.
-                    if ListenOrigin.synced.map(\.rawValue).contains(row.origin),
-                       !row.id.contains(ListenRecord.authorSeparator)
-                        || ownDeviceID.map({ row.id.hasPrefix($0 + ListenRecord.authorSeparator) }) == true {
-                        result.ownDays.insert(calendar.startOfDay(for: row.startedAt))
+                do {
+                    let page = try Self.refreshPage(
+                        sourceCompositeKey: sourceCompositeKey, offset: offset, limit: pageSize,
+                        refreshesArtist: refreshesArtist, in: context
+                    )
+                    if page.rows == 0 { break }
+                    offset += page.rows
+                    for row in page.changedRows {
+                        result.changed += 1
+                        // Only a row this device wrote goes back up; each device corrects and uploads its own.
+                        if ListenOrigin.synced.map(\.rawValue).contains(row.origin),
+                           !row.id.contains(ListenRecord.authorSeparator)
+                            || ownDeviceID.map({ row.id.hasPrefix($0 + ListenRecord.authorSeparator) }) == true {
+                            result.ownDays.insert(calendar.startOfDay(for: row.startedAt))
+                        }
                     }
-                }
-                if context.hasChanges {
-                    try context.save()
-                    Self.didChange()
+                    if context.hasChanges {
+                        try context.save()
+                        Self.didChange()
+                    }
+                } catch {
+                    // What earlier pages committed still counts; the rest is tried again next time.
+                    context.rollback()
+                    result.completed = false
+                    break
                 }
                 context.reset()
             }
             return result
         }
+    }
+
+    /// One page of the source's rows with the library's values applied. Returns the page size and the
+    /// rows that changed (as values read before the context is reset).
+    private static func refreshPage(
+        sourceCompositeKey: String, offset: Int, limit: Int, refreshesArtist: Bool, in context: NSManagedObjectContext
+    ) throws -> (rows: Int, changedRows: [(id: String, origin: String, startedAt: Date)]) {
+        let request = CDListen.fetchRequest()
+        request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
+        request.sortDescriptors = [NSSortDescriptor(key: "id", ascending: true)]
+        request.fetchOffset = offset
+        request.fetchLimit = limit
+        let page = try context.fetch(request)
+        if page.isEmpty { return (0, []) }
+
+        let tracks = CDTrack.fetchRequest()
+        tracks.predicate = NSPredicate(
+            format: "sourceCompositeKey == %@ AND ratingKey IN %@", sourceCompositeKey, Set(page.map(\.trackKey))
+        )
+        tracks.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+        let library = Dictionary(try context.fetch(tracks).map { ($0.ratingKey, $0) }) { first, _ in first }
+        var changedRows: [(id: String, origin: String, startedAt: Date)] = []
+        for row in page {
+            guard let track = library[row.trackKey], let libraryTitle = usable(track.title),
+                  looselyEqual(row.title, libraryTitle) else { continue }
+            var differs = false
+            if row.title != libraryTitle { row.title = libraryTitle; differs = true }
+            // The current related objects first: the album's artist row is what playback reads.
+            if refreshesArtist,
+               let artist = [track.album?.artist?.name, track.album?.albumArtist, track.album?.artistName]
+                   .lazy.compactMap(usable).first,
+               row.artistName != artist {
+                row.artistName = artist
+                differs = true
+            }
+            if let album = [track.album?.title, track.albumName].lazy.compactMap(usable).first, row.albumName != album {
+                row.albumName = album
+                differs = true
+            }
+            if differs { changedRows.append((row.id, row.origin, row.startedAt)) }
+        }
+        return (page.count, changedRows)
+    }
+
+    /// The text when it has anything but whitespace; an empty name never replaces a stored one.
+    private static func usable(_ text: String?) -> String? {
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return text
+    }
+
+    /// Whether two titles are the same song spelled differently: case, accents and punctuation aside.
+    private static func looselyEqual(_ stored: String, _ library: String) -> Bool {
+        func key(_ text: String) -> String {
+            let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            let letters = folded.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
+            return letters.isEmpty ? folded.trimmingCharacters(in: .whitespacesAndNewlines) : String(String.UnicodeScalarView(letters))
+        }
+        let stored = key(stored)
+        return !stored.isEmpty && stored == key(library)
     }
 
     public func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int {

@@ -70,6 +70,23 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertNil(empty, "a day with no rows of this device's has nothing to upload")
     }
 
+    func testNothingAtOrBeforeTheClearCutoffIsEverUploaded() async throws {
+        let defaults = makeDefaults()
+        let (service, _, repository, _) = makeService(defaults: defaults)
+        try await repository.record(listen("me:old", at: 100))
+        try await repository.record(listen("me:edge", track: "t2", at: 200))
+        try await repository.record(listen("me:new", track: "t3", at: 300))
+        SettingsManager.setListeningHistoryClearedAt(Date(timeIntervalSince1970: 200), in: defaults)
+
+        let payload = try await service.payload(forDay: "1970-01-01")
+        let uploaded = try XCTUnwrap(ListeningDayCodec.decode(try XCTUnwrap(payload)))
+        XCTAssertEqual(uploaded.map(\.id), ["me:new"])
+
+        SettingsManager.setListeningHistoryClearedAt(Date(timeIntervalSince1970: 300), in: defaults)
+        let none = try await service.payload(forDay: "1970-01-01")
+        XCTAssertNil(none, "a stale mark for a fully cleared day uploads nothing")
+    }
+
     func testForeignRowsUpsertAreNotUploadedAndCannotPassAsOwn() async throws {
         let (service, _, repository, _) = makeService()
         let theirs = [listen("other:1", at: 100), listen("other:1b", track: "t2", at: 200)]

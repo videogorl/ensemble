@@ -33,9 +33,11 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertEqual(state.pendingDeletes, ["d.1", "d.2"], "a day whose first save is queued is deleted too")
         XCTAssertTrue(state.pendingSaves.isEmpty)
 
-        // A day played again after the Clear is saved over its record, not deleted.
+        // A mark for a day never cancels the delete on its own; the store drops it only when a
+        // save with post-Clear rows is built.
         state.markDirty("d.1")
-        XCTAssertEqual(state.pendingDeletes, ["d.2"])
+        XCTAssertEqual(state.pendingDeletes, ["d.1", "d.2"])
+        XCTAssertNotNil(state.pendingSaves["d.1"])
 
         state.deleteAllOwn()
         state.confirmDeleted("d.1")
