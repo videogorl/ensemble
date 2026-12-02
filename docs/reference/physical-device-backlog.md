@@ -1796,8 +1796,13 @@ commit is the one that adds `MediaItemStats`.
 
 Still owed:
 
-- iPhone: a merged album, artist and playlist with two or more sources, checking that Sources is numbered in your
-  merging order and that plays add up across copies.
-- iPhone: an album with only some songs downloaded shows "N of M downloaded".
+- iPhone: a merged album and playlist with two or more sources, checking that Sources is numbered in your merging
+  order and that plays add up across copies.
+- iPhone: whether the three-source Sources order above matches your merging order (the menu was read, the order
+  in Settings was not).
+
+On the iPhone 16 Pro (build 202612021147.9801), the merged Panic! At The Disco artist card's menu showed
+"14 albums, 116 songs, 6 hr 30 min", "408 plays", "7 of 116 downloaded", and Sources "Music · Minibar",
+"Music · Hiigel-Server", "Apple Music". The artist page header said "16 albums • 128 songs"; see ON_DECK for why.
 - iPad and Mac: sidebar pin menus show Stats on first open.
 - Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.
