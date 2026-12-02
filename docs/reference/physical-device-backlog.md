@@ -1647,3 +1647,25 @@ library. Real iCloud timing and conflicts are not provable there:
   the window checks did not run because another thread held `mac-gui`. Still owed: the New Playlist sheet's Shared Playlist
   choice, the Add to Playlist picker's Shared rows and "Add new Shared Playlist", Rename and Delete in the page's cloud menu,
   and Remove from Playlist on the right copy of a repeated song in the Mac table.
+
+## Shared Playlists: Apple Music lookups, 2026-12-02 (slice 6)
+
+Package tests cover the rules with fake clients. Apple Music does not work on the simulator, so none of this ran against
+MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of songs that are not in the Plex library:
+
+- A library song from `MusicLibraryRequest<Song>` (exact title, one page) reports `albumTitle`, `trackNumber` and
+  `discNumber`. If any is nil for real library songs, the exact-key match never accepts them. Check this first.
+- Library lookup hit rate: songs that are in the Apple Music library but missing from the synced rows (added in the last
+  day, or before the first full read) resolve to an Apple Music copy and play; songs that differ only in case or accents
+  stay "Not in your libraries" until sync.
+- Catalog search hit rate (iOS 18+): songs in no library but in the catalog resolve and play; a catalog song with no disc
+  number is not accepted; a miss shows "Not in your libraries". Confirm it never runs for a song with any copy, even one
+  on an offline server.
+- A saved catalog match survives relaunch, loses to a Plex or library copy that appears later, and is dropped when the song
+  is removed from the playlist or Apple Music is turned off in Sources.
+- Apple Music hidden (Focus), disabled, unauthorized (Settings > Privacy) and unsubscribed: no lookup starts, saved
+  matches and library-only copies follow 3.2's eligibility, and the page chooses again on return to the app.
+- Play and Shuffle from a row while lookups are running start at once and never wait for a lookup.
+- Leaving the page mid-lookup stops it; a timeout (Airplane Mode) is retried the next time the page opens, not cached as a
+  miss.
+- Apple TV: no library lookup runs; catalog search resolves and plays a catalog-only song.

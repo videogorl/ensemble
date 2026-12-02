@@ -105,6 +105,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     @ObservationIgnored private var pageID: UUID?
     @ObservationIgnored private var resolutionTask: Task<Void, Never>?
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
+    /// Runs the Apple Music lookups, one song at a time, while the page is open.
+    @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var subscriptionRevision: UInt64 = 0
 
@@ -207,6 +209,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         subscriptions.removeAll()
         resolutionTask?.cancel()
         resolutionTask = nil
+        lookupTask?.cancel()
+        lookupTask = nil
         playbackTask?.cancel()
         playbackTask = nil
         candidates = nil
@@ -230,6 +234,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private func requestResolution() -> Task<Void, Never>? {
         guard pageID != nil, !Task.isCancelled else { return nil }
         resolutionTask?.cancel()
+        lookupTask?.cancel()
         let inputs = inputs
         let task = Task<Void, Never> { [weak self] in
             await self?.publishResolution(inputs)
@@ -238,7 +243,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         return task
     }
 
-    private func publishResolution(_ inputs: Inputs) async {
+    private func publishResolution(_ inputs: Inputs, startingLookups: Bool = true) async {
         let read = await service.playlist(zone: zone)
         guard isCurrent(inputs) else { return }
         guard let (snapshot, generation) = read, generation == inputs.generation else {
@@ -258,12 +263,37 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             updateDerivedTrackState()
         }
         didFail = false
+        if startingLookups { startLookups(result.lookups, inputs: inputs) }
+    }
+
+    /// Looks up the songs `resolve` found still missing a copy, one at a time. A match is saved by the lookups and
+    /// the page chooses again; leaving the page, or any input change, cancels the rest.
+    private func startLookups(_ targets: [CloudPlaylistLookups.Target], inputs: Inputs) {
+        lookupTask?.cancel()
+        lookupTask = nil
+        guard !targets.isEmpty else { return }
+        lookupTask = Task { [weak self] in
+            for target in targets {
+                guard let self, isCurrent(inputs) else { return }
+                let found = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs))
+                if found { await publishResolution(inputs, startingLookups: false) }
+            }
+        }
+    }
+
+    private static func lookupEpoch(_ inputs: Inputs) -> CloudPlaylistLookups.Epoch {
+        CloudPlaylistLookups.Epoch(
+            sourceKeys: inputs.sources.keys,
+            isAppleMusicEnabled: inputs.sources.isAppleMusicEnabled,
+            isAppleMusicAuthorized: inputs.sources.isAppleMusicAuthorized,
+            libraryRevision: inputs.candidates.libraryRevision
+        )
     }
 
     /// Reads one snapshot's candidates and chooses from live eligibility and availability.
     private func resolve(
         _ snapshot: CloudPlaylistSnapshot, generation: Int, inputs: Inputs, cached: Candidates?
-    ) async -> (candidates: Candidates?, items: [PlaylistItem])? {
+    ) async -> (candidates: Candidates?, items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target])? {
         let queries = snapshot.items.map { TrackCopyQuery($0.value) }
         let rows: [[Track]]
         let nextCandidates: Candidates?
@@ -287,19 +317,39 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
 
         let eligibility = await context.eligibility(for: inputs.sources)
+        // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
+        let saved = context.lookups.saved(
+            zone: zone,
+            items: zip(snapshot.items, queries).map { ($0.recordName, $1) },
+            epoch: Self.lookupEpoch(inputs)
+        )
+        let rowsWithLibraryMatches = zip(rows, saved).map { $0 + [$1.libraryCopy].compactMap { $0 } }
         guard isCurrent(inputs),
               let ranked = await CloudPlaylistResolverContext.rankedCopies(
-                for: queries, rows: rows, eligibility: eligibility, preferences: inputs.candidates.preferences
+                for: queries, rows: rowsWithLibraryMatches, eligibility: eligibility, preferences: inputs.candidates.preferences
               ),
               isCurrent(inputs) else { return nil }
+        var targets: [CloudPlaylistLookups.Target] = []
         let items = zip(snapshot.items, queries).enumerated().map { index, pair in
             let (item, query) = pair
-            let track = CloudPlaylistResolver.preferredCopy(
-                from: ranked[index], eligibility: eligibility, canPlay: context.canPlay
+            let needs = CloudPlaylistResolver.lookupNeeds(
+                for: query, copies: ranked[index], eligibility: eligibility, preferences: inputs.candidates.preferences,
+                supportsLibraryLookup: context.lookups.supportsLibraryLookup,
+                supportsCatalogSearch: context.lookups.supportsCatalogSearch
+            )
+            let target = CloudPlaylistLookups.Target(
+                recordName: item.recordName, query: query,
+                searchesLibrary: needs.library && !saved[index].libraryMissed,
+                searchesCatalog: needs.catalog && saved[index].catalogID == nil && !saved[index].catalogMissed
+            )
+            if target.searchesLibrary || target.searchesCatalog { targets.append(target) }
+            let track = CloudPlaylistResolver.chosenTrack(
+                copies: ranked[index], savedCatalogID: saved[index].catalogID, query: query,
+                eligibility: eligibility, canPlay: context.canPlay
             ) ?? Self.placeholder(recordName: item.recordName, query: query)
             return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
         }
-        return (nextCandidates, items)
+        return (nextCandidates, items, targets)
     }
 
     /// Captures the intended song and account from the displayed rows. A subsequent choice

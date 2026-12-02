@@ -33,13 +33,17 @@ public final class CloudPlaylistResolverContext {
     private let visibilityStore: LibraryVisibilityStore
     private let libraryRepository: LibraryRepositoryProtocol
     private let availabilityResolver: TrackAvailabilityResolver
+    /// Apple Music library and catalog lookups, and what they have saved.
+    let lookups: CloudPlaylistLookups
 
-    public init(
+    init(
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore,
         libraryRepository: LibraryRepositoryProtocol,
-        availabilityResolver: TrackAvailabilityResolver
+        availabilityResolver: TrackAvailabilityResolver,
+        lookups: CloudPlaylistLookups? = nil
     ) {
+        self.lookups = lookups ?? CloudPlaylistLookups()
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore
         self.libraryRepository = libraryRepository
@@ -48,6 +52,8 @@ public final class CloudPlaylistResolverContext {
 
     struct Sources: Equatable {
         let keys: [String]
+        /// Apple Music is turned on, even if Focus hides it. Turning it off drops saved catalog matches.
+        let isAppleMusicEnabled: Bool
         let isAppleMusicAuthorized: Bool
     }
 
@@ -62,7 +68,7 @@ public final class CloudPlaylistResolverContext {
         #if os(iOS) || os(tvOS)
         isAuthorized = sourceKeys.contains(appleKey) && MusicAuthorization.currentStatus == .authorized
         #endif
-        return Sources(keys: sourceKeys, isAppleMusicAuthorized: isAuthorized)
+        return Sources(keys: sourceKeys, isAppleMusicEnabled: enabled.contains(appleKey), isAppleMusicAuthorized: isAuthorized)
     }
 
     /// A current subscription is needed only when Apple Music could contribute a copy.
