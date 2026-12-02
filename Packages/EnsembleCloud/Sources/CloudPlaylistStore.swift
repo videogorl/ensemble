@@ -121,24 +121,20 @@ public actor CloudPlaylistStore {
     private var repairs: [String: [CloudPlaylistID: CloudPlaylistIndex.Work]] = [:]
 
     public init(container: CKContainer, directory: URL? = nil, isSyncAllowed: @escaping @Sendable () async -> Bool = { true }) {
-        self.init(container: container, directory: directory ?? CloudPlaylistFiles.defaultRoot, isSyncAllowed: isSyncAllowed, session: ())
+        self.init(
+            transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
+            sharedTransport: CloudPlaylistTransport(container: container, database: container.sharedCloudDatabase),
+            directory: directory ?? CloudPlaylistFiles.defaultRoot, isSyncAllowed: isSyncAllowed
+        )
     }
 
     #if DEBUG
     /// A disposable cache for route tests.
     public init(container: CKContainer, debugSession: UUID, isSyncAllowed: @escaping @Sendable () async -> Bool) {
         self.init(container: container, directory: CloudPlaylistFiles.defaultRoot.appendingPathComponent("Debug-" + debugSession.uuidString),
-                  isSyncAllowed: isSyncAllowed, session: ())
+                  isSyncAllowed: isSyncAllowed)
     }
     #endif
-
-    private init(container: CKContainer, directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool, session: Void) {
-        self.init(
-            transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
-            sharedTransport: CloudPlaylistTransport(container: container, database: container.sharedCloudDatabase),
-            directory: directory, isSyncAllowed: isSyncAllowed
-        )
-    }
 
     init(
         transport: CloudPlaylistTransport, sharedTransport: CloudPlaylistTransport, directory: URL,
