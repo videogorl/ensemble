@@ -1,0 +1,97 @@
+import Charts
+import EnsembleDesignTokens
+import EnsembleCore
+import SwiftUI
+
+/// Home's "Your week": this week's minutes, the change since last week, the top artist and a
+/// bar for each day. Opens Stats; hidden until there is something to show.
+struct YourWeekCard: View {
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @State private var viewModel: StatsViewModel?
+    @State private var topArtist: StatsEntry?
+
+    var body: some View {
+        Group {
+            if let snapshot = viewModel?.snapshot, !snapshot.isEmpty {
+                card(snapshot)
+            } else {
+                // An empty Group has no view for `.task` to run on, so the card would never load.
+                // This placeholder takes no room: the padding cancels Home's section spacing.
+                Color.clear
+                    .frame(height: 0)
+                    .padding(.bottom, -EnsembleScaffold.Discovery.sectionSpacing)
+                    .accessibilityHidden(true)
+            }
+        }
+        .task {
+            let model = viewModel ?? StatsViewModel(
+                service: deps.statsService,
+                libraryRepository: deps.libraryRepository,
+                hiddenMediaStore: deps.hiddenMediaStore,
+                connectedSources: { Set(deps.accountManager.enabledSources().map(\.compositeKey)) }
+            )
+            viewModel = model
+            await model.reloadIfNeeded()
+        }
+        .onChange(of: viewModel?.hiddenSnapshot) {
+            Task { await viewModel?.reload() }
+        }
+        .task(id: viewModel?.revision) {
+            guard let model = viewModel, model.snapshot != nil else { return }
+            let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
+            let resolved = await model.libraryItems(for: artists, key: "")
+            if !Task.isCancelled { topArtist = resolved.visible(artists).first }
+        }
+    }
+
+    private func card(_ snapshot: StatsSnapshot) -> some View {
+        navigationCoordinator.routeLink(to: .view(.stats)) {
+            HStack(alignment: .bottom, spacing: EnsembleDesign.Spacing.lg) {
+                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                    Text("Your Week")
+                        .font(EnsembleDesign.Typography.cardSubtitle.weight(.semibold))
+                        .foregroundColor(EnsembleDesign.Color.accent)
+                    Text(StatsFormat.minutes(snapshot.totalSeconds))
+                        .font(.title.weight(.bold))
+                        .foregroundColor(EnsembleDesign.Color.primaryText)
+                    if let comparison = StatsFormat.comparison(for: snapshot) {
+                        Text(comparison)
+                            .font(EnsembleDesign.Typography.cardSubtitle)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    }
+                    if let artist = topArtist {
+                        Text("Top artist: \(artist.title)")
+                            .font(EnsembleDesign.Typography.cardSubtitle)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Chart(snapshot.buckets) { bucket in
+                    BarMark(
+                        x: .value("Day", bucket.start, unit: .day),
+                        y: .value("Minutes", bucket.minutes)
+                    )
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .cornerRadius(2)
+                }
+                .chartXAxis(.hidden)
+                .chartYAxis(.hidden)
+                .frame(width: 110, height: 64)
+                .accessibilityHidden(true)
+            }
+            .padding(EnsembleDesign.Spacing.lg)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                EnsembleDesign.Color.groupedSurface,
+                in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(StatsIdentifiers.yourWeekCard)
+    }
+}

@@ -31,6 +31,8 @@ Policy is a product-invariant layer, not an implementation diary.
   authoritative inventories, source cleanup, provider freshness, indexing.
 - [mutations.md](references/mutations.md): exact-source mutations, offline replay,
   capability gating, playlist merging, optimistic convergence.
+- [listening-history.md](references/listening-history.md): privacy, switch,
+  clearing, and counting rules for the listening log and its imports.
 - [ui-platform.md](references/ui-platform.md): native platform ownership,
   scene-local navigation, persistent content, shared actions, Watch scope.
 

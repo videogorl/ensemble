@@ -1311,3 +1311,34 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `PlaybackService.toggleLike` and `SiriAffinityCoordinator` call `MutationCoordinator.rateTrack` directly instead of
   using `LatestChangeQueue`. The app now shows their result. Impact: a change made at the same moment in the app
   could save out of order. Next step: send both through the same per-song queue.
+
+## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
+
+- Evidence: `ListeningRecorder` ends a listen on `resetForTrack()`, which `play` calls whenever a start is
+  from 0. A stream-recovery reload from 0 of the same item would split one listen into a skip row plus a
+  new listen. Also, tracks that autoplay or "continue playing" after a collection ends keep the original
+  collection as their context. Impact: slightly high skip counts and context attribution on rare paths.
+  Next step: look at a simulator playback run's rows for either pattern before changing anything.
+- Evidence: 10 of the owner's 9,492 Music-library history rows carry artist and album titles but no track
+  title; they import with an empty title. Impact: Stats lists need a fallback label ("Untitled") for them.
+  Next step: decide the label when the Stats lists are built (step 3).
+- Evidence: the importer assumes the server owner's local account id is 1 (true on the local server, and a
+  Plex Media Server invariant as far as observed). Impact: if an owner's server ever used another id the
+  import would return nothing, never wrong rows. Next step: none unless an owner reports an empty import.
+- Evidence: the recorder saves a listen at 90% and again when it ends, so a listen that has not reached 90%
+  when the app is force-quit or crashes is never written (a skip in progress). Impact: slightly low skip
+  counts after a quit. Next step: if it matters, also save on app backgrounding; not built.
+
+## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
+
+- Evidence: `HomeView.loadProfileBackgroundImage` and `StatsHeroBackdrop` (Screens/Stats/StatsView.swift) both load the
+  profile photo, look up the cached blur and ask `artworkLoader.blurredImage`.
+- Impact: two copies of about 25 lines drift apart. Not a defect.
+- Next step: extract one `ProfilePhotoBackdrop` view and use it in both, when Home is next touched.
+
+## Suspected: Most Skipped only sees skips Ensemble recorded (2026-11-30)
+
+- Evidence: the Insights "Most Skipped" card counts `skipped` listen rows, and only Ensemble writes those. Plex keeps a
+  running `skipCount` per track with no dates (stats-plan section 3); it is not synced.
+- Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
+- Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.

@@ -50,6 +50,8 @@ extension CDServer {
 public class CDSyncCursor: NSManagedObject {
     @NSManaged public var scopeKey: String
     @NSManaged public var scopeType: String
+    /// A value a scope keeps beside its dates, such as the account a history cursor belongs to.
+    @NSManaged public var scopeValue: String?
     @NSManaged public var lastIncrementalSyncAt: Date?
     @NSManaged public var lastInventorySyncAt: Date?
     @NSManaged public var lastFullSyncAt: Date?
@@ -60,6 +62,40 @@ public class CDSyncCursor: NSManagedObject {
 extension CDSyncCursor {
     @nonobjc public class func fetchRequest() -> NSFetchRequest<CDSyncCursor> {
         return NSFetchRequest<CDSyncCursor>(entityName: "CDSyncCursor")
+    }
+}
+
+// MARK: - CDListen
+
+/// One listen: a track the user played, with a snapshot of its metadata so
+/// the entry still counts after the song leaves the library.
+@objc(CDListen)
+public class CDListen: NSManagedObject {
+    @NSManaged public var id: String
+    @NSManaged public var sourceCompositeKey: String
+    @NSManaged public var trackKey: String
+    @NSManaged public var title: String
+    @NSManaged public var artistName: String?
+    @NSManaged public var albumName: String?
+    @NSManaged public var genreNames: String?
+    @NSManaged public var year: Int32
+    /// Track length in seconds; 0 when unknown.
+    @NSManaged public var duration: Double
+    @NSManaged public var startedAt: Date
+    /// Seconds actually heard; 0 for imported rows, which only know a play happened.
+    @NSManaged public var secondsListened: Double
+    @NSManaged public var completed: Bool
+    @NSManaged public var skipped: Bool
+    @NSManaged public var contextKind: String?
+    @NSManaged public var contextID: String?
+    @NSManaged public var deviceName: String?
+    @NSManaged public var devicePlatform: String?
+    @NSManaged public var origin: String
+}
+
+extension CDListen {
+    @nonobjc public class func fetchRequest() -> NSFetchRequest<CDListen> {
+        return NSFetchRequest<CDListen>(entityName: "CDListen")
     }
 }
 

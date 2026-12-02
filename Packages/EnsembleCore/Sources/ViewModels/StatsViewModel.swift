@@ -1,0 +1,233 @@
+import EnsemblePersistence
+import Foundation
+import Observation
+
+/// The library rows behind ranked entries, keyed by `StatsEntry.id`. An entry whose song was
+/// deleted from the library has no row and is shown but cannot play or open.
+public struct StatsLibraryItems: Sendable {
+    public var tracks: [String: Track] = [:]
+    public var artists: [String: Artist] = [:]
+    public var albums: [String: Album] = [:]
+    /// Entries whose song, album or artist the user hid. Their listening still counts; they are not shown or played.
+    public var hidden: Set<String> = []
+    /// What these rows were resolved for (see `StatsViewModel.itemsKey`); rows for another key are stale.
+    public var key = ""
+
+    public init() {}
+
+    public func visible(_ entries: [StatsEntry]) -> [StatsEntry] {
+        entries.filter { !hidden.contains($0.id) }
+    }
+
+    /// Marks entries hidden by the app's hidden-media rule, from the library rows already resolved.
+    mutating func markHidden(_ entries: [StatsEntry], in snapshot: HiddenMediaSnapshot) {
+        for entry in entries {
+            let isHidden: Bool = switch entry.kind {
+            case .song: tracks[entry.id].map(snapshot.isHidden) ?? false
+            case .artist: artists[entry.id].map(snapshot.isHidden) ?? false
+            case .album: albums[entry.id].map(snapshot.isHidden) ?? false
+            }
+            if isHidden { hidden.insert(entry.id) }
+        }
+    }
+}
+
+
+/// What the Stats screen, its list pages and the Home card show: the chosen period, source and
+/// ranking, and the snapshot of the log for them.
+@MainActor
+@Observable
+public final class StatsViewModel {
+    public private(set) var snapshot: StatsSnapshot?
+    /// Every insight card with data for the period, in the default order; the screens arrange them.
+    public private(set) var insights: [InsightCard] = []
+    /// Display names for sources, set by the screen, for the Sources card.
+    @ObservationIgnored public var sourceLabels: [String: String] = [:]
+    /// Whether the log holds any listen from a connected source; nil until the first load finishes.
+    public private(set) var hasListens: Bool?
+    public private(set) var period: StatsPeriod
+    /// One source chosen on the screen, or nil for every connected source.
+    public private(set) var sourceCompositeKey: String?
+    /// Identifies the snapshot on screen; library rows resolved for another revision are stale.
+    public private(set) var revision = 0
+    /// The entries the overview draws from, ranked by minutes; a few extra so hiding one leaves sections full.
+    public private(set) var overviewCandidates: [StatsEntry] = []
+
+    @ObservationIgnored private let service: StatsService
+    @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
+    @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
+    @ObservationIgnored private let connectedSources: @MainActor () -> Set<String>
+    @ObservationIgnored private var loadsInsights = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var rankings: [String: [StatsEntry]] = [:]
+
+    /// What the snapshot on screen was built from.
+    private struct Loaded {
+        let changeGeneration: Int
+        let day: Date
+        let connected: Set<String>
+        let hidden: HiddenMediaSnapshot
+        let insights: Bool
+    }
+
+    @ObservationIgnored private var loaded: Loaded?
+
+    public init(
+        service: StatsService,
+        libraryRepository: LibraryRepositoryProtocol,
+        hiddenMediaStore: HiddenMediaStore,
+        connectedSources: @escaping @MainActor () -> Set<String>,
+        range: StatsRange = .week
+    ) {
+        self.service = service
+        self.libraryRepository = libraryRepository
+        self.hiddenMediaStore = hiddenMediaStore
+        self.connectedSources = connectedSources
+        period = StatsPeriod(range: range)
+    }
+
+    /// The hidden media the screens filter by; observing it tells them to resolve their entries again.
+    public var hiddenSnapshot: HiddenMediaSnapshot { hiddenMediaStore.snapshot }
+
+    public func select(range: StatsRange) async {
+        guard range != period.range else { return }
+        period = StatsPeriod(range: range)
+        await reload()
+    }
+
+    public func select(sourceCompositeKey: String?) async {
+        guard sourceCompositeKey != self.sourceCompositeKey else { return }
+        self.sourceCompositeKey = sourceCompositeKey
+        await reload()
+    }
+
+    /// Moves to the next earlier (-1) or later (+1) period.
+    public func step(_ direction: Int) async {
+        guard period.range.isSteppable, canStep(direction) else { return }
+        period.offset += direction
+        await reload()
+    }
+
+    public func canStep(_ direction: Int) -> Bool {
+        guard period.range.isSteppable else { return false }
+        return direction < 0 ? snapshot?.previousSeconds != nil : period.offset < 0
+    }
+
+    /// The top entries of one kind, ranked and capped; sorted once per snapshot and metric.
+    public func ranked(_ kind: StatsEntry.Kind, by metric: StatsMetric) -> [StatsEntry] {
+        let key = "\(kind.rawValue)|\(metric.rawValue)"
+        if let cached = rankings[key] { return cached }
+        let entries: [StatsEntry] = switch kind {
+        case .song: snapshot?.topSongs(by: metric) ?? []
+        case .artist: snapshot?.topArtists(by: metric) ?? []
+        case .album: snapshot?.topAlbums(by: metric) ?? []
+        }
+        rankings[key] = entries
+        return entries
+    }
+
+    /// Loads again only when something the numbers depend on changed: a listen was stored, the day
+    /// rolled over, a source was connected or removed, or media was hidden or unhidden.
+    public func reloadIfNeeded(includingInsights: Bool? = nil) async {
+        let wantsInsights = includingInsights ?? loadsInsights
+        guard let loaded, loaded.insights || !wantsInsights,
+              loaded.changeGeneration == service.changeGeneration,
+              loaded.day == Calendar.current.startOfDay(for: Date()),
+              loaded.connected == connectedSources(),
+              loaded.hidden == hiddenMediaStore.snapshot else {
+            await reload(includingInsights: includingInsights)
+            return
+        }
+        if let includingInsights { loadsInsights = includingInsights }
+    }
+
+    /// Loads the snapshot, and the insight cards once a screen that shows them has asked. A load
+    /// still running for an earlier choice is cancelled.
+    public func reload(includingInsights: Bool? = nil) async {
+        if let includingInsights { loadsInsights = includingInsights }
+        loadTask?.cancel()
+        let task = Task { await performLoad() }
+        loadTask = task
+        await task.value
+    }
+
+    private func performLoad() async {
+        let connected = connectedSources()
+        // A source that is no longer connected cannot stay selected.
+        if let selected = sourceCompositeKey, !connected.contains(selected) { sourceCompositeKey = nil }
+        let scope = sourceCompositeKey.map { [$0] } ?? connected
+        let generation = service.changeGeneration
+        let hidden = hiddenMediaStore.snapshot
+        let day = Calendar.current.startOfDay(for: Date())
+        let withInsights = loadsInsights
+        do {
+            let hasListens = try await service.hasListens(sources: connected)
+            let snapshot = hasListens ? try await service.snapshot(for: period, sources: scope) : nil
+            let insights = if withInsights, let snapshot {
+                try await service.insights(
+                    for: snapshot,
+                    sources: scope,
+                    sourceLabels: sourceLabels,
+                    hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+                )
+            } else {
+                [InsightCard]()
+            }
+            try Task.checkCancellation()
+            self.hasListens = hasListens
+            self.snapshot = snapshot
+            self.insights = insights
+            rankings = [:]
+            overviewCandidates = snapshot.map {
+                $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
+            } ?? []
+            revision += 1
+            loaded = Loaded(changeGeneration: generation, day: day, connected: connected, hidden: hidden, insights: withInsights)
+            EnsembleLogger.debug("Stats loaded: range=\(period.range) insightsAsked=\(withInsights) insightCards=\(insights.count)")
+        } catch is CancellationError {
+            // Replaced by a newer request.
+        } catch {
+            EnsembleLogger.debug("Stats could not load: \(error)")
+            if !Task.isCancelled { hasListens = hasListens ?? false }
+        }
+    }
+
+    /// The entries the user hid, by id.
+    func hiddenIDs(of entries: [StatsEntry]) async -> Set<String> {
+        await libraryItems(for: entries, key: "").hidden
+    }
+
+    /// The library rows for ranked entries: the track each was heard as, and its artist and album.
+    /// `key` says what they were resolved for, so a screen can ignore rows that came back late.
+    public func libraryItems(for entries: [StatsEntry], key: String) async -> StatsLibraryItems {
+        var items = StatsLibraryItems()
+        items.key = key
+        let references = entries.map {
+            OfflineTrackReference(trackRatingKey: $0.trackKey, trackSourceCompositeKey: $0.sourceCompositeKey)
+        }
+        let rows = (try? await libraryRepository.fetchTracksBatch(forReferences: references)) ?? [:]
+        var artistReferences: [String: SourceScopedArtworkReference] = [:]
+        var albumReferences: [String: SourceScopedArtworkReference] = [:]
+        for (entry, reference) in zip(entries, references) {
+            guard let row = rows[reference.membershipID] else { continue }
+            let track = Track(from: row)
+            items.tracks[entry.id] = track
+            if let artistKey = track.artistRatingKey, let source = track.sourceCompositeKey {
+                artistReferences[entry.id] = SourceScopedArtworkReference(ratingKey: artistKey, sourceCompositeKey: source)
+            }
+            if let albumKey = track.albumRatingKey, let source = track.sourceCompositeKey {
+                albumReferences[entry.id] = SourceScopedArtworkReference(ratingKey: albumKey, sourceCompositeKey: source)
+            }
+        }
+        let artists = (try? await libraryRepository.fetchArtists(forReferences: Array(artistReferences.values))) ?? [:]
+        let albums = (try? await libraryRepository.fetchAlbums(forReferences: Array(albumReferences.values))) ?? [:]
+        for (id, reference) in artistReferences {
+            if let row = artists[reference.lookupKey] { items.artists[id] = Artist(from: row) }
+        }
+        for (id, reference) in albumReferences {
+            if let row = albums[reference.lookupKey] { items.albums[id] = Album(from: row) }
+        }
+        items.markHidden(entries, in: hiddenMediaStore.snapshot)
+        return items
+    }
+}

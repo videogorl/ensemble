@@ -1033,3 +1033,72 @@ public struct PlexArtistDetail: Codable, Sendable {
         case guid = "Guid"
     }
 }
+
+// MARK: - Play History
+
+/// One row of the server's play history (`/status/sessions/history/all`). Every field is
+/// optional because rows for deleted or re-added items come back partly empty.
+public struct PlexHistoryItem: Codable, Sendable {
+    public let historyKey: String?
+    public let ratingKey: String?
+    public let title: String?
+    public let parentTitle: String?  // Album name
+    public let grandparentTitle: String?  // Artist name
+    public let type: String?
+    public let viewedAt: Int?
+    public let accountID: Int?
+    /// The server's id for the device that played it; `PlexServerDevice.id` names it.
+    public let deviceID: Int?
+    public let librarySectionID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case historyKey, ratingKey, title, parentTitle, grandparentTitle, type, viewedAt, accountID, deviceID, librarySectionID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        historyKey = try container.decodeIfPresent(String.self, forKey: .historyKey)
+        ratingKey = try container.decodeIfPresent(String.self, forKey: .ratingKey)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        parentTitle = try container.decodeIfPresent(String.self, forKey: .parentTitle)
+        grandparentTitle = try container.decodeIfPresent(String.self, forKey: .grandparentTitle)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        viewedAt = try container.decodeIfPresent(Int.self, forKey: .viewedAt)
+        accountID = try container.decodeIfPresent(Int.self, forKey: .accountID)
+        deviceID = try? container.decodeIfPresent(Int.self, forKey: .deviceID)
+        // Plex writes the section id as a string here and as a number elsewhere.
+        if let text = try? container.decodeIfPresent(String.self, forKey: .librarySectionID) {
+            librarySectionID = text
+        } else {
+            librarySectionID = (try? container.decodeIfPresent(Int.self, forKey: .librarySectionID)).map(String.init)
+        }
+    }
+}
+
+/// A checked page of play history: the container agreed with itself about offset and size.
+public struct PlexHistoryPage: Sendable {
+    public let items: [PlexHistoryItem]
+    public let offset: Int
+    public let totalSize: Int
+
+    public init(items: [PlexHistoryItem], offset: Int, totalSize: Int) {
+        self.items = items
+        self.offset = offset
+        self.totalSize = totalSize
+    }
+
+    public var isLast: Bool { offset + items.count >= totalSize }
+}
+
+/// A device the server has seen, from `GET /devices`.
+public struct PlexServerDevice: Codable, Sendable, Equatable {
+    public let id: Int
+    public let name: String?
+    public let platform: String?
+
+    public init(id: Int, name: String?, platform: String?) {
+        self.id = id
+        self.name = name
+        self.platform = platform
+    }
+}

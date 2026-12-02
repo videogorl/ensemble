@@ -119,4 +119,16 @@ final class SyncCursorRepositoryTests: XCTestCase {
         XCTAssertEqual(cursor?.lastSuccessfulSyncAt, newerDate)
         XCTAssertEqual(cursor?.updatedAt, newerDate)
     }
+
+    func testScopeValueIsKeptBesideTheCursorDates() async throws {
+        let repository = SyncCursorRepository(coreDataStack: .inMemory())
+        let date = Date(timeIntervalSince1970: 3_000)
+
+        try await repository.recordScopeValue(scopeKey: "src", scopeType: .listeningHistory, value: "7")
+        try await repository.recordIncrementalSync(scopeKey: "src", scopeType: .listeningHistory, at: date)
+
+        let cursor = try await repository.fetchCursor(scopeKey: "src", scopeType: .listeningHistory)
+        XCTAssertEqual(cursor?.scopeValue, "7")
+        XCTAssertEqual(cursor?.lastIncrementalSyncAt, date)
+    }
 }

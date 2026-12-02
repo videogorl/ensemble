@@ -586,6 +586,12 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     let resolvedFileCache: PlaybackResolvedFileCache
     let settingsObserver: PlaybackSettingsObserver
     let reportingController: PlaybackReportingController
+    let listeningRecorder: ListeningRecorder?
+
+    /// Clears the listening log and starts it over from now; see `ListeningRecorder.clearHistory()`.
+    public func clearListeningHistory() async throws {
+        try await listeningRecorder?.clearHistory()
+    }
     var systemMediaIntegrationService: SystemMediaIntegrationService?
     weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     var startupRestoreStatus: PlaybackStartupRestoreStatus = .notAttempted
@@ -716,7 +722,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         trackRatingLocalStore: TrackRatingLocalStoring = TrackRatingLocalStore(coreDataStack: .shared),
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
         libraryChanges: LibraryChanges? = nil,
-        toastCenter: ToastCenter? = nil
+        toastCenter: ToastCenter? = nil,
+        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil
     ) {
         self.init(
             syncCoordinator: syncCoordinator,
@@ -727,7 +734,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             trackRatingLocalStore: trackRatingLocalStore,
             foregroundWorkScheduler: foregroundWorkScheduler,
             libraryChanges: libraryChanges,
-            toastCenter: toastCenter
+            toastCenter: toastCenter,
+            listeningHistoryRepository: listeningHistoryRepository
         )
     }
 
@@ -740,7 +748,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         trackRatingLocalStore: TrackRatingLocalStoring = TrackRatingLocalStore(coreDataStack: .shared),
         foregroundWorkScheduler: ForegroundWorkScheduling? = nil,
         libraryChanges: LibraryChanges? = nil,
-        toastCenter: ToastCenter? = nil
+        toastCenter: ToastCenter? = nil,
+        listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.toastCenter = toastCenter
@@ -761,6 +770,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         resolvedFileCache = PlaybackResolvedFileCache(maxCachedFileURLs: maxCachedFileURLs)
         settingsObserver = PlaybackSettingsObserver()
         reportingController = PlaybackReportingController(syncCoordinator: syncCoordinator)
+        listeningRecorder = listeningHistoryRepository.map {
+            ListeningRecorder(repository: $0, device: .current())
+        }
+        if let listeningRecorder { reportingController.setListeningRecorder(listeningRecorder) }
         super.init()
         setupAudioSession()
         setupRemoteCommands()

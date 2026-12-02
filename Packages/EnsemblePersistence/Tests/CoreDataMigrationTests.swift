@@ -217,6 +217,55 @@ final class CoreDataMigrationTests: XCTestCase {
         XCTAssertTrue(rows.allSatisfy { $0.keyed && !$0.linked })
     }
 
+    /// Model 13 only adds the listening log, so a model-12 library must migrate untouched
+    /// and the new entity must start empty and accept rows.
+    func testEnsemble12StoreMigratesToEnsemble13WithLibraryIntactAndEmptyListeningLog() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ensemble-v12-v13-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let storeURL = directory.appendingPathComponent("Legacy.sqlite")
+        let modelDirectory = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/CoreData/Compiled/SwiftPMEnsemble.momd", isDirectory: true)
+        let version12 = try XCTUnwrap(NSManagedObjectModel(
+            contentsOf: modelDirectory.appendingPathComponent("Ensemble 12.mom")
+        ))
+        let version13 = try XCTUnwrap(NSManagedObjectModel(
+            contentsOf: modelDirectory.appendingPathComponent("Ensemble 13.mom")
+        ))
+        XCTAssertNil(version12.entitiesByName["CDListen"])
+
+        let legacyContainer = try await loadContainer(model: version12, storeURL: storeURL)
+        let legacyContext = legacyContainer.viewContext
+        let album = NSEntityDescription.insertNewObject(forEntityName: "CDAlbum", into: legacyContext)
+        album.setValue("album-1", forKey: "ratingKey")
+        album.setValue("/library/metadata/album-1", forKey: "key")
+        album.setValue("Kept Album", forKey: "title")
+        album.setValue(10, forKey: "rating")
+        try legacyContext.save()
+        try detachStores(from: legacyContainer)
+
+        let migratedContainer = try await loadContainer(model: version13, storeURL: storeURL)
+        let context = migratedContainer.viewContext
+        let migratedAlbum = try XCTUnwrap(try context.fetch(fetchRequest("CDAlbum")).first)
+        XCTAssertEqual(migratedAlbum.value(forKey: "title") as? String, "Kept Album")
+        XCTAssertEqual(migratedAlbum.value(forKey: "rating") as? Int16, 10)
+        XCTAssertEqual(try context.count(for: fetchRequest("CDListen")), 0)
+
+        let listen = NSEntityDescription.insertNewObject(forEntityName: "CDListen", into: context)
+        listen.setValue("listen-1", forKey: "id")
+        listen.setValue("plex:a:s:1", forKey: "sourceCompositeKey")
+        listen.setValue("track-1", forKey: "trackKey")
+        listen.setValue("Song", forKey: "title")
+        listen.setValue(Date(), forKey: "startedAt")
+        listen.setValue("ensemble", forKey: "origin")
+        try context.save()
+        XCTAssertEqual(try context.count(for: fetchRequest("CDListen")), 1)
+    }
+
     func testEnsemble10StoreMigratesToEnsemble11WithCollectionRatings() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ensemble-v10-v11-\(UUID().uuidString)", isDirectory: true)

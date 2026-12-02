@@ -274,6 +274,118 @@ public protocol MusicSourceSimilarityProviding: Sendable {
     func nearestTracks(toTrackId trackId: String, limit: Int) async throws -> [String: Double]
 }
 
+/// One play a source remembers, normalized for the listening log.
+public struct ListeningHistoryEntry: Sendable, Equatable {
+    /// Unique across sources and stable across reads, so a repeat import cannot duplicate it.
+    public let id: String
+    /// The source's id for the track (`Track.id`) when the play still names a library item.
+    public let trackKey: String?
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
+    public let playedAt: Date
+    public let origin: ListenOrigin
+    /// The source's id for the device that played it, resolved by `MusicSourceListeningDevicesProviding`.
+    public let deviceID: String?
+
+    public init(
+        id: String,
+        trackKey: String?,
+        title: String,
+        artistName: String?,
+        albumName: String?,
+        playedAt: Date,
+        origin: ListenOrigin,
+        deviceID: String? = nil
+    ) {
+        self.deviceID = deviceID
+        self.id = id
+        self.trackKey = trackKey
+        self.title = title
+        self.artistName = artistName
+        self.albumName = albumName
+        self.playedAt = playedAt
+        self.origin = origin
+    }
+}
+
+/// One checked page of a source's play history, oldest first.
+public struct ListeningHistoryPage: Sendable, Equatable {
+    public let entries: [ListeningHistoryEntry]
+    /// Where the next page starts; nil when the source has nothing more after this page.
+    public let nextOffset: Int?
+    /// The oldest and newest play time this page covered, including plays it left out as not the
+    /// user's or not music. A cursor may move up to `coveredThrough` once the entries are stored.
+    public let coveredFrom: Date?
+    public let coveredThrough: Date?
+    /// The account the rows belong to, when the source could tell. The importer remembers it and
+    /// refuses a later page for another account.
+    public let account: String?
+
+    public init(
+        entries: [ListeningHistoryEntry],
+        nextOffset: Int?,
+        coveredFrom: Date?,
+        coveredThrough: Date?,
+        account: String? = nil
+    ) {
+        self.entries = entries
+        self.nextOffset = nextOffset
+        self.coveredFrom = coveredFrom
+        self.coveredThrough = coveredThrough
+        self.account = account
+    }
+}
+
+/// A device a source's plays can name, with the platform spelled the way Ensemble records its own.
+public struct ListeningDevice: Sendable, Equatable {
+    public let name: String?
+    public let platform: String?
+
+    public init(name: String?, platform: String?) {
+        self.name = name.flatMap(Self.clean)
+        self.platform = platform.flatMap(Self.clean).map(Self.normalizedPlatform)
+    }
+
+    private static func clean(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Sources spell Apple platforms differently ("macos", "Mac OS X"); the recorder's labels win.
+    static func normalizedPlatform(_ platform: String) -> String {
+        switch platform.lowercased().replacingOccurrences(of: " ", with: "") {
+        case "ios": "iOS"
+        case "ipados": "iPadOS"
+        case "macos", "macosx": "macOS"
+        case "watchos": "watchOS"
+        case "tvos": "tvOS"
+        default: platform
+        }
+    }
+}
+
+/// Optional: a source whose history rows name a device it can describe. Read once per import run;
+/// a failure means plays import without device information.
+public protocol MusicSourceListeningDevicesProviding: Sendable {
+    /// Devices by the id history entries carry in `ListeningHistoryEntry.deviceID`.
+    func fetchListeningDevices() async throws -> [String: ListeningDevice]
+}
+
+/// Optional: a source that remembers plays made outside Ensemble.
+public protocol MusicSourceListeningHistoryProviding: Sendable {
+    /// The signed-in user's plays on or after `since` (all when nil), oldest first, one bounded
+    /// page from `offset`. `expectedAccount` is the account earlier pages belonged to; a page for
+    /// anyone else, or one that cannot be attributed, throws. A failed or inconsistent read
+    /// throws; it never returns a partial page as if it were complete.
+    func fetchListeningHistory(
+        since: Date?,
+        offset: Int,
+        limit: Int,
+        expectedAccount: String?
+    ) async throws -> ListeningHistoryPage
+}
+
 /// The converged result of adding a catalog item to its source library.
 public enum MusicSourceLibraryAddOutcome: Sendable, Equatable {
     case added

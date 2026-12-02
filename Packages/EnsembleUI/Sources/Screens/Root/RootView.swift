@@ -2,6 +2,7 @@
 import EnsembleDesignTokens
 import Combine
 import EnsembleCore
+import EnsemblePersistence
 import Foundation
 import SwiftUI
 #if canImport(UIKit)
@@ -156,6 +157,11 @@ public struct RootView: View {
                 AutomationPlaybackProbe(playback: dependencies.playbackService, network: dependencies.networkMonitor)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if AutomationLaunchOptions.current.isEnabled {
+                AutomationListeningProbe(dependencies: dependencies)
+            }
+        }
         #endif
         .onChange(of: navigationCoordinator.pendingAutomationSurface) {
             guard let surface = navigationCoordinator.pendingAutomationSurface else { return }
@@ -190,6 +196,9 @@ public struct RootView: View {
             #else
             deps.accountManager.loadAccounts()
             #endif
+            #if DEBUG
+            await applyAutomationSignInIfNeeded()
+            #endif
             // Pre-populate server health states so tracks from unchecked servers
             // are dimmed until health checks confirm reachability.
             deps.serverHealthChecker.prepopulateUnknownStates()
@@ -211,6 +220,21 @@ public struct RootView: View {
         hasLoggedAutomationLaunchOptions = true
         AutomationLaunchOptions.current.logLaunchIfNeeded()
     }
+
+    #if DEBUG
+    /// Signs a fresh simulator in from `ENSEMBLE_AUTOMATION_PLEX_TOKEN` (see `AutomationSignIn`).
+    private func applyAutomationSignInIfNeeded() async {
+        guard let token = AutomationSignIn.token else { return }
+        let model = AddPlexAccountViewModel(
+            authService: dependencies.authService,
+            accountDiscoveryService: dependencies.accountDiscoveryService,
+            accountManager: dependencies.accountManager,
+            syncCoordinator: dependencies.syncCoordinator
+        )
+        AutomationSignIn.status = await model.signInForAutomation(token: token)
+        UserJourneyLogger.log(context: "automation", event: "signIn", details: ["status": AutomationSignIn.status])
+    }
+    #endif
 
     private func applyAutomationNetworkStateIfNeeded() {
         guard !hasAppliedAutomationNetworkState else { return }
@@ -421,7 +445,7 @@ public struct RootView: View {
         navigationCoordinator.pendingPlaybackRequest = nil
         let playback = dependencies.playbackService
         switch request.action {
-        case let .play(trackKeys, startIndex):
+        case let .play(trackKeys, startIndex, collection):
             Task { @MainActor in
                 let sourceKeys = dependencies.accountManager.enabledSources().map(\.compositeKey)
                 var tracks: [Track] = []
@@ -444,7 +468,12 @@ public struct RootView: View {
                 // Debug links can arrive within a second of a cold launch, before the Plex connection is
                 // resolved; settle it first so the request tests playback, not launch timing.
                 try? await dependencies.syncCoordinator.refreshConnection()
-                await playback.play(tracks: tracks, startingAt: startIndex)
+                if let collection {
+                    await playback.play(tracks: tracks, startingAt: startIndex, context: .media(
+                        source: collection.source, id: collection.id, sourceCompositeKey: nil, displayName: "Automation"))
+                } else {
+                    await playback.play(tracks: tracks, startingAt: startIndex)
+                }
             }
         case .pause: playback.pause()
         case .resume: playback.resume()
@@ -474,7 +503,7 @@ public struct RootView: View {
         guard sidebarSelection?.correspondingTab != tab else { return }
 
         switch tab {
-        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search:
+        case .home, .songs, .artists, .albums, .genres, .playlists, .favorites, .search, .stats:
             clearSidebarPinPath()
             sidebarSelection = .library(tab)
         case .downloads, .settings:
@@ -890,6 +919,59 @@ private struct AutomationPlaybackProbe: View {
             "src=\(playback.automationPlaybackSource)",
             "toast=\((playback.automationToastTitle ?? "").replacingOccurrences(of: "|", with: "/"))",
         ].joined(separator: "|")
+    }
+}
+
+/// Invisible element exposing the listening log, sign-in and sync state to UI tests (automation launches only).
+/// Value: `signin=signedIn|accounts=1|syncing=0|enabled=1|rows=12|ensemble=2|plexHistory=10|appleCountDelta=0|`
+/// then, for the newest row Ensemble recorded itself, `latest.id`, `latest.track`, `latest.secs`, `latest.dur`,
+/// `latest.completed`, `latest.skipped`, `latest.origin`, `latest.ctxKind`, `latest.ctxID`, `latest.device`, `latest.platform`.
+private struct AutomationListeningProbe: View {
+    let dependencies: DependencyContainer
+    @State private var value = "starting"
+
+    var body: some View {
+        Color.clear
+            .frame(width: 2, height: 2)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier(AutomationIdentifiers.listeningProbe)
+            .accessibilityValue(value)
+            .task {
+                while !Task.isCancelled {
+                    value = await snapshot()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+    }
+
+    private func snapshot() async -> String {
+        var fields = [
+            "signin=\(AutomationSignIn.status.replacingOccurrences(of: "|", with: "/"))",
+            "accounts=\(dependencies.accountManager.plexAccounts.count)",
+            "syncing=\(dependencies.syncCoordinator.isSyncing ? 1 : 0)",
+            "enabled=\(SettingsManager.isListeningHistoryEnabled() ? 1 : 0)",
+        ]
+        guard let repository = dependencies.listeningHistoryRepository as? ListeningHistoryRepository,
+              let log = try? await repository.automationSnapshot() else { return (fields + ["rows=unavailable"]).joined(separator: "|") }
+        fields.append("rows=\(log.rows)")
+        for origin in ["ensemble", "plexHistory", "appleCountDelta"] { fields.append("\(origin)=\(log.rowsByOrigin[origin] ?? 0)") }
+        if let row = log.latestEnsemble {
+            fields += [
+                "latest.id=\(row.id)",
+                "latest.track=\(row.trackKey)",
+                "latest.secs=\(String(format: "%.1f", row.secondsListened))",
+                "latest.dur=\(String(format: "%.1f", row.duration))",
+                "latest.completed=\(row.completed ? 1 : 0)",
+                "latest.skipped=\(row.skipped ? 1 : 0)",
+                "latest.origin=\(row.origin.rawValue)",
+                "latest.ctxKind=\(row.contextKind ?? "")",
+                "latest.ctxID=\(row.contextID ?? "")",
+                "latest.device=\((row.deviceName ?? "").replacingOccurrences(of: "|", with: "/"))",
+                "latest.platform=\(row.devicePlatform ?? "")",
+            ]
+        }
+        return fields.joined(separator: "|")
     }
 }
 #endif

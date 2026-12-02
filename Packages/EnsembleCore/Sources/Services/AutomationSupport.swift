@@ -64,6 +64,28 @@ enum RatingAutomation {
 }
 #endif
 
+#if DEBUG
+/// Signs a fresh simulator in to Plex from a token in the launch environment, through the same
+/// discovery and account-add path as the Add Plex Account screen. Debug builds only; the token is
+/// read once, never logged, and kept only where a normal sign-in keeps it.
+public enum AutomationSignIn {
+    public static let tokenEnvironmentKey = "ENSEMBLE_AUTOMATION_PLEX_TOKEN"
+    /// Optional library title to connect; defaults to "Music", then the first library.
+    public static let libraryEnvironmentKey = "ENSEMBLE_AUTOMATION_PLEX_LIBRARY"
+
+    /// What the last attempt did: `none`, `signedIn`, `existing`, or `failed:<reason>`.
+    @MainActor public static var status = "none"
+
+    /// The launch token, only for an automation launch.
+    public static var token: String? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment[AutomationLaunchOptions.modeEnvironmentKey] == "1" || AutomationLaunchOptions.current.isEnabled,
+              let token = environment[tokenEnvironmentKey], !token.isEmpty else { return nil }
+        return token
+    }
+}
+#endif
+
 /// Automation hooks used by simulator/device runners. Keep these names stable:
 /// external agents depend on them for launch routing, logs, and accessibility lookup.
 public struct AutomationLaunchOptions: Equatable, Sendable {
@@ -364,17 +386,24 @@ public struct NowPlayingAutomationRequest: Equatable, Sendable {
 }
 
 /// `ensemble://debug/play?tracks=11631,8731&index=0` replaces the queue with
-/// library tracks named by Plex rating key (or full playback identity);
+/// library tracks named by Plex rating key (or full playback identity); optional
+/// `context=album|playlist|artist&contextId=<id>` starts it as that collection;
 /// `ensemble://debug/transport?action=pause|resume|next|previous` and
 /// `...?action=seek&to=170` drive the same calls as the transport buttons.
 public struct PlaybackAutomationRequest: Equatable, Sendable {
     public enum Action: Equatable, Sendable {
-        case play(trackKeys: [String], startIndex: Int)
+        case play(trackKeys: [String], startIndex: Int, context: Context? = nil)
         case pause
         case resume
         case next
         case previous
         case seek(TimeInterval)
+    }
+
+    /// The collection a debug play pretends to start from.
+    public struct Context: Equatable, Sendable {
+        public let source: PlaybackStartSource
+        public let id: String
     }
 
     public let action: Action
@@ -388,7 +417,14 @@ public struct PlaybackAutomationRequest: Equatable, Sendable {
             guard !keys.isEmpty else { return nil }
             let index = value("index").map(Int.init) ?? 0
             guard let index, (0..<keys.count).contains(index) else { return nil }
-            action = .play(trackKeys: keys, startIndex: index)
+            var context: Context?
+            if let kind = value("context") {
+                guard let source = PlaybackStartSource(rawValue: kind),
+                      [.album, .playlist, .artist].contains(source),
+                      let id = value("contextId"), !id.isEmpty else { return nil }
+                context = Context(source: source, id: id)
+            }
+            action = .play(trackKeys: keys, startIndex: index, context: context)
         case "transport":
             switch value("action") {
             case "pause": action = .pause
@@ -407,7 +443,9 @@ public struct PlaybackAutomationRequest: Equatable, Sendable {
 
     var logDetails: [String: String] {
         switch action {
-        case let .play(keys, index): ["action": "play", "tracks": keys.joined(separator: ","), "index": "\(index)"]
+        case let .play(keys, index, context):
+            ["action": "play", "tracks": keys.joined(separator: ","), "index": "\(index)",
+             "context": context.map { "\($0.source.rawValue):\($0.id)" } ?? "none"]
         case .pause: ["action": "pause"]
         case .resume: ["action": "resume"]
         case .next: ["action": "next"]
@@ -460,6 +498,8 @@ public struct BackgroundRefreshAutomationRequest: Equatable, Sendable {
 public enum AutomationIdentifiers {
     /// DEBUG-only invisible element whose value mirrors playback state for UI tests.
     public static let playbackProbe = "automation.playback.probe"
+    /// DEBUG-only invisible element whose value mirrors the listening log, sign-in and sync state.
+    public static let listeningProbe = "automation.listening.probe"
 
     public enum Sidebar {
         public static let search = "sidebar.search"
@@ -482,6 +522,8 @@ public enum AutomationIdentifiers {
 
     public enum Profile {
         public static let clearArtworkCache = "profile.storage.clearArtworkCache"
+        public static let listeningHistoryToggle = "profile.listeningHistory.toggle"
+        public static let clearListeningHistory = "profile.listeningHistory.clear"
         public static let clearAllLibraryData = "profile.storage.clearAllLibraryData"
         public static let removeAllAccounts = "profile.reset.removeAllAccounts"
     }

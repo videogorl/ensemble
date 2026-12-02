@@ -1528,6 +1528,70 @@ Still owed (changing real ratings needs Felicity's go-ahead):
 - Lock screen or Siri: rating the playing song updates an open app's row.
 - Apple Watch: a Plex song rated 1-7 no longer shows as a favorite.
 
+## Stats step 1: listening log (feat/stats-replay-view)
+
+Nothing here ran on a device or simulator; the recorder rules, migration and
+repository are covered by package tests only.
+
+- Play a Plex album through, skip one track at about 30%, and replace one with
+  another: each leaves one row with seconds heard, `skipped`/`completed`, the
+  album as context, and this device's name and platform.
+- Play an Apple Music song through: a row is written with the Apple Music source.
+- Force-quit the app after a song passes 90%: the row survives with its seconds heard.
+- Settings, Listening History off: playing writes no rows; on again resumes.
+- Clear Listening History empties the rows and leaves the library and playlists alone.
+- Update from an installed build with a populated library: the store migrates
+  to model 13 and the library is intact.
+
+## Stats step 2: Plex history import (feat/stats-replay-view)
+
+Verified against the local server with both tokens; not run on a device.
+
+- On a Plex library you own, after a sync, Listening History rows appear for plays
+  made in other Plex clients; your own Ensemble plays are not doubled.
+- On a shared Plex library (a non-owner account), only that user's plays import.
+- Switch Listening History off, sync: nothing imports.
+
+## Stats step 3: Stats screen, list pages, tab and Home card (feat/stats-replay-view)
+
+Built and unit-tested (StatsService, tab decoding); nothing here ran on a simulator or device.
+
+- iPhone: Stats is under More by default, and Edit Tabs can promote it into the tab bar. A tab bar saved before
+  this build keeps its tabs. On iPad and Mac, Stats is a sidebar row under Library.
+- Stats: W / M / 6M / Y / All change the numbers, chart and period label; the arrows step to earlier periods and
+  stop at the current one and at the first listen; All Time has no stepping. "All Sources" and one source change
+  every number.
+- Hero: the sentence, the comparison line, the song and artist counts and the bar chart (days, days, weeks,
+  months, years) use the accent color; with a profile photo set, the top of the screen is a soft blur of it.
+- Top Artists, Top Songs (four rows) and Top Albums show only when they have data; an empty log shows
+  "Stats fills in as you listen." Tapping a song row plays it; artist and album tiles open the library page.
+- See All opens each ranked page: Songs has Play, Shuffle and Radio in the library header, rows tap to play and
+  carry the song context menu, Minutes/Plays reorders, "Save as Playlist" in the menu opens the playlist picker.
+  Songs deleted from the library list under "Not in Your Library" and do not play.
+- Home: the "Your Week" card shows this week's minutes, the change, the top artist and seven bars; it opens
+  Stats and is absent with an empty log.
+- Light and dark mode, Dynamic Type at the largest size, and the Mac window at narrow and wide widths.
+
+## Stats step 4: Insights (feat/stats-replay-view)
+
+Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a simulator or device.
+
+- Stats shows an "Insights" section with two cards and See All; Insights has the same range control, stepper and
+  source menu, and changing them updates every card.
+- Each card has a label, one sentence, then a small chart in the accent color; a card with no data is absent
+  (a new install shows none; Sources needs two sources with listening; Discovery needs earlier history).
+- Tapping a card opens its detail: range control, large number, one chart, a few facts. Check every kind:
+  Listening Time (bars with dashed earlier and solid recent average), Listening Clock (heat grid; the peak
+  matches the busiest cell), Streak, Discovery, Devices, Genres, Decades, Sources, On Repeat, Top Album, Most Skipped.
+- Devices: new Plex imports carry the device the server names (older imported rows have none, no backfill); the card states coverage only when partial. Check against a real server, including a shared-user token where `/devices` may be refused.
+- Listening Clock Y axis and every chart with one row of data render without trapping.
+- Switching source on a ranked page: Play, Shuffle, Radio and Save as Playlist use the new source's songs. Mac: double-click in a ranked song list plays that row.
+- Disconnect a source in Settings while Stats is open: it drops out of All Sources and a selected one resets.
+- Hidden songs, albums and artists never appear in On Repeat, Top Album or Most Skipped.
+- Edit Cards: reorder and hide; the order survives a relaunch; an Insights card hidden there is also gone from Stats.
+- Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
+- Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.
+
 ## Remove from the playlist a queued song came from, 2026-11-30
 
 Commit `2eae3dc8`. Package tests and the iOS, macOS and tvOS builds pass. Nothing has run in the app: two iPhone SE

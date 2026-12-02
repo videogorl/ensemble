@@ -1,0 +1,188 @@
+# Stats: build plan
+
+Status: approved by Felicity on 2026-11-30. Steps 1 and 2 are approved to build; later steps need a go-ahead.
+Task record: [Ensemble: Stats view](https://app.notion.com/p/4291906996c081db9a8edc82445ac859).
+
+## 1. What we are building
+
+A "Stats" area that answers "what have I been listening to?" for any range
+from this week to all time, across every connected source.
+
+- **Stats** is the quick replay: a headline number, top artists, top songs
+  (capped at 100), top albums, and later top playlists and stations.
+- **Insights** is the dashboard: listening clock, trend, streak, discovery,
+  devices, genres, decades, most skipped, sources. Cards can be reordered.
+- The tap-in list pages (Top Songs and the like) carry the same Play, Shuffle
+  and Radio buttons as a library list, reusing the library list header. The
+  main Stats screen does not.
+- Charts and card labels use the app's chosen accent color. When a profile
+  photo is set, the hero wash, Home card and highlight reel take their colors
+  from a heavy blur of it.
+- Entry points: a "Your week" card on Home, and a Stats tab that sits under
+  More by default on iPhone and in the sidebar on iPad and Mac.
+
+## 2. Decisions already made
+
+| Topic | Decision |
+|---|---|
+| What counts | Every play the source knows about, not only plays made in Ensemble. |
+| Ranking | Minutes by default, with a Plays switch on lists. |
+| Structure | Two screens: Stats, then Insights. |
+| Apple Music | Joins from the day the feature ships. No notice in the UI. |
+| A play | Reaching 90% of the track. |
+| Rooms | Not tracked. "Devices" is enough. |
+| Colors | Accent color for charts; profile photo colors for the hero when a photo is set. |
+| Privacy | A "Listening History" switch in general settings, on by default, with "Clear Listening History". History syncs through the user's private iCloud. |
+
+## 3. Evidence (checked 2026-11-30)
+
+- Ensemble keeps no play log today. `PlaybackReportingController` already
+  sees every start, progress tick, stop and the 90% scrobble point.
+- Plex `GET /status/sessions/history/all` works on the local server: one row
+  per completed play with song, album, artist, `viewedAt`, `accountID` and
+  `deviceID`. This server's history starts 2026-01-26 (9,517 owner track
+  plays). Rows carry no duration and no playlist or station.
+- A shared user's token returns only that user's rows. The owner's token
+  returns every account's rows, so imports must filter by account.
+- Plex tracks carry a running `skipCount` with no dates.
+- 50 owner rows have no `ratingKey` (deleted or re-added items) but keep
+  their titles.
+- Apple Music (MusicKit) gives a running play count and last-played date per
+  library song. The undocumented `music-summaries` call returns ranked lists
+  only (no counts or dates) and only for 2026 on this account.
+- The library already stores genres and release year. It does not store
+  codec or bitrate.
+
+## 4. Design
+
+### 4.1 The listening log
+
+One new Core Data entity, `CDListen`, in `EnsemblePersistence` with a
+`ListeningHistoryRepository`. Core Data stays, per the re-architecture plan.
+
+Each row is one listen:
+
+- `id`: stable. Imported Plex rows use the server and `historyKey`, so a
+  repeat import cannot duplicate.
+- `sourceCompositeKey`, `trackKey`.
+- A snapshot of title, artist, album, genre names, year and track duration,
+  so a song deleted from the library still counts.
+- `startedAt`, `secondsListened`, `completed`, `skipped`.
+- `contextKind` and `contextID` (playlist, album, station, artist), when known.
+- `deviceName` and `devicePlatform`.
+- `origin`: `ensemble`, `plexHistory` or `appleCountDelta`.
+
+Minutes come from `secondsListened`. Imported rows have none, so they use the
+track duration and are treated as estimates.
+
+### 4.2 Where rows come from
+
+1. **Ensemble itself.** A small recorder beside `PlaybackReportingController`
+   writes a row when a track ends, is skipped or is replaced. It serves every
+   provider because it sits above the engines.
+2. **Plex history import.** A new optional capability on
+   `MusicSourceConnector` ("listening history since a cursor"). Plex
+   implements it; nothing in shared code names Plex. It pages
+   `history/all` oldest first, filtered to the signed-in account and the
+   music library, and keeps its position in `SyncCursorRepository`.
+3. **Apple Music count changes.** At library sync, a song whose play count
+   rose since the last sync gets rows for the difference, dated at its
+   last-played date. This catches plays made in Apple's Music app.
+
+Avoiding double counts: Ensemble scrobbles its own plays to Plex, so the same
+play arrives twice. An imported row is dropped when a local row exists for the
+same source and track within that track's length of the same time. The same
+rule subtracts Ensemble's own plays from an Apple Music count change.
+
+An incomplete or failed import never deletes rows.
+
+### 4.3 Reading the log
+
+`StatsService` in `EnsembleCore` answers range questions with grouped Core
+Data fetches (sum and count by track, artist, album, hour, day), with a fetch
+limit of 100 for rankings. No full-table loads.
+
+The same song on two sources counts once. This reuses the existing
+cross-source merge identity; its owner is confirmed in step 3.
+
+### 4.4 iCloud sync
+
+A new zone next to `EnsembleSettings` in `EnsembleCloud`, on the same
+`CKSyncEngine` pattern. Each device uploads one record per day holding that
+day's Ensemble-origin rows. A device only ever writes its own records, so
+there are no conflicts, and a year is a few hundred records per device
+instead of ten thousand.
+
+Imported Plex rows are not uploaded; any device can fetch them from the
+server again (see open question 2).
+
+### 4.5 Screens
+
+All in `EnsembleUI`, charts with Swift Charts:
+
+- `StatsView`, `InsightsView`, ranked list pages (songs, artists, albums),
+  card detail charts.
+- `TabItem.stats`, the Home card, the settings switch.
+- Later: orbit, milestones, highlight reel, share card, widget, watch.
+
+## 5. Steps
+
+Each step lands on `develop` and is useful alone.
+
+| Step | Delivers | Proof |
+|---|---|---|
+| 1. Log | `CDListen`, repository, recorder, settings switch and Clear. No screens. | Unit tests for the recorder rules and a migration test; a scripted playback run on the simulator shows rows with correct seconds, skip and context. |
+| 2. Plex import | The connector capability, paging, cursor, account filter, double-count rule. | A test against saved history pages; a live import from the local server matches the 2026-11-30 counts within the double-count rule. |
+| 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
+| 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
+| 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
+| 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | Mac build with the real account. |
+| 7. Extras | Top playlists and stations, orbit, milestones, highlight reel, share card, iPad and Mac polish, then widget and watch. | Per feature. |
+
+Steps 1 and 2 start collecting data before any screen exists, so Stats has
+history on the day it appears.
+
+Rigor: step 1 adds a Core Data model version, so it gets the full migration
+check. Physical iPhone checks owed by each step go in
+`physical-device-backlog.md`.
+
+## 6. Answered questions (Felicity, 2026-11-30)
+
+1. **What is a play?** Reaching 90%, matching Plex and the current scrobble
+   rule. Moving on before that, after at least two seconds, is a skip.
+   Minutes always count the seconds actually heard.
+2. **Imported Plex history is not saved to iCloud.** It is fetched again
+   from the server.
+3. **Shared Plex libraries.** On a server you own, other people's plays are
+   excluded. A household view of everyone on the server may come later;
+   nothing is built for it now.
+4. **Libraries.** Stats follows the libraries connected as sources in
+   Ensemble, nothing more.
+5. **Simulator sign-in.** A Debug-only launch option signs a simulator in to
+   Plex from a token passed at launch, so runtime checks can be scripted.
+6. **Steps 3 and 4 are approved to build** once steps 1 and 2 pass review.
+
+### Rules chosen while building (open to change)
+
+- **All Sources** means the sources connected now. History from a
+  disconnected source is kept but not counted.
+- **One song on two sources** counts together when its normalized title,
+  artist and album match.
+- **Hidden media** never appears in Stats, but its time still counts in the
+  totals.
+- **Clear Listening History** starts the log over from that moment. Plex
+  plays from before the Clear are not imported again, from any source.
+- **Imported Plex plays** carry the device they were played on.
+- **Week** is the past seven days, not the calendar week.
+
+## 7. Risks
+
+- The re-architecture's step 6 freezes screens while it runs. Stats screens
+  are new, but the tab and Home card touch shared navigation; check the
+  freeze before step 3.
+- Finding the signed-in user's Plex `accountID` on a server they own is not
+  yet traced in code.
+- `music-summaries` is undocumented and may change. Step 6 treats it as
+  optional.
+- Listening history is personal data. Step 1 adds the privacy contract to
+  `app-policies`.

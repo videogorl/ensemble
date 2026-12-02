@@ -271,6 +271,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
     case favorites = "Favorites"
     case search = "Search"
     case downloads = "Downloads"
+    case stats = "Stats"
     case settings = "Settings"
     
     public var id: String { rawValue }
@@ -295,6 +296,7 @@ public enum TabItem: String, CaseIterable, Identifiable, Codable, Sendable {
         case .favorites: return "heart"
         case .search: return "magnifyingglass"
         case .downloads: return "arrow.down.circle"
+        case .stats: return "chart.bar.xaxis"
         case .settings: return "gear"
         }
     }
@@ -341,6 +343,9 @@ public enum DemoModeRedaction {
 public final class SettingsManager {
     nonisolated public static let scrobblingEnabledKey = "scrobblingEnabled"
     nonisolated public static let mergingPreferencesKey = "mergingPreferences"
+    nonisolated public static let listeningHistoryEnabledKey = "listeningHistoryEnabled"
+    /// Device-local, not part of synced settings: when the user last cleared the listening history.
+    nonisolated static let listeningHistoryClearedAtKey = "listeningHistoryClearedAt"
     nonisolated private static let focusScrobblingOverrideKey = "focusScrobblingOverride"
     nonisolated private static let noFocusScrobblingOverride = -1
 
@@ -362,6 +367,20 @@ public final class SettingsManager {
         defaults.set(data, forKey: mergingPreferencesKey)
     }
 
+    /// Whether Ensemble keeps a listening history; on unless the user turned it off.
+    nonisolated public static func isListeningHistoryEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: listeningHistoryEnabledKey) as? Bool ?? true
+    }
+
+    /// Plays at or before this time never enter the log again, from any source.
+    nonisolated static func listeningHistoryClearedAt(in defaults: UserDefaults = .standard) -> Date? {
+        (defaults.object(forKey: listeningHistoryClearedAtKey) as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    nonisolated static func setListeningHistoryClearedAt(_ date: Date, in defaults: UserDefaults = .standard) {
+        defaults.set(date.timeIntervalSince1970, forKey: listeningHistoryClearedAtKey)
+    }
+
     nonisolated public static func effectiveScrobblingEnabled(in defaults: UserDefaults = .standard) -> Bool {
         if defaults.object(forKey: focusScrobblingOverrideKey) != nil {
             switch defaults.integer(forKey: focusScrobblingOverrideKey) {
@@ -380,6 +399,7 @@ public final class SettingsManager {
     private static let trackSwipeLayoutKey = "trackSwipeLayout"
     private static let songsTableColumnsKey = "songsTableColumns"
     private static let demoModeKey = "demoModeEnabled"
+    private static let insightsLayoutKey = "insightsLayout"
 
     /// Every setting, persisted field by field as it changes.
     public private(set) var settings: AppSettings {
@@ -402,6 +422,7 @@ public final class SettingsManager {
         defaults.register(defaults: [
             AuroraVisualizationPreference.enabledKey: AuroraVisualizationPreference.defaultEnabled,
             Self.scrobblingEnabledKey: true,
+            Self.listeningHistoryEnabledKey: true,
             Self.demoModeKey: false
         ])
         if defaults.data(forKey: Self.enabledTabsKey)?.isEmpty ?? true,
@@ -434,6 +455,11 @@ public final class SettingsManager {
     public var scrobblingEnabled: Bool {
         get { settings.scrobblingEnabled }
         set { settings.scrobblingEnabled = newValue }
+    }
+
+    public var listeningHistoryEnabled: Bool {
+        get { settings.listeningHistoryEnabled }
+        set { settings.listeningHistoryEnabled = newValue }
     }
 
     public var demoModeEnabled: Bool {
@@ -473,6 +499,12 @@ public final class SettingsManager {
     /// Applies or clears the temporary scrobbling value supplied by the active system Focus.
     public func setFocusScrobblingOverride(_ isEnabled: Bool?) {
         settings.focusScrobblingOverride = isEnabled
+    }
+
+    /// Which Insights cards show and in what order; local to this device.
+    public var insightsLayout: InsightsLayout {
+        get { settings.insightsLayout }
+        set { settings.insightsLayout = newValue }
     }
 
     public var enabledTabs: [TabItem] {
@@ -660,9 +692,11 @@ public struct AppSettings: Equatable, Sendable {
     public var visualizerEnabled: Bool
     public var visualizerStyle: VisualizerStyle
     public var scrobblingEnabled: Bool
+    public var listeningHistoryEnabled: Bool
     public var focusScrobblingOverride: Bool?
     public var mergingPreferences: EnsembleMergingPreferences
     public var demoModeEnabled: Bool
+    public var insightsLayout: InsightsLayout
 }
 
 extension SettingsManager {
@@ -701,9 +735,11 @@ extension SettingsManager {
             visualizerStyle: defaults.string(forKey: VisualizerPreference.styleKey)
                 .flatMap(VisualizerStyle.init(rawValue:)) ?? VisualizerPreference.defaultStyle,
             scrobblingEnabled: defaults.object(forKey: scrobblingEnabledKey) as? Bool ?? true,
+            listeningHistoryEnabled: isListeningHistoryEnabled(in: defaults),
             focusScrobblingOverride: focusOverride,
             mergingPreferences: storedMergingPreferences(in: defaults),
-            demoModeEnabled: demoModeEnabled
+            demoModeEnabled: demoModeEnabled,
+            insightsLayout: decoded(insightsLayoutKey, fallback: InsightsLayout.default)
         )
     }
 
@@ -722,11 +758,13 @@ extension SettingsManager {
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
         store(\.trackSwipeLayout, trackSwipeLayoutKey)
         store(\.songsTableColumns, songsTableColumnsKey)
+        store(\.insightsLayout, insightsLayoutKey)
         set(\.allowInsecureConnectionsPolicy, AllowInsecureConnectionsPolicy.defaultsKey) { $0.rawValue }
         set(\.auroraVisualizationEnabled, AuroraVisualizationPreference.enabledKey) { $0 }
         set(\.visualizerEnabled, VisualizerPreference.enabledKey) { $0 }
         set(\.visualizerStyle, VisualizerPreference.styleKey) { $0.rawValue }
         set(\.scrobblingEnabled, scrobblingEnabledKey) { $0 }
+        set(\.listeningHistoryEnabled, listeningHistoryEnabledKey) { $0 }
         set(\.focusScrobblingOverride, focusScrobblingOverrideKey) { $0.map { $0 ? 1 : 0 } ?? noFocusScrobblingOverride }
         set(\.demoModeEnabled, demoModeKey) { $0 }
         if settings.mergingPreferences != old.mergingPreferences {

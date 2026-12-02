@@ -582,6 +582,7 @@ public struct SidebarView: View {
                     sidebarLibraryRow("Albums", systemImage: EnsembleDesign.Icon.album, tab: .albums)
                     sidebarLibraryRow("Genres", systemImage: EnsembleDesign.Icon.genreEmpty, tab: .genres)
                     sidebarLibraryRow("Favorites", systemImage: EnsembleDesign.Icon.favoriteFilled, tab: .favorites)
+                    sidebarLibraryRow("Stats", systemImage: EnsembleDesign.Icon.stats, tab: .stats)
                     Label("Hidden", systemImage: "eye.slash")
                         .tag(SidebarSelection.hidden)
                         .sidebarAccessibilityAction { selectSidebar(.hidden) }

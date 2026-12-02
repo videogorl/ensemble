@@ -511,6 +511,8 @@ public final class SyncCoordinator {
     }
 
     @ObservationIgnored private let libraryChanges: LibraryChanges?
+    /// Imports each source's play history after its sync.
+    @ObservationIgnored private let listeningHistoryImporter: ListeningHistoryImporter?
 
     public init(
         accountManager: AccountManager,
@@ -521,9 +523,11 @@ public final class SyncCoordinator {
         artworkDownloadManager: ArtworkDownloadManagerProtocol,
         networkMonitor: NetworkMonitor,
         serverHealthChecker: ServerHealthChecker,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        listeningHistoryImporter: ListeningHistoryImporter? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.listeningHistoryImporter = listeningHistoryImporter
         self.accountManager = accountManager
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
@@ -588,7 +592,8 @@ public final class SyncCoordinator {
                         sourceIdentifier: sourceId,
                         apiClient: apiClient,
                         sectionKey: library.key,
-                        enabledSectionKeys: server.libraries.filter(\.isEnabled).map(\.key)
+                        enabledSectionKeys: server.libraries.filter(\.isEnabled).map(\.key),
+                        isServerOwner: server.owned
                     )
 
                     syncProviders[sourceId.compositeKey] = provider
@@ -3684,6 +3689,7 @@ private extension SyncCoordinator {
         if libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true {
             libraryChanges?.send(.catalogChanged)
         }
+        requestListeningHistoryImport(for: source)
         if playlistResult?.rejectedAsStale == true {
             return .partial(message: "A newer playlist read superseded this one; playlists will be read again.")
         }
@@ -3692,6 +3698,12 @@ private extension SyncCoordinator {
             return .partial(message: "\(unresolved.count) playlists could not be fully read and will be retried.")
         }
         return .success
+    }
+
+    /// Reads the source's own play history after its library synced, so Stats sees plays made elsewhere.
+    private func requestListeningHistoryImport(for source: MusicSourceIdentifier) {
+        guard let importer = listeningHistoryImporter, let provider = syncProviders[source.compositeKey] else { return }
+        Task(priority: .utility) { await importer.importHistory(source: source, provider: provider) }
     }
 
     private func failSourceSync(

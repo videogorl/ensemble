@@ -208,6 +208,9 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         func invalidateInventorySync(scopeKey: String, scopeType: SyncCursorScopeType) async throws {
             try await repository.invalidateInventorySync(scopeKey: scopeKey, scopeType: scopeType)
         }
+        func recordScopeValue(scopeKey: String, scopeType: SyncCursorScopeType, value: String) async throws {
+            try await repository.recordScopeValue(scopeKey: scopeKey, scopeType: scopeType, value: value)
+        }
         func deleteCursor(scopeKey: String, scopeType: SyncCursorScopeType) async throws {
             await gate.enterAndWait()
             try await repository.deleteCursor(scopeKey: scopeKey, scopeType: scopeType)

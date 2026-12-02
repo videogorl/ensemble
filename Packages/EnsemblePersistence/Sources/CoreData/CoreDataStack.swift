@@ -236,6 +236,9 @@ public final class CoreDataStack: @unchecked Sendable {
               cursorEntity.propertiesByName["scopeType"] != nil else {
             return false
         }
+        guard model.entitiesByName["CDListen"]?.propertiesByName["secondsListened"] != nil else {
+            return false
+        }
         return model.entitiesByName["CDHomeFeedSnapshot"]?.propertiesByName["hubs"] != nil
     }
 }

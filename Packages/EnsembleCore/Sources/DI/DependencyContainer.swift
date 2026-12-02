@@ -22,6 +22,8 @@ public final class DependencyContainer: @unchecked Sendable {
     public let libraryRepository: LibraryRepositoryProtocol
     public let playlistRepository: PlaylistRepositoryProtocol
     public let syncCursorRepository: SyncCursorRepositoryProtocol
+    public let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
+    public let statsService: StatsService
     public let hubRepository: HubRepositoryProtocol
     public let moodRepository: MoodRepository
     public let downloadManager: DownloadManagerProtocol
@@ -104,6 +106,7 @@ public final class DependencyContainer: @unchecked Sendable {
         let libraryRepository: LibraryRepositoryProtocol
         let playlistRepository: PlaylistRepositoryProtocol
         let syncCursorRepository: SyncCursorRepositoryProtocol
+        let listeningHistoryRepository: ListeningHistoryRepositoryProtocol
         let hubRepository: HubRepositoryProtocol
         let moodRepository: MoodRepository
         let downloadManager: DownloadManagerProtocol
@@ -206,6 +209,8 @@ public final class DependencyContainer: @unchecked Sendable {
         libraryRepository = core.libraryRepository
         playlistRepository = core.playlistRepository
         syncCursorRepository = core.syncCursorRepository
+        listeningHistoryRepository = core.listeningHistoryRepository
+        statsService = StatsService(reader: ListeningHistoryRepository(coreDataStack: core.coreDataStack))
         hubRepository = core.hubRepository
         moodRepository = core.moodRepository
         downloadManager = core.downloadManager
@@ -405,6 +410,7 @@ public final class DependencyContainer: @unchecked Sendable {
             libraryRepository: LibraryRepository(coreDataStack: coreDataStack),
             playlistRepository: PlaylistRepository(coreDataStack: coreDataStack),
             syncCursorRepository: SyncCursorRepository(coreDataStack: coreDataStack),
+            listeningHistoryRepository: ListeningHistoryRepository(coreDataStack: coreDataStack),
             hubRepository: HubRepository(),
             moodRepository: MoodRepository(coreDataStack: coreDataStack),
             downloadManager: DownloadManager(coreDataStack: coreDataStack),
@@ -487,7 +493,11 @@ public final class DependencyContainer: @unchecked Sendable {
                 artworkDownloadManager: core.artworkDownloadManager,
                 networkMonitor: network.networkMonitor,
                 serverHealthChecker: network.serverHealthChecker,
-                libraryChanges: core.libraryChanges
+                libraryChanges: core.libraryChanges,
+                listeningHistoryImporter: ListeningHistoryImporter(
+                    history: core.listeningHistoryRepository,
+                    cursors: core.syncCursorRepository
+                )
             )
         }
 
@@ -518,7 +528,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 trackRatingLocalStore: trackRatingLocalStore,
                 foregroundWorkScheduler: foregroundWorkScheduler,
                 libraryChanges: core.libraryChanges,
-                toastCenter: core.toastCenter
+                toastCenter: core.toastCenter,
+                listeningHistoryRepository: core.listeningHistoryRepository
             )
         }
         let cacheManager = MainActor.assumeIsolated {

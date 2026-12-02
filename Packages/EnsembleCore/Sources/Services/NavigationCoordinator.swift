@@ -116,6 +116,7 @@ public final class NavigationCoordinator {
     public var favoritesPath: [Destination] = []
     public var searchPath: [Destination] = []
     public var downloadsPath: [Destination] = []
+    public var statsPath: [Destination] = []
     public var settingsPath: [Destination] = []
     
     /// Drives the "Add Plex Account" sheet from a stable root-level view
@@ -271,6 +272,7 @@ public final class NavigationCoordinator {
         case .favorites: favoritesPath.append(destination)
         case .search: searchPath.append(destination)
         case .downloads: downloadsPath.append(destination)
+        case .stats: statsPath.append(destination)
         case .settings: settingsPath.append(destination)
         }
         logJourney(
@@ -313,6 +315,7 @@ public final class NavigationCoordinator {
         case .favorites: favoritesPath = path
         case .search: searchPath = path
         case .downloads: downloadsPath = path
+        case .stats: statsPath = path
         case .settings: settingsPath = path
         }
         logJourney(
@@ -340,6 +343,7 @@ public final class NavigationCoordinator {
         case .favorites: favoritesPath.removeAll()
         case .search: searchPath.removeAll()
         case .downloads: downloadsPath.removeAll()
+        case .stats: statsPath.removeAll()
         case .settings: settingsPath.removeAll()
         }
         logJourney(
@@ -676,6 +680,7 @@ public final class NavigationCoordinator {
         case .favorites: return favoritesPath
         case .search: return searchPath
         case .downloads: return downloadsPath
+        case .stats: return statsPath
         case .settings: return settingsPath
         }
     }

@@ -16,6 +16,7 @@ public struct ProfileView: View {
 
     @State private var showingDeleteAlert = false
     @State private var showingClearArtworkCacheAlert = false
+    @State private var showingClearListeningHistoryAlert = false
     @State private var showingClearDataAlert = false
     @State private var showingRemoveAllAccountsAlert = false
     @State private var showingNameEditor = false
@@ -119,6 +120,14 @@ public struct ProfileView: View {
             } message: {
                 Text("This deletes cached track, album, artist, and playlist images. Your library, downloads, accounts, and settings are preserved.")
             }
+            .alert("Clear Listening History", isPresented: $showingClearListeningHistoryAlert) {
+                Button("Cancel", role: .cancel) {}
+                Button("Clear Listening History", role: .destructive) {
+                    clearListeningHistory()
+                }
+            } message: {
+                Text("This deletes the plays Ensemble has recorded on this device. Your library, playlists, and Plex play counts are not changed.")
+            }
             .alert("Clear All Library Data", isPresented: $showingClearDataAlert) {
                 Button("Cancel", role: .cancel) {}
                 Button("Clear All Data", role: .destructive) {
@@ -190,6 +199,9 @@ public struct ProfileView: View {
 
                 // Playback
                 playbackSection
+
+                // Listening History
+                listeningHistorySection
 
                 // Storage
                 storageSection
@@ -482,6 +494,37 @@ public struct ProfileView: View {
 
     // MARK: - Storage
 
+    private static let listeningHistoryFooter = "Keeps your listening history on this device to power Stats."
+
+    private var listeningHistorySection: some View {
+        Section {
+            Toggle(isOn: Bindable(settingsManager).listeningHistoryEnabled) {
+                EnsembleUtilityRowLabel(
+                    iconSystemName: EnsembleDesign.Icon.recentPlaylist,
+                    title: "Listening History",
+                    iconColor: EnsembleDesign.Color.primaryText
+                )
+            }
+            .accessibilityIdentifier(AutomationIdentifiers.Profile.listeningHistoryToggle)
+
+            Button(role: .destructive) {
+                showingClearListeningHistoryAlert = true
+            } label: {
+                EnsembleUtilityRowLabel(
+                    iconSystemName: EnsembleDesign.Icon.delete,
+                    title: "Clear Listening History…",
+                    iconColor: EnsembleDesign.Color.destructive
+                )
+                .foregroundColor(EnsembleDesign.Color.destructive)
+            }
+            .accessibilityIdentifier(AutomationIdentifiers.Profile.clearListeningHistory)
+        } header: {
+            EnsembleUtilitySectionHeader("Listening History")
+        } footer: {
+            Text(Self.listeningHistoryFooter)
+        }
+    }
+
     private var storageSection: some View {
         Section(header: EnsembleUtilitySectionHeader("Storage")) {
             Button {
@@ -656,6 +699,7 @@ public struct ProfileView: View {
 
             macOSAppearanceSection
             macOSPlaybackSection
+            macOSListeningHistorySection
             macOSStorageSection
             macOSResetSection
             macOSDeveloperSection
@@ -884,6 +928,34 @@ public struct ProfileView: View {
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
+        }
+    }
+
+    private var macOSListeningHistorySection: some View {
+        EnsembleUtilityCardSection("Listening History", footer: Self.listeningHistoryFooter) {
+            EnsembleUtilityCardRow {
+                Toggle(isOn: Bindable(settingsManager).listeningHistoryEnabled) {
+                    EnsembleUtilityRowLabel(
+                        iconSystemName: EnsembleDesign.Icon.recentPlaylist,
+                        title: "Listening History",
+                        iconColor: EnsembleDesign.Color.primaryText
+                    )
+                }
+                .accessibilityIdentifier(AutomationIdentifiers.Profile.listeningHistoryToggle)
+            }
+
+            EnsembleUtilityCardDivider()
+
+            macDestructiveButtonRow {
+                showingClearListeningHistoryAlert = true
+            } label: {
+                EnsembleUtilityRowLabel(
+                    iconSystemName: EnsembleDesign.Icon.delete,
+                    title: "Clear Listening History…",
+                    iconColor: EnsembleDesign.Color.destructive
+                )
+            }
+            .accessibilityIdentifier(AutomationIdentifiers.Profile.clearListeningHistory)
         }
     }
 
@@ -1122,6 +1194,37 @@ public struct ProfileView: View {
                 EnsembleLogger.debug("ProfileView: removed all accounts and cleared cached library data")
             } catch {
                 EnsembleLogger.debug("ProfileView: failed to clear cached data after removing all accounts: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func clearListeningHistory() {
+        let playback = dependencies.playbackService
+        let toastCenter = dependencies.toastCenter
+        Task {
+            do {
+                try await playback.clearListeningHistory()
+                await MainActor.run {
+                    toastCenter.show(
+                        ToastPayload(
+                            style: .success,
+                            iconSystemName: EnsembleDesign.Icon.recentPlaylist,
+                            title: "Listening History Cleared"
+                        )
+                    )
+                }
+            } catch {
+                EnsembleLogger.debug("ProfileView: failed to clear listening history: \(error.localizedDescription)")
+                await MainActor.run {
+                    toastCenter.show(
+                        ToastPayload(
+                            style: .error,
+                            iconSystemName: EnsembleDesign.Icon.error,
+                            title: "Couldn't Clear Listening History",
+                            message: error.localizedDescription
+                        )
+                    )
+                }
             }
         }
     }

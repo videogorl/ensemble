@@ -44,6 +44,13 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
         XCTAssertFalse(manager.demoModeEnabled)
     }
 
+    func testTabsSavedBeforeStatsExistedStillDecodeAndStatsStaysInMore() {
+        UserDefaults.standard.set(Data(#"["Home","Songs","Playlists","Search"]"#.utf8), forKey: enabledTabsKey)
+
+        XCTAssertEqual(SettingsManager().enabledTabs, [.home, .songs, .playlists, .search])
+        XCTAssertFalse(SettingsManager().enabledTabs.contains(.stats))
+    }
+
     func testMergingPreferencesUseTheSharedDefaults() {
         XCTAssertEqual(SettingsManager.storedMergingPreferences(), .default)
         XCTAssertEqual(SettingsManager().mergingPreferences, .default)
