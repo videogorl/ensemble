@@ -1682,3 +1682,6 @@ MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of
 - Mac: start resolving a large Shared Playlist in one window and start a source
   playlist in another. Repeat after confirming a protected queue replacement.
   Verify the newer queue stays in place and no stale prompt appears.
+- iPhone and Mac: open Remove on a Plex playlist row, then refresh so another
+  server's track with the same rating key occupies its place. Confirm the menu
+  removes only the original membership if it still exists.

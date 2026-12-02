@@ -28,6 +28,47 @@ struct PlaylistDetailTrackDerivation: Equatable {
         MediaFilterEngine.filterTracks(tracks, with: options, configuration: .playlistDetail)
     }
 
+    /// The filtered tracks keep playlist order. Match each to its own membership, including repeated songs.
+    static func rowIDs(for filteredTracks: [Track], in items: [PlaylistItem]) -> [String]? {
+        var unkeyedTracks = Set<String>()
+        var ambiguousTracks = Set<String>()
+        for item in items where item.playlistItemID == nil {
+            let identity = item.track.sourceScopedID
+            if !unkeyedTracks.insert(identity).inserted { ambiguousTracks.insert(identity) }
+        }
+
+        var rows = filteredTracks.makeIterator()
+        var next = rows.next()
+        let ids = items.compactMap { item -> String? in
+            guard item.track == next else { return nil }
+            next = rows.next()
+            if item.playlistItemID == nil, ambiguousTracks.contains(item.track.sourceScopedID) {
+                // There is no stable membership to target, even if a refresh leaves one copy.
+                return ""
+            }
+            return rowID(for: item)
+        }
+        return next == nil ? ids : nil
+    }
+
+    static func removalIndex(for track: Track, rowID: String?, in items: [PlaylistItem]) -> Int? {
+        func matches(_ index: Int) -> Bool {
+            let item = items[index]
+            return item.track.sourceScopedID == track.sourceScopedID
+                && (rowID == nil || rowID == Self.rowID(for: item))
+        }
+
+        guard let index = items.indices.first(where: matches),
+              !items.indices.dropFirst(index + 1).contains(where: matches) else { return nil }
+        return index
+    }
+
+    private static func rowID(for item: PlaylistItem) -> String {
+        let source = item.track.sourceScopedID
+        if let membership = item.playlistItemID { return "item:\(source)|\(membership)" }
+        return "track:\(source)"
+    }
+
     func publishChanges(
         filteredTracks currentFilteredTracks: inout [Track],
         totalDuration currentTotalDuration: inout String
@@ -917,6 +958,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         didSet { updateDerivedTrackState(refreshGenres: true) }
     }
     public private(set) var playlistItems: [PlaylistItem] = []
+    public private(set) var filteredRowIDs: [String]?
     public private(set) var availableGenres: [String] = []
     public private(set) var filteredTracks: [Track] = []
     public private(set) var totalDuration: String = "0 min"
@@ -1077,8 +1119,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                     hasUnavailableTracks = cachedPlaylist.hasUnavailableTracks
                 }
                 if shouldPublishTrackSnapshot(nextTracks, cachedTrackCount: Int(cachedPlaylist.trackCount)) {
-                    if playlistItems != loadedItems { playlistItems = loadedItems }
-                    if tracks != nextTracks { tracks = nextTracks }
+                    publishLoadedItems(loadedItems, tracks: nextTracks)
                 } else {
                     EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': preserving \(self.tracks.count) tracks during empty intermediate reload")
                 }
@@ -1096,8 +1137,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                     let catalogItems = catalogTracks.enumerated().map { index, track in
                         PlaylistItem(id: "catalog:\(index):\(track.sourceScopedID)", playlistItemID: nil, track: track)
                     }
-                    if playlistItems != catalogItems { playlistItems = catalogItems }
-                    if tracks != catalogTracks { tracks = catalogTracks }
+                    publishLoadedItems(catalogItems, tracks: catalogTracks)
                 } else if !tracks.isEmpty {
                     EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': preserving \(self.tracks.count) tracks while cached playlist is temporarily unavailable")
                 }
@@ -1136,6 +1176,16 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     // MARK: - Filtered Collections
 
+    private func publishLoadedItems(_ items: [PlaylistItem], tracks newTracks: [Track]) {
+        let itemsChanged = playlistItems != items
+        if itemsChanged { playlistItems = items }
+        if tracks != newTracks {
+            tracks = newTracks
+        } else if itemsChanged {
+            updateFilteredRowIDs()
+        }
+    }
+
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
         let visibleTracks = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
         if refreshGenres {
@@ -1147,6 +1197,12 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 filteredTracks: &filteredTracks,
                 totalDuration: &totalDuration
             )
+        updateFilteredRowIDs()
+    }
+
+    private func updateFilteredRowIDs() {
+        let ids = PlaylistDetailTrackDerivation.rowIDs(for: filteredTracks, in: playlistItems)
+        if filteredRowIDs != ids { filteredRowIDs = ids }
     }
 
     private func shouldPublishTrackSnapshot(_ nextTracks: [Track], cachedTrackCount: Int) -> Bool {
@@ -1234,17 +1290,12 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     @discardableResult
-    public func removeTrackFromPlaylist(_ track: Track, displayIndex: Int? = nil) async -> Bool {
+    public func removeTrackFromPlaylist(_ track: Track, displayIndex _: Int? = nil, rowID: String? = nil) async -> Bool {
         guard playlist.supportsPlaylistEditing else {
             error = PlaylistMutationError.smartPlaylistReadOnly.localizedDescription
             return false
         }
-        guard let removalIndex = playlistTrackIndex(for: track, displayIndex: displayIndex) else {
-            error = "Track is no longer in this playlist."
-            return false
-        }
-
-        guard playlistItems.indices.contains(removalIndex) else {
+        guard let removalIndex = PlaylistDetailTrackDerivation.removalIndex(for: track, rowID: rowID, in: playlistItems) else {
             error = "Track is no longer in this playlist."
             return false
         }
@@ -1273,29 +1324,6 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
             self.error = error.localizedDescription
             return false
         }
-    }
-
-    private func playlistTrackIndex(for track: Track, displayIndex: Int?) -> Int? {
-        if let displayIndex,
-           filteredTracks.indices.contains(displayIndex),
-           sameTrackIdentity(filteredTracks[displayIndex], track) {
-            let precedingVisibleMatches = filteredTracks[..<displayIndex]
-                .filter { sameTrackIdentity($0, track) }
-                .count
-            var seenMatches = 0
-            for (index, candidate) in tracks.enumerated() where sameTrackIdentity(candidate, track) {
-                if seenMatches == precedingVisibleMatches {
-                    return index
-                }
-                seenMatches += 1
-            }
-        }
-
-        return tracks.firstIndex(where: { sameTrackIdentity($0, track) })
-    }
-
-    private func sameTrackIdentity(_ lhs: Track, _ rhs: Track) -> Bool {
-        lhs.playbackIdentity == rhs.playbackIdentity
     }
 
     private func applyTrackSnapshot(_ editedTracks: [Track], skipNextLoadAfterLocalEdit: Bool) {

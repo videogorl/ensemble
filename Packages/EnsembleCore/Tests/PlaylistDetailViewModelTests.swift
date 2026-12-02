@@ -2626,6 +2626,83 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
     #endif
 
+    func testRemovingFromStalePlaylistRowUsesCapturedMembership() async throws {
+        for (merged, entrySurvives) in [(true, true), (true, false), (false, true), (false, false)] {
+            let firstProvider = makeRecordingPlaylistProvider()
+            let secondProvider = makeRecordingPlaylistProvider(accountID: "account-2", serverID: "server-2", libraryID: "lib-2")
+            let sync = makeSyncCoordinator(providers: [firstProvider, secondProvider])
+            sync.refreshServerPlaylistsHandlerForTesting = { _ in }
+            let mutations = makeMutationCoordinator(syncCoordinator: sync)
+            let context = CoreDataStack.inMemory().viewContext
+            let repository = MockPlaylistRepository()
+            let first = makePlaylist(id: "first", sourceCompositeKey: "plex:account-1:server-1")
+            let second = makePlaylist(id: "second", sourceCompositeKey: "plex:account-2:server-2")
+            let track = makeTrack(id: "same-key")
+            let otherSource = makeTrack(id: track.id, sourceCompositeKey: "plex:account-2:server-2:lib-2")
+            let firstBody = makeCachedPlaylist(
+                first, tracks: merged ? [track] : [track, track], includesPlaylistItemIDs: true, context: context
+            )
+            repository.playlists[repository.playlistKey(ratingKey: first.id, sourceCompositeKey: first.sourceCompositeKey)] = firstBody
+            let secondBody = makeCachedPlaylist(second, tracks: [otherSource], includesPlaylistItemIDs: true, context: context)
+            repository.playlists[repository.playlistKey(ratingKey: second.id, sourceCompositeKey: second.sourceCompositeKey)] = secondBody
+
+            let originalEntries = firstBody.playlistItemsArray
+            let removed: Bool
+            if merged {
+                let model = MergedPlaylistDetailViewModel(
+                    displayPlaylist: .merged(title: "Road", isSmart: false, playlists: [first, second]),
+                    playlistRepository: repository, syncCoordinator: sync, mutationCoordinator: mutations
+                )
+                model.filterOptions = FilterOptions()
+                await model.loadTracks()
+                let row = try XCTUnwrap(model.filteredTracks.first)
+                let rowID = try XCTUnwrap(model.filteredRowIDs?.first)
+                XCTAssertEqual(row.sourceScopedID, track.sourceScopedID)
+
+                if entrySurvives {
+                    await model.updateDisplayPlaylist(.merged(title: "Road", isSmart: false, playlists: [second, first]))
+                } else {
+                    firstBody.playlistTracks = NSSet()
+                    firstBody.trackCount = 0
+                    await model.loadTracks()
+                }
+                XCTAssertEqual(model.filteredTracks.first?.sourceScopedID, otherSource.sourceScopedID)
+                removed = await model.removeTrackFromPlaylist(row, displayIndex: 0, rowID: rowID)
+                XCTAssertEqual(model.tracks.map(\.sourceScopedID), [otherSource.sourceScopedID])
+            } else {
+                let model = PlaylistDetailViewModel(
+                    playlist: first, playlistRepository: repository, syncCoordinator: sync, mutationCoordinator: mutations
+                )
+                model.filterOptions = FilterOptions()
+                await model.loadTracks()
+                let row = try XCTUnwrap(model.filteredTracks.first)
+                let rowID = try XCTUnwrap(model.filteredRowIDs?.first)
+
+                if entrySurvives {
+                    originalEntries[0].order = 1
+                    originalEntries[1].order = 0
+                } else {
+                    firstBody.playlistTracks = NSSet(object: originalEntries[1])
+                    firstBody.trackCount = 1
+                }
+                await model.loadTracks()
+                XCTAssertNotEqual(model.filteredRowIDs?.first, rowID)
+                removed = await model.removeTrackFromPlaylist(row, displayIndex: 0, rowID: rowID)
+                XCTAssertEqual(model.playlistItems.map(\.playlistItemID), [originalEntries[1].playlistItemID])
+            }
+
+            XCTAssertEqual(removed, entrySurvives, "merged=\(merged)")
+            let firstEvents = await firstProvider.eventsSnapshot()
+            let secondEvents = await secondProvider.eventsSnapshot()
+            let expectedIDs = merged ? [] : ["item-first-1"]
+            let preEditIDs = merged ? ["item-first-0"] : ["item-first-1", "item-first-0"]
+            XCTAssertEqual(firstEvents, entrySurvives
+                ? [.edit(playlistID: first.id, originalItemIDs: preEditIDs, editedItemIDs: expectedIDs)]
+                : [])
+            XCTAssertTrue(secondEvents.isEmpty)
+        }
+    }
+
 }
 
 extension PlaylistDetailViewModelTests {
