@@ -259,8 +259,8 @@ generation or reconcile an unconfirmed edit.
 ### 4.4 Sharing the private database
 
 The playlist store coexists with Settings and Listening. Each ignores records and
-deletions it doesn't own. Slice 8 can scope those engines' fetch options to their zones
-while keeping their saved state and pending mutations. Shared Playlists use
+deletions it doesn't own. The settings engine fetches only the zones it hosts (Settings and
+Listening), so it never downloads playlist zones. Shared Playlists use
 `Playlists-Debug` for Debug and `Playlists` for other builds. Two processes of the same
 build type can still race on the same cache. A development-signed Release build could
 share TestFlight's cache. What happens then depends on how CloudKit handles the other
@@ -333,19 +333,19 @@ package tests and builds: this Mac allows **two simulators at once** across all 
 | **5** | **Edit:** `MutationCoordinator`, `CreatePlaylistView`, `PlaylistActionSheets`, cloud menus, `MediaDetailView` and track-table removal; Debug fake transport in `CloudPlaylistService` | Resolver, `AppleMusicConnector`, `DependencyContainer`, `EnsembleTV` | One scripted iPhone run with the fake, including removing the right duplicate after filtering, sorting and refreshing with its menu open. Live Mac run, including its table |
 | **6** | **Lookups:** resolver and its test, a new lookup file, `AppleMusicConnector`, cloud detail model, `DependencyContainer`. Library-only, then catalog and its local resolver cache | `EnsembleCloud`, `EnsembleUI`, `EnsembleTV` | Resolver test cases with fake clients: library lookup only when Apple ranks higher and has no copy, **never the catalog if any copy exists**, exact key only, nil disc rejected, errors aren't misses, a saved match loses to a new copy. Live iPhone check of library fields and hit rates |
 | **7** | **Apple TV:** `EnsembleTV` grid, icon, detail page, playback | Shared packages | tvOS build and one seeded simulator run: open, play, skip |
-| **8** | **Later, optional:** fetch scope (4.4) in `SettingsCloudStore` and, with Stats, `ListeningCloudStore` | Playlist files | Package tests. Settings and listening sync both ways on two upgraded devices, with saved state and unsent changes |
+| **8** | **Delivered by Stats:** the settings engine's fetch scope (4.4) arrived with the Stats merge from develop | Playlist files | One live run: the settings engine fetches no playlist zones |
 
 **Order:** commit 1a's types first; 1b branches from that commit. Then **1a, 1b and 4a
 can run at once** in separate worktrees without sharing files. 1b's live run waits for
 1a's rules. Next are 2 (after 1b), 3, and 4b (after 3 and 4a), one at a time. **5, 6 and
-7 can then run at once.** Slice 8 follows Stats' merge. Use live runs to verify CloudKit behavior alongside the fake transport tests.
+7 can then run at once.** Use live runs to verify CloudKit behavior alongside the fake transport tests.
 
 **Physical devices** (add each to `physical-device-backlog.md` on delivery): iPhone and
 Mac competing edits, offline copies and deletions, and switching iCloud accounts without
 showing old data. On iPhone: background mixed queues, reordering that moves a song
 between sources, a server offline, real lookups, and Apple Music hidden, disabled,
 unauthorized and unsubscribed (including a library-only song). On Apple TV: playback,
-purged files and switching profiles. Watch, for slice 8: no playlist zones downloaded.
+purged files and switching profiles.
 
 ### 7.2 Stage 2 outline (provisional)
 
