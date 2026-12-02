@@ -1352,13 +1352,13 @@ extension PlaybackService {
             .resumeRequested(source),
             playbackState: playbackState
         )
+        if outcome.actions.contains(.resumePlayback(source)) { beginPlaybackRequest() }
         applyHandoffOutcome(outcome, event: "resumeRequest(\(source.rawValue))")
     }
 
     @MainActor
     func resumeCore() {
         guard playbackState == .paused || playbackState == .buffering else { return }
-        beginPlaybackRequest()
 
         #if os(iOS) || os(tvOS)
             if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
