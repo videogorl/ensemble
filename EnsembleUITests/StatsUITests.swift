@@ -242,7 +242,7 @@ final class StatsUITests: XCTestCase {
         let teaser = insightIdentifiers()
         log("teaser cards: \(teaser)")
         check(teaser.count == 2, "the Stats teaser shows two cards (\(teaser.count))")
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens")
         Thread.sleep(forTimeInterval: 3)
         var kinds = Set(insightIdentifiers())
@@ -271,7 +271,7 @@ final class StatsUITests: XCTestCase {
         launchApp()
         try openStats()
         guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found after relaunch") }
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens after the relaunch")
         Thread.sleep(forTimeInterval: 3)
         var after = Set(insightIdentifiers())
@@ -430,7 +430,7 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
         guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found") }
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens")
         Thread.sleep(forTimeInterval: 3)
         // Every card the Year range has, in list order.
@@ -785,6 +785,18 @@ final class StatsUITests: XCTestCase {
         let control = el("stats.range")
         guard control.waitForExistence(timeout: 20) else { throw StepFailure("Range control not found") }
         control.buttons.element(boundBy: index).tap()
+    }
+
+    /// Taps Insights' See All and, if the screen does not open, finds the link again and taps it once more. The
+    /// Stats page re-lays itself out as Apple Music's catalog cards join the teaser after a cold launch, which can
+    /// swallow a tap made in the middle of it.
+    private func tapInsightsSeeAll() {
+        for _ in 0..<3 {
+            guard scrollTo("stats.insights.seeAll") else { return }
+            el("stats.insights.seeAll").tap()
+            if waitFor("insights.screen", 8) { return }
+            log("See All did not open Insights; trying again")
+        }
     }
 
     private func setInsightVisible(_ kind: String, visible: Bool) throws {

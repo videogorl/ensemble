@@ -359,7 +359,8 @@ extension PlaybackService {
             reportingController.reportState(track: track, state: "paused", time: currentTime)
         }
 
-        if reason == .user || reason == .system {
+        // The reel's pause is not the user stopping to listen; it must not top up the queue.
+        if (reason == .user || reason == .system) && !isPausingForExternalPreview {
             Task {
                 await checkAndRefreshAutoplayQueue()
             }
@@ -413,6 +414,9 @@ extension PlaybackService {
                 }
             #endif
 
+            // Anything unusual gives up the reel's claim: closing the reel then leaves the queue alone.
+            if type == .began { releaseExternalPreview() }
+
             switch type {
             case .began:
                 let outcome = handoffCoordinator.handle(
@@ -445,6 +449,9 @@ extension PlaybackService {
             else {
                 return
             }
+
+            // Anything unusual gives up the reel's claim, for either engine.
+            releaseExternalPreview()
 
             #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *),

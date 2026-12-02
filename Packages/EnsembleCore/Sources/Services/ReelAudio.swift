@@ -46,15 +46,32 @@ protocol ReelClipResolving: Sendable {
 struct ReelClipResolver: ReelClipResolving {
     static let startFraction = 0.35
     let syncCoordinator: SyncCoordinator
+    /// The track with its downloaded copy attached when there is one, as playback resolves it.
+    let withDownload: @MainActor @Sendable (Track) async -> Track
+    /// Whether the network allows streaming from the server: the cellular preference and Low Data Mode, as for playback.
+    let canStream: @MainActor @Sendable () -> Bool
+
+    /// A stream the player can read as it arrives, judged from the file's extension, so a song that would need
+    /// the server to transcode never opens a decision session for a few seconds of preview.
+    static func isDirectPlayable(_ track: Track) -> Bool {
+        guard let key = track.streamKey, !key.isEmpty else { return false }
+        return PlexAudioFormatSupport.supportsIncrementalPlayback(
+            codec: nil, container: nil, fileExtension: (key as NSString).pathExtension
+        )
+    }
 
     func clip(for track: Track) async -> ReelClip? {
         if track.isAppleMusic { return await applePreview(for: track) }
+        let track = await withDownload(track)
         if let path = track.localFilePath, FileManager.default.fileExists(atPath: path) {
             return ReelClip(url: PlaybackLocalFilePolicy.preparedPlaybackURL(forPath: path), startFraction: Self.startFraction)
         }
-        guard case .directStream(let url)? = try? await syncCoordinator.getStreamURL(for: track, quality: .original) else {
-            return nil
-        }
+        // The original file's own part URL, built without asking the server anything: a clip never opens a
+        // transcode decision or timeline session.
+        guard await canStream(), Self.isDirectPlayable(track), let key = track.streamKey,
+              case .directStream(let url)? = try? await syncCoordinator.assembleStreamResolution(
+                  for: track, from: .directStream(partKey: key)
+              ) else { return nil }
         return ReelClip(url: url, startFraction: Self.startFraction)
     }
 
@@ -84,8 +101,10 @@ protocol ReelClipPlaying: AnyObject {
 /// The queue's side of a reel: pausing it for the reel and putting it back.
 @MainActor
 protocol ReelPlaybackHosting: AnyObject {
-    func beginExternalPreview() -> Bool
-    func endExternalPreview(resume: Bool)
+    /// The claim on the paused queue; nil when the queue was not playing or another preview holds it.
+    func beginExternalPreview() -> UUID?
+    /// Whether the queue was resumed; a stale claim does nothing.
+    func endExternalPreview(_ token: UUID, resume: Bool) -> Bool
     /// The queue's playback state now and then each change.
     func playbackStates() -> AsyncStream<PlaybackState>
 }
@@ -93,11 +112,14 @@ protocol ReelPlaybackHosting: AnyObject {
 /// The audio session while a reel plays: the ring/silent switch is obeyed until the user asks for sound.
 @MainActor
 protocol ReelAudioSessionManaging: AnyObject {
-    func begin(onVolumeUp: @escaping @MainActor () -> Void)
+    /// `onDisturbed` fires when anything unusual happens to the session: an interruption begins or the route changes.
+    func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void)
     /// Plays even with the silent switch on, without taking over Now Playing.
     func allowOverSilentSwitch()
-    /// Puts back what the app had; `deactivate` also lets other apps' audio return.
-    func end(deactivate: Bool)
+    /// Stops overriding the session. `restorePrevious` puts back the category the app had before the reel; it is
+    /// false when the queue plays (or is about to) and owns the configuration. The session is never deactivated:
+    /// the reel is mixable, so other audio is not stopped by it, and a running queue must keep its session.
+    func end(restorePrevious: Bool)
 }
 
 /// The music of one reel viewing. Every open starts unmuted; the speaker only toggles mute for that viewing.
@@ -108,8 +130,9 @@ public final class ReelAudioController {
 
     public private(set) var phase = Phase.idle
     public private(set) var isMuted = false
-    /// The queue started playing again while the reel was up (lock screen, AirPods), or the viewing ended:
-    /// the reel is silent for the rest of the viewing.
+    /// Something unusual happened while the reel was up (the queue changed under it, a call, a route change, the
+    /// app left the screen): the reel is silent for the rest of the viewing, forgets its resume and leaves the
+    /// queue and its audio session alone.
     public private(set) var queueTookOver = false
     /// Whether the speaker can do anything.
     public var canPlaySound: Bool { phase == .active && !queueTookOver }
@@ -129,13 +152,21 @@ public final class ReelAudioController {
     @ObservationIgnored private let resolver: ReelClipResolving
     @ObservationIgnored private let makePlayer: @MainActor () -> ReelClipPlaying
     @ObservationIgnored private var current: (id: String, player: ReelClipPlaying)?
-    @ObservationIgnored private var outgoing: [Task<Void, Never>] = []
+    @ObservationIgnored private var outgoing: [(task: Task<Void, Never>, player: ReelClipPlaying)] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var queueWatch: Task<Void, Never>?
     @ObservationIgnored private var requestedTrackID: String?
     @ObservationIgnored private var isHolding = false
+    /// The app is inactive (Control Center, a call banner): the clip waits, and the reel goes on when it is back.
+    @ObservationIgnored private var isSuspended = false
+    @ObservationIgnored private var sessionReleased = false
+    @ObservationIgnored private var previewToken: UUID?
+    @ObservationIgnored private var pending: ReelClipPlaying?
+    @ObservationIgnored private var clipLimit: Task<Void, Never>?
 
     static let crossFade: TimeInterval = 0.8
+    /// The longest one clip plays: a few pages, so the last page cannot stream the rest of the song.
+    static let clipLimit: TimeInterval = 24
 
     init(
         host: ReelPlaybackHosting,
@@ -153,8 +184,10 @@ public final class ReelAudioController {
     public func begin() {
         guard phase == .idle else { return }
         phase = .active
-        session.begin { [weak self] in self?.volumeUp() }
-        summary.queueWasPlaying = host.beginExternalPreview()
+        // The queue pauses before the session changes category, so nothing hears the switch.
+        previewToken = host.beginExternalPreview()
+        summary.queueWasPlaying = previewToken != nil
+        session.begin(onVolumeUp: { [weak self] in self?.volumeUp() }, onDisturbed: { [weak self] in self?.abandon() })
         watchQueue()
     }
 
@@ -163,21 +196,36 @@ public final class ReelAudioController {
         guard canPlaySound else { return }
         guard let track else {
             requestedTrackID = nil
-            loadTask?.cancel()
+            cancelLoad()
             fadeOutCurrent()
             return
         }
         // The same song on the next page keeps playing.
         guard track.playbackIdentity != requestedTrackID else { return }
         requestedTrackID = track.playbackIdentity
-        loadTask?.cancel()
+        cancelLoad()
         loadTask = Task { await load(track) }
     }
 
     public func setHolding(_ holding: Bool) {
         isHolding = holding
+        applyPause()
+    }
+
+    /// The app went inactive or came back; the clip pauses meanwhile.
+    public func setSuspended(_ suspended: Bool) {
+        isSuspended = suspended
+        applyPause()
+    }
+
+    private func applyPause() {
         guard canPlaySound else { return }
-        if holding { current?.player.pause() } else { current?.player.resume() }
+        if isHolding || isSuspended {
+            stopOutgoing()
+            current?.player.pause()
+        } else {
+            current?.player.resume()
+        }
     }
 
     public func toggleMute() {
@@ -192,24 +240,37 @@ public final class ReelAudioController {
     public func end(fadeOut: TimeInterval = 0.5) async {
         guard phase == .active else { return }
         phase = .ended
-        loadTask?.cancel()
+        cancelLoad()
         queueWatch?.cancel()
-        let resumes = summary.queueWasPlaying && !queueTookOver
+        // Resumed only if the reel paused it and nothing else has started it or taken its output away.
+        let resumes = previewToken != nil && !queueTookOver
         let last = current
         current = nil
+        clipLimit?.cancel()
         if let last {
             await last.player.fade(to: 0, over: fadeOut)
             last.player.stop()
         }
-        for task in outgoing { await task.value }
+        for entry in outgoing { await entry.task.value }
         outgoing = []
-        session.end(deactivate: !resumes)
-        host.endExternalPreview(resume: resumes)
-        summary.queueResumed = resumes
+        // The host first: a queue it resumes configures the session for its own track. If it did not resume (or
+        // there was nothing to resume), the app's own category goes back, unless the queue took over.
+        var accepted = false
+        if let token = previewToken { accepted = host.endExternalPreview(token, resume: resumes) }
+        previewToken = nil
+        releaseSession(restorePrevious: !accepted && !queueTookOver)
+        summary.queueResumed = accepted
         EnsembleLogger.info(
             "Reel audio: clipsAttempted=\(summary.clipsAttempted) played=\(summary.clipsPlayed) failed=\(summary.clipsFailed) "
-                + "queueWasPlaying=\(summary.queueWasPlaying) queueResumed=\(resumes) tookOver=\(queueTookOver)"
+                + "queueWasPlaying=\(summary.queueWasPlaying) resumeRequested=\(resumes) accepted=\(accepted) "
+                + "abandoned=\(queueTookOver)"
         )
+    }
+
+    private func releaseSession(restorePrevious: Bool) {
+        guard !sessionReleased else { return }
+        sessionReleased = true
+        session.end(restorePrevious: restorePrevious)
     }
 
     // MARK: - Clips
@@ -221,7 +282,10 @@ public final class ReelAudioController {
             return
         }
         let player = makePlayer()
-        guard await player.start(clip), !Task.isCancelled, canPlaySound else {
+        pending = player
+        let started = await player.start(clip)
+        if pending === player { pending = nil }
+        guard started, !Task.isCancelled, canPlaySound else {
             player.stop()
             if !Task.isCancelled { failed() }
             return
@@ -229,8 +293,31 @@ public final class ReelAudioController {
         summary.clipsPlayed += 1
         fadeOutCurrent()
         current = (track.playbackIdentity, player)
-        if isHolding { player.pause() }
+        if isHolding || isSuspended { player.pause() }
+        clipLimit?.cancel()
+        let identity = track.playbackIdentity
+        clipLimit = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.clipLimit - Self.crossFade))
+            guard !Task.isCancelled, let self, self.current?.id == identity else { return }
+            self.requestedTrackID = nil
+            self.fadeOutCurrent()
+        }
         await player.fade(to: targetVolume, over: Self.crossFade)
+    }
+
+    /// Stops a clip that is still loading, wherever its load has got to.
+    private func cancelLoad() {
+        loadTask?.cancel()
+        pending?.stop()
+        pending = nil
+    }
+
+    private func stopOutgoing() {
+        for entry in outgoing {
+            entry.task.cancel()
+            entry.player.stop()
+        }
+        outgoing = []
     }
 
     private func failed() {
@@ -250,10 +337,10 @@ public final class ReelAudioController {
     private func fadeOutCurrent() {
         guard let last = current?.player else { return }
         current = nil
-        outgoing.append(Task {
+        outgoing.append((Task {
             await last.fade(to: 0, over: Self.crossFade)
             last.stop()
-        })
+        }, last))
     }
 
     // MARK: - The queue and the volume buttons
@@ -267,22 +354,34 @@ public final class ReelAudioController {
         }
     }
 
-    /// If the queue plays again while the reel is up, the user wants it: the reel goes quiet and leaves it alone.
+    /// One rule for anything unusual: the reel stops its clips, lets go of the audio session and gives up its
+    /// resume, and stays silent for the rest of the viewing. No attempt to do the right thing per case.
+    public func abandon() {
+        guard phase == .active, !queueTookOver else { return }
+        queueTookOver = true
+        silence()
+        releaseSession(restorePrevious: false)
+    }
+
+    /// The reel stops at once: a load in progress, the clip playing and any still fading out.
+    private func silence() {
+        cancelLoad()
+        stopOutgoing()
+        clipLimit?.cancel()
+        fadeOutCurrent()
+    }
+
+    /// The queue's state when the reel opened is the baseline (the reel has paused it by then); any later change,
+    /// whatever its cause, is unusual.
     private func watchQueue() {
         queueWatch = Task { [weak self, host] in
-            // Armed once the queue is seen not playing, so the state from before our own pause does not count.
-            var armed = false
+            var baseline: PlaybackState?
             for await state in host.playbackStates() {
                 guard let self, self.phase == .active else { return }
-                switch state {
-                case .playing, .buffering:
-                    guard armed else { continue }
-                    self.queueTookOver = true
-                    self.loadTask?.cancel()
-                    self.fadeOutCurrent()
+                guard let first = baseline else { baseline = state; continue }
+                if state != first {
+                    self.abandon()
                     return
-                default:
-                    armed = true
                 }
             }
         }
@@ -312,18 +411,41 @@ final class AVReelClipPlayer: ReelClipPlaying {
 
     func start(_ clip: ReelClip) async -> Bool {
         let item = AVPlayerItem(url: clip.url)
+        // A few seconds of a song: no need to buffer ahead like a queue does.
+        item.preferredForwardBufferDuration = 10
         let player = AVPlayer(playerItem: item)
         player.volume = 0
         self.player = player
-        if clip.startFraction > 0,
-           let seconds = try? await item.asset.load(.duration).seconds, seconds.isFinite, seconds > 40 {
-            // Far enough in to be past the intro, with room left to play.
-            let start = min(seconds * clip.startFraction, seconds - 30)
-            await player.seek(to: CMTime(seconds: start, preferredTimescale: 600))
-        }
-        player.play()
         let deadline = Date().addingTimeInterval(Self.startTimeout)
-        while Date() < deadline, !Task.isCancelled {
+        // Finding the start point is bounded by the same timeout as starting, and is dropped when cancelled.
+        var from: Double?
+        if clip.startFraction > 0 {
+            from = await withTaskGroup(of: Double?.self) { group in
+                group.addTask {
+                    guard let seconds = try? await item.asset.load(.duration).seconds, seconds.isFinite, seconds > 40 else { return nil }
+                    // Far enough in to be past the intro, with room left to play.
+                    return min(seconds * clip.startFraction, seconds - 30)
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(Self.startTimeout))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+        }
+        guard !Task.isCancelled, self.player === player else { return false }
+        if let from {
+            item.forwardPlaybackEndTime = CMTime(seconds: from + ReelAudioController.clipLimit + 6, preferredTimescale: 600)
+            await player.seek(to: CMTime(seconds: from, preferredTimescale: 600))
+        } else {
+            item.forwardPlaybackEndTime = CMTime(seconds: ReelAudioController.clipLimit + 6, preferredTimescale: 600)
+        }
+        // Torn down while loading or seeking: nothing may start.
+        guard !Task.isCancelled, self.player === player, Date() < deadline else { return false }
+        player.play()
+        while Date() < deadline, !Task.isCancelled, self.player === player {
             if item.status == .failed { return false }
             if player.timeControlStatus == .playing { return true }
             try? await Task.sleep(for: .milliseconds(100))
@@ -371,10 +493,11 @@ final class ReelAudioSession: ReelAudioSessionManaging {
 
     private var previous: Previous?
     private var volumeObserver: NSKeyValueObservation?
+    private var observers: [NSObjectProtocol] = []
     private var quietUntil = Date.distantPast
     private var overridesSwitch = false
 
-    func begin(onVolumeUp: @escaping @MainActor () -> Void) {
+    func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void) {
         let session = AVAudioSession.sharedInstance()
         previous = Previous(
             category: session.category, mode: session.mode, policy: session.routeSharingPolicy, options: session.categoryOptions
@@ -390,6 +513,19 @@ final class ReelAudioSession: ReelAudioSessionManaging {
                 onVolumeUp()
             }
         }
+        // A route change or an interruption is unusual; the reel's own category changes are not.
+        observers = [
+            NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
+                let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+                guard reason != .categoryChange else { return }
+                MainActor.assumeIsolated { onDisturbed() }
+            },
+            NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in
+                let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+                guard type == .began else { return }
+                MainActor.assumeIsolated { onDisturbed() }
+            },
+        ]
     }
 
     func allowOverSilentSwitch() {
@@ -401,23 +537,24 @@ final class ReelAudioSession: ReelAudioSessionManaging {
         quietUntil = Date().addingTimeInterval(1)
     }
 
-    func end(deactivate: Bool) {
+    func end(restorePrevious: Bool) {
         volumeObserver = nil
-        let session = AVAudioSession.sharedInstance()
-        if let previous {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        if restorePrevious, let previous {
+            let session = AVAudioSession.sharedInstance()
             try? session.setCategory(previous.category, mode: previous.mode, policy: previous.policy, options: previous.options)
         }
         previous = nil
         overridesSwitch = false
-        if deactivate { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
     }
 }
 #else
 @MainActor
 final class ReelAudioSession: ReelAudioSessionManaging {
-    func begin(onVolumeUp: @escaping @MainActor () -> Void) {}
+    func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void) {}
     func allowOverSilentSwitch() {}
-    func end(deactivate: Bool) {}
+    func end(restorePrevious: Bool) {}
 }
 #endif
 
@@ -425,7 +562,15 @@ extension ReelAudioController {
     public static func make(playback: PlaybackService, syncCoordinator: SyncCoordinator) -> ReelAudioController {
         ReelAudioController(
             host: playback, session: ReelAudioSession(),
-            resolver: ReelClipResolver(syncCoordinator: syncCoordinator), makePlayer: { AVReelClipPlayer() }
+            resolver: ReelClipResolver(
+                syncCoordinator: syncCoordinator,
+                withDownload: { [weak playback] track in await playback?.resolveTrackForPlaybackIfNeeded(track) ?? track },
+                canStream: { [weak playback] in
+                    guard let playback else { return false }
+                    return playback.isPlexStreamingAllowedOnCurrentNetwork() && !playback.isTransportNetworkConstrained()
+                }
+            ),
+            makePlayer: { AVReelClipPlayer() }
         )
     }
 }

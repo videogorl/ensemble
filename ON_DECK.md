@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
+
+- Evidence: `PlaybackService+Queue.swift` `handleAccountSourcesChanged`, the `.paused` branch, calls
+  `playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-paused")` with `shouldStartPlayback` defaulting to
+  `true`, then `applyPauseForHandoff`. So a paused queue whose current item is pruned loads its successor as a play
+  request (a Plex timeline "playing" report and a brief `.loading`/`.playing` state) and pauses afterwards. Independent
+  of the reel; found while reviewing the reel's claim on the paused queue. For a reel it can look like a takeover (the
+  reel goes quiet); the reel's claim is dropped there (`releaseExternalPreview`), so nothing resumes afterwards.
+- Impact: a paused queue may flash `.playing` and report to Plex; on a lock-screen-visible queue Now Playing blips.
+- Next step: pass `shouldStartPlayback: false` on that branch and check `PlaybackService+Loading.swift:1335` leaves a
+  paused item with the right time, Now Playing and pre-buffer; add a prune-while-paused test. Not changed here: the
+  prune path has no engine-level test and the change alters ordinary behaviour.
+
+## Suspected: a call ending resumes a queue that was already paused (2026-12-02)
+
+- Evidence: `PlaybackHandoffCoordinator.handleInterruptionBegan` (~:333) sets `pauseReason = .interruption` even when
+  the queue is already paused (by the user or anything else), so `interruptionEnded(shouldResume: true)` then resumes it.
+  Read from the code, not reproduced. Independent of the reel, which now gives up its claim on an interruption.
+- Impact: a queue the user paused may restart when a call or Siri ends.
+- Next step: keep the existing pause reason when already paused; add a coordinator test.
+
 ## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
 
 `ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so
