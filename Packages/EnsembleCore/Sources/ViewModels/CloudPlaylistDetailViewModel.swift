@@ -108,8 +108,6 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     /// Runs the Apple Music lookups, one song at a time, while the page is open.
     @ObservationIgnored private var lookupTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
-    @ObservationIgnored private var subscriptionRevision: UInt64 = 0
-
     private var inputs: Inputs {
         let sources = context.sources
         return Inputs(
@@ -122,7 +120,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0
             ),
             sources: sources,
-            subscriptionRevision: subscriptionRevision
+            subscriptionRevision: context.subscriptionRevision
         )
     }
 
@@ -177,8 +175,6 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             model.requestResolution()
         })
         subscriptions.append(context.subscriptionChanges().observe(self) { model, _ in
-            guard !Task.isCancelled else { return }
-            model.subscriptionRevision &+= 1
             model.requestResolution()
         })
         if let libraryChanges {
@@ -235,9 +231,11 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         guard pageID != nil, !Task.isCancelled else { return nil }
         resolutionTask?.cancel()
         lookupTask?.cancel()
-        let inputs = inputs
         let task = Task<Void, Never> { [weak self] in
-            await self?.publishResolution(inputs)
+            guard let self, !Task.isCancelled else { return }
+            await context.refreshSubscription(for: context.sources)
+            guard !Task.isCancelled else { return }
+            await publishResolution(inputs)
         }
         resolutionTask = task
         return task
@@ -318,7 +316,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             }
         }
 
-        let eligibility = await context.eligibility(for: inputs.sources)
+        let eligibility = context.eligibility(for: inputs.sources)
         guard isCurrent(inputs) else { return nil }
         // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
         let saved = context.lookups.saved(

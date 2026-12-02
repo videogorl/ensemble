@@ -109,7 +109,8 @@ ranking, when playback starts and after either changes:
   `SearchViewModel.isAppleMusicScopeAvailable`'s check) and
   `MusicAuthorization.currentStatus == .authorized`.
 - Catalog-only tracks also need a current
-  `MusicSubscription.current.canPlayCatalogContent`. False, failed or unknown means not
+  `MusicSubscription.current.canPlayCatalogContent`. Display refreshes the answer, and
+  tapping a row uses the latest known answer. False, failed or unknown means not
   eligible. Without it, library rows still count but go after every other copy that can
   play now, since it's unproven which ones play without a subscription.
 

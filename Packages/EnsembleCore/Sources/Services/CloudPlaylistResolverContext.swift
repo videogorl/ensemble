@@ -36,6 +36,8 @@ public final class CloudPlaylistResolverContext {
     private let availabilityResolver: TrackAvailabilityResolver
     /// Apple Music library and catalog lookups, and what they have saved.
     let lookups: CloudPlaylistLookups
+    private var canPlayAppleMusicCatalog = false
+    private(set) var subscriptionRevision: UInt64 = 0
     #if os(iOS) || os(tvOS)
     private var sourceChanges: StreamSubscription?
     #endif
@@ -53,8 +55,11 @@ public final class CloudPlaylistResolverContext {
         self.libraryRepository = libraryRepository
         self.availabilityResolver = availabilityResolver
         #if os(iOS) || os(tvOS)
-        sourceChanges = accountManager.snapshots().observe(self.lookups) { lookups, snapshot in
-            if !snapshot.isAppleMusicEnabled { lookups.clearCatalogMatches() }
+        sourceChanges = accountManager.snapshots().observe(self) { context, snapshot in
+            if !snapshot.isAppleMusicEnabled {
+                context.lookups.clearCatalogMatches()
+                context.updateSubscription(canPlayCatalog: false)
+            }
         }
         #endif
     }
@@ -80,19 +85,30 @@ public final class CloudPlaylistResolverContext {
         return Sources(keys: sourceKeys, isAppleMusicEnabled: enabled.contains(appleKey), isAppleMusicAuthorized: isAuthorized)
     }
 
-    /// A current subscription is needed only when Apple Music could contribute a copy.
-    func eligibility(for sources: Sources) async -> CloudPlaylistResolver.Eligibility {
-        var canPlayCatalog = false
+    /// Refresh for display only. A subscription update observed during the read takes precedence.
+    func refreshSubscription(for sources: Sources) async {
         #if os(iOS) || os(tvOS)
-        if sources.isAppleMusicAuthorized {
-            canPlayCatalog = (try? await MusicSubscription.current.canPlayCatalogContent) ?? false
-        }
+        guard sources.isAppleMusicAuthorized else { return }
+        let revision = subscriptionRevision
+        let canPlayCatalog = (try? await MusicSubscription.current.canPlayCatalogContent) ?? false
+        guard !Task.isCancelled, revision == subscriptionRevision, self.sources == sources else { return }
+        updateSubscription(canPlayCatalog: canPlayCatalog)
         #endif
-        return .init(
+    }
+
+    /// Playback can choose immediately using the last known subscription answer.
+    func eligibility(for sources: Sources) -> CloudPlaylistResolver.Eligibility {
+        .init(
             sourceKeys: sources.keys,
             isAppleMusicAuthorized: sources.isAppleMusicAuthorized,
-            canPlayAppleMusicCatalog: canPlayCatalog
+            canPlayAppleMusicCatalog: sources.isAppleMusicAuthorized && canPlayAppleMusicCatalog
         )
+    }
+
+    private func updateSubscription(canPlayCatalog: Bool) {
+        guard canPlayAppleMusicCatalog != canPlayCatalog else { return }
+        canPlayAppleMusicCatalog = canPlayCatalog
+        subscriptionRevision &+= 1
     }
 
     /// Candidate library rows for each query, without loading the library.
@@ -123,8 +139,12 @@ public final class CloudPlaylistResolverContext {
     public func subscriptionChanges() -> AsyncStream<Void> {
         AsyncStream { continuation in
             #if os(iOS) || os(tvOS)
-            let task = Task {
-                for await _ in MusicSubscription.subscriptionUpdates { continuation.yield() }
+            let task = Task { [weak self] in
+                for await subscription in MusicSubscription.subscriptionUpdates {
+                    guard let self, !Task.isCancelled else { break }
+                    updateSubscription(canPlayCatalog: subscription.canPlayCatalogContent)
+                    continuation.yield()
+                }
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
