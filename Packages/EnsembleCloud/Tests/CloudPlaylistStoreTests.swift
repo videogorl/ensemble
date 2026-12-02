@@ -214,6 +214,8 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 case .createRejected, .addRejected: throw CKError(.quotaExceeded)
                 case .createUnknown: throw CKError(.networkFailure)
                 case .addUnknown, .addRecovered:
+                    // A song is saved under its playlist record, which is what sharing shares.
+                    XCTAssertEqual(saves.first?.parent?.recordID, Fixture.root(zone).recordID)
                     await calls.remember(saves.first)
                     throw CKError(.networkFailure)
                 case .renameConflict, .renameConflictRejected, .renameConflictMissing:
