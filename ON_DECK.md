@@ -1429,16 +1429,21 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: a second runner can appear to own the device while the first runner still controls it.
 - Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.
 
-## Suspected: the app can stay "animating" for two minutes after adding a song from the picker (2026-12-02)
+## Suspected: the app can stay "animating" for minutes after a tap (2026-12-02)
 
 - Evidence: iPhone 17 Pro simulator, iOS 27. In one of three runs of `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete`,
   XCTest logged "App animations complete notification not received" twice (60 s each) right after tapping a Shared
   Playlist in the Add to Playlist picker. The picker had closed, so the add was confirmed, and the app answered
   accessibility queries in 50 ms afterwards. The "Added to…" toast was gone by the time the wait ended, which failed
   the test. A row of the page behind showed "Playing" in that run. The two other runs had no stall.
+- Second sighting, a different screen: `testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff` at `425eef4d`,
+  07:57 on 2026-12-02. After tapping the Playlists filter field while signed out of iCloud, three 60 s waits in a row
+  ended the same way and the test timed out. Nothing was playing and no toast was up. The app process logged nothing
+  between its once-a-minute iCloud checks, so it is not a refresh loop. Other threads were building at the time. The
+  same test passed alone in 67 s twenty minutes later.
 - Impact: an intermittent test failure. If a repeating animation really runs that long, it costs battery on a device.
-- Next step: when it recurs, sample the app during the wait to find the running animation (the picker's submit
-  spinner, the toast, or the playing-row indicator).
+- Next step: when it recurs, read the screen during the wait (Device MCP `list_elements`) or sample the app to find
+  the running animation. Both sightings follow a tap that opens or closes the keyboard or a sheet.
 
 ## Suspected: Full EnsembleCore test run hangs, and a rating-queue test flakes (2026-12-02)
 
