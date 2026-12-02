@@ -14,9 +14,9 @@ public struct StatsView: View {
     /// leaves them on screen until the next pair lands, so the sections never blank out between loads.
     @State private var items = StatsLibraryItems()
     @State private var shownCandidates: [StatsEntry] = []
+    @State private var replay: AppleMusicReplay?
     #if !os(tvOS)
     @State private var highlights: HighlightsSession?
-    @State private var replay: AppleMusicReplay?
     #endif
 
     private static let overviewSongCount = 4
@@ -177,8 +177,7 @@ public struct StatsView: View {
                     Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
                         .font(EnsembleDesign.Typography.chipLabel)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(EnsembleDesign.Color.accent)
+                .statsActionButtonStyle(prominent: true)
                 .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
             }
             #endif

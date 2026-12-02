@@ -375,6 +375,9 @@ final class StatsUITests: XCTestCase {
         check(waitFor("stats.highlights.open", 30), "the Play Highlights button exists (\(label("stats.highlights.open")))")
     }
 
+    /// How long a reel page lasts (`ReelPageTimer.pageDuration`).
+    private static let reelPageSeconds = 8.0
+
     private func extra3Reel() throws {
         try openStats()
         try tapRange(3)
@@ -395,8 +398,13 @@ final class StatsUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 2.4)
                 log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
-                let windowWidth = app.windows.firstMatch.frame.width
-                check(el(page).frame.width <= windowWidth + 1, "reel page \(name) is no wider than the screen (\(el(page).frame.width) of \(windowWidth))")
+                // The page, and the buttons on it, lie inside the window, with no side margin lost.
+                let window = app.windows.firstMatch.frame
+                for id in [page, "stats.highlights.close", "stats.highlights.sound", "stats.highlights.share"] where el(id).exists {
+                    let frame = el(id).frame
+                    check(frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1,
+                          "reel \(name): \(id) lies within the window (\(frame.minX) to \(frame.maxX) of \(window.width))")
+                }
             }
             if page == "stats.highlights.page.summary" { break }
             let before = current
@@ -406,10 +414,11 @@ final class StatsUITests: XCTestCase {
         check(seen.count >= 3, "the reel showed at least three pages (\(seen.count))")
         check(seen.last == "stats.highlights.page.summary", "the reel reached the summary page (\(seen.last ?? "none"))")
         if seen.last == "stats.highlights.page.summary" {
-            Thread.sleep(forTimeInterval: 7)
+            Thread.sleep(forTimeInterval: Self.reelPageSeconds + 2)
             check(currentReelPage() == "stats.highlights.page.summary", "the reel stays on summary and does not loop (\(currentReelPage()))")
         }
         check(el("stats.highlights.share").exists, "the reel has its share button")
+        check(el("stats.highlights.sound").exists, "the reel has its speaker button (\(label("stats.highlights.sound")))")
         guard el("stats.highlights.close").exists else { throw StepFailure("the reel's close button not found") }
         el("stats.highlights.close").tap()
         check(waitFor("stats.screen", 20) && !el("stats.highlights.reel").exists, "closing the reel returns to Stats")

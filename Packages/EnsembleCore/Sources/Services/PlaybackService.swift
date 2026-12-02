@@ -632,6 +632,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var pendingSeek: (itemID: String, time: TimeInterval)?
     /// The current session. See `beginSession()`.
     var sessionGeneration: UInt64 = 0
+    /// What `beginExternalPreview` paused, so `endExternalPreview` resumes only that and nothing newer.
+    var externalPreviewPause: (generation: UInt64, trackIdentity: String)?
     var playbackPreparationShouldStart = true
     /// Tracks the reduced-quality notice was shown for this session.
     var reducedQualityNotifiedTrackIDs: Set<String> = []
