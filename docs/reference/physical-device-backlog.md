@@ -1786,3 +1786,17 @@ Still owed:
 
 - iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
 - Apple TV: the search scopes disappear and return the same way.
+
+## Stats: Deep Cuts and Taste vs the Charts
+
+Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account
+(Apple source enabled, MusicKit authorized, a period with Plex and Apple listening):
+
+- Both cards appear in Insights after the other cards, without delaying them; they are absent with Apple Music
+  disabled or authorization denied.
+- Deep Cuts: the share and standout look plausible, artists with a wrong or missing catalog match are left out, and the
+  detail lists the deep cuts under each artist. Changing the period refetches only new artists (look for
+  "Apple catalog deep cuts" in the session log).
+- Charts: the country line and the global line both load; if "Apple catalog charts" logs only one chart, the daily
+  global top is not coming back as songs or a playlist. Detail shows chart ranks and the "today's charts" note.
+- A hidden artist or song never shows and the hidden artist is not searched.

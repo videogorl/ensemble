@@ -276,6 +276,37 @@ check. Physical iPhone checks owed by each step go in
   A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and a day's save never cancels
   the delete the Clear queued unless that day has plays after it.
 
+### Apple Music catalog insights (Deep Cuts, Taste vs the Charts)
+
+Two Insights cards, built on `AppleMusicCatalogInsightsLoader` (pure parts in `StatsCatalogInsights`), present only
+while an Apple Music source is enabled and MusicKit is authorized, never in the reel or share image. Owner's decisions:
+they cover all listening in the period and source scope, Plex included, matched to Apple's catalog by name ("Yes, all
+listening"); Deep Cuts shows an overall share, the standout artist, and a per-artist list; Charts compares with the
+country chart and the global one. Hidden media is never looked up or shown.
+
+- **Deep Cuts.** The period's top 20 artists by minutes, kept if they have at least 10 minutes over 3 songs and are not
+  hidden; the first 8 are looked up. Each: a catalog artist search by name (5 results), accepted only when its
+  `StatsArtistKey` equals ours; then one `MusicCatalogResourceRequest<Artist>` for `topSongs` (plus one `nextBatch`
+  when Apple pages them). A played song is a deep cut when its normalized title (case, accents, punctuation, and
+  "(Remastered 2011)", "- Single Version", "(feat. X)" removed; live and acoustic kept apart) is not among them. The
+  share is minutes on deep cuts over minutes on the artist's 60 longest-heard songs; the headline is the minutes-weighted
+  share over matched artists plus the highest-share artist. Fewer than 2 matched artists: no card. At most 8 searches and
+  16 fetches (24 requests, one at a time) per load; Apple's answers are kept for the session by artist, so a new period
+  only looks up artists not seen yet, and the card itself is worked out again each load. A failed lookup is not kept.
+- **Taste vs the Charts.** The top 50 songs and top 25 artists by minutes (hidden left out) against the user's
+  storefront chart (`MusicCatalogChartsRequest` `.mostPlayed`, songs, 50 a page via `limit`/`offset`, up to 4 pages: the
+  SDK exposes both; the 50 cap is Apple's documented maximum, not checkable in the SDK) and the daily global top. A song matches on normalized title plus the
+  same artist, or an artist who is part of the chart's credit ("Zedd" on "Zedd, Alessia Cara"); an artist matches when
+  any chart credit names them. Charts are cached for six hours; they are today's, not the period's, and the detail says so.
+  The SDK does not say what `.dailyGlobalTop` returns for songs: Apple publishes it as a playlist chart ("Top 100:
+  Global"). The loader asks for songs and playlists together and, when the song chart is empty, reads the first playlist's
+  tracks as the ranking (one more request). **Unverified without a real account**: if Apple returns neither, the card
+  shows the country line alone.
+- **Privacy.** Only the artists' names go to Apple (the searches); the charts comparison is done on the device.
+  `app-policies/listening-history.md` carries the invariant. Logs hold counts and error codes only.
+- **Platforms.** MusicKit catalog calls follow the existing Apple catalog gating (`#if os(iOS) || os(tvOS)`); on macOS
+  the loader reports itself unavailable and the cards are absent.
+
 ## 7. Risks
 
 - The re-architecture's step 6 freezes screens while it runs. Stats screens

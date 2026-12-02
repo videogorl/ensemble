@@ -61,7 +61,7 @@ extension StatsService {
         case .artistOrbit:
             guard let artistID else { return InsightBreakdown() }
             return await orbitBreakdown(snapshot, artistID: artistID, hiddenIDs: hiddenIDs)
-        case .streak, .milestones, .playlists: return InsightBreakdown()
+        case .streak, .milestones, .playlists, .deepCuts, .charts: return InsightBreakdown()
         }
     }
 

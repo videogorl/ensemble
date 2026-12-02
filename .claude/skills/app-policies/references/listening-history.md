@@ -26,7 +26,10 @@ Listening history is personal data about what the user plays.
 - An imported play is dropped when Ensemble already recorded the same play
   (same source and track, within the track's length), so no play counts twice.
 - Imports read only the signed-in user's own plays, never other accounts'.
-- History stays in the app's own store and is sent to no third party.
+- Insights that compare with Apple Music's catalog (Deep Cuts, Taste vs the Charts) exist only while an Apple Music
+  source is enabled and MusicKit is authorized, and cover all listening in the period, Plex included. They send Apple
+  only the names of the period's top artists, as catalog searches; never counts, minutes, song titles or hidden media.
+  A failed lookup leaves the card out.
 - A source that keeps only a running play count (Apple Music) adds one listen per added play when a song's count
   rises between the passes that read it, minus the completed plays Ensemble recorded itself in that window, dated at
   the song's last-played date. Each song has its own baseline (count and time), kept by the importer and moved only
@@ -35,7 +38,7 @@ Listening history is personal data about what the user plays.
   count fell. A window that contains a Clear or a switch-off writes nothing and re-baselines. Count rows are reconciled
   by count, never by timestamp: they are exempt from the nearby-play rule, and an Ensemble play that arrives from
   another device inside a count row's window removes one of that window's rows.
-- History stays in the app's own store and is sent to no third party. iCloud sync of it is switched off (`ListeningSyncService.isAvailable`) until Clear is redesigned; nothing uploads, reads or deletes in the zone meanwhile. The designed exception is the user's private
+- History stays in the app's own store and, apart from those artist-name lookups, is sent to no third party. iCloud sync of it is switched off (`ListeningSyncService.isAvailable`) until Clear is redesigned; nothing uploads, reads or deletes in the zone meanwhile. The designed exception is the user's private
   iCloud database (the `EnsembleListening` zone), which carries only rows of origin `ensemble`. Rows imported from Plex and Apple
   play-count rows (`appleCountDelta`) are derived on each device from its source and never uploaded.
 - Each device writes only its own iCloud day records. A row names its author in its id, a device uploads only the
