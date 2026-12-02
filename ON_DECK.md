@@ -1388,3 +1388,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   owner's `xcodebuild` was still running and the simulator was still booted. The new claim was released untracked.
 - Impact: a second runner can appear to own the device while the first runner still controls it.
 - Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.
+
+## Suspected: Full EnsembleCore test run hangs, and a rating-queue test flakes (2026-12-02)
+
+- Evidence: `swift test` on the whole `EnsembleCore` package stalled at 0% CPU for 20 minutes after
+  `StreamingAudioDecoderTests testDecoderEmitsPCMBeforeEndOfGeneratedMP3File` started. In another full run
+  `PlaylistDetailViewModelTests.testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` failed (`["older", "other-album"]`
+  instead of `["older"]`) and passed when run with `--filter PlaylistDetailViewModelTests|CloudPlaylist`. Neither area is touched
+  by the lookups branch; not checked against the base commit.
+- Impact: the whole-package check can't finish here; the rating test is order- or timing-sensitive.
+- Next step: run the MP3 decoder test alone on the base commit to see if it hangs there; make the rating test wait on its
+  completion instead of timing.
