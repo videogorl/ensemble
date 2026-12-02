@@ -224,7 +224,7 @@ struct EnsembleApp: App {
         #endif
         #if DEBUG
         if CloudPlaylistDebugRoute.handle(
-            url, cloudSync: AppRoot.container.cloudSyncService, syncSettings: AppRoot.container.syncSettingsManager
+            url, service: AppRoot.container.cloudPlaylistService
         ) { return }
         #endif
         guard let permalink = EnsemblePermalink(url: url) else {
@@ -392,6 +392,7 @@ struct EnsembleApp: App {
                 await AppRoot.container.offlineDownloadService.resumeDerivedArtifacts()
                 WatchCompanionBridge.shared.refresh()
                 if !isInitialActivation {
+                    await AppRoot.container.cloudPlaylistService.refresh(.foreground)
                     if AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh {
                         await AppRoot.container.syncCoordinator.resumePendingBackgroundRefresh()
                     }
@@ -444,6 +445,7 @@ struct EnsembleApp: App {
                 startPersistentLogSessionIfNeeded()
 
                 // Start monitoring when app becomes active (macOS)
+                AppRoot.container.cloudPlaylistService.setActive(true)
                 AppRoot.container.networkMonitor.startMonitoring()
                 AppRoot.container.webSocketCoordinator.start()
                 AppRoot.container.offlineBackgroundExecutionCoordinator.register()
@@ -452,6 +454,7 @@ struct EnsembleApp: App {
                 } else {
                     await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
                     await AppRoot.container.reconcileSyncOnForeground()
+                    await AppRoot.container.cloudPlaylistService.refresh(.foreground)
                 }
 
                 // Start periodic sync timer
@@ -538,6 +541,7 @@ struct EnsembleApp: App {
                 }
             case .background:
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 // Flush log session to disk but keep the file handle open so
                 // logs continue capturing during background activity.
                 AppRoot.container.persistentLogService.flushSession()
@@ -550,6 +554,7 @@ struct EnsembleApp: App {
                 AppRoot.container.syncCoordinator.stopPeriodicSync()
             case .inactive:
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 break
             @unknown default:
                 break

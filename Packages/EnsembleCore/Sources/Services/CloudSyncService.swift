@@ -158,7 +158,7 @@ public actor CloudSyncService {
     /// Debug automation: `ENSEMBLE_AUTOMATION_MODE=1` plus
     /// `ENSEMBLE_AUTOMATION_CLOUDKIT_UNREACHABLE=1` keeps the engine stopped and
     /// fails every fetch, to exercise the "unknown" path at launch.
-    private static var simulatesUnreachableCloudKit: Bool {
+    static var simulatesUnreachableCloudKit: Bool {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         return environment["ENSEMBLE_AUTOMATION_MODE"] == "1"
