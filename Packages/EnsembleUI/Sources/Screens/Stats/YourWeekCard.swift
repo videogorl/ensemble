@@ -1,6 +1,7 @@
 import Charts
 import EnsembleDesignTokens
 import EnsembleCore
+import EnsemblePersistence
 import SwiftUI
 
 /// Home's "Your week": this week's minutes, the change since last week, the top artist and a
@@ -37,6 +38,14 @@ struct YourWeekCard: View {
         .onChange(of: viewModel?.hiddenSnapshot) {
             Task { await viewModel?.reload() }
         }
+        // Listens arrive while Home is on screen (a history import, a finished song), so the card
+        // cannot rely on appearing again to pick them up.
+        .onReceive(
+            NotificationCenter.default.publisher(for: .listeningHistoryDidChange)
+                .debounce(for: .seconds(1), scheduler: RunLoop.main)
+        ) { _ in
+            Task { await viewModel?.reloadIfNeeded() }
+        }
         .task(id: viewModel?.revision) {
             guard let model = viewModel, model.snapshot != nil else { return }
             let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
@@ -46,19 +55,24 @@ struct YourWeekCard: View {
     }
 
     private func card(_ snapshot: StatsSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
+            // The heading every hub on Home has; the card itself no longer repeats the title.
+            EnsembleContentSectionHeader("Your Week")
+                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
+            cardLink(snapshot)
+        }
+    }
+
+    private func cardLink(_ snapshot: StatsSnapshot) -> some View {
         navigationCoordinator.routeLink(to: .view(.stats)) {
             HStack(alignment: .bottom, spacing: EnsembleDesign.Spacing.lg) {
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                    Text("Your Week")
-                        .font(EnsembleDesign.Typography.cardSubtitle.weight(.semibold))
-                        .foregroundColor(EnsembleDesign.Color.accent)
                     Text(StatsFormat.minutes(snapshot.totalSeconds))
                         .font(.title.weight(.bold))
                         .foregroundColor(EnsembleDesign.Color.primaryText)
                     if let comparison = StatsFormat.comparison(for: snapshot) {
-                        Text(comparison)
+                        StatsTrendLabel(comparison)
                             .font(EnsembleDesign.Typography.cardSubtitle)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
                     if let artist = topArtist {
                         Text("Top artist: \(artist.title)")

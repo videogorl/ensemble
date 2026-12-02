@@ -80,7 +80,7 @@ Each simulator runner owns:
 - one exact simulator UUID;
 - one unique DerivedData path;
 - one artifact/log directory;
-- one non-persisted XcodeBuildMCP session.
+- one `sim-<udid>` device lock.
 
 Use the UUID in every `xcodebuild`, `simctl`, screenshot, log, and UI command.
 Never use `booted`, `get_booted_sim_id`, a device name, or a saved profile when
@@ -250,33 +250,24 @@ and turn scrobbling off for that launch by adding
 
 ## Drive And Verify Simulator Input
 
-Prefer XcodeBuildMCP:
+Use Device MCP, and only Device MCP. It needs a simulator on iOS 27 or later;
+check older versions with scripted XCUITests.
 
-1. Set `simulatorId` and `derivedDataPath` with `persist: false`.
-2. Capture `snapshot_ui` and resolve a current `elementRef`.
-3. For a tap, use `touch` with `down: true`, `up: true`, and a short delay such
-   as `0.08` seconds.
-4. Use `swipe` or `gesture` for movement.
-5. Capture a new hierarchy, screenshot, or correlated app log immediately.
+1. Take the simulator's `device-lock`, track its UDID, then boot it by UDID with
+   `start_simulator`. The Device Testing skill has the lock rules.
+2. Name the UDID on every call that takes a `device`.
+3. Read the screen with `list_elements`, then act on a current `ref`.
+4. Check the new elements, a screenshot or a matching app log right away.
 
-On the Xcode 26.6/iOS 26.5 setup investigated on 2026-09-02, both
-`ios-simulator-mcp ui_tap` and XcodeBuildMCP's high-level `tap` returned success
-without changing UI state. Low-level touch down/up delivered concurrently to two
-different simulator UUIDs, and low-level swipe delivered correctly. Treat
-high-level tap as unavailable until a canary interaction visibly changes state.
-
-The iOS Simulator MCP may still inspect UI or capture screenshots if every call
-receives an explicit `udid`. Its default target selection chooses the first
-booted simulator and is not safe for concurrent runners.
+If Device MCP can't do the check, stop and report it. Don't switch tools.
 
 ## Match Input To The Surface
 
 | Surface | Input model | Agent rule |
 |---|---|---|
-| UUID-pinned simulator tool | Device coordinates or current element references | Preferred for concurrent lanes; verify every action on that UUID. |
+| Device MCP, pinned to a simulator UUID | Current element references or device coordinates | The only way to drive a simulator by hand; verify every action on that UUID. |
 | Device Hub canvas | Mac pointer and trackpad events translated into remote device touch | Reacquire the canvas after any resize, zoom, rotation, sidebar, or window change. The device UI isn't exposed as Mac accessibility elements. |
 | Device Hub, Apple TV | Keyboard navigation with Capture Keyboard on: arrow keys, Enter for Select, Escape for Back | Hold Enter to long-press (context menus, Home Screen edit). The on-screen remote buttons have no long-press. The view lags 2-4 s, so confirm each press with a screenshot. |
-| Simulator.app through Computer Use | Mac window interaction | Treat focus as shared global state and reacquire the window before every action. |
 | iPhone Mirroring | Regular Mac pointer and trackpad interaction, including scrolling | Use its current window geometry and Mac interaction semantics, not coordinates copied from Device Hub. It remains useful while the physical phone is locked or Device Hub's input channel is stale. |
 
 Use one coordinator-owned GUI lease for Mac GUI automation because focus and

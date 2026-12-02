@@ -102,19 +102,55 @@ An incomplete or failed import never deletes rows.
 Data fetches (sum and count by track, artist, album, hour, day), with a fetch
 limit of 100 for rankings. No full-table loads.
 
-The same song on two sources counts once. This reuses the existing
-cross-source merge identity; its owner is confirmed in step 3.
+The same song on two sources counts once. Stats groups by normalized title,
+artist and album (`StatsService.songKey`). This is looser than the library's
+merge key (`EnsembleMergeIdentity.track`), which also uses disc and track
+numbers and duration: listen rows do not store those. Two versions of a song
+on the same album therefore count as one in Stats.
 
 ### 4.4 iCloud sync
 
-A new zone next to `EnsembleSettings` in `EnsembleCloud`, on the same
-`CKSyncEngine` pattern. Each device uploads one record per day holding that
-day's Ensemble-origin rows. A device only ever writes its own records, so
-there are no conflicts, and a year is a few hundred records per device
-instead of ten thousand.
+A new zone, `EnsembleListening`, next to `EnsembleSettings` in `EnsembleCloud`. Apple says not to create
+several sync engines for one database, so the private database has one engine, owned by `SettingsCloudStore`
+(its serialized state, account changes and scheduling). A zone plugs in as a small `CloudZoneHandler`
+(`ListeningCloudStore`) that the owner registers and routes events to by zone ID; zones nobody hosts are
+ignored. Shared record helpers are in `CloudKitSupport`. Each device uploads one `ListeningDay`
+record per local day, named `<deviceID>.<yyyy-MM-dd>`, holding that day's rows the device wrote, as compressed
+JSON built at send time. A device only ever writes its own records, so there are no conflicts, and a year is a few
+hundred records per device instead of ten thousand. Other devices' days are upserted into `CDListen` by row id.
 
-Imported Plex rows are not uploaded; any device can fetch them from the
-server again (see open question 2).
+- Only origins in `ListenOrigin.synced` (`ensemble`) upload; Apple play-count rows are derived on each device. Imported Plex rows are not
+  uploaded; any device can fetch them from the server again (see open question 2).
+- Day records use UTC days (`<deviceID>.<yyyy-MM-dd>`), so a record's rows do not move with the device time zone.
+  A day with more than 1,500 rows continues in `<deviceID>.<day>~1`, `~2` and so on. A development install that wrote
+  local-day records keeps them; the same rows then also arrive under UTC names, which is harmless (upsert by id).
+- The author id is a Keychain item of the this-device-only class (`UserDefaults` only when the Keychain is
+  unavailable; an older `UserDefaults` id is adopted into the Keychain once and removed). A restore cannot be told
+  from the original, so a day record is never replaced blindly: records under this device's own name are read like
+  any other, a save conflict first merges the server's rows by id, and the resend is the union.
+- A stored row never goes backwards: an incoming copy with the same id that heard less, or is not completed while
+  the stored one is, is dropped, so the engine and the direct read can deliver a day in either order. The Clear
+  cutoff is read inside the write. A direct read that started before an account change or zone reset applies
+  nothing and saves no token.
+- The engine fetches and sends only the zones it hosts (settings and registered handlers). Settings fetches and sends
+  are scoped to the settings zone and return on settings alone; the listening read runs on its own. A batch holds
+  at most 100 records and 4 MB of payloads, and settings go out before any listening payload is built.
+- Uploads wait while Listening History is off; queued days resume when it is turned on. On start the last three
+  days are queued again, which covers a row saved just before a quit.
+- Authorship needs no new column: a row's id is `<deviceID>:<uuid>`. A device uploads the synced rows whose id
+  names it (ids from before this step, which name no one, are its own), so a row that arrived from another device
+  is never uploaded again. A downloaded row must carry the uploader's prefix, or it is refused.
+- The double-count rule applies to synced rows: a row that arrives completed removes the imported play it
+  duplicates, and a later import is dropped because a completed `ensemble` row covers it.
+- Other devices' days arrive without a push: `fetchChanges` also reads the zone's changes with its own saved
+  change token (applied by row id, so overlap with the engine's delivery is harmless; the token moves only past
+  pages that were applied, and deletions are ignored). It runs with the settings refresh, not more often.
+- Listening History off: nothing is recorded, so nothing new uploads; downloads are still applied.
+- Clear: deletes this device's day records from iCloud (including days whose first save was still queued; the
+  deletes survive a sign-out) and its local rows. Other devices' records stay. Downloaded
+  rows dated at or before the cleared-at time are not applied. Nothing is ever deleted or cleared from an
+  unavailable or partial CloudKit response, a remote deletion, an account change or a deleted zone; those only
+  make this device upload its days again.
 
 ### 4.5 Screens
 
@@ -123,7 +159,42 @@ All in `EnsembleUI`, charts with Swift Charts:
 - `StatsView`, `InsightsView`, ranked list pages (songs, artists, albums),
   card detail charts.
 - `TabItem.stats`, the Home card, the settings switch.
-- Later: orbit, milestones, highlight reel, share card, widget, watch.
+- Step 7, first slice: three more Insights cards, built on the same card pipeline. **Artist Orbit**: the top artist
+  in the centre, up to eight more on two rings sized by share, rings turning slowly on the detail page unless Reduce
+  Motion is on. **Milestones**: total-minute thresholds passed (counted over all earlier listening), biggest day,
+  longest streak, artists and songs heard, and the first listen for All Time, with a cumulative chart. **Playlists &
+  Stations**: time and plays per playlist, named from the library at read time, and one total for stations (a listen
+  records no station name); a playlist no longer in the library is "Deleted Playlist"; hidden playlists are not named.
+  Only plays made in Ensemble record where they came from, and the card says how much listening that covers.
+- Step 7, second slice: **Highlights**, a "Play Highlights" button under the Stats hero opens a story-style reel for
+  the period and source on screen: total minutes, top artist, song and album, up to two insights (Listening Clock,
+  Streak, On Repeat, Discovery, first found) and a summary. Pages without data are skipped and the reel is not offered
+  under three pages (`HighlightReel` in `EnsembleCore`). It auto-advances every 5 seconds, pauses on hold or while
+  VoiceOver runs, and holds a snapshot from when it opened. Full-screen cover on iPhone, sheet on iPad and Mac. The
+  summary and the Stats toolbar share one 1080 x 1920 image (`ImageRenderer`, artwork resolved first) with the period,
+  minutes, top artist, top three songs, top album artwork and the app name. Not on tvOS.
+- Step 7, third slice (Felicity's review): **Insight detail breakdowns**. A detail page keeps the range control,
+  the big number and one chart, then lists what made the number up, loaded when the page opens
+  (`StatsService.breakdown`, grouped fetches over the period; the card list does no extra work): Discovery names the
+  new artists (first heard date) and the top familiar ones; Devices, Genres, Decades and Sources give minutes, share
+  and top artists; the Clock lists top hours and weekday totals; On Repeat, Most Skipped and Top Album list their
+  songs. Rows (`InsightRow`) carry a subtitle, an optional entry (artwork, opens the artist or album, plays the
+  song) and a section header. **Streak is folded into Listening Time**: a fact ("8 days in a row · longest 47") and,
+  on the detail page, a calendar grid of weeks by weekdays (all time shows the last 53 weeks). `InsightKind.streak`
+  stays decodable so saved layouts load; it is never listed. The reel no longer offers a Streak page. The detail
+  breakdown for Playlists & Stations, Milestones and Artist Orbit is the card's own rows. Genres and Decades name
+  top artists (not albums), and new songs are not counted (they need a per-song first-heard query).
+- Stats header: the source picker is a toolbar item; the period stepper is pinned under the navigation bar
+  (`safeAreaInset`), shows just the dates, in the accent colour for the current period, and is absent for All Time.
+  Comparison lines carry a trend arrow (`StatsComparison`, `StatsTrend`).
+- Rank movement: Top Artists, Songs and Albums (Stats and the See All pages) mark each entry against the previous
+  period of the same range (`StatsService.previousRanking`, one grouped fetch, loaded after the list by
+  `StatsViewModel.loadMovements`; never for the Home card). Up or down arrow, a sparkle for an entry not heard before;
+  nothing when unchanged, for All Time, or when the previous period has no listening. Ranks are not capped at 100
+  there, so an entry that rose from 140th is an up arrow. Song rows on the native table show the movement in the
+  measure text ("54 min · ↑ from 5") because the number column is a fixed label.
+- A Minutes/Plays switch reorders rows already resolved for both measures instead of resolving them again.
+- Later: widget, watch.
 
 ## 5. Steps
 
@@ -135,9 +206,9 @@ Each step lands on `develop` and is useful alone.
 | 2. Plex import | The connector capability, paging, cursor, account filter, double-count rule. | A test against saved history pages; a live import from the local server matches the 2026-11-30 counts within the double-count rule. |
 | 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
-| 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
-| 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | Mac build with the real account. |
-| 7. Extras | Top playlists and stations, orbit, milestones, highlight reel, share card, iPad and Mac polish, then widget and watch. | Per feature. |
+| 5. iCloud | The listening zone and per-day records. **Built, switched off** (`ListeningSyncService.isAvailable = false`): Clear over iCloud is to be redesigned around a per-device cleared-at marker. The code stays compiled and tested; nothing reads, writes or deletes in the `EnsembleListening` zone while it is off. | Two-device check: play on one, see it on the other (waiting on the redesign). |
+| 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
+| 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel and share image (built, simulator and device checks owed), iPad and Mac polish, widget and watch. | Per feature. |
 
 Steps 1 and 2 start collecting data before any screen exists, so Stats has
 history on the day it appears.
@@ -167,13 +238,43 @@ check. Physical iPhone checks owed by each step go in
 - **All Sources** means the sources connected now. History from a
   disconnected source is kept but not counted.
 - **One song on two sources** counts together when its normalized title,
-  artist and album match.
+  artist and album match. Artist grouping ignores punctuation ("Panic At The
+  Disco" and "Panic! at the Disco" are one artist, as are "AC/DC" and "ACDC";
+  "AC DC" is not, and a name that is only punctuation such as "!!!" stays its
+  own artist). This is Stats only (`StatsArtistKey`); the library's merge
+  identity is unchanged. The spelling heard longest in the period is shown. A
+  name with a lost character (U+FFFD) groups with the one clean artist it
+  matches (`ArtistNameResolver`). Merging "A+B" with "AB" is an accepted
+  trade-off of the punctuation rule. One identity mapping, built from the
+  artist names of the shown period and the period before it, serves a load's
+  snapshot, previous-period ranking, cards and breakdowns, so an artist has
+  the same key in all of them; a damaged name that matches two clean names in
+  that union stays its own artist. The library copy used for artwork and
+  playback is the heaviest one heard under the spelling shown.
+- **Hidden artists** are never named in a breakdown row's subtitle; their
+  time stays in the row's numbers.
 - **Hidden media** never appears in Stats, but its time still counts in the
   totals.
 - **Clear Listening History** starts the log over from that moment. Plex
   plays from before the Clear are not imported again, from any source.
 - **Imported Plex plays** carry the device they were played on.
 - **Week** is the past seven days, not the calendar week.
+- **Every play is credited to the album artist**, matching Plex history and yearly recaps; a compilation counts
+  under "Various Artists". Ensemble records the album artist (falling back to the track artist).
+- **All plays follow the library's current names** (title, album artist, album) while their track exists in the
+  source's library, so a Plex rename or merge reaches past plays, Ensemble's own and imported alike. A play whose
+  track is gone keeps its snapshot. Rows this device wrote are uploaded to iCloud again when a refresh changes them;
+  another device's rows are corrected locally only, and a later download of its older copy can put the old name back
+  until the next library sync corrects it again.
+  A play is refreshed only when its stored title still loosely matches the library track's (case, accents and
+  punctuation ignored) and its stored album or its stored artist still loosely matches the library's current album
+  or album artist, so a Plex rating key reused for another song (even one with the same title) never relabels it.
+  An artist rename or merge keeps the album, an album rename keeps the artist; when both changed, or the row has
+  neither, the snapshot stays. A pure song-title rename therefore does not carry to past plays. An empty name, or the app's "Unknown Album" / "Unknown Artist" placeholder, never replaces a stored one. The artist is read from the
+  album's artist row first. Apple Music's library API does not expose the album artist, so Apple plays keep the
+  artist they were recorded with. The scan runs when a committed library sync changed artists, albums or tracks (a rejected stale apply does not count, and genres alone do not), and once per launch after a scan that completed.
+  A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and a day's save never cancels
+  the delete the Clear queued unless that day has plays after it.
 
 ## 7. Risks
 

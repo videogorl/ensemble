@@ -65,8 +65,8 @@ Before coordinate-based tapping, use Ensemble's built-in automation hooks:
   route, identifier, or structured log at the owning Ensemble code path.
 
 Each concurrent iOS/iPadOS runner owns one exact simulator UUID and one unique
-DerivedData path. Configure XcodeBuildMCP with non-persisted UUID-only defaults.
-Use `snapshot_ui`, low-level touch down/up, and verified swipes; do not accept an
+DerivedData path. Use Device MCP, naming that UUID on every call that takes a
+`device`; do not accept an
 input command's success response without a changed hierarchy, screenshot, or
 correlated app log. Device Hub and Computer Use are a serialized GUI lane, not
 per-runner transports. See `docs/reference/agent-runtime-testing.md`.

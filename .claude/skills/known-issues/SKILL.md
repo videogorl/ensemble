@@ -68,12 +68,6 @@ No unresolved critical issues are currently documented.
 - **Status:** Repeated CoreHaptics errors from UIKit keyboard haptics are simulator noise, not Ensemble haptics.
 - **Rule:** Ignore this in simulator logs unless accompanied by an app-owned haptics regression.
 
-### iOS 26.5 Simulator Automation Gaps
-
-- **Area:** `ios-simulator-mcp`/Homebrew `idb-companion`, XcodeBuildMCP list reordering and custom drag controls.
-- **Status:** Homebrew `idb-companion` 1.1.8 does not start automatically for ios-simulator-mcp, but an explicit companion on port `10882` supports screenshots, coordinate taps, and real native `List.onMove` drags on the iOS 26.5 simulator. XcodeBuildMCP can capture and tap the runtime semantic tree, but its drag transport currently fails with `FBSimulatorHIDEvent does not support touch move events`. Its semantic tap can land on a combined row label instead of a trailing add/remove control, and its generic target list omits custom adjustable controls; a label-specific query finds the Now Playing scrubber as a slider but serializes its numeric value as `nan` even when the displayed clock and seek behavior are correct. During iPad viewport Now Playing, Xcode snapshots can also retain covered root descendants even when `accessibilityHidden` and hit testing are active; Computer Use exposes only the modal controls and covered Xcode actions have no effect.
-- **Rule:** When ios-simulator-mcp reports connection failure on `localhost:10882`, start `idb_companion --udid <simulator-udid> --grpc-port 10882 --log-level info` and keep that process alive for the interaction run. Use Xcode runtime snapshots for semantic discovery, then ios-simulator-mcp screenshots and coordinates for trailing controls or native reorder handles. For labels beginning with `-`, refresh the snapshot and use Xcode `touch` on the element reference. Query custom adjustable controls by label and verify their behavior from visible state changes rather than trusting the serialized numeric value. For viewport Now Playing modal-focus checks, use Computer Use's Simulator accessibility tree and confirm a covered Xcode action has no visible effect.
-
 ### macOS Instrumental Mode Quality Gap
 
 - **Area:** `AudioPlaybackEngine` instrumental/vocal attenuation path.

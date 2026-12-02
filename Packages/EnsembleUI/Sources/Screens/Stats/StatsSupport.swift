@@ -9,6 +9,7 @@ enum StatsIdentifiers {
     static let periodPrevious = "stats.period.previous"
     static let periodNext = "stats.period.next"
     static let periodTitle = "stats.period.title"
+    static let periodBar = "stats.period.bar"
     static let sourceMenu = "stats.source"
     static let heroTitle = "stats.hero.title"
     static let heroChart = "stats.hero.chart"
@@ -17,7 +18,12 @@ enum StatsIdentifiers {
     static func row(_ kind: StatsRankingKind, rank: Int) -> String { "stats.\(kind.rawValue).row.\(rank)" }
     static let metricPicker = "stats.ranking.metric"
     static let saveAsPlaylist = "stats.ranking.saveAsPlaylist"
+    static let replayShelf = "stats.replay"
+    static let replaySeeAll = "stats.replay.seeAll"
+    static let replayPage = "stats.replay.page"
+    static func replayRow(rank: Int) -> String { "stats.replay.row.\(rank)" }
     static let yourWeekCard = "home.yourWeek"
+    static let share = "stats.share"
 }
 
 enum StatsRankingKind: String {
@@ -78,7 +84,28 @@ enum StatsFormat {
     }
 
     static func plays(_ count: Int) -> String {
-        count == 1 ? "1 play" : "\(count.formatted()) plays"
+        counted(count, "play", "plays")
+    }
+
+    /// "45%"; a share that exists but rounds to nothing is "<1%".
+    static func percent(_ fraction: Double) -> String {
+        let rounded = Int((fraction * 100).rounded())
+        return rounded == 0 && fraction > 0 ? "<1%" : "\(rounded)%"
+    }
+
+    static func spokenPercent(_ fraction: Double) -> String {
+        let rounded = Int((fraction * 100).rounded())
+        return rounded == 0 && fraction > 0 ? "less than 1 percent" : "\(rounded) percent"
+    }
+
+    /// "1 minute", "1,234 minutes".
+    static func counted(_ count: Int, _ singular: String, _ plural: String) -> String {
+        "\(count.formatted()) \(count == 1 ? singular : plural)"
+    }
+
+    /// For an artist or album, whose count is plays of its songs, not listens of the whole thing.
+    static func songPlays(_ count: Int) -> String {
+        counted(count, "song play", "song plays")
     }
 
     /// "Nov 24 – 30, 2026", "November 2026", "Jun – Nov 2026", "2026" or "All Time".
@@ -89,8 +116,7 @@ enum StatsFormat {
         switch period.range {
         case .week:
             // A week is the seven days ending with its last day, not a calendar week.
-            let days = (interval.start..<last).formatted(.interval.month(.abbreviated).day())
-            return period.offset == 0 ? "Past 7 days · \(days)" : days
+            return (interval.start..<last).formatted(.interval.month(.abbreviated).day())
         case .month:
             return interval.start.formatted(.dateTime.month(.wide).year())
         case .sixMonths:
@@ -125,13 +151,162 @@ enum StatsFormat {
         }
     }
 
-    /// "12% more than last week", or nil when there is nothing to compare.
-    static func comparison(for snapshot: StatsSnapshot) -> String? {
+    /// "12% more than last week" with its direction, or nil when there is nothing to compare.
+    static func comparison(for snapshot: StatsSnapshot) -> StatsComparison? {
         guard let change = snapshot.changeFraction else { return nil }
         let percent = Int((abs(change) * 100).rounded())
         let name = previousName(for: snapshot.period)
-        if percent == 0 { return "About the same as \(name)" }
-        return "\(percent)% \(change > 0 ? "more" : "less") than \(name)"
+        if percent == 0 { return StatsComparison(text: "About the same as \(name)", trend: .same) }
+        return StatsComparison(
+            text: "\(percent)% \(change > 0 ? "more" : "less") than \(name)",
+            trend: change > 0 ? .up : .down
+        )
+    }
+}
+
+/// A comparison sentence and which way it points; views draw the arrow, so none parses the text.
+struct StatsComparison {
+    let text: String
+    let trend: StatsTrend
+}
+
+extension StatsTrend {
+    var symbolName: String {
+        switch self {
+        case .up: return "arrow.up.right"
+        case .down: return "arrow.down.right"
+        case .same: return "arrow.right"
+        }
+    }
+}
+
+/// A sentence that compares with an earlier period, with a trend arrow in the sentence's own colour.
+struct StatsTrendLabel: View {
+    let text: String
+    let trend: StatsTrend
+    var color: Color = EnsembleDesign.Color.secondaryText
+
+    init(_ comparison: StatsComparison, color: Color = EnsembleDesign.Color.secondaryText) {
+        text = comparison.text
+        trend = comparison.trend
+        self.color = color
+    }
+
+    init(text: String, trend: StatsTrend, color: Color = EnsembleDesign.Color.secondaryText) {
+        self.text = text
+        self.trend = trend
+        self.color = color
+    }
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: trend.symbolName).font(.footnote.weight(.semibold))
+        }
+        .foregroundColor(color)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+extension RankMovement {
+    /// "up 2 from 5", "down 1 from 3" or "new this week"; nil when there is nothing to say.
+    func accessibilityText(for period: StatsPeriod) -> String? {
+        switch self {
+        case .up(let places, let from): return "up \(places) from \(from)"
+        case .down(let places, let from): return "down \(places) from \(from)"
+        case .new: return "new \(StatsFormat.phrase(for: period))"
+        case .same: return nil
+        }
+    }
+
+    /// A short mark for lists that are plain text: an arrow and the place it came from, or "New".
+    var shortText: String? {
+        switch self {
+        case .up(_, let from): return "↑ from \(from)"
+        case .down(_, let from): return "↓ from \(from)"
+        case .new: return "New"
+        case .same: return nil
+        }
+    }
+}
+
+/// An arrow or a "new" sparkle beside a rank number. It always takes the same room, so rank numbers
+/// stay in line whether or not a row moved.
+struct RankMovementMarker: View {
+    let movement: RankMovement
+    let period: StatsPeriod
+    var width: CGFloat = 14
+
+    private var symbol: String? {
+        switch movement {
+        case .up: return "arrow.up"
+        case .down: return "arrow.down"
+        case .new: return "sparkle"
+        case .same: return nil
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: width)
+        .accessibilityHidden(symbol == nil)
+        .accessibilityLabel(movement.accessibilityText(for: period) ?? "")
+    }
+}
+
+/// One ranked row, shared by the Stats overview and the three See All pages so they cannot drift apart: rank
+/// and movement marker (a column of its own), artwork, name and an optional subtitle, and optionally the
+/// figure it is ranked by.
+struct StatsRankedRowLabel: View {
+    var kind: StatsRankingKind = .songs
+    let rank: Int
+    let entry: StatsEntry
+    let items: StatsLibraryItems
+    let movement: RankMovement
+    let period: StatsPeriod
+    var subtitle: String?
+    var trailing: String?
+
+    var body: some View {
+        HStack(spacing: EnsembleDesign.Spacing.md) {
+            HStack(spacing: 0) {
+                Text("\(rank)")
+                    .font(.title3.weight(.bold).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                    .frame(width: 28)
+                RankMovementMarker(movement: movement, period: period)
+            }
+            StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(EnsembleDesign.Typography.rowPrimary)
+                    .foregroundColor(EnsembleDesign.Color.primaryText)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: EnsembleDesign.Spacing.sm)
+            if let trailing {
+                Text(trailing)
+                    .font(EnsembleDesign.Typography.cardSubtitle.monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 

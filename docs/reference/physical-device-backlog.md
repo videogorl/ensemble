@@ -1417,6 +1417,28 @@ Still owed on the iPhone 16 Pro / iPad:
 - Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
 - Mac: the visualizer and Aurora on together.
 
+## Aurora edges, minimum width and loud songs (2026-12-01, `t3/8603e417`)
+
+Checked offline on the Mac only. The real shader matches the approved look within 1/255. With 48 bands the glow reaches
+11.25% past each side of them (7.1% in Low Power Mode), inside the 12.5% margin; with 24 bands and all three layers (Macs
+with two cores) it reaches 20%, so a faint edge can remain there. The real analysis code, run on four loud Plex songs
+(-10.1 to -6.1 LUFS), dropped from 66-89% of on-screen levels at the ceiling to 0-1%, with 3.4 to 5.2 times the movement.
+Felicity tried the changes up to `3af3b535` and liked them.
+
+After that, the width limit rose from 900 to 1080 pt, large screens went from 48 to 60 bands (phones keep 48), and the
+attack time dropped from 30 to 15 ms. Offline, Aurora reaches 80% of a short burst's height in 43 ms instead of 69 ms,
+and 60 updates a second was no faster. On Minibar, a Retina Mac surface takes 5.15 ms of GPU time a frame, up from
+3.60 ms. With 60 bands the glow reaches 9.4% past each side. These later changes haven't been seen in the running app.
+
+- iPad: scrolling, heat and battery with Aurora on at the new width and band count.
+- Beats look quicker but don't flicker, on both a loud and a quiet song.
+- Mac and iPad, content area wider than about 1,350 pt: both edges of Aurora fade out with no straight cut, with the
+  sidebar open and closed. Aurora stays centered on the mini player and never draws over the sidebar.
+- iPhone, and a Mac or iPad content area narrower than 480 pt: Aurora is cropped evenly on both sides, not squeezed.
+- A loud song keeps moving, and a long loud section settles over a few seconds without visible pumping. A quiet song
+  looks the same as before. Check a loud-to-quiet track change too.
+- Apple TV and external display: Aurora is still centered, and its edges fade out.
+
 ## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
 
 Run on the iPhone SE on 2026-11-28 through Device MCP (Debug build 202611281019.0476, commit 0de4e7a6; two Plex
@@ -1570,6 +1592,91 @@ Built and unit-tested (StatsInsights, layout decoding); nothing here ran on a si
 - Mac: the Edit Cards sheet, chart sizes at narrow and wide widths. Dynamic Type at the largest size, light and dark.
 - Real data: with the 2026 Plex import loaded, the clock peak, streak and discovery counts look plausible against Plex's own history.
 
+## Stats step 6: Apple Music play counts (feat/stats-replay-view)
+
+Built and unit-tested (`ListeningPlayCountImporterTests`, `AppleMusicReplayDecodingTests`); nothing here ran on a
+simulator or device.
+
+- First Apple Music library sync after this build writes no listens (Stats shows no Apple Music plays from the
+  existing counts). A song added to the library later also starts with no plays.
+- Play a song in Apple's own Music app, then sync Apple Music in Ensemble (the library read is full once a day;
+  use the manual refresh): Stats shows one new play for that song, dated near the time it was played.
+- Play a song inside Ensemble from Apple Music, then sync: still one play, not two.
+- Turn Listening History off, play in Apple's Music app, turn it on and sync: the gap does not appear as plays.
+- Clear Listening History, then sync: plays from before the Clear do not return, and the first sync after it
+  writes nothing for the songs played in between (the window spans the Clear).
+- Two devices: play an Apple Music song in Ensemble on device A and sync Apple Music on device B before A's
+  iCloud day arrives; after it arrives B shows one play, not two.
+- Confirm Apple's play count really rises for a song played through Ensemble's player (the rule assumes it does).
+- Apple Music Replay shelf (iPhone/iPad, Apple Music connected, authorised): Stats shows "Apple Music Replay" with
+  the year and four rows (rank, title, artist) above the Insights teaser; tapping a row plays the list from there.
+  See All opens a ranked list (rank, title, artist, no minutes) with Play and Shuffle.
+- The shelf is absent with a Plex-only source selected, with Apple Music not connected or not authorised, in
+  airplane mode, and on a Mac. It never shows an error and Stats loads at the same speed without it.
+- Confirm the `filter[year]=latest&views=top-songs` query returns the same ranking as the 2026-11-30 capture and
+  that songs missing from the catalog lookup are simply absent.
+- Hide an Apple Music artist whose song is in Replay: the shelf and the list drop it (ranks renumber) and Play and
+  Shuffle skip it.
+
+## Stats: plays follow library renames, credited to the album artist (feat/stats-replay-view)
+
+Unit-tested on an in-memory store only; not run against a real library.
+
+- First sync after this build: Ensemble's own past plays switch from the track artist to the album artist, and the
+  affected iCloud days upload again once. A second device shows the new names after it downloads them (or after its
+  own library sync). Features no longer count under the featured artist.
+- A compilation's plays count under "Various Artists".
+- Apple Music: rows carry the library song id, so they follow the library's names too (Apple's album artist is the
+  song's artist, so nothing visible changes).
+
+- After a Plex library sync, rename an artist in Plex (or merge two): once the sync finishes, Stats shows the new
+  name for the old plays (imported and your own) of that artist's tracks (Top Artists, Insights). Plays of a deleted track keep the old name.
+- Unknown until the merge is done: whether Plex keeps each track's rating key when two artists merge. If keys change,
+  old plays keep their old artist name (they only follow while the track's key still exists).
+- Cost: one pass over the imported rows per sync in pages of 500; a normal sync writes nothing.
+
+## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
+
+**Waiting on the sync redesign.** Listening sync is switched off in code (`ListeningSyncService.isAvailable`), so none
+of the iCloud two-device items here, and the two-device Apple Music item under step 6, can be run until it is back.
+
+Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
+Needs two devices on one Apple ID, with the Listening History switch on.
+
+- Play a song past 90% on device A. After a foreground or a push, device B's Stats count it (the row appears with
+  device A's name). Device B must not upload it back: the `EnsembleListening` zone holds only `<deviceID>.<day>`
+  records per device (CloudKit dashboard, or log lines `Listening cloud: sent ...`).
+- Play on both within the same minute: each device's Stats show both plays once.
+- Play a song on A that Plex also scrobbles, with B importing Plex history: B shows one play, in either order
+  (import before or after A's row arrives).
+- A device that already had a log (from step 1) uploads it once on first launch with this build; the other device
+  then sees the older days.
+- Clear Listening History on A: A's own day records vanish from the zone; B's records stay; B keeps showing A's
+  old plays until B is cleared; A does not show B's plays from before the Clear but does show later ones.
+- Switch the history off on A and play: nothing new on B. Switch it on: plays sync again.
+- Account change: sign A out of iCloud and into another account (and back): the local log stays; days upload to
+  the new account's zone. Sign out with no network and back in: queued days send.
+- Airplane mode while playing, then online: the day uploads.
+- A new device (fresh install) on the same account downloads the older days after its first fetch. Check that a
+  manual fetch (foreground) reaches the server and does not wait for a push (see ON_DECK: CKSyncEngine manual fetch).
+- No-push arrival: play a song on the phone. A running Mac shows it within about a minute (its 60 s refresh) without
+  a push, and a relaunched Mac shows it on launch. Log line: `Listening cloud: read the zone directly, applied N days`.
+- Restore: restore a backup of the phone onto a second device (or an old install that kept its author id in
+  `UserDefaults`), play on both, and confirm neither device's history disappears from the other; the new install's
+  author id is in the Keychain only.
+- Clear while a day is still uploading (play, then Clear within a few seconds): after Clear, no record of that day
+  remains in the CloudKit dashboard, and the other device does not get the day back.
+- Sign out of iCloud right after Clear and sign back in: the deletes still go out.
+- Switch Listening History off, play (nothing is recorded), turn it on: queued days upload without a relaunch.
+- Time zone: change the phone's time zone and play across local midnight; a day's plays stay in one UTC-day record.
+- A very long day (over 1,500 plays) is not realistic by hand; the chunking is covered by unit tests only.
+- Settings: change a setting on the Mac while the listening backlog is still downloading on a new device; the setting
+  arrives without waiting for the backlog.
+- Upgrade: on an install that already has saved settings engine state and unsent settings edits, update to this
+  build. Settings still sync both ways (change one on each device), unsent edits upload once without re-downloading
+  everything, and listening history syncs both ways (the zone is created on first launch; the log's days upload once).
+  An install that ran the earlier build with its own listening engine behaves the same.
+
 ## Remove from the playlist a queued song came from, 2026-11-30
 
 Commit `2eae3dc8`. Package tests and the iOS, macOS and tvOS builds pass. Nothing has run in the app: two iPhone SE
@@ -1592,6 +1699,82 @@ Still owed, with disposable "ZZ Test…" playlists of Plex songs:
 - iPad and Mac native menus.
 - `PlaybackDeviceAcceptanceUITests.testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom` has never run. Its
   fixed dismissal tap sits near a destructive menu item; check it before trusting it.
+
+## Stats: Your Week card in the Feed order
+
+- Feed on iPhone, iPad and Mac: Your Week is the first section for an existing install, with the other hubs in
+  their previous order.
+- Edit: a "Your Week" row appears in the Home Screen list like the hubs; drag it between hubs, Done, and the card
+  sits there after a relaunch. Reset puts it back on top.
+- With Listening History off or no history: no gap and no doubled spacing at the top, in the middle or at the end
+  of the order; the card appears once history exists without a relaunch.
+- The card still opens Stats, and `home.yourWeek` is reachable.
+- A build from before this change reading the saved order: it should show the hubs unchanged (the card's id is
+  skipped); its next edit drops the card's position.
+
+## Stats step 7: Orbit, Milestones, Playlists & Stations (stats-step7-cards)
+
+Built and unit-tested (StatsInsightsTests); the screens were only built (iOS, macOS, tvOS), never run.
+
+- Insights shows Artist Orbit, Milestones and Playlists & Stations after the existing cards; a layout saved before
+  this change keeps its order and gains the three at the end, shown. Edit Cards lists them.
+- Artist Orbit: needs three artists with listening, else absent. Top artist in the middle, up to eight on two rings,
+  circle size by share. Compact card shows plain discs; the detail shows artwork and names. Check names do not collide
+  at eight artists on iPhone, iPad and Mac, at the largest Dynamic Type, light and dark.
+- Orbit motion: the rings turn slowly on the detail page with names staying upright; with Reduce Motion on, nothing
+  moves; leaving the page stops it (check CPU and battery in Instruments, since only the detail page animates).
+- Orbit VoiceOver: reads "Artist orbit" and then each artist with its percent, not the circles.
+- A hidden artist never appears in the orbit; hide the top one and the next takes the middle.
+- Milestones: compact card shows the headline and three lines; detail has the cumulative line with a dot where
+  1,000 / 5,000 / 10,000 / 25,000 / 50,000 / 100,000 minutes were passed. Thresholds count all earlier listening, so a
+  week can show "passed 10,000 minutes". All Time adds "Your first listen". Check against the real log.
+- Playlists & Stations: only plays started in Ensemble from a playlist or radio carry a context. Play a playlist, then a
+  station; the card names the playlist, totals stations as one row, and says what share of listening has a recorded
+  origin. Tapping a playlist row opens that playlist (iPhone, iPad, Mac); Stations and Deleted Playlist rows do not
+  open anything. Delete a played playlist in Plex and resync: it moves into "Deleted Playlist".
+- A playlist on two sources with the same title shows as one row and opens the first copy.
+
+## Stats step 7: Highlights and share image (stats-step7-reel)
+
+Built and unit-tested (HighlightReelTests covers page selection); the screens were only built (iOS, macOS, tvOS),
+never run. Everything visual is unchecked.
+
+- "Play Highlights" appears under the hero numbers on Stats when at least three pages have data; absent for an
+  almost-empty period. Change the range and source: pages follow them. Not offered on tvOS.
+- iPhone: the reel is a full-screen cover. Check the progress segments, the ~5 s auto-advance, tap right and left halves,
+  press-and-hold to pause (the segment stops), swipe down to close, the close button, and that the last page (summary)
+  stays and does not loop. Check safe areas at the top on a Dynamic Island iPhone.
+- iPad: sheet with the 9:16 layout; Mac: a 405 x 720 sheet. On the Mac check arrow keys, Space (pause), and Escape.
+- Pages: total minutes with comparison; top artist, song, album with artwork and the next four; two insight pages (the
+  first two of Listening Clock, Streak, On Repeat, Discovery that exist); summary. A hidden artist, song or album never
+  appears; its minutes still count in the total. A reload behind the reel (play something, hide media) leaves it as it was.
+- Colour: accent gradient with no profile photo; heavy blur of the photo when one is set. Check legibility of the white
+  text on a bright and on a dark photo, and with the app's different accent colours.
+- Reduce Motion: pages cross-fade with no scale or offset. VoiceOver: auto-advance stops, each page reads as one
+  sentence, swipe up and down (adjustable) moves between pages, Close and Share are reachable.
+- Backgrounding with the reel open stops the timer; closing the reel leaves nothing running. No audio starts or changes.
+- Share (summary page, and the Share item in Stats' toolbar): the share sheet gets a 1080 x 1920 PNG with the period,
+  minutes, top artist, top three songs, top album artwork and the "Ensemble" name, and nothing else (no account,
+  server or device names, no hidden media). Check the artwork shows even when it was not on screen yet, the placeholder
+  tile for an album that left the library, saving to Photos, and sharing to Messages and Instagram Stories.
+- Artwork is resolved inside the share export, so the sheet can take a moment on a cold cache; check it does not feel
+  stuck, and that sharing twice works.
+
+## Stats review round: detail breakdowns, header, rank movement
+
+Built and unit-tested (breakdowns, rank movement, layout decoding); the screens were built only, never run.
+
+- Insight detail pages: each shows its breakdown under the chart (a spinner while it loads). Check artwork on rows,
+  tapping an artist or album row (opens it), a song row (plays it), no hidden media by name, and that the Insights list
+  itself scrolls as quickly as before. Listening Time: the calendar grid (week, month, year, all time with its "last 53
+  weeks" note), current and longest streak above it, scrolls sideways ending on today.
+- Saved Insights layouts from before the Streak card was retired: the card is gone, nothing else moves.
+- Header: source picker in the navigation bar next to the title (iPhone, iPad, Mac window toolbar); the period bar
+  stays under the navigation bar while scrolling and does not fight the large title; All Time has no bar; the label is
+  accent coloured for the current period only; trend arrows on the hero, Your Week, the reel and Listening Time.
+- Rank movement: arrows and sparkles beside the rank on Stats and the See All pages after a moment; stepping back
+  compares with the period before; a first period of history and All Time show none; the measure switch on the song
+  list reorders without the list disappearing; VoiceOver reads "up 2 from 5", "new this week".
 
 ## Search scope when Apple Music is hidden, 2026-11-30
 

@@ -1,7 +1,9 @@
 import CloudKit
 import EnsembleCloud
 import EnsembleDomain
+import EnsemblePersistence
 import Foundation
+import os
 #if os(macOS)
 import Security
 #endif
@@ -27,6 +29,9 @@ public actor CloudSyncService {
     public nonisolated let settingsStore: SettingsCloudStore
     /// False when the build lacks the CloudKit container entitlement.
     public nonisolated let isCloudKitEnabled: Bool
+    /// The `EnsembleListening` zone's sync; nil while `ListeningSyncService.isAvailable` is off, without
+    /// the entitlement, or without a listening log. Nil means nothing touches that zone.
+    public nonisolated let listeningSync: ListeningSyncService?
 
     private var profileTransportState: ProfileTransportState = .unknown
     private var fetchTask: Task<Bool, Never>?
@@ -43,15 +48,28 @@ public actor CloudSyncService {
     public init(
         containerIdentifier: String = "iCloud.com.videogorl.ensemble",
         isCloudKitAvailable: Bool? = nil,
-        directory: URL = SettingsCloudStore.defaultDirectory
+        directory: URL = SettingsCloudStore.defaultDirectory,
+        listeningHistory: ListeningHistoryRepositoryProtocol? = nil,
+        listeningSyncAvailable: Bool = ListeningSyncService.isAvailable
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
         isCloudKitEnabled = isAvailable
-        settingsStore = SettingsCloudStore(
+        let settings = SettingsCloudStore(
             containerIdentifier: containerIdentifier,
             directory: directory,
             isEnabled: isAvailable
         )
+        settingsStore = settings
+        // Without a readable author id (Keychain locked before first unlock) listening sync stays
+        // off for this launch rather than making a second id.
+        listeningSync = listeningHistory.flatMap { history in
+            guard listeningSyncAvailable, isAvailable, let deviceID = ListeningSyncService.deviceID() else { return nil }
+            return ListeningSyncService(
+                store: ListeningCloudStore(deviceID: deviceID, host: settings, directory: directory),
+                repository: history,
+                deviceID: deviceID
+            )
+        }
         if !isAvailable {
             profileTransportState = .unavailable
             EnsembleLogger.error(
@@ -74,12 +92,35 @@ public actor CloudSyncService {
         onRemoteSettingChanged = handler
     }
 
+    private enum Startup { case idle, wiring, started }
+    private nonisolated let startup = OSAllocatedUnfairLock(initialState: Startup.idle)
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// Called synchronously before the handlers are wired asynchronously and `start()` follows:
+    /// until `start()` returns, fetches wait, so nothing can start the engine without the handlers.
+    public nonisolated func beginWiring() {
+        startup.withLock { if $0 == .idle { $0 = .wiring } }
+    }
+
+    private func waitForStart() async {
+        guard startup.withLock({ $0 == .wiring }) else { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+
     /// Starts the sync engine and routes its remote changes to the handlers.
     public func start() async {
+        defer {
+            startup.withLock { $0 = .started }
+            startWaiters.forEach { $0.resume() }
+            startWaiters = []
+        }
         guard isCloudKitEnabled, !Self.simulatesUnreachableCloudKit else { return }
         await settingsStore.setChangeHandler { [weak self] names in
             await self?.routeRemoteChanges(names)
         }
+        // The listening zone joins the settings engine before it starts, so no fetched record of
+        // that zone is missed.
+        await listeningSync?.start()
         await settingsStore.start()
     }
 
@@ -115,16 +156,33 @@ public actor CloudSyncService {
     }
 
     private func performFetch() async -> Bool {
+        await waitForStart()
+        let fetched: Bool
         do {
             if Self.simulatesUnreachableCloudKit { throw CKError(.networkUnavailable) }
             try await settingsStore.fetchChanges()
             profileTransportState = .available
             lastSuccessfulFetch = Date()
-            return true
+            fetched = true
         } catch {
             await updateTransportState(for: error)
             Self.logCloudKitError(error, context: "fetchChanges")
-            return false
+            fetched = false
+        }
+        // Not awaited: settings callers get their answer from settings alone, however large the
+        // listening backlog is.
+        Task { await self.fetchListeningChanges() }
+        return fetched
+    }
+
+    /// The engine fetch above covers the listening zone too; this retries days it could not apply.
+    /// Its failure does not change the settings result.
+    private func fetchListeningChanges() async {
+        guard let listeningSync, !Self.simulatesUnreachableCloudKit else { return }
+        do {
+            try await listeningSync.fetchChanges()
+        } catch {
+            Self.logCloudKitError(error, context: "listening fetchChanges")
         }
     }
 

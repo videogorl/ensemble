@@ -27,7 +27,7 @@ struct MetalAuroraSurface: View {
     let preferredFrameInterval: Double
     let isPaused: Bool
     let surfaceTier: AuroraMetalSurfaceTier
-    let activeContentMaxWidth: CGFloat?
+    let activeWidth: CGFloat
     let bellWidth: CGFloat
     let bandCount: Int
     let maxHeight: CGFloat
@@ -47,7 +47,7 @@ struct MetalAuroraSurface: View {
             preferredFrameInterval: preferredFrameInterval,
             isPaused: isPaused,
             surfaceTier: surfaceTier,
-            activeContentMaxWidth: activeContentMaxWidth,
+            activeWidth: activeWidth,
             bellWidth: bellWidth,
             bandCount: bandCount,
             maxHeight: maxHeight,
@@ -70,7 +70,7 @@ extension MetalAuroraSurface {
         let preferredFrameInterval: Double
         let isPaused: Bool
         let surfaceTier: AuroraMetalSurfaceTier
-        let activeContentMaxWidth: CGFloat?
+        let activeWidth: CGFloat
         let bellWidth: CGFloat
         let bandCount: Int
         let maxHeight: CGFloat
@@ -93,7 +93,7 @@ extension MetalAuroraSurface {
                 preferredFrameInterval: preferredFrameInterval,
                 isPaused: isPaused,
                 surfaceTier: surfaceTier,
-                activeContentMaxWidth: activeContentMaxWidth,
+                activeWidth: activeWidth,
                 bellWidth: bellWidth,
                 bandCount: bandCount,
                 maxHeight: maxHeight,
@@ -112,7 +112,7 @@ extension MetalAuroraSurface {
         let preferredFrameInterval: Double
         let isPaused: Bool
         let surfaceTier: AuroraMetalSurfaceTier
-        let activeContentMaxWidth: CGFloat?
+        let activeWidth: CGFloat
         let bellWidth: CGFloat
         let bandCount: Int
         let maxHeight: CGFloat
@@ -135,7 +135,7 @@ extension MetalAuroraSurface {
                 preferredFrameInterval: preferredFrameInterval,
                 isPaused: isPaused,
                 surfaceTier: surfaceTier,
-                activeContentMaxWidth: activeContentMaxWidth,
+                activeWidth: activeWidth,
                 bellWidth: bellWidth,
                 bandCount: bandCount,
                 maxHeight: maxHeight,
@@ -178,6 +178,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
     private let commandQueue: MTLCommandQueue?
     private let pipelineState: MTLRenderPipelineState?
     private var uniforms = Uniforms()
+    private var activeWidth: CGFloat = 0
     private let preparationPipeline: MTLComputePipelineState?
     private var preparedBandBuffer: MTLBuffer?
     private var isDrawing = false
@@ -215,7 +216,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         if let device {
             // Two float4 values per band, for up to three layers. Only the GPU writes this buffer.
             self.preparedBandBuffer = device.makeBuffer(
-                length: MemoryLayout<SIMD4<Float>>.stride * 2 * 48 * 3,
+                length: MemoryLayout<SIMD4<Float>>.stride * 2 * 60 * 3,
                 options: .storageModePrivate
             )
         }
@@ -245,7 +246,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         preferredFrameInterval: Double,
         isPaused: Bool,
         surfaceTier: AuroraMetalSurfaceTier,
-        activeContentMaxWidth: CGFloat?,
+        activeWidth: CGFloat,
         bellWidth: CGFloat,
         bandCount: Int,
         maxHeight: CGFloat,
@@ -260,9 +261,9 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         uniforms.maxHeight = Float(maxHeight * backingScale)
         uniforms.minHeight = Float(minHeight * backingScale)
         uniforms.poolHeight = Float(poolHeight * backingScale)
-        uniforms.activeWidth = Float((activeContentMaxWidth ?? 0) * backingScale)
+        self.activeWidth = activeWidth
         uniforms.bellWidth = Float(bellWidth)
-        uniforms.bandCount = UInt32(max(1, min(48, bandCount)))
+        uniforms.bandCount = UInt32(max(1, min(60, bandCount)))
         uniforms.layerCount = UInt32(layerCount(for: surfaceTier))
         uniforms.colorScheme = colorScheme == .dark ? 1 : 0
 
@@ -306,8 +307,9 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
               let preparedBandBuffer else { return }
 
         uniforms.size = SIMD2(Float(view.drawableSize.width), Float(view.drawableSize.height))
+        uniforms.activeWidth = uniforms.size.x * Float(activeWidth / max(1, view.bounds.width))
         uniforms.time = Float(renderModel.animationTime)
-        let bands = renderModel.displayBands(width: view.bounds.width, count: Int(uniforms.bandCount))
+        let bands = renderModel.displayBands(width: activeWidth, count: Int(uniforms.bandCount))
             .map { Float(max(0, min(1, $0))) }
 
         // Snapshot CPU inputs per command buffer so later frames cannot overwrite them in flight.
@@ -451,11 +453,12 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         device PreparedBand *out [[buffer(2)]],
         uint id [[thread_position_in_grid]]
     ) {
-        uint bandCount = min(u.bandCount, 48u);
+        uint bandCount = min(u.bandCount, 60u);
         uint layer = id / bandCount;
         uint i = id % bandCount;
         if (layer >= u.layerCount) return;
-        float activeWidth = u.activeWidth > 0.0 ? min(u.size.x, u.activeWidth) : u.size.x;
+        // Wider than the surface on narrow hosts, which crop both edges equally.
+        float activeWidth = u.activeWidth;
         float xOffset = (u.size.x - activeWidth) * 0.5;
         float bandWidth = activeWidth / max(float(bandCount), 1.0);
         uint depth = u.layerCount == 1 ? 2u : layer;
@@ -500,7 +503,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         }
 
         float alpha = 0.0;
-        for (uint i = 0; i < min(u.bandCount, 48u) * u.layerCount; i++) {
+        for (uint i = 0; i < min(u.bandCount, 60u) * u.layerCount; i++) {
             PreparedBand b = prepared[i];
             float dx = (p.x - b.geometry.x) / b.geometry.y;
             float dy = (u.size.y - p.y) / b.geometry.z;
@@ -530,7 +533,7 @@ struct MetalAuroraSurface: View {
     let preferredFrameInterval: Double
     let isPaused: Bool
     let surfaceTier: AuroraMetalSurfaceTier
-    let activeContentMaxWidth: CGFloat?
+    let activeWidth: CGFloat
     let bellWidth: CGFloat
     let bandCount: Int
     let maxHeight: CGFloat

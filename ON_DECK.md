@@ -47,6 +47,24 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: a page for a playlist that no longer exists.
 - Next step: have the source playlist page pop when its playlist is gone.
 
+## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
+
+`ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so
+nothing touches the `EnsembleListening` zone. An existing zone, its records, the persisted `listening-cloud.json` and
+any pending `EnsembleListening` changes in the settings engine state are left as they are. Redesign Clear around a
+per-device cleared-at marker before switching it on, and decide what to do with that file. Open review findings
+(from the re-review, not fixed):
+
+- A stale pre-Clear payload can be handed to CloudKit when a Clear lands while a batch is being built (the batch's
+  rows are read before the Clear and sent after it).
+- A queued delete can be consumed by, or applied to, another iCloud account after an account change.
+- A restored app-data snapshot can delete the original phone's records: `listening-cloud.json` and the author id
+  are not scoped to the account or the install.
+- Same-day delete then save ordering in the engine state is not proven.
+- A direct zone read (`fetchChanges`) can commit rows across an account or zone reset.
+- A synced upsert keeps old names on another device: another device's later correction is applied, but its older
+  copy can restore an old name until the next library sync.
+
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
 - Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at
@@ -1197,7 +1215,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exports its id as plain text, so any text drop target accepts it. Impact: cosmetic, a stray id string in the field.
   Next step: export a private content type instead of a string from `PinnedReorderTransfer`.
 
-
 ## Suspected: StreamingAudioPipelineTests.testPathChangeRestartsOnlyAStalledDownload is load-sensitive (2026-11-18)
 
 - Evidence: failed once in a full `swift test` of EnsembleCore on macOS (stalled count 88200 vs 85994), passed twice
@@ -1377,6 +1394,9 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   profile photo, look up the cached blur and ask `artworkLoader.blurredImage`.
 - Impact: two copies of about 25 lines drift apart. Not a defect.
 - Next step: extract one `ProfilePhotoBackdrop` view and use it in both, when Home is next touched.
+- Update 2026-12-01: the highlight reel and share card add a third, simpler use (`StatsProfilePhoto.load` plus a
+  `blur(radius:)` in `HighlightsBackdrop`, Screens/Stats/HighlightsReelView.swift). `StatsHeroBackdrop` still reads the
+  file itself; the shared view should cover all three.
 
 ## Suspected: Most Skipped only sees skips Ensemble recorded (2026-11-30)
 
@@ -1430,3 +1450,70 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the whole-package check can't finish here; the rating test is order- or timing-sensitive.
 - Next step: run the MP3 decoder test alone on the base commit to see if it hangs there; make the rating test wait on its
   completion instead of timing.
+
+## Suspected: listening sync needs two-device checks (Stats step 5)
+
+- Listening days reach a device without a push through a direct `recordZoneChanges` read with its own saved change
+  token (`ListeningCloudStore.fetchChanges`), run on launch, foreground and the Mac's 60 s refresh. Sharing the engine
+  does not make the engine's own manual fetch reach the server (commit 8580723c). Unverified against real CloudKit:
+  whether the token read returns other devices' days promptly, and the cost of the read on the 60 s Mac refresh.
+- The engine now fetches and sends only the zones it hosts (`nextFetchChangesOptions`, and queued database changes for
+  other zones are dropped at start), so another feature's zones are neither read nor repaired by it.
+- The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so
+  both would write the same `<deviceID>.<day>` records and overwrite each other. Next step: decide whether to move
+  it to the Keychain with `ThisDeviceOnly` or to regenerate it when a restore is detected.
+
+## Suspected: flaky `DownloadManagerTests.testReconciliationPreservesExistingQualityAndReplacementIsExplicit`
+
+- Evidence: `swift test -q` in EnsemblePersistence failed it in 3 of 5 full runs (`"completed"` is not equal to `"pending"`
+  at DownloadManagerTests.swift:66), and passed the others, with no change to download code. Unrelated to Stats.
+- Next step: run it alone repeatedly to see whether it depends on test order or timing.
+
+## Confirmed: radio plays record no station, and playlist plays no source (2026-12-01)
+
+- Evidence: `ListeningRecorder.Context(_:)` takes `start.reference?.id`, and `PlaybackStartSource.radio` has no
+  `siriMediaKind`, so a station listen stores `contextKind = "station"` with no `contextID`. A playlist listen stores
+  the playlist's rating key without its source.
+- Impact: the Playlists & Stations insight can only total stations together and resolves a playlist id by rating key
+  alone, so the same key on two sources would be confused.
+- Next step: if per-station names matter, give radio starts a reference (name and id) and store the playlist's
+  source with the context; that touches the `CDListen` model, which step 7 left alone.
+
+## Suspected: the system Now Playing surfaces are occasionally empty while Ensemble plays (2026-12-01)
+
+- Evidence: Felicity saw the Lock Screen, Control Center and Dynamic Island show nothing for Ensemble on the
+  iPhone 16 Pro (build 0.4.0 `202612010615.1895`), and says she has seen it on very rare occasions before. The
+  session log for that morning shows `[NowPlaying] Updated … state=playing` for every track and
+  `[AudioSession] Active`. A reproduction attempt the same day (play from a foreground launch) showed the song
+  and working controls in Control Center.
+- Impact: no system controls for that playback session; rare.
+- Next step: when it recurs, note the time and how playback started, then pull that session log and look at
+  the order of audio-session activation, remote-command registration and the first Now Playing update
+  (a background launch creates the audio engine and publishes a paused state before any foreground scene).
+  Could be an iOS 27 bug.
+
+## Suspected: queued Clear deletes can be spent on another account (listening sync)
+
+- Evidence: deletes queued before an account switch are kept so signing back in finishes them, but on the new
+  account the same record names fail with `zoneNotFound` (or succeed on a same-named record) and are then counted as
+  done. Impact: the old account's records for those days can stay after switching back; the new account is
+  unaffected unless it holds records under this device's id. Next step: key the queued deletes by account (the
+  engine does not expose the user record ID cheaply) if two-account use shows up.
+- Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
+  it starts on the next launch. Fine unless launches before first unlock are common.
+
+## Confirmed: the hub ordering sheet names a hub differently from the Feed (2026-12-01)
+
+- Evidence: the Feed heading reads "Recently Played" while the ordering sheet row reads "Recent Plays"
+  (`HubOrderingSheet.swift:247`); seen in the Stats UI test screenshots. Impact: cosmetic, the same hub has two
+  names. Next step: have the sheet use the hub's own title unless the short name was deliberate.
+
+## Confirmed: the full EnsembleCore test suite hangs in `SyncCoordinatorExecutionTests` (2026-12-01)
+
+- Evidence: a plain `swift test` in `Packages/EnsembleCore` never finishes. It stops making progress inside
+  `SyncCoordinatorExecutionTests` (seen at `testReconciliationPreparationFinishesBeforeProviderCapture`, which first
+  fails at lines 458–459 with no "library"/"playlists" event, and at two neighbouring tests on other commits), with
+  the test process at 0% CPU. It reproduces on `origin/develop` (6284d98f) and on c6ad037a, the commit before Stats
+  step 1, so Stats did not introduce it. `swift test --filter SyncCoordinatorExecutionTests` passes all 12 tests
+  alone, so an earlier test in the full run leaves state behind. Impact: no agent can run the whole Core suite;
+  filtered runs hide it. Next step: bisect by test class to find the test that leaves the state.

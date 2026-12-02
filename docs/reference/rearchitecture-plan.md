@@ -617,9 +617,8 @@ available; items leave it only with physical evidence.
 2. Install with `xcrun devicectl` and prove the installed build is the one
    just produced: record source commit, built app path, and installed
    version.
-3. Drive the flow on Felicity's iPhone 16 Pro through Device Hub. The
-   passcode is in the git-ignored root `.env` as `IPHONE_PASSCODE`. Never
-   print, log, commit, or paste it.
+3. Drive the flow on Felicity's iPhone 16 Pro through Device Hub. If it's
+   locked, ask Felicity to unlock it. Never enter, print or save the passcode.
 4. Treat mirrored input as undelivered until the phone UI or fresh Ensemble
    logs confirm it.
 5. Audio cannot always be heard through a mirror. Use advancing progress,

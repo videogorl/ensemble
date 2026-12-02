@@ -12,14 +12,17 @@ public actor ListeningHistoryImporter {
     private let history: ListeningHistoryRepositoryProtocol
     private let cursors: SyncCursorRepositoryProtocol
     private let defaults: UserDefaults
+    private let sync: ListeningSyncService?
     private let now: () -> Date
     private var running: Set<String> = []
+    private var refreshedThisLaunch: Set<String> = []
     private var lastStart: [String: Date] = [:]
 
     public init(
         history: ListeningHistoryRepositoryProtocol,
         cursors: SyncCursorRepositoryProtocol,
         defaults: UserDefaults = .standard,
+        sync: ListeningSyncService? = nil,
         pageSize: Int = 200,
         now: @escaping () -> Date = Date.init
     ) {
@@ -27,7 +30,41 @@ public actor ListeningHistoryImporter {
         self.history = history
         self.cursors = cursors
         self.defaults = defaults
+        self.sync = sync
         self.now = now
+    }
+
+    /// Carries the library's current names into the source's plays after its library synced, for tracks
+    /// that are still there. Only existing rows change; a source that read nothing changes nothing. Rows
+    /// this device uploads to iCloud are queued again.
+    func refreshNames(source: MusicSourceIdentifier, libraryChanged: Bool) async {
+        // The scan reads the whole source's log, so it runs when the library changed, and once per launch.
+        guard SettingsManager.isListeningHistoryEnabled(in: defaults),
+              libraryChanged || !refreshedThisLaunch.contains(source.compositeKey) else { return }
+        let clearedAt = SettingsManager.listeningHistoryClearedAt(in: defaults)
+        do {
+            let refresh = try await history.refreshNamesFromLibrary(
+                sourceCompositeKey: source.compositeKey, ownDeviceID: sync?.deviceID,
+                calendar: sync?.calendar ?? ListeningDay.utc,
+                // Apple Music's library API does not say who the album artist is, so its plays keep theirs.
+                refreshesArtist: source.type != .appleMusic
+            )
+            // A partial refresh is not counted as the launch's scan, so the next sync tries again.
+            if refresh.completed {
+                refreshedThisLaunch.insert(source.compositeKey)
+            } else {
+                EnsembleLogger.error("Listening history names were only partly refreshed")
+            }
+            // A Clear since the refresh began leaves its days to the Clear; a stale mark is dropped.
+            if !refresh.ownDays.isEmpty, SettingsManager.listeningHistoryClearedAt(in: defaults) == clearedAt {
+                await sync?.reupload(days: refresh.ownDays)
+            }
+            if refresh.changed > 0 {
+                EnsembleLogger.info("Listening history names refreshed for \(refresh.changed) plays of a \(source.type.rawValue) source")
+            }
+        } catch {
+            EnsembleLogger.error("Listening history names were not refreshed: \(error.localizedDescription)")
+        }
     }
 
     /// Returns how many listens were added.
@@ -80,7 +117,12 @@ public actor ListeningHistoryImporter {
                 // The read is inclusive of `since`, so the boundary second's earlier rows are dropped here.
                 let cutoff = SettingsManager.listeningHistoryClearedAt(in: defaults)
                 let kept = page.entries.filter { entry in cutoff.map { entry.playedAt > $0 } ?? true }
-                added += try await history.importListens(kept.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) })
+                // The store checks the cutoff again when it writes, so a Clear that lands meanwhile wins.
+                let defaults = self.defaults
+                added += try await history.importListens(
+                    kept.map { Self.record(for: $0, sourceKey: sourceKey, devices: devices) },
+                    clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) }
+                )
                 guard let coveredThrough = page.coveredThrough, let coveredFrom = page.coveredFrom else {
                     // More results with nothing in this page is a failed read, not an end.
                     if page.nextOffset != nil { throw ImportError.emptyPageWithMoreResults }

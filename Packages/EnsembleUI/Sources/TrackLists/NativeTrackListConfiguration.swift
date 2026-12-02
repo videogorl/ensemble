@@ -6,15 +6,12 @@ import SwiftUI
 /// Row display, native backend state, and resolved actions live here so Songs,
 /// Search, detail screens, and virtual collections do not drift as native row
 /// behavior evolves. The host picks the UIKit or AppKit table.
-/// A rank and a measure a list shows on a track's row, for ranked lists such as Stats.
+/// A rank a list shows in place of a track's number, for ranked lists such as the Apple Music Replay shelf.
 public struct TrackRowAnnotation: Equatable {
     public let rank: Int
-    /// Appended to the row's subtitle, such as "12 plays".
-    public let measure: String
 
-    public init(rank: Int, measure: String) {
+    public init(rank: Int) {
         self.rank = rank
-        self.measure = measure
     }
 }
 

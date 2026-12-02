@@ -11,6 +11,9 @@ public struct StatsView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var deps
     @State private var items = StatsLibraryItems()
+    #if !os(tvOS)
+    @State private var highlights: HighlightsSession?
+    #endif
 
     private static let overviewSongCount = 4
     private static let overviewCardCount = 10
@@ -34,6 +37,19 @@ public struct StatsView: View {
     private var itemsKey: String { "\(viewModel.revision)" }
     private var currentItems: StatsLibraryItems { items.key == itemsKey ? items : StatsLibraryItems() }
 
+    #if !os(tvOS)
+    /// The reel for what is on screen, once its artwork rows are resolved (so hidden media is known).
+    private var highlightReel: HighlightReel? {
+        guard let snapshot, items.key == itemsKey else { return nil }
+        return HighlightReel.make(
+            snapshot: snapshot,
+            candidates: viewModel.overviewCandidates,
+            items: items,
+            insights: deps.settingsManager.insightsLayout.arranged(viewModel.insights)
+        )
+    }
+    #endif
+
     public var body: some View {
         ZStack(alignment: .top) {
             StatsHeroBackdrop()
@@ -55,7 +71,26 @@ public struct StatsView: View {
             }
         }
         .navigationTitle("Stats")
+        // An inline title: a large one drew no title at rest under the pinned period bar and left a gap.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .accessibilityIdentifier(StatsIdentifiers.screen)
+        #if !os(tvOS)
+        .toolbar {
+            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
+            if let reel = highlightReel {
+                ToolbarItem {
+                    ShareLink(
+                        item: HighlightsShareImage(reel: reel, deps: deps),
+                        preview: SharePreview("My Ensemble Highlights")
+                    )
+                    .accessibilityIdentifier(StatsIdentifiers.share)
+                }
+            }
+        }
+        .modifier(HighlightsPresentation(session: $highlights))
+        #endif
         .task {
             viewModel.sourceLabels = Dictionary(uniqueKeysWithValues: StatsSourceMenu.sources(in: deps).map { ($0.key, $0.label) })
             await viewModel.reloadIfNeeded(includingInsights: true)
@@ -68,6 +103,13 @@ public struct StatsView: View {
             let resolved = await viewModel.libraryItems(for: viewModel.overviewCandidates, key: key)
             if !Task.isCancelled { items = resolved }
         }
+        // The previous period's ranking arrives after the lists, which never wait for it.
+        .task(id: viewModel.revision) { await viewModel.loadMovements() }
+    }
+
+    /// How an entry on these lists (ranked by minutes) moved against the previous period.
+    private func movement(_ entry: StatsEntry, _ rank: Int) -> RankMovement {
+        viewModel.movement(of: entry, rank: rank, by: .minutes)
     }
 
     private var content: some View {
@@ -82,11 +124,13 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
-                    InsightsTeaser(viewModel: viewModel)
+                    AppleMusicReplayShelf(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                    InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
             .padding(.vertical)
         }
+        .statsPeriodBar(viewModel)
         .foregroundScrollActivity()
         .miniPlayerBottomSpacing()
     }
@@ -94,25 +138,38 @@ public struct StatsView: View {
     // MARK: - Hero
 
     private func hero(_ snapshot: StatsSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
             (Text("You listened for ")
-                + Text("\(StatsFormat.minuteCount(snapshot.totalSeconds).formatted()) minutes")
+                + Text(StatsFormat.counted(StatsFormat.minuteCount(snapshot.totalSeconds), "minute", "minutes"))
                 .foregroundColor(EnsembleDesign.Color.accent)
                 + Text(" \(StatsFormat.phrase(for: snapshot.period))."))
                 .font(EnsembleDesign.Typography.screenTitle)
                 .accessibilityIdentifier(StatsIdentifiers.heroTitle)
 
             if let comparison = StatsFormat.comparison(for: snapshot) {
-                Text(comparison)
+                StatsTrendLabel(comparison)
+                    .font(EnsembleDesign.Typography.stateMessage)
+            }
+
+            if snapshot.songCount > 0 {
+                Text("\(StatsFormat.counted(snapshot.songCount, "different song", "different songs")) · \(StatsFormat.counted(snapshot.artistCount, "artist", "artists"))")
                     .font(EnsembleDesign.Typography.stateMessage)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
 
-            if snapshot.songCount > 0 {
-                Text("\(snapshot.songCount.formatted()) different songs · \(snapshot.artistCount.formatted()) artists")
-                    .font(EnsembleDesign.Typography.stateMessage)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            #if !os(tvOS)
+            if let reel = highlightReel {
+                Button {
+                    highlights = HighlightsSession(reel: reel, backdrop: StatsProfilePhoto.load(in: deps))
+                } label: {
+                    Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
+                        .font(EnsembleDesign.Typography.chipLabel)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(EnsembleDesign.Color.accent)
+                .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
             }
+            #endif
 
             StatsBarChart(snapshot: snapshot)
                 .frame(height: 170)
@@ -153,15 +210,18 @@ public struct StatsView: View {
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
         let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            Text("\(rank)")
-                .font(.system(size: 44, weight: .heavy, design: .rounded))
-                .foregroundColor(EnsembleDesign.Color.accent)
+            // Rank and movement mark above the artwork, the same size and style as on the album tiles.
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                Text("\(rank)")
+                    .font(.title3.weight(.heavy).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
+            }
             StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading)
+                .lineLimit(1)
             Text(StatsFormat.minutes(entry.seconds))
                 .font(EnsembleDesign.Typography.cardSubtitle)
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -201,25 +261,10 @@ public struct StatsView: View {
             guard let track else { return }
             nowPlayingVM.play(tracks: [track])
         } label: {
-            HStack(spacing: EnsembleDesign.Spacing.md) {
-                Text("\(rank)")
-                    .font(.title3.weight(.bold).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.accent)
-                    .frame(width: 28)
-                StatsEntryArtwork(kind: .songs, entry: entry, items: currentItems, size: .tiny, dimension: 48)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title)
-                        .font(EnsembleDesign.Typography.rowPrimary)
-                        .foregroundColor(EnsembleDesign.Color.primaryText)
-                        .lineLimit(1)
-                    Text("\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(entry.plays))")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
+            StatsRankedRowLabel(
+                rank: rank, entry: entry, items: currentItems, movement: movement(entry, rank), period: viewModel.period,
+                subtitle: "\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))"
+            )
         }
         .buttonStyle(.plain)
         .opacity(track == nil ? 0.5 : 1)
@@ -244,19 +289,17 @@ public struct StatsView: View {
     @ViewBuilder
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
         let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+            // The rank and its movement mark sit above the artwork, never over it or the text below.
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                Text("\(rank)")
+                    .font(.title3.weight(.heavy).monospacedDigit())
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
+            }
             StatsEntryArtwork(
                 kind: .albums, entry: entry, items: currentItems, size: .card,
                 dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
             )
-            .overlay(alignment: .topLeading) {
-                Text("\(rank)")
-                    .font(.headline.weight(.heavy).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.onAccent)
-                    .padding(.horizontal, EnsembleDesign.Spacing.sm)
-                    .padding(.vertical, EnsembleDesign.Spacing.xxs)
-                    .background(EnsembleDesign.Color.accent, in: Capsule())
-                    .padding(EnsembleDesign.Spacing.sm)
-            }
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
@@ -284,7 +327,7 @@ public struct StatsView: View {
 
 // MARK: - Controls
 
-/// The W M 6M Y All control, the period stepper and the source menu.
+/// The W M 6M Y All control.
 struct StatsRangeControls: View {
     let viewModel: StatsViewModel
 
@@ -296,28 +339,56 @@ struct StatsRangeControls: View {
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.md) {
-            Picker("Range", selection: rangeBinding) {
-                ForEach(StatsRange.allCases) { range in
-                    Text(range.shortTitle)
-                        .accessibilityLabel(range.accessibilityName)
-                        .tag(range)
-                }
+        Picker("Range", selection: rangeBinding) {
+            ForEach(StatsRange.allCases) { range in
+                Text(range.shortTitle)
+                    .accessibilityLabel(range.accessibilityName)
+                    .tag(range)
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier(StatsIdentifiers.range)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(StatsIdentifiers.range)
+    }
+}
 
+extension View {
+    /// Pins the period stepper under the navigation bar while the content scrolls beneath it.
+    func statsPeriodBar(_ viewModel: StatsViewModel) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) { StatsPeriodBar(viewModel: viewModel) }
+    }
+}
+
+/// Previous and next arrows around the period's dates, accent-coloured while it is the current period.
+/// All time has no stepping, so it has no bar.
+struct StatsPeriodBar: View {
+    let viewModel: StatsViewModel
+
+    var body: some View {
+        if viewModel.period.range.isSteppable {
             HStack(spacing: EnsembleDesign.Spacing.sm) {
                 stepButton(direction: -1, systemImage: EnsembleDesign.Icon.back, identifier: StatsIdentifiers.periodPrevious, label: "Previous period")
                 Text(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period))
                     .font(EnsembleDesign.Typography.cardTitle)
+                    .foregroundColor(viewModel.period.offset == 0 ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .accessibilityIdentifier(StatsIdentifiers.periodTitle)
                 stepButton(direction: 1, systemImage: EnsembleDesign.Icon.chevronRight, identifier: StatsIdentifiers.periodNext, label: "Next period")
                 Spacer(minLength: 0)
-                StatsSourceMenu(viewModel: viewModel)
             }
+            .padding(.horizontal)
+            .padding(.vertical, EnsembleDesign.Spacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(tvOS)
+            .background(.regularMaterial)
+            #else
+            .background(.bar)
+            #endif
+            // Its own accessibility container, so a parent screen's identifier cannot replace the
+            // stepper's: SwiftUI hands an ancestor's identifier to children that are not in a container
+            // of their own, and the inset is not scroll content.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(StatsIdentifiers.periodBar)
         }
     }
 

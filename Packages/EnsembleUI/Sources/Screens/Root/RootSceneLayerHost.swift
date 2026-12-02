@@ -92,9 +92,10 @@ struct RootSceneLayerHost<Content: View>: View {
                             playbackService: playbackService,
                             consumer: .rootBackdrop,
                             accentColor: accentColor,
-                            isLowPowerMode: isLowPowerMode,
-                            activeContentMaxWidth: min(900, layout.frame.width)
+                            isLowPowerMode: isLowPowerMode
                         )
+                        // Give the glow the content area, so it never spills over the sidebar.
+                        .frame(width: layout.frame.width)
                         .offset(x: layout.frame.midX + layout.horizontalOffset - proxy.size.width / 2)
                     }
 

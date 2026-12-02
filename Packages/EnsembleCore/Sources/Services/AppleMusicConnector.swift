@@ -175,7 +175,8 @@ public actor AppleMusicConnector:
     MusicSourcePlaylistReconciling,
     MusicSourcePlaybackReporting,
     MusicSourceDetailProviding,
-    MusicSourceArtistResolving
+    MusicSourceArtistResolving,
+    MusicSourcePlayCountReporting
 {
     public nonisolated let sourceIdentifier = MusicSourceIdentifier.appleMusic
     static let librarySongsPath = "/v1/me/library/songs?limit=100&extend=inFavorites&include=albums,artists,catalog"

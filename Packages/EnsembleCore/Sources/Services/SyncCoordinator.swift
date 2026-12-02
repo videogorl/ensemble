@@ -513,6 +513,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private let libraryChanges: LibraryChanges?
     /// Imports each source's play history after its sync.
     @ObservationIgnored private let listeningHistoryImporter: ListeningHistoryImporter?
+    /// Turns a source's play-count rises into listens as its library syncs.
+    @ObservationIgnored private let listeningPlayCountImporter: ListeningPlayCountImporter?
 
     public init(
         accountManager: AccountManager,
@@ -524,10 +526,12 @@ public final class SyncCoordinator {
         networkMonitor: NetworkMonitor,
         serverHealthChecker: ServerHealthChecker,
         libraryChanges: LibraryChanges? = nil,
-        listeningHistoryImporter: ListeningHistoryImporter? = nil
+        listeningHistoryImporter: ListeningHistoryImporter? = nil,
+        listeningPlayCountImporter: ListeningPlayCountImporter? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.listeningHistoryImporter = listeningHistoryImporter
+        self.listeningPlayCountImporter = listeningPlayCountImporter
         self.accountManager = accountManager
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
@@ -3689,7 +3693,10 @@ private extension SyncCoordinator {
         if libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true {
             libraryChanges?.send(.catalogChanged)
         }
-        requestListeningHistoryImport(for: source)
+        // A rejected (stale) library apply wrote nothing, so there is nothing for plays to follow.
+        if libraryResult?.rejectedAsStale != true {
+            requestListeningHistoryImport(for: source, libraryChanged: libraryResult?.changedNames == true)
+        }
         if playlistResult?.rejectedAsStale == true {
             return .partial(message: "A newer playlist read superseded this one; playlists will be read again.")
         }
@@ -3700,10 +3707,14 @@ private extension SyncCoordinator {
         return .success
     }
 
-    /// Reads the source's own play history after its library synced, so Stats sees plays made elsewhere.
-    private func requestListeningHistoryImport(for source: MusicSourceIdentifier) {
+    /// After the library synced: reads the source's own play history, then brings imported plays up to the
+    /// library's names, so Stats sees plays made elsewhere under today's names.
+    private func requestListeningHistoryImport(for source: MusicSourceIdentifier, libraryChanged: Bool) {
         guard let importer = listeningHistoryImporter, let provider = syncProviders[source.compositeKey] else { return }
-        Task(priority: .utility) { await importer.importHistory(source: source, provider: provider) }
+        Task(priority: .utility) {
+            await importer.importHistory(source: source, provider: provider)
+            await importer.refreshNames(source: source, libraryChanged: libraryChanged)
+        }
     }
 
     private func failSourceSync(
@@ -3867,6 +3878,7 @@ private extension SyncCoordinator {
         progressHandler(0.3)
         let batch = try await provider.fetchLibrary(plan: plan)
         progressHandler(0.8)
+        await listeningPlayCountImporter?.recordChanges(in: batch, source: source, provider: provider)
         let result = try await libraryWriter.apply(batch, to: source)
         progressHandler(1.0)
         return result

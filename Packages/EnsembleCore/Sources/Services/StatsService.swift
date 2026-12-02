@@ -91,6 +91,13 @@ public struct StatsSnapshot: Equatable, Sendable {
     let songs: [StatsEntry]
     let artists: [StatsEntry]
     let albums: [StatsEntry]
+    /// The source scope this snapshot was built for; the previous ranking and every detail reuse it.
+    let sources: Set<String>?
+    /// The period just before this one, nil for all time and for the first period of history.
+    let previousInterval: DateInterval?
+    /// How damaged artist spellings fold into clean ones, built from the names of this period and the
+    /// previous one so that keys agree between them. Every card, breakdown and movement of one load uses it.
+    let artistNames: ArtistNameResolver
 
     public var totalMinutes: Double { totalSeconds / 60 }
     public var isEmpty: Bool { totalSeconds <= 0 }
@@ -117,7 +124,8 @@ public struct StatsSnapshot: Equatable, Sendable {
     static func empty(_ period: StatsPeriod, interval: DateInterval? = nil) -> StatsSnapshot {
         StatsSnapshot(
             period: period, interval: interval, totalSeconds: 0, previousSeconds: nil,
-            songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: []
+            songCount: 0, artistCount: 0, buckets: [], songs: [], artists: [], albums: [],
+            sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
         )
     }
 
@@ -169,16 +177,23 @@ public struct StatsService: Sendable {
             return .empty(period)
         }
         try Task.checkCancellation()
-        let totals = try await reader.trackTotals(in: interval, sources: sources)
+        let fetched = try await reader.trackTotals(in: interval, sources: sources)
         try Task.checkCancellation()
         let bars = buckets(for: period.range, in: interval)
         let barSeconds = try await reader.secondsTotals(in: bars, sources: sources)
 
         var previousSeconds: TimeInterval?
+        var previousInterval: DateInterval?
+        var previousNames: [String?] = []
         if period.range.isSteppable, let earliest, earliest < interval.start,
            let previous = self.interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest) {
+            previousInterval = previous
             previousSeconds = try await reader.secondsTotals(in: [previous], sources: sources).first
+            previousNames = try await reader.groups(by: ["artistName"], matching: .all, in: previous, sources: sources)
+                .map { $0.values["artistName"] }
         }
+        let artistNames = ArtistNameResolver(names: fetched.map(\.artistName) + previousNames)
+        let totals = artistNames.resolving(fetched)
 
         let songs = Self.songs(from: totals)
         let artists = Self.artists(from: totals)
@@ -192,7 +207,10 @@ public struct StatsService: Sendable {
             buckets: zip(bars, barSeconds).map { StatsBucket(start: $0.start, seconds: $1) },
             songs: songs,
             artists: artists,
-            albums: Self.albums(from: totals)
+            albums: Self.albums(from: totals),
+            sources: sources,
+            previousInterval: previousInterval,
+            artistNames: artistNames
         )
     }
 
@@ -250,43 +268,56 @@ public struct StatsService: Sendable {
 
     // MARK: - Grouping
 
-    /// A running total for one song, artist or album.
+    /// A running total for one song, artist or album, with the time heard under each spelling.
     private struct Accumulator {
-        var title: String
-        var subtitle: String?
-        var seconds: TimeInterval = 0
-        var plays = 0
-        var sourceCompositeKey: String
-        var trackKey: String
-        /// The most time any one copy was heard, which picks the copy shown.
-        var heaviestCopySeconds: TimeInterval
-
-        init(_ total: ListenTrackTotal, title: String, subtitle: String?) {
-            self.title = title
-            self.subtitle = subtitle
-            sourceCompositeKey = total.sourceCompositeKey
-            trackKey = total.trackKey
-            heaviestCopySeconds = total.seconds
-            add(total, replacingCopy: false)
+        struct Spelling: Hashable {
+            let title: String
+            let subtitle: String?
         }
 
-        mutating func add(_ total: ListenTrackTotal, replacingCopy: Bool = true) {
+        /// Per spelling: time heard, and the copy of the item heard longest under it.
+        var spellings: [Spelling: (seconds: TimeInterval, copy: ListenTrackTotal)] = [:]
+        var seconds: TimeInterval = 0
+        var plays = 0
+
+        mutating func add(_ total: ListenTrackTotal, title: String, subtitle: String?) {
             seconds += total.seconds
             plays += total.plays
-            if replacingCopy, total.seconds > heaviestCopySeconds {
-                heaviestCopySeconds = total.seconds
-                sourceCompositeKey = total.sourceCompositeKey
-                trackKey = total.trackKey
-            }
+            let spelling = Spelling(title: title, subtitle: subtitle)
+            let known = spellings[spelling]
+            spellings[spelling] = (
+                (known?.seconds ?? 0) + total.seconds,
+                known.map { Self.heavier($0.copy, total) } ?? total
+            )
+        }
+
+        private static func heavier(_ lhs: ListenTrackTotal, _ rhs: ListenTrackTotal) -> ListenTrackTotal {
+            (rhs.seconds, lhs.trackKey, lhs.sourceCompositeKey) > (lhs.seconds, rhs.trackKey, rhs.sourceCompositeKey) ? rhs : lhs
         }
 
         func entry(kind: StatsEntry.Kind, id: String) -> StatsEntry {
-            StatsEntry(
-                kind: kind,
-                id: "\(kind.rawValue):\(id)", title: title, subtitle: subtitle, seconds: seconds, plays: plays,
-                sourceCompositeKey: sourceCompositeKey, trackKey: trackKey
+            var titleVotes: [String: TimeInterval] = [:], subtitleVotes: [String: TimeInterval] = [:]
+            for (spelling, value) in spellings {
+                titleVotes[spelling.title, default: 0] += value.seconds
+                if let subtitle = spelling.subtitle { subtitleVotes[subtitle, default: 0] += value.seconds }
+            }
+            let title = StatsService.topSpelling(titleVotes) ?? "", subtitle = StatsService.topSpelling(subtitleVotes)
+            // The copy used for artwork and playback belongs to the spelling shown when one does.
+            let shown = spellings.filter { $0.key.title == title && $0.key.subtitle == subtitle }
+            let candidates = shown.isEmpty ? spellings.filter { $0.key.title == title } : shown
+            let copy = (candidates.isEmpty ? spellings : candidates).values.map(\.copy).reduce(nil) { best, copy in
+                best.map { Self.heavier($0, copy) } ?? copy
+            }
+            return StatsEntry(
+                kind: kind, id: "\(kind.rawValue):\(id)", title: title, subtitle: subtitle, seconds: seconds, plays: plays,
+                sourceCompositeKey: copy?.sourceCompositeKey ?? "", trackKey: copy?.trackKey ?? ""
             )
         }
+    }
+
+    /// The spelling heard longest, ties going to the alphabetically first.
+    static func topSpelling(_ votes: [String: TimeInterval]) -> String? {
+        votes.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
     private static func grouped(
@@ -298,17 +329,13 @@ public struct StatsService: Sendable {
         var groups: [String: Accumulator] = [:]
         for total in totals {
             guard let id = key(total) else { continue }
-            if groups[id] != nil {
-                groups[id]?.add(total)
-            } else {
-                let names = label(total)
-                groups[id] = Accumulator(total, title: names.title, subtitle: names.subtitle)
-            }
+            let names = label(total)
+            groups[id, default: Accumulator()].add(total, title: names.title, subtitle: names.subtitle)
         }
         return groups.map { $0.value.entry(kind: kind, id: $0.key) }
     }
 
-    private static func artistLabel(_ name: String?) -> String {
+    static func artistLabel(_ name: String?) -> String {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? unknownArtistName : trimmed
     }
@@ -319,7 +346,7 @@ public struct StatsService: Sendable {
         guard let title = EnsembleMergeIdentity.normalized(title) else { return nil }
         return [
             title,
-            EnsembleMergeIdentity.normalizedArtist(artist) ?? "",
+            StatsArtistKey.key(artist),
             EnsembleMergeIdentity.normalized(album) ?? "",
         ].joined(separator: "|")
     }
@@ -327,7 +354,7 @@ public struct StatsService: Sendable {
     /// The same song on two sources counts once. Listen rows carry no track or disc number or
     /// duration to build the library's `EnsembleMergeIdentity.track` from, so copies match on
     /// normalized title, artist and album. A row with no title stays its own song.
-    private static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+    static func songs(from totals: [ListenTrackTotal]) -> [StatsEntry] {
         grouped(totals, kind: .song) { total in
             songKey(title: total.title, artist: total.artistName, album: total.albumName)
                 ?? "unknown|\(total.sourceCompositeKey)|\(total.trackKey)"
@@ -337,17 +364,25 @@ public struct StatsService: Sendable {
         }
     }
 
-    private static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals, kind: .artist) { EnsembleMergeIdentity.normalizedArtist($0.artistName) ?? "" } label: {
+    /// Normalized album and artist; nil without an album. The id of an album entry.
+    static func albumKey(album: String?, artist: String?) -> String? {
+        EnsembleMergeIdentity.normalized(album).map { "\($0)|\(StatsArtistKey.key(artist))" }
+    }
+
+    /// The song key of a completed-play count, with its artist read through the load's `resolver`.
+    static func songKey(_ key: CompletedSongCount.Key, resolver: ArtistNameResolver) -> String {
+        songKey(title: key.title, artist: resolver.resolve(key.artistName), album: key.albumName)
+            ?? "unknown|\(key.sourceCompositeKey)|\(key.trackKey)"
+    }
+
+    static func artists(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+        grouped(totals, kind: .artist) { StatsArtistKey.key($0.artistName) } label: {
             (artistLabel($0.artistName), nil)
         }
     }
 
-    private static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
-        grouped(totals, kind: .album) { total in
-            guard let album = EnsembleMergeIdentity.normalized(total.albumName) else { return nil }
-            return "\(album)|\(EnsembleMergeIdentity.normalizedArtist(total.artistName) ?? "")"
-        } label: {
+    static func albums(from totals: [ListenTrackTotal]) -> [StatsEntry] {
+        grouped(totals, kind: .album) { albumKey(album: $0.albumName, artist: $0.artistName) } label: {
             ($0.albumName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", artistLabel($0.artistName))
         }
     }

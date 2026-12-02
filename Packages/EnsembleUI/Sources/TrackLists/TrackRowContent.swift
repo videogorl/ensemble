@@ -45,8 +45,7 @@ struct TrackRowContent: Equatable {
             track.artistName,
             configuration.showAlbumName ? track.albumName : nil,
             track.unavailableReason,
-            sourceLabel,
-            annotation?.measure
+            sourceLabel
         ].compactMap { $0 }.joined(separator: " · ")
         duration = track.formattedDuration
         self.isPlaying = isPlaying
@@ -62,7 +61,7 @@ struct TrackRowContent: Equatable {
         showsArtwork = configuration.showArtwork
         showsTrackNumber = configuration.showTrackNumbers
         artistColumnWidth = columnWidths.artist
-        artistColumn = [track.artistName ?? "Unknown Artist", sourceLabel, annotation?.measure]
+        artistColumn = [track.artistName ?? "Unknown Artist", sourceLabel]
             .compactMap { $0 }
             .joined(separator: " · ")
         albumColumn = track.albumName ?? "Unknown Album"

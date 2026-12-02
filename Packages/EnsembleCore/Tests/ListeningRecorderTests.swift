@@ -60,6 +60,24 @@ final class ListeningRecorderTests: XCTestCase {
         }
     }
 
+    func testEveryPlayIsCreditedToTheAlbumArtist() async throws {
+        let store = StubListeningStore()
+        let clock = Clock()
+        let recorder = makeRecorder(store: store, clock: clock)
+        var track = makeTrack(id: "1")
+        track = Track(
+            id: "1", key: track.key, title: track.title, artistName: "Guest Artist", albumArtistName: "Various Artists",
+            duration: 100, sourceCompositeKey: track.sourceCompositeKey
+        )
+        for second in 0...95 {
+            recorder.observe(track: track, time: Double(second), duration: 100)
+            clock.advance(1)
+        }
+        recorder.finish()
+        try await store.waitForRows(1)
+        XCTAssertEqual(store.rows.first?.artistName, "Various Artists")
+    }
+
     func testClearDropsTheListenInProgressAndTheNextOneCountsFromTheClear() async throws {
         let store = StubListeningStore()
         let clock = Clock()
@@ -254,7 +272,11 @@ private final class StubListeningStore: ListeningHistoryRepositoryProtocol, @unc
     }
 
     func record(_ listen: ListenRecord) async throws { lock.withLock { stored.append(listen) } }
-    func importListens(_ listens: [ListenRecord]) async throws -> Int { 0 }
+    func importListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
+    func importCountDeltas(sourceCompositeKey: String, _ deltas: [CountDelta], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
+    func upsertSyncedListens(_ listens: [ListenRecord], clearedAt: @escaping @Sendable () -> Date?) async throws -> Int { 0 }
+    func fetchOwnSyncableListens(deviceID: String, from: Date, to: Date) async throws -> [ListenRecord] { [] }
+    func ownSyncableDayStarts(deviceID: String, calendar: Calendar) async throws -> Set<Date> { [] }
     func count() async throws -> Int { rows.count }
     func fetchListens(limit: Int) async throws -> [ListenRecord] { rows }
     func deleteAll() async throws {}

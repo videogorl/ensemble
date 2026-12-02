@@ -6,6 +6,10 @@ import Foundation
 /// Syncs the `EnsembleSettings` zone of the private database with `CKSyncEngine`
 /// and keeps a local snapshot of every record, so reads are synchronous and
 /// survive a launch without network. Shared by the phone, Mac and watch.
+///
+/// This actor owns the private database's one engine, its serialized state, account-change
+/// handling and scheduling. Other zones plug in as a `CloudZoneHandler` (see `register`);
+/// their events are routed by zone ID, and zones nobody hosts are ignored.
 public actor SettingsCloudStore: CKSyncEngineDelegate {
     public static let zoneID = CKRecordZone.ID(
         zoneName: SettingsCloudRecord.zoneName,
@@ -13,13 +17,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     )
 
     public let isEnabled: Bool
-    private let container: CKContainer?
+    let container: CKContainer?
     private let snapshotURL: URL
     private let profileImageURL: URL
     private var state = SettingsCloudState()
     private var engine: CKSyncEngine?
     private var changeHandler: (@Sendable (Set<String>) async -> Void)?
     private var sendFilter: (@Sendable (String) async -> Bool)?
+    private var zoneHandlers: [CKRecordZone.ID: any CloudZoneHandler] = [:]
 
     /// - Parameter directory: where the snapshot and profile image are kept.
     /// - Parameter isEnabled: false when the build lacks the container entitlement.
@@ -133,16 +138,61 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         engine.state.add(pendingRecordZoneChanges: [.saveRecord(Self.recordID(name))])
         Task { [engine] in
             // A partial failure also arrives as `sentRecordZoneChanges`; it is handled there.
-            do { try await engine.sendChanges() } catch {
-                EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(Self.describe(error))")
+            // Only this zone: settings never wait for another zone's payloads.
+            do { try await engine.sendChanges(CKSyncEngine.SendChangesOptions(scope: .zoneIDs([Self.zoneID]))) } catch {
+                EnsembleCloudLogger.debug("Settings cloud: sendChanges returned \(CloudKitSupport.describe(error))")
             }
         }
     }
 
     // MARK: - Engine
 
+    /// Hosts another zone on this engine. Register before `start()` so no fetched record of that
+    /// zone is missed; a handler registered later is told the engine already exists.
+    func register(_ handler: any CloudZoneHandler) async {
+        zoneHandlers[handler.zoneID] = handler
+        if let engine {
+            await handler.engineStarted(engine)
+            dropForeignDatabaseChanges(on: engine)
+        }
+    }
+
+    /// The zones this engine owns: settings and every registered handler's.
+    private var hostedZoneIDs: [CKRecordZone.ID] { [Self.zoneID] + zoneHandlers.keys }
+
+    /// A zone this engine does not own is never fetched, and no queued save or delete of one is
+    /// sent: the engine is shared with code that reads other zones with its own tokens.
+    private func dropForeignDatabaseChanges(on engine: CKSyncEngine) {
+        let hosted = Set(hostedZoneIDs)
+        let foreign = engine.state.pendingDatabaseChanges.filter {
+            switch $0 {
+            case .saveZone(let zone): return !hosted.contains(zone.zoneID)
+            case .deleteZone(let id): return !hosted.contains(id)
+            @unknown default: return false
+            }
+        }
+        if !foreign.isEmpty {
+            engine.state.remove(pendingDatabaseChanges: foreign)
+            EnsembleCloudLogger.info("Settings cloud: dropped \(foreign.count) queued changes for zones it does not own")
+        }
+    }
+
+    public func nextFetchChangesOptions(
+        _ context: CKSyncEngine.FetchChangesContext,
+        syncEngine: CKSyncEngine
+    ) async -> CKSyncEngine.FetchChangesOptions {
+        var options = context.options
+        let hosted = hostedZoneIDs
+        switch options.scope {
+        case .zoneIDs(let requested): options.scope = .zoneIDs(requested.filter(hosted.contains))
+        case .all, .allExcluding: options.scope = .zoneIDs(hosted)
+        @unknown default: options.scope = .zoneIDs(hosted)
+        }
+        return options
+    }
+
     /// Creates the engine on first use. Safe to call repeatedly.
-    public func start() {
+    public func start() async {
         guard engine == nil, let container else { return }
         let serialization = state.engineState.flatMap {
             try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0)
@@ -158,6 +208,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
         }
         requeuePending(on: engine)
+        for handler in zoneHandlers.values { await handler.engineStarted(engine) }
+        dropForeignDatabaseChanges(on: engine)
         EnsembleCloudLogger.info(
             "Settings cloud: engine started savedState=\(serialization != nil) records=\(state.entries.count) pending=\(state.pending.count)"
         )
@@ -171,9 +223,17 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     /// leave this device stale. The zone holds a fixed set of records, so read them
     /// by ID as well; a record that is absent is never treated as a deletion.
     public func fetchChanges() async throws {
-        start()
+        await start()
         guard let engine, let container else { throw CKError(.notAuthenticated) }
-        try await engine.fetchChanges()
+        // Only this zone, and a failure of the engine's fetch never skips the by-ID read below: the
+        // read decides whether the settings are known. Another zone's fetch cannot hold this up.
+        var engineError: (any Error)?
+        do {
+            try await engine.fetchChanges(CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([Self.zoneID])))
+        } catch {
+            engineError = error
+            EnsembleCloudLogger.debug("Settings cloud: engine fetch returned \(CloudKitSupport.describe(error))")
+        }
         let names = SettingsCloudRecord.settingNames.union([SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName])
         let results: [CKRecord.ID: Result<CKRecord, any Error>]
         do {
@@ -257,13 +317,23 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             @unknown default:
                 break
             }
+            for handler in zoneHandlers.values { await handler.accountChanged(change.changeType, engine: syncEngine) }
         case .fetchedDatabaseChanges(let changes):
             if changes.deletions.contains(where: { $0.zoneID == Self.zoneID }) {
                 EnsembleCloudLogger.info("Settings cloud: zone deleted on the server; keeping local values")
                 state.forgetServerState(dropPending: false)
                 persist()
             }
+            for deletion in changes.deletions {
+                await zoneHandlers[deletion.zoneID]?.zoneDeleted(engine: syncEngine)
+            }
         case .fetchedRecordZoneChanges(let changes):
+            for (zoneID, handler) in zoneHandlers {
+                await handler.fetched(
+                    modifications: changes.modifications.map(\.record).filter { $0.recordID.zoneID == zoneID },
+                    deletions: changes.deletions.map(\.recordID).filter { $0.zoneID == zoneID }
+                )
+            }
             var changed = Set<String>()
             for modification in changes.modifications where modification.record.recordID.zoneID == Self.zoneID {
                 if receive(modification.record) {
@@ -281,11 +351,20 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             notify(changed)
         case .sentRecordZoneChanges(let sent):
             var changed = Set<String>()
-            for record in sent.savedRecords {
-                let name = record.recordID.recordName
-                state.confirmSaved(decode(record).value, systemFields: Self.systemFields(of: record), for: name)
+            for (zoneID, handler) in zoneHandlers {
+                await handler.sent(
+                    saved: sent.savedRecords.filter { $0.recordID.zoneID == zoneID },
+                    deleted: sent.deletedRecordIDs.filter { $0.zoneID == zoneID },
+                    failedSaves: sent.failedRecordSaves.filter { $0.record.recordID.zoneID == zoneID },
+                    failedDeletes: sent.failedRecordDeletes.filter { $0.key.zoneID == zoneID },
+                    engine: syncEngine
+                )
             }
-            for failure in sent.failedRecordSaves {
+            for record in sent.savedRecords where record.recordID.zoneID == Self.zoneID {
+                let name = record.recordID.recordName
+                state.confirmSaved(decode(record).value, systemFields: CloudKitSupport.systemFields(of: record), for: name)
+            }
+            for failure in sent.failedRecordSaves where failure.record.recordID.zoneID == Self.zoneID {
                 if handleFailedSave(failure.record, error: failure.error, engine: syncEngine) {
                     changed.insert(failure.record.recordID.recordName)
                 }
@@ -299,11 +378,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             notify(changed)
         case .sentDatabaseChanges(let sent):
             for failure in sent.failedZoneSaves {
-                EnsembleCloudLogger.error("Settings cloud: zone save failed: \(Self.describe(failure.error))")
+                EnsembleCloudLogger.error("Settings cloud: zone save failed: \(CloudKitSupport.describe(failure.error))")
+            }
+            for zone in sent.savedZones {
+                await zoneHandlers[zone.zoneID]?.zoneSaved()
             }
         case .didFetchRecordZoneChanges(let fetch):
             if let error = fetch.error {
-                EnsembleCloudLogger.error("Settings cloud: zone fetch failed: \(Self.describe(error))")
+                EnsembleCloudLogger.error("Settings cloud: zone fetch failed: \(CloudKitSupport.describe(error))")
             }
         case .willFetchChanges, .didFetchChanges, .willFetchRecordZoneChanges, .willSendChanges, .didSendChanges:
             break
@@ -316,9 +398,15 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
     ) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        let changes = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
+        let scoped = syncEngine.state.pendingRecordZoneChanges.filter { context.options.scope.contains($0) }
+        // Changes in a zone nobody hosts are left alone.
+        var changes: [CKSyncEngine.PendingRecordZoneChange] = []
         var records: [CKRecord.ID: CKRecord] = [:]
-        for case .saveRecord(let id) in changes {
+        for change in scoped where change.recordID.zoneID == Self.zoneID {
+            guard case .saveRecord(let id) = change else {
+                changes.append(change)
+                continue
+            }
             let name = id.recordName
             if let sendFilter, !(await sendFilter(name)) {
                 EnsembleCloudLogger.info("Settings cloud: dropped the unsent \(name) edit because its sync switch is off")
@@ -328,11 +416,24 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             // Only a current app-side edit goes out, never one a newer schema or a merge replaced.
             if let record = makeRecord(name) {
                 records[id] = record
+                changes.append(change)
             } else {
-                syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(id)])
+                syncEngine.state.remove(pendingRecordZoneChanges: [change])
             }
         }
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { records[$0] }
+        // Settings go out first and alone: another zone's payloads are built in a later batch, so
+        // they never delay a settings send. When nothing of settings' is left to send (all pruned),
+        // the other zones take this pass.
+        if changes.isEmpty {
+            for (zoneID, handler) in zoneHandlers {
+                let part = await handler.nextBatch(pending: scoped.filter { $0.recordID.zoneID == zoneID }, engine: syncEngine)
+                changes += part.changes
+                records.merge(part.records) { current, _ in current }
+            }
+        }
+        let built = records
+        guard !changes.isEmpty else { return nil }
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: changes) { built[$0] }
     }
 
     // MARK: - Records
@@ -361,7 +462,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         let changed = state.receive(
             decoded.value,
             isNewerSchema: decoded.isNewerSchema,
-            systemFields: Self.systemFields(of: record),
+            systemFields: CloudKitSupport.systemFields(of: record),
             for: name
         )
         if name == SettingsCloudRecord.profileName, let server = decoded.value, state.value(for: name) == server {
@@ -409,7 +510,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         guard state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
               let value = entry.value,
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
-        let record = entry.systemFields.flatMap(Self.record(fromSystemFields:))
+        let record = entry.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
             ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))
         switch value {
         case let .setting(payload, modifiedAt):
@@ -452,9 +553,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited,
              .zoneBusy, .notAuthenticated, .accountTemporarilyUnavailable, .operationCancelled:
             // The engine retries these itself; the edit stays in `pending`.
-            EnsembleCloudLogger.info("Settings cloud: will retry \(name) after \(Self.describe(error))")
+            EnsembleCloudLogger.info("Settings cloud: will retry \(name) after \(CloudKitSupport.describe(error))")
         default:
-            EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(Self.describe(error))")
+            EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(CloudKitSupport.describe(error))")
         }
         return false
     }
@@ -480,24 +581,5 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         } catch {
             EnsembleCloudLogger.error("Settings cloud: could not save the local snapshot: \(error.localizedDescription)")
         }
-    }
-
-    private static func systemFields(of record: CKRecord) -> Data {
-        let coder = NSKeyedArchiver(requiringSecureCoding: true)
-        record.encodeSystemFields(with: coder)
-        coder.finishEncoding()
-        return coder.encodedData
-    }
-
-    private static func record(fromSystemFields data: Data) -> CKRecord? {
-        guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
-        coder.requiresSecureCoding = true
-        defer { coder.finishDecoding() }
-        return CKRecord(coder: coder)
-    }
-
-    static func describe(_ error: Error) -> String {
-        guard let error = error as? CKError else { return error.localizedDescription }
-        return "CKError \(error.code.rawValue)"
     }
 }

@@ -21,6 +21,8 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
     private let keychain: Keychain
     /// Synchronizable keychain for iCloud Keychain sync (account credentials)
     private let syncKeychain: Keychain
+    /// Values that must stay on this device: not synced, and not restored onto another device.
+    private let deviceKeychain: Keychain
 
     public static let shared = KeychainService()
 
@@ -36,6 +38,8 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
 #else
         let syncKeychain = Keychain(service: "\(service).sync")
 #endif
+        self.deviceKeychain = Keychain(service: "\(service).device")
+            .accessibility(.afterFirstUnlockThisDeviceOnly)
         self.syncKeychain = syncKeychain
             .accessibility(.afterFirstUnlock)
             .synchronizable(true)
@@ -51,6 +55,15 @@ public final class KeychainService: KeychainServiceProtocol, Sendable {
 
     public func delete(_ key: String) throws {
         try keychain.remove(key)
+    }
+
+    /// Stores a value that never leaves this device (not in iCloud Keychain, not in a backup restore).
+    public func saveThisDeviceOnly(_ value: String, forKey key: String) throws {
+        try deviceKeychain.set(value, key: key)
+    }
+
+    public func getThisDeviceOnly(_ key: String) throws -> String? {
+        try deviceKeychain.get(key)
     }
 
     /// Save a value to the synchronizable (iCloud Keychain) store

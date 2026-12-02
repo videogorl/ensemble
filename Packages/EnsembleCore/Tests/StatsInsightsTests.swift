@@ -3,10 +3,10 @@ import XCTest
 @testable import EnsembleCore
 
 final class StatsInsightsTests: XCTestCase {
-    private let plex = "plex:acct:srv:3"
-    private let apple = "appleMusic:device:system:library"
+    let plex = "plex:acct:srv:3"
+    let apple = "appleMusic:device:system:library"
 
-    private func calendar(_ zone: String = "UTC") -> Calendar {
+    func calendar(_ zone: String = "UTC") -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: zone)!
         calendar.firstWeekday = 2
@@ -14,16 +14,16 @@ final class StatsInsightsTests: XCTestCase {
         return calendar
     }
 
-    private func date(_ text: String) -> Date {
+    func date(_ text: String) -> Date {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text + ":00Z")!
     }
 
     /// Monday 2026-11-30, noon UTC.
-    private var now: Date { date("2026-11-30T12:00") }
+    var now: Date { date("2026-11-30T12:00") }
 
-    private func listen(
+    func listen(
         _ id: String,
         source: String? = nil,
         track: String = "t1",
@@ -37,26 +37,19 @@ final class StatsInsightsTests: XCTestCase {
         at: String,
         seconds: TimeInterval = 120,
         completed: Bool = true,
+        context: (kind: String, id: String?)? = nil,
         origin: ListenOrigin = .ensemble
     ) -> ListenRecord {
         ListenRecord(
             id: id, sourceCompositeKey: source ?? plex, trackKey: track, title: title ?? "Song \(track)",
             artistName: artist, albumName: album, genreNames: genres, year: year, duration: 200,
             startedAt: date(at), secondsListened: origin == .ensemble ? seconds : 0,
-            completed: completed, skipped: !completed, deviceName: device, devicePlatform: platform, origin: origin
+            completed: completed, skipped: !completed, contextKind: context?.kind, contextID: context?.id, deviceName: device, devicePlatform: platform, origin: origin
         )
     }
 
-    private func cards(
-        _ rows: [ListenRecord],
-        range: StatsRange = .week,
-        offset: Int = 0,
-        zone: String = "UTC",
-        sources: Set<String>? = nil,
-        now override: Date? = nil,
-        hidden: Set<String> = [],
-        labels: [String: String] = [:]
-    ) async throws -> [InsightKind: InsightCard] {
+    /// A service over an on-disk log holding `rows`.
+    func makeService(_ rows: [ListenRecord], zone: String = "UTC") async throws -> StatsService {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -68,11 +61,26 @@ final class StatsInsightsTests: XCTestCase {
                 _ = try await repository.importListens([row])
             }
         }
-        let stats = StatsService(reader: repository, calendar: calendar(zone))
+        return StatsService(reader: repository, calendar: calendar(zone))
+    }
+
+    private func cards(
+        _ rows: [ListenRecord],
+        range: StatsRange = .week,
+        offset: Int = 0,
+        zone: String = "UTC",
+        sources: Set<String>? = nil,
+        now override: Date? = nil,
+        hidden: Set<String> = [],
+        labels: [String: String] = [:],
+        playlists: [String: StatsPlaylist] = [:]
+    ) async throws -> [InsightKind: InsightCard] {
+        let stats = try await makeService(rows, zone: zone)
         let at = override ?? now
         let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sources: sources, now: at)
         let result = try await stats.insights(
             for: snapshot, sources: sources, sourceLabels: labels, now: at,
+            playlists: { ids in playlists.filter { ids.contains($0.key) } },
             hiddenIDs: { entries in Set(entries.filter { hidden.contains($0.title) }.map(\.id)) }
         )
         return Dictionary(uniqueKeysWithValues: result.map { ($0.kind, $0) })
@@ -124,7 +132,11 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(minutes[(4 - 1) * 24 + 17], 16, accuracy: 0.001) // Wednesday is weekday 4, hour 17
     }
 
-    // MARK: - Streak
+    // MARK: - Streak (a fact on Listening Time)
+
+    private func streakFact(_ card: InsightCard?) -> String? {
+        card?.facts.first { $0.contains("streak") }
+    }
 
     func testAStreakRunsAcrossLocalMidnightNotUTCMidnight() async throws {
         // 07:30 and 08:30 UTC on 29 November are 23:30 on the 28th and 00:30 on the 29th in Los Angeles.
@@ -137,8 +149,9 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-29T08:30"),
         ], now: date("2026-11-30T12:00"))
 
-        XCTAssertEqual(found[.streak]?.number, "2")
-        XCTAssertEqual(sameDayUTC[.streak]?.number, "1")
+        XCTAssertEqual(streakFact(found[.listeningTime]), "Current streak 2 days · longest 2 days")
+        XCTAssertEqual(streakFact(sameDayUTC[.listeningTime]), "Current streak 1 day · longest 1 day")
+        XCTAssertNil(found[.streak], "the Streak card is retired")
     }
 
     func testTheCurrentStreakCountsOnlyWhileItReachesTodayOrYesterday() async throws {
@@ -158,9 +171,9 @@ final class StatsInsightsTests: XCTestCase {
             listen("b", track: "t2", at: "2026-11-21T09:00"),
         ], offset: -1)
 
-        XCTAssertEqual(running[.streak]?.headline, "You are on a 3 days listening streak.")
-        XCTAssertEqual(broken[.streak]?.headline, "Your longest listening streak was 3 days.")
-        XCTAssertEqual(earlierWeek[.streak]?.headline, "Your longest listening streak was 2 days.")
+        XCTAssertEqual(streakFact(running[.listeningTime]), "Current streak 3 days · longest 3 days")
+        XCTAssertEqual(streakFact(broken[.listeningTime]), "Longest streak 3 days · no current streak")
+        XCTAssertEqual(streakFact(earlierWeek[.listeningTime]), "Longest streak 2 days · no current streak")
     }
 
     // MARK: - Discovery
@@ -309,7 +322,92 @@ final class StatsInsightsTests: XCTestCase {
 
         XCTAssertTrue(found[.onRepeat]?.headline.lowercased().hasPrefix("you played merged 4 times on") ?? false, found[.onRepeat]?.headline ?? "")
         guard case let .series(points, _, _)? = found[.onRepeat]?.chart else { return XCTFail("no series") }
-        XCTAssertEqual(points.map(\.value), [4])
+        // One bar per day of the week, empty days included, so the field is not a single spike.
+        XCTAssertEqual(points.count, 7)
+        XCTAssertEqual(points.map(\.value).reduce(0, +), 4)
+    }
+
+    // MARK: - Artist Orbit
+
+    func testTheOrbitPutsTheTopArtistInTheMiddleAndSkipsHiddenOnes() async throws {
+        let rows = [
+            listen("a", track: "t1", artist: "Alpha", at: "2026-11-28T09:00", seconds: 900),
+            listen("b", track: "t2", artist: "Beta", at: "2026-11-28T10:00", seconds: 600),
+            listen("c", track: "t3", artist: "Gamma", at: "2026-11-28T11:00", seconds: 300),
+            listen("d", track: "t4", artist: "Delta", at: "2026-11-28T12:00", seconds: 60),
+        ]
+        let found = try await cards(rows)
+        let card = try XCTUnwrap(found[.artistOrbit])
+        guard case let .orbit(shares) = card.chart else { return XCTFail("no orbit") }
+        XCTAssertEqual(shares.map(\.label), ["Alpha", "Beta", "Gamma", "Delta"])
+        XCTAssertEqual(shares[0].fraction, 900.0 / 1860, accuracy: 0.001)
+        XCTAssertEqual(shares[0].entryID, "artist:alpha")
+        XCTAssertTrue(card.headline.hasPrefix("Alpha is at the center"), card.headline)
+        XCTAssertEqual(card.rows.count, 4)
+
+        let withoutTop = try await cards(rows, hidden: ["Alpha"])
+        guard case let .orbit(rest)? = withoutTop[.artistOrbit]?.chart else { return XCTFail("no orbit") }
+        XCTAssertEqual(rest.map(\.label), ["Beta", "Gamma", "Delta"])
+        let tooFew = try await cards(rows, hidden: ["Alpha", "Beta"])
+        XCTAssertNil(tooFew[.artistOrbit])
+    }
+
+    // MARK: - Milestones
+
+    func testMilestonesCountEarlierListeningAndFindTheCrossingDay() async throws {
+        // 900 earlier minutes, then 60 + 120 minutes this week: 1,000 is passed on the second day.
+        let found = try await cards([
+            listen("old", at: "2026-10-01T09:00", seconds: 900 * 60),
+            listen("a", track: "t2", at: "2026-11-25T09:00", seconds: 60 * 60),
+            listen("b", track: "t3", at: "2026-11-26T09:00", seconds: 120 * 60),
+            listen("c", track: "t4", at: "2026-11-27T09:00", seconds: 10 * 60),
+        ])
+        let card = try XCTUnwrap(found[.milestones])
+        XCTAssertEqual(card.headline, "You passed 1,000 minutes of listening on Nov 26, 2026.")
+        XCTAssertEqual(card.rows.first?.title, "1,000 minutes")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Biggest listening day" })?.detail, "Nov 26, 2026, 120 min")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Longest streak" })?.detail, "3 days, ending Nov 27, 2026")
+        XCTAssertEqual(card.rows.first(where: { $0.title == "Variety" })?.detail, "1 artist and 3 songs")
+        XCTAssertNil(card.rows.first { $0.title == "Your first listen" })
+        guard case let .cumulative(points, marks) = card.chart else { return XCTFail("no cumulative chart") }
+        XCTAssertEqual(points.map(\.value), [960, 1_080, 1_090])
+        XCTAssertEqual(marks.map(\.date), [date("2026-11-26T00:00")])
+
+        // No threshold passed: the biggest day is the headline. All Time adds the first listen.
+        let quiet = try await cards([listen("a", at: "2026-11-25T09:00", seconds: 600)], range: .allTime)
+        XCTAssertEqual(quiet[.milestones]?.headline, "Your biggest listening day was Nov 25, 2026, 10 min.")
+        XCTAssertEqual(quiet[.milestones]?.rows.last?.title, "Your first listen")
+    }
+
+    // MARK: - Playlists & Stations
+
+    func testPlaylistsGroupByIdNameThemAndTotalStationsTogether() async throws {
+        let road = StatsPlaylist(id: "p1", title: "Road Trip", sourceCompositeKey: plex)
+        let secret = StatsPlaylist(id: "p3", title: "Secret", sourceCompositeKey: plex, isHidden: true)
+        let rows = [
+            listen("a", track: "t1", at: "2026-11-28T09:00", seconds: 600, context: ("playlist", "p1")),
+            listen("b", track: "t2", at: "2026-11-28T10:00", seconds: 1_200, context: ("playlist", "p1")),
+            listen("c", track: "t3", at: "2026-11-28T11:00", seconds: 300, context: ("playlist", "gone")),
+            listen("d", track: "t4", at: "2026-11-28T12:00", seconds: 120, context: ("playlist", "p3")),
+            listen("e", track: "t5", at: "2026-11-28T13:00", seconds: 240, context: ("station", nil)),
+            listen("f", track: "t6", at: "2026-11-28T14:00", seconds: 600, context: ("album", "al1")),
+            listen("g", track: "t7", at: "2026-11-28T15:00", seconds: 600),
+        ]
+        let found = try await cards(rows, playlists: ["p1": road, "p3": secret])
+        let card = try XCTUnwrap(found[.playlists])
+        XCTAssertEqual(card.headline, "You spent 30 min in Road Trip.")
+        XCTAssertEqual(card.rows.map(\.title), ["Road Trip", "Deleted Playlist", "Stations"])
+        XCTAssertEqual(card.rows.map(\.detail), ["30 min · 2 plays", "5 min · 1 play", "4 min · 1 play"])
+        XCTAssertEqual(card.rows.first?.playlist, road)
+        XCTAssertNil(card.rows.last?.playlist)
+        // 3,060 of 3,660 seconds came with a recorded origin.
+        XCTAssertTrue(card.facts.contains { $0.contains("84%") }, "\(card.facts)")
+        guard case let .shares(_, shares) = card.chart else { return XCTFail("no shares") }
+        XCTAssertEqual(shares.map(\.label), ["Road Trip", "Deleted Playlist", "Stations"])
+
+        // Plays without any recorded origin leave no card.
+        let none = try await cards([listen("a", at: "2026-11-28T09:00")])
+        XCTAssertNil(none[.playlists])
     }
 
     func testAnEmptyLogHasNoCards() async throws {
@@ -320,9 +418,13 @@ final class StatsInsightsTests: XCTestCase {
     // MARK: - Layout
 
     func testTheLayoutOrdersHidesAndKeepsNewKinds() throws {
-        let layout = InsightsLayout(order: [.streak, .devices], hidden: [.devices, .genres])
-        XCTAssertEqual(Array(layout.fullOrder.prefix(2)), [.streak, .devices])
+        let layout = InsightsLayout(order: [.genres, .devices], hidden: [.devices, .genres])
+        XCTAssertEqual(Array(layout.fullOrder.prefix(2)), [.genres, .devices])
         XCTAssertEqual(Set(layout.fullOrder), Set(InsightKind.allCases))
+        // A user who saved the order before the newest kinds existed gets them after their own cards, shown.
+        let before = InsightsLayout(order: InsightKind.allCases.filter { ![.artistOrbit, .milestones, .playlists].contains($0) }.reversed(), hidden: [])
+        XCTAssertEqual(Array(before.fullOrder.suffix(3)), [.artistOrbit, .milestones, .playlists])
+        XCTAssertTrue(before.hidden.isEmpty)
 
         // A saved layout that names an unknown kind still loads; kinds it lacks are added.
         let saved = Data(#"{"order":["streak","futureCard","discovery"],"hidden":["futureCard","sources"]}"#.utf8)
@@ -330,6 +432,12 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(decoded.order, [.streak, .discovery])
         XCTAssertEqual(decoded.hidden, [.sources])
         XCTAssertEqual(decoded.fullOrder.count, InsightKind.allCases.count)
+        // The retired Streak card stays decodable but is never listed or arranged.
+        XCTAssertFalse(decoded.fullOrder.contains(.streak))
+        XCTAssertEqual(decoded.fullOrder.first, .discovery)
+        let old = InsightsLayout(order: [.streak, .devices], hidden: [.streak])
+        let streakCard = InsightCard(kind: .streak, headline: "", number: "", numberCaption: "", facts: [], chart: .orbit([]))
+        XCTAssertTrue(old.arranged([streakCard]).isEmpty)
         let roundTrip = try JSONDecoder().decode(InsightsLayout.self, from: JSONEncoder().encode(layout))
         XCTAssertEqual(roundTrip, layout)
     }

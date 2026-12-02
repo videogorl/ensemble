@@ -32,7 +32,12 @@ public struct AuroraVisualizationView: View {
 
     /// Number of frequency bands (matches LiveFrequencyBands)
     private let bandCount = 24
-    private var displaySampleCount: Int { isLowPowerMode || isLowCoreDevice ? 24 : 48 }
+    /// Wide surfaces draw more bands to keep them close together. Phones already pack 48
+    /// tightly, and more would only add GPU work.
+    private var displaySampleCount: Int {
+        if isLowPowerMode || isLowCoreDevice { return 24 }
+        return isPhone ? 48 : 60
+    }
 
     /// Maximum height of the active aurora bands.
     private var maxHeight: CGFloat { isPhone ? 194 : 102 }
@@ -45,6 +50,13 @@ public struct AuroraVisualizationView: View {
 
     private let isPhone: Bool
     private var bellWidth: CGFloat { isPhone ? 0.60 : 0.24 }
+
+    /// Narrower hosts crop the edges of the curve instead of squeezing it.
+    private let minimumActiveWidth: CGFloat = 480
+
+    /// Surface width relative to the active bands. With 48 bands the outermost glow
+    /// reaches 11.25% past each side (less with 60), so it fades out before the surface ends.
+    private let surfaceWidthScale: CGFloat = 1.25
 
     // MARK: - Init
 
@@ -182,9 +194,12 @@ public struct AuroraVisualizationView: View {
 
     @ViewBuilder
     private func auroraSurface(for geometry: GeometryProxy) -> some View {
-        let surfaceWidth = isPhone ? geometry.size.width : min(geometry.size.width, activeContentMaxWidth ?? 900)
+        let hostWidth = geometry.size.width
+        let maximumWidth = activeContentMaxWidth ?? EnsembleScaffold.NowPlaying.auroraActiveContentMaxWidth
+        let activeWidth = max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, maximumWidth))
+        let surfaceWidth = min(hostWidth, activeWidth * surfaceWidthScale)
         let surfaceHeight = (maxHeight + poolHeight) * 1.85 + 40
-        let xOffset = (geometry.size.width - surfaceWidth) / 2
+        let xOffset = (hostWidth - surfaceWidth) / 2
 
         if isMetalAuroraAvailable {
             MetalAuroraSurface(
@@ -194,7 +209,7 @@ public struct AuroraVisualizationView: View {
                 preferredFrameInterval: frameInterval,
                 isPaused: isTimelinePaused,
                 surfaceTier: auroraSurfaceTier,
-                activeContentMaxWidth: isPhone ? nil : activeContentMaxWidth,
+                activeWidth: activeWidth,
                 bellWidth: bellWidth,
                 bandCount: displaySampleCount,
                 maxHeight: maxHeight,
@@ -204,7 +219,12 @@ public struct AuroraVisualizationView: View {
             .frame(width: surfaceWidth, height: surfaceHeight)
             .offset(x: xOffset)
         } else {
-            canvasAuroraSurface(width: surfaceWidth, height: surfaceHeight, xOffset: xOffset)
+            canvasAuroraSurface(
+                width: surfaceWidth,
+                height: surfaceHeight,
+                xOffset: xOffset,
+                activeWidth: activeWidth
+            )
         }
     }
 
@@ -226,12 +246,17 @@ public struct AuroraVisualizationView: View {
         return .immersive
     }
 
-    private func canvasAuroraSurface(width: CGFloat, height: CGFloat, xOffset: CGFloat) -> some View {
+    private func canvasAuroraSurface(
+        width: CGFloat,
+        height: CGFloat,
+        xOffset: CGFloat,
+        activeWidth: CGFloat
+    ) -> some View {
         // Fully paused when not actively playing (see isTimelinePaused).
         // The Canvas fallback mirrors the Metal surface for unsupported devices.
         TimelineView(.animation(minimumInterval: frameInterval, paused: isTimelinePaused)) { _ in
             Canvas { context, size in
-                drawAurora(context: context, size: size)
+                drawAurora(context: context, size: size, activeWidth: activeWidth)
             }
             .frame(width: width)
             .frame(height: height)
@@ -312,27 +337,27 @@ public struct AuroraVisualizationView: View {
     // MARK: - Drawing
 
     /// Main drawing function for the aurora frequency visualization
-    private func drawAurora(context: GraphicsContext, size: CGSize) {
+    private func drawAurora(context: GraphicsContext, size: CGSize, activeWidth: CGFloat) {
         // Non-playing states freeze the last rendered frame because TimelineView pauses.
-        let bandsToRender = renderModel.displayBands(width: size.width, count: displaySampleCount)
+        let bandsToRender = renderModel.displayBands(width: activeWidth, count: displaySampleCount)
 
         let time = renderModel.animationTime
         if !isLowPowerMode {
-            drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 0, time: time)
-            drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 1, time: time)
+            drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 0, time: time)
+            drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 1, time: time)
         }
-        drawSoftGlowLayer(context: context, size: size, bands: bandsToRender, layer: 2, time: time)
+        drawSoftGlowLayer(context: context, size: size, activeWidth: activeWidth, bands: bandsToRender, layer: 2, time: time)
     }
 
     /// Draws a soft glow layer with wide, overlapping bands
     private func drawSoftGlowLayer(
         context: GraphicsContext,
         size: CGSize,
+        activeWidth: CGFloat,
         bands: [Double],
         layer: Int,
         time: TimeInterval
     ) {
-        let activeWidth = isPhone ? size.width : (activeContentMaxWidth.map { min(size.width, $0) } ?? size.width)
         let xOffset = (size.width - activeWidth) / 2
         let bandWidth = activeWidth / CGFloat(bands.count)
         let opacity = [0.20, 0.40, 0.50][layer]
@@ -663,7 +688,7 @@ final class AuroraRenderModel {
         for index in 0..<bandCount {
             let target = targetBands[index]
             let current = smoothedBands[index]
-            let responseTime = target > current ? 0.03 : 0.15
+            let responseTime = target > current ? 0.015 : 0.15
             smoothedBands[index] = current + (target - current) * (1 - exp(-deltaTime / responseTime))
         }
     }

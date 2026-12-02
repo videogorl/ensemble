@@ -6,7 +6,8 @@ import UIKit
 
 /// Writes one `CDListen` row for each track the user plays, when it ends, is skipped or is
 /// replaced. It sits above the engines and sees only progress ticks, so every provider shares it.
-/// Not isolated; like `PlaybackReportingController`, it is driven from the playback owner.
+/// Not isolated as a type, because its tests drive it from anywhere; in the app every call comes from the
+/// main-actor playback owner, and `clearHistory` is main-actor isolated so it touches `active` there too.
 final class ListeningRecorder {
     struct Context: Equatable {
         let kind: String
@@ -24,7 +25,7 @@ final class ListeningRecorder {
     static let maximumTickGapSeconds: TimeInterval = 5
 
     private struct Active {
-        let id = UUID().uuidString
+        let id: String
         let track: Track
         let startedAt: Date
         let context: Context?
@@ -44,6 +45,7 @@ final class ListeningRecorder {
     private let defaults: UserDefaults
     private let repository: ListeningHistoryRepositoryProtocol
     private let device: Device
+    private let sync: ListeningSyncing?
     private let now: () -> Date
     /// Where the current queue came from; each listen takes it when it begins.
     var context: Context?
@@ -54,11 +56,13 @@ final class ListeningRecorder {
     init(
         repository: ListeningHistoryRepositoryProtocol,
         device: Device,
+        sync: ListeningSyncing? = nil,
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init
     ) {
         self.repository = repository
         self.device = device
+        self.sync = sync
         self.defaults = defaults
         self.now = now
     }
@@ -79,6 +83,7 @@ final class ListeningRecorder {
         }
         let tickAt = now()
         var listen = active ?? Active(
+            id: ListenRecord.makeID(deviceID: sync?.deviceID),
             track: track, startedAt: tickAt, context: context, duration: duration,
             lastPosition: time, lastTickAt: tickAt, furthestPosition: time
         )
@@ -103,12 +108,16 @@ final class ListeningRecorder {
     /// Starts the log over from now: the listen in progress is dropped (the next tick begins a new
     /// one), writes already queued land first, then every row goes. Plays at or before this moment
     /// are never imported again.
+    @MainActor
     func clearHistory() async throws {
+        // The cutoff and the dropped listen change together, before the first suspension, so no play
+        // that began before the cutoff can be recorded after it: the writer refuses those too.
+        let cutoff = now()
+        SettingsManager.setListeningHistoryClearedAt(cutoff, in: defaults)
         active = nil
         await lastWrite?.value
-        // Before the delete, so an import page arriving meanwhile is already filtered.
-        SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
-        try await repository.deleteAll()
+        try await repository.deleteListens(startedThrough: cutoff)
+        await sync?.cleared()
     }
 
     /// The listen ended: the track stopped, finished, or was replaced.
@@ -127,7 +136,8 @@ final class ListeningRecorder {
             sourceCompositeKey: track.sourceCompositeKey ?? "",
             trackKey: track.id,
             title: track.title,
-            artistName: track.artistName ?? track.albumArtistName,
+            // Every play is credited to the album artist; a compilation counts under its own name.
+            artistName: track.albumArtistName ?? track.artistName,
             albumName: track.albumName,
             genreNames: track.genres,
             duration: listen.duration,
@@ -142,11 +152,14 @@ final class ListeningRecorder {
             origin: .ensemble
         )
         let repository = self.repository
+        let sync = self.sync
+        let defaults = self.defaults
         let previous = lastWrite
         lastWrite = Task {
             await previous?.value
             do {
-                try await repository.record(record)
+                try await repository.record(record, clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) })
+                sync?.recorded(record)
             } catch {
                 EnsembleLogger.error("Listening history write failed: \(error.localizedDescription)")
             }

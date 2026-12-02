@@ -126,7 +126,7 @@ public struct ProfileView: View {
                     clearListeningHistory()
                 }
             } message: {
-                Text("This deletes the plays Ensemble has recorded on this device. Your library, playlists, and Plex play counts are not changed.")
+                Text("This deletes the plays Ensemble has recorded on this device. Other devices keep their own history until you clear it there. Your library, playlists, and Plex play counts are not changed.")
             }
             .alert("Clear All Library Data", isPresented: $showingClearDataAlert) {
                 Button("Cancel", role: .cancel) {}

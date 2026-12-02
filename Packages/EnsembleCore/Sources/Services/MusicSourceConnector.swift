@@ -12,6 +12,8 @@ public struct LibrarySyncResult: Sendable, Equatable {
     public let removedTracks: Int
     public let removedTrackRatingKeys: Set<String>
     public let removedGenres: Int
+    /// The writer ignored the whole batch because a newer pass had already committed: nothing changed.
+    public let rejectedAsStale: Bool
 
     public init(
         changedArtists: Int = 0,
@@ -22,7 +24,8 @@ public struct LibrarySyncResult: Sendable, Equatable {
         removedAlbums: Int = 0,
         removedTracks: Int = 0,
         removedTrackRatingKeys: Set<String> = [],
-        removedGenres: Int = 0
+        removedGenres: Int = 0,
+        rejectedAsStale: Bool = false
     ) {
         self.changedArtists = changedArtists
         self.changedAlbums = changedAlbums
@@ -33,7 +36,12 @@ public struct LibrarySyncResult: Sendable, Equatable {
         self.removedTracks = removedTracks
         self.removedTrackRatingKeys = removedTrackRatingKeys
         self.removedGenres = removedGenres
+        self.rejectedAsStale = rejectedAsStale
     }
+
+    /// Whether rows that name things (artists, albums, tracks) were written, which is what past plays'
+    /// names follow. Genres are left out: they are reported on every full read.
+    public var changedNames: Bool { changedArtists > 0 || changedAlbums > 0 || changedTracks > 0 }
 
     public var hasMaterialChanges: Bool {
         changedArtists > 0 || changedAlbums > 0 || changedTracks > 0 || changedGenres > 0 ||
@@ -385,6 +393,37 @@ public protocol MusicSourceListeningHistoryProviding: Sendable {
         expectedAccount: String?
     ) async throws -> ListeningHistoryPage
 }
+
+/// One song's running play count as the source reports it, read in a library pass.
+public struct PlayCountObservation: Sendable, Equatable {
+    public let trackKey: String
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
+    public let playCount: Int
+    public let lastPlayedAt: Date?
+}
+
+extension LibraryBatch {
+    /// The counts this pass actually read. A song the pass could not read, or one with no count, is
+    /// left out so its stored count stays the baseline.
+    var playCountObservations: [PlayCountObservation] {
+        guard isFullMetadataPass else { return [] }
+        return tracks.compactMap { track in
+            guard !tracksWithoutPlayHistory.contains(track.ratingKey),
+                  let count = track.playCount, count >= 0 else { return nil }
+            return PlayCountObservation(
+                trackKey: track.ratingKey, title: track.title, artistName: track.artistName,
+                albumName: track.albumName, playCount: count, lastPlayedAt: track.lastPlayed
+            )
+        }
+    }
+}
+
+/// Optional: a source that keeps only a running play count per song, with no play history, and
+/// reports it in its library passes. `ListeningPlayCountImporter` turns a rise in the count between
+/// passes into listens.
+public protocol MusicSourcePlayCountReporting: Sendable {}
 
 /// The converged result of adding a catalog item to its source library.
 public enum MusicSourceLibraryAddOutcome: Sendable, Equatable {

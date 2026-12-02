@@ -59,9 +59,9 @@ Keep runners read-only against source files. They may create artifacts under the
 
 ## Execution Rules
 
-- Use Ensemble automation routes for setup, then XcodeBuildMCP snapshots,
-  low-level touch down/up, verified swipes, and screenshots on each runner's
-  assigned simulator UUID. Do not use a successful input acknowledgement as
+- Use Ensemble automation routes for setup, then Device MCP
+  elements, taps, swipes, and screenshots on each runner's assigned simulator
+  UUID. Do not use a successful input acknowledgement as
   evidence without a resulting UI or log change.
 - Serialize Device Hub, Simulator.app Computer Use, and iPhone Mirroring behind
   one GUI owner. Standalone device windows aid observation but do not isolate

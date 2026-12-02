@@ -97,6 +97,7 @@ final class CloudSyncCoordinator {
         let profileStore = userProfileStore
         let hiddenStore = hiddenMediaStore
         let syncSettings = syncSettingsManager
+        cloudSyncService.beginWiring()
         Task { [weak cloudSyncService] in
             await cloudSyncService?.setRemoteChangeHandler { [profileStore] profile, imageData in
                 await MainActor.run {

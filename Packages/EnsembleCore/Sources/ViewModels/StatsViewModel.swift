@@ -53,13 +53,19 @@ public final class StatsViewModel {
     /// The entries the overview draws from, ranked by minutes; a few extra so hiding one leaves sections full.
     public private(set) var overviewCandidates: [StatsEntry] = []
 
+    /// The period before the one on screen, ranked, for the movement markers. Loaded on request after the
+    /// snapshot, so the lists never wait for it; nil until then, for all time, and for a first period.
+    public private(set) var previousRanking: StatsPreviousRanking?
+
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
     @ObservationIgnored private let hiddenMediaStore: HiddenMediaStore
+    @ObservationIgnored private let playlistRepository: PlaylistRepositoryProtocol?
     @ObservationIgnored private let connectedSources: @MainActor () -> Set<String>
     @ObservationIgnored private var loadsInsights = false
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var rankings: [String: [StatsEntry]] = [:]
+    @ObservationIgnored private var movementsRevision = -1
 
     /// What the snapshot on screen was built from.
     private struct Loaded {
@@ -76,12 +82,14 @@ public final class StatsViewModel {
         service: StatsService,
         libraryRepository: LibraryRepositoryProtocol,
         hiddenMediaStore: HiddenMediaStore,
+        playlistRepository: PlaylistRepositoryProtocol? = nil,
         connectedSources: @escaping @MainActor () -> Set<String>,
         range: StatsRange = .week
     ) {
         self.service = service
         self.libraryRepository = libraryRepository
         self.hiddenMediaStore = hiddenMediaStore
+        self.playlistRepository = playlistRepository
         self.connectedSources = connectedSources
         period = StatsPeriod(range: range)
     }
@@ -126,6 +134,33 @@ public final class StatsViewModel {
         return entries
     }
 
+    /// How `entry`, now at `rank`, moved against the previous period; `.same` until that ranking has loaded.
+    public func movement(of entry: StatsEntry, rank: Int, by metric: StatsMetric) -> RankMovement {
+        previousRanking?.movement(of: entry, rank: rank, by: metric) ?? .same
+    }
+
+    /// Loads the previous period's ranking for the snapshot on screen, once per snapshot. Only the Stats
+    /// screens ask; the Home card never does.
+    public func loadMovements() async {
+        guard let snapshot, movementsRevision != revision else { return }
+        let revision = revision
+        movementsRevision = revision
+        let ranking = try? await service.previousRanking(
+            for: snapshot, hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+        )
+        // A newer snapshot replaced this one while the fetch ran.
+        if revision == self.revision { previousRanking = ranking }
+    }
+
+    /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
+    public func breakdown(for kind: InsightKind) async -> InsightBreakdown? {
+        guard let snapshot else { return nil }
+        return try? await service.breakdown(
+            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels,
+            hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+        )
+    }
+
     /// Loads again only when something the numbers depend on changed: a listen was stored, the day
     /// rolled over, a source was connected or removed, or media was hidden or unhidden.
     public func reloadIfNeeded(includingInsights: Bool? = nil) async {
@@ -168,6 +203,7 @@ public final class StatsViewModel {
                     for: snapshot,
                     sources: scope,
                     sourceLabels: sourceLabels,
+                    playlists: { [weak self] ids in await self?.playlists(withIDs: ids) ?? [:] },
                     hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
                 )
             } else {
@@ -178,6 +214,8 @@ public final class StatsViewModel {
             self.snapshot = snapshot
             self.insights = insights
             rankings = [:]
+            previousRanking = nil
+            movementsRevision = -1
             overviewCandidates = snapshot.map {
                 $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
             } ?? []
@@ -190,6 +228,23 @@ public final class StatsViewModel {
             EnsembleLogger.debug("Stats could not load: \(error)")
             if !Task.isCancelled { hasListens = hasListens ?? false }
         }
+    }
+
+    /// The library playlists the listening log names by id; a playlist that is gone has no entry.
+    /// Listen rows keep a playlist's id but not its source, so copies of one id on two sources
+    /// resolve to the first found.
+    func playlists(withIDs ids: Set<String>) async -> [String: StatsPlaylist] {
+        guard !ids.isEmpty, let rows = try? await playlistRepository?.fetchPlaylists() else { return [:] }
+        let snapshot = hiddenMediaStore.snapshot
+        var found: [String: StatsPlaylist] = [:]
+        for row in rows where ids.contains(row.ratingKey) && found[row.ratingKey] == nil {
+            guard let sourceKey = row.sourceCompositeKey else { continue }
+            let playlist = Playlist(from: row)
+            found[row.ratingKey] = StatsPlaylist(
+                id: playlist.id, title: playlist.title, sourceCompositeKey: sourceKey, isHidden: snapshot.isHidden(playlist)
+            )
+        }
+        return found
     }
 
     /// The entries the user hid, by id.
