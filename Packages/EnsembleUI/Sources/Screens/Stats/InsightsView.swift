@@ -318,7 +318,7 @@ extension OrbitArtwork {
         let ranked = [StatsEntry.Kind.artist, .song, .album].flatMap { viewModel.ranked($0, by: .minutes) }
         var entries: [String: StatsEntry] = [:]
         for entry in ranked where wanted.contains(entry.id) { entries[entry.id] = entry }
-        for entry in extra { entries[entry.id] = entry }
+        for entry in (card?.entries ?? []) + extra { entries[entry.id] = entry }
         let items = await viewModel.libraryItems(for: Array(entries.values), key: "")
         return OrbitArtwork(entries: entries, items: items)
     }

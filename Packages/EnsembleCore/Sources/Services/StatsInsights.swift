@@ -194,6 +194,8 @@ public struct InsightCard: Equatable, Identifiable, Sendable {
     public var rows: [InsightRow] = []
     /// How many of `rows` the compact card shows in place of its chart.
     public var compactRowCount = 0
+    /// Entries `rows` name that may lie outside the ranked lists, so their artwork and taps still resolve.
+    public var entries: [StatsEntry] = []
     /// The song or artist the card is about, so the reel can show its cover. Not drawn on cards.
     public var featuredEntry: StatsEntry?
 
