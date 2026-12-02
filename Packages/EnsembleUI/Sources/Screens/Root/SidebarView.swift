@@ -1,3 +1,4 @@
+import EnsembleCloud
 #if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
@@ -427,7 +428,7 @@ public struct SidebarView: View {
         }
     }
 
-    private func clearCloudPlaylistSelections(except ids: Set<UUID>) {
+    private func clearCloudPlaylistSelections(except ids: Set<CloudPlaylistID>) {
         if let id = selectedPlaylist?.cloudPlaylistID, !ids.contains(id) {
             selectedPlaylist = nil
         }
@@ -1459,7 +1460,7 @@ public struct SidebarView: View {
                     .accessibilityLabel("Shared Playlist")
             }
             .tag(SidebarSelection.cloudPlaylist(id: cloudID))
-            .accessibilityIdentifier("sidebar.cloudPlaylist.\(cloudID.uuidString)")
+            .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
             .contextMenu {
                 SharedPlaylistEditButtons(

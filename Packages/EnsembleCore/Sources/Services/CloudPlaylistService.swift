@@ -59,6 +59,9 @@ public final class CloudPlaylistService {
         return syncSettings.isMasterSyncEnabled ? .available : .syncOff
     }
 
+    /// A joined playlist this account may only view. It is not an Add target and every edit of it is refused.
+    public func isViewOnly(_ id: CloudPlaylistID) -> Bool { playlists.first { $0.id == id }?.access == .view }
+
     public func isReadOnly(_ playlist: CloudPlaylistSummary) -> Bool { playlist.isNewerSchema || isSignedOut }
 
     /// Why edits are off right now, for the explanation next to a disabled control; nil when they are on.
@@ -72,7 +75,7 @@ public final class CloudPlaylistService {
         }
         if isSignedOut { return "Sign in to iCloud to edit Shared Playlists." }
         if playlist?.isNewerSchema == true { return "Update Ensemble to edit this Shared Playlist." }
-        if playlist?.access == .view { return Self.viewOnlyMessage }
+        if let id, isViewOnly(id) { return Self.viewOnlyMessage }
         return nil
     }
 

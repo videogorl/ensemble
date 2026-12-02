@@ -1,10 +1,11 @@
+import EnsembleCloud
 import EnsembleCore
 
 public enum SidebarSelection: Hashable {
     case library(TabItem)
     case playlist(id: String, sourceKey: String?)
     case mergedPlaylist(title: String, isSmart: Bool)
-    case cloudPlaylist(id: UUID)
+    case cloudPlaylist(id: CloudPlaylistID)
     case pin(id: String, sourceKey: String?, type: PinnedItemType)
     case hidden
 

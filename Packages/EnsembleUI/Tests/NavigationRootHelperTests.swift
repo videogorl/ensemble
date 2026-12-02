@@ -1,3 +1,4 @@
+import EnsembleCloud
 import XCTest
 @testable import EnsembleUI
 import EnsembleCore
@@ -44,7 +45,7 @@ final class NavigationRootHelperTests: XCTestCase {
         for selection: SidebarSelection in [
             .pin(id: "album", sourceKey: "server/library", type: .album),
             .playlist(id: "playlist", sourceKey: "server/library"),
-            .mergedPlaylist(title: "Mix", isSmart: true), .cloudPlaylist(id: UUID()), .hidden
+            .mergedPlaylist(title: "Mix", isSmart: true), .cloudPlaylist(id: CloudPlaylistID(uuid: UUID())), .hidden
         ] {
             let coordinator = NavigationCoordinator()
             let tab = selection.correspondingTab ?? .settings
@@ -125,7 +126,7 @@ final class NavigationRootHelperTests: XCTestCase {
         XCTAssertEqual(SidebarSelection.library(.artists).correspondingTab, .artists)
         XCTAssertEqual(SidebarSelection.playlist(id: "playlist", sourceKey: nil).correspondingTab, .playlists)
         XCTAssertEqual(SidebarSelection.mergedPlaylist(title: "Mix", isSmart: false).correspondingTab, .playlists)
-        XCTAssertEqual(SidebarSelection.cloudPlaylist(id: UUID()).correspondingTab, .playlists)
+        XCTAssertEqual(SidebarSelection.cloudPlaylist(id: CloudPlaylistID(uuid: UUID())).correspondingTab, .playlists)
         XCTAssertEqual(
             SidebarSelection.pin(id: "artist", sourceKey: "server/library", type: .artist).correspondingTab,
             .artists

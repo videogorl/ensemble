@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -199,7 +200,7 @@ public struct PlaylistPickerSheet: View {
     }
 
     /// A Shared Playlist takes any song from any source, so none of the source checks apply.
-    private func sharedPlaylistRow(_ playlist: DisplayPlaylist, id: UUID) -> some View {
+    private func sharedPlaylistRow(_ playlist: DisplayPlaylist, id: CloudPlaylistID) -> some View {
         let reason = deps.cloudPlaylistService.editBlockedReason(forPlaylist: id)
         return Button {
             Task { await addToSharedPlaylist(playlist.primaryPlaylist, id: id) }
@@ -270,19 +271,20 @@ public struct PlaylistPickerSheet: View {
     }
 
     private var sharedPlaylists: [Playlist] {
-        sharedGeneration == nil ? [] : sharedSnapshot?.playlists ?? []
+        guard sharedGeneration != nil else { return [] }
+        return (sharedSnapshot?.playlists ?? []).filter { $0.cloudPlaylistID.map { !deps.cloudPlaylistService.isViewOnly($0) } ?? true }
     }
 
     private var canCreateShared: Bool {
         sharedGeneration != nil && deps.cloudPlaylistService.editBlockedReason() == nil
     }
 
-    private func addToSharedPlaylist(_ playlist: Playlist, id: UUID) async {
+    private func addToSharedPlaylist(_ playlist: Playlist, id: CloudPlaylistID) async {
         guard let generation = sharedGeneration, !isSubmitting else { return }
         isSubmitting = true
         defer { isSubmitting = false }
         let added = await deps.mutationCoordinator.addToCloudPlaylist(
-            tracks, zone: CloudPlaylistService.zoneName(for: id), title: playlist.title,
+            tracks, id: id, title: playlist.title,
             service: deps.cloudPlaylistService, generation: generation
         )
         if added { dismiss() }

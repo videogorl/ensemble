@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleCore
 import EnsembleDesignTokens
 import EnsembleUI
@@ -282,7 +283,7 @@ struct TVSharedPlaylistDetail: View {
     @State private var unavailable: Track?
     @Environment(TVShell.self) private var shell
 
-    init(playlistID: UUID, dependencies: DependencyContainer) {
+    init(playlistID: CloudPlaylistID, dependencies: DependencyContainer) {
         _model = State(initialValue: CloudPlaylistDetailViewModel(
             playlistID: playlistID,
             service: dependencies.cloudPlaylistService,

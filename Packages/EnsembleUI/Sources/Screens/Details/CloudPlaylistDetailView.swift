@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleCore
 import EnsembleDesignTokens
 import SwiftUI
@@ -11,7 +12,7 @@ struct CloudPlaylistDetailView: View {
     @State private var renaming: CloudPlaylistService.EditTarget?
     @State private var deleting: CloudPlaylistService.EditTarget?
 
-    init(playlistID: UUID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
+    init(playlistID: CloudPlaylistID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
             playlistID: playlistID,
             service: dependencies.cloudPlaylistService,

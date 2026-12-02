@@ -35,7 +35,7 @@ private struct SharedPlaylistEditing: ViewModifier {
         let title = newTitle
         Task {
             _ = await deps.mutationCoordinator.renameCloudPlaylist(
-                zone: target.zone, to: title, service: deps.cloudPlaylistService, generation: target.generation
+                id: target.id, to: title, service: deps.cloudPlaylistService, generation: target.generation
             )
         }
     }
@@ -43,7 +43,7 @@ private struct SharedPlaylistEditing: ViewModifier {
     private func delete(_ target: CloudPlaylistService.EditTarget) {
         Task {
             _ = await deps.mutationCoordinator.deleteCloudPlaylist(
-                zone: target.zone, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
+                id: target.id, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
             )
         }
     }

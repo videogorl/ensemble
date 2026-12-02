@@ -93,7 +93,7 @@ public struct PlaylistRow: View {
     }
 
     private var rowIdentifier: String {
-        if let id = displayPlaylist.cloudPlaylistID { return "cloudPlaylist.row.\(id.uuidString)" }
+        if displayPlaylist.cloudPlaylistID != nil { return "cloudPlaylist.row.\(displayPlaylist.primaryPlaylist.id)" }
         return "sourcePlaylist.row.\(displayPlaylist.id)"
     }
 

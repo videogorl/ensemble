@@ -996,12 +996,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         let service = deps.cloudPlaylistService
         guard let generation = cloudViewModel.generation,
               let target = service.editTarget(id: cloudViewModel.playlistID), target.generation == generation else { return nil }
-        let zone = target.zone
+        let id = target.id
         return { track, _, recordName in
             guard let recordName else { return }
             Task { @MainActor in
                 await deps.mutationCoordinator.removeFromCloudPlaylist(
-                    recordName: recordName, trackTitle: track.title, zone: zone, service: service, generation: generation
+                    recordName: recordName, trackTitle: track.title, id: id, service: service, generation: generation
                 )
             }
         }
