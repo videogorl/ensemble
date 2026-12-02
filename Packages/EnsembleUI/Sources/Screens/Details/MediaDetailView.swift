@@ -105,10 +105,7 @@ public struct PlaylistDetailMenuActions {
 public struct CloudDetailMenuActions {
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
-    let onRename: () -> Void
-    let onDelete: () -> Void
-    /// Why Rename and Delete are off; nil when they are on.
-    let editBlockedReason: String?
+    let editing: SharedPlaylistEditButtons?
 }
 
 public struct AlbumDetailMenuActions {
@@ -865,25 +862,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             }
             .disabled(playableTracks.isEmpty)
 
-            Divider()
-
-            Button {
-                actions.onRename()
-            } label: {
-                MediaActionLabel(kind: .rename)
+            if let editing = actions.editing {
+                Divider()
+                editing
             }
-            .disabled(actions.editBlockedReason != nil)
-            .accessibilityIdentifier("cloudPlaylist.detail.menu.rename")
-            .accessibilityHint(actions.editBlockedReason ?? "")
-
-            Button(role: .destructive) {
-                actions.onDelete()
-            } label: {
-                MediaActionLabel(kind: .deletePlaylist)
-            }
-            .disabled(actions.editBlockedReason != nil)
-            .accessibilityIdentifier("cloudPlaylist.detail.menu.delete")
-            .accessibilityHint(actions.editBlockedReason ?? "")
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }

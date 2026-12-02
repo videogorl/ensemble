@@ -59,8 +59,9 @@ public struct SidebarView: View {
     @State private var playlistsPendingRename: [Playlist] = []
     @State private var playlistPendingRenameTitle = ""
     @State private var playlistPendingDelete: Playlist?
-    @State private var sharedRenaming: CloudPlaylistService.EditTarget?
-    @State private var sharedDeleting: CloudPlaylistService.EditTarget?
+    @State private var sharedRenaming: SharedPlaylistActionTarget?
+    @State private var sharedDeleting: SharedPlaylistActionTarget?
+    @State private var sharedLeaving: SharedPlaylistActionTarget?
     #if os(macOS)
     @State private var pendingSidebarSelection: (from: SidebarSelection?, to: SidebarSelection?)?
     #endif
@@ -359,7 +360,7 @@ public struct SidebarView: View {
             )
             .nativeSheetNavigationContainer()
         }
-        .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting)
+        .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
         .alert("Rename Playlist", isPresented: Binding(
             get: { !playlistsPendingRename.isEmpty },
             set: { if !$0 { playlistsPendingRename = [] } }
@@ -1452,9 +1453,17 @@ public struct SidebarView: View {
         }
 
         if let cloudID = playlist.cloudPlaylistID {
-            let sharedTarget = deps.cloudPlaylistService.editTarget(id: cloudID)
+            let sharedTarget = SharedPlaylistActionTarget(id: cloudID, service: deps.cloudPlaylistService)
             Label {
-                Text(playlist.title)
+                VStack(alignment: .leading) {
+                    Text(playlist.title)
+                    if let status = sharedTarget?.summary.joinedStatusText {
+                        Text(status)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
             } icon: {
                 Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
                     .accessibilityLabel("Shared Playlist")
@@ -1463,12 +1472,13 @@ public struct SidebarView: View {
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
             .contextMenu {
-                SharedPlaylistEditButtons(
-                    target: sharedTarget, reason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: cloudID),
-                    renaming: $sharedRenaming, deleting: $sharedDeleting
-                )
+                if let sharedTarget {
+                    SharedPlaylistEditButtons(
+                        target: sharedTarget, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+                    )
+                }
             }
-            .if(sharedTarget != nil) { row in
+            .if(sharedTarget?.canDelete == true) { row in
                 row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
             }
         } else if playlist.isMerged {

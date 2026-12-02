@@ -77,8 +77,9 @@ public struct PlaylistsView: View {
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var renamePushPlaylists: [Playlist] = []
     @State private var renamePushPlaylistTitle = ""
-    @State private var sharedRenaming: CloudPlaylistService.EditTarget?
-    @State private var sharedDeleting: CloudPlaylistService.EditTarget?
+    @State private var sharedRenaming: SharedPlaylistActionTarget?
+    @State private var sharedDeleting: SharedPlaylistActionTarget?
+    @State private var sharedLeaving: SharedPlaylistActionTarget?
     @State private var sourceCreate: SourceCreateRequest?
     @State private var sharedCreate: SharedCreateRequest?
     @State private var sharedCreateName = ""
@@ -248,7 +249,7 @@ public struct PlaylistsView: View {
                 .nativeSheetNavigationContainer()
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
-            .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting)
+            .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
             .sheet(item: $sourceCreate) { request in
                 CreatePlaylistView(
                     initialName: request.name,
@@ -500,13 +501,30 @@ public struct PlaylistsView: View {
 
     private func playlistSelectionRow(_ playlist: DisplayPlaylist) -> some View {
         let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(playlist)
+        let sharedTarget = sharedActionTarget(for: playlist)
         return PlaylistRow(
             displayPlaylist: playlist,
             chipStyle: chipStyle(for: playlist),
             onTap: isPendingCreation ? nil : { setSelectedPlaylist(playlist) },
             isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : nil
+            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
+        .if(sharedTarget != nil) { row in
+            row.contextMenu { sharedEditButtons(for: sharedTarget) }
+        }
+    }
+
+    private func sharedActionTarget(for playlist: DisplayPlaylist) -> SharedPlaylistActionTarget? {
+        playlist.cloudPlaylistID.flatMap { SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService) }
+    }
+
+    @ViewBuilder
+    private func sharedEditButtons(for target: SharedPlaylistActionTarget?) -> some View {
+        if let target {
+            SharedPlaylistEditButtons(
+                target: target, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+            )
+        }
     }
 
     private var playlistListView: some View {
@@ -515,20 +533,17 @@ public struct PlaylistsView: View {
         return List {
             ForEach(displayedPlaylists) { dp in
                 let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
-                let sharedTarget = dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) }
+                let sharedTarget = sharedActionTarget(for: dp)
                 PlaylistRow(
                     displayPlaylist: dp,
                     chipStyle: chipStyle(for: dp),
                     onTap: isPendingCreation ? nil : { openPlaylist(dp) },
                     isDisabled: isPendingCreation,
-                    statusText: isPendingCreation ? "Creating..." : nil
+                    statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
                 )
                     .contextMenu {
-                        if let cloudID = dp.cloudPlaylistID {
-                            SharedPlaylistEditButtons(
-                                target: sharedTarget, reason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: cloudID),
-                                renaming: $sharedRenaming, deleting: $sharedDeleting
-                            )
+                        if dp.cloudPlaylistID != nil {
+                            sharedEditButtons(for: sharedTarget)
                         } else if !isPendingCreation {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents
@@ -557,7 +572,7 @@ public struct PlaylistsView: View {
                             }
                         }
                     }
-                    .if(sharedTarget != nil) { row in
+                    .if(sharedTarget?.canDelete == true) { row in
                         row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
                     }
                     .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in

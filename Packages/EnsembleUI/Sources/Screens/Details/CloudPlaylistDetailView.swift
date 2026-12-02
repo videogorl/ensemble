@@ -9,8 +9,9 @@ struct CloudPlaylistDetailView: View {
     @State private var viewModel: CloudPlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(\.scenePhase) private var scenePhase
-    @State private var renaming: CloudPlaylistService.EditTarget?
-    @State private var deleting: CloudPlaylistService.EditTarget?
+    @State private var renaming: SharedPlaylistActionTarget?
+    @State private var deleting: SharedPlaylistActionTarget?
+    @State private var leaving: SharedPlaylistActionTarget?
 
     init(playlistID: CloudPlaylistID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
@@ -36,7 +37,7 @@ struct CloudPlaylistDetailView: View {
                 if phase == .active { viewModel.savedCopyChanged() }
             }
             .onDisappear { viewModel.disappeared() }
-            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting)
+            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
             .onChange(of: nowPlayingVM.queueProjection.queue, initial: true) { _, _ in updatePlayingRow() }
             .onChange(of: nowPlayingVM.queueProjection.currentQueueIndex) { _, _ in updatePlayingRow() }
     }
@@ -51,7 +52,7 @@ struct CloudPlaylistDetailView: View {
             .accessibilityIdentifier("cloudPlaylist.detail.failed")
         } else {
             let service = viewModel.service
-            let target = service.editTarget(id: viewModel.playlistID).flatMap {
+            let target = SharedPlaylistActionTarget(id: viewModel.playlistID, service: service).flatMap {
                 $0.generation == viewModel.generation ? $0 : nil
             }
             MediaDetailView(
@@ -59,6 +60,7 @@ struct CloudPlaylistDetailView: View {
                 nowPlayingVM: nowPlayingVM,
                 headerData: MediaHeaderData(
                     title: viewModel.title,
+                    subtitle: sharingLine(target?.summary),
                     metadataLine: metadataLine,
                     artworkPath: nil,
                     sourceKey: nil,
@@ -69,10 +71,12 @@ struct CloudPlaylistDetailView: View {
                     menu: .cloud(CloudDetailMenuActions(
                         onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
                         onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
-                        onRename: { renaming = target },
-                        onDelete: { deleting = target },
-                        editBlockedReason: service.editBlockedReason(forPlaylist: viewModel.playlistID)
-                            ?? (target == nil ? "This Shared Playlist is unavailable." : nil)
+                        editing: target.map {
+                            SharedPlaylistEditButtons(
+                                target: $0, identifierPrefix: "cloudPlaylist.detail.menu",
+                                renaming: $renaming, deleting: $deleting, leaving: $leaving
+                            )
+                        }
                     ))
                 )
             )
@@ -82,6 +86,15 @@ struct CloudPlaylistDetailView: View {
     private func updatePlayingRow() {
         let queue = nowPlayingVM.queueProjection
         viewModel.playingRow.queueChanged(queue.queue, currentIndex: queue.currentQueueIndex)
+    }
+
+    private func sharingLine(_ summary: CloudPlaylistSummary?) -> String? {
+        guard let summary else { return nil }
+        if !summary.id.isOwned {
+            return summary.ownerName.map { "Shared by \($0)" }
+        }
+        guard summary.sharedWith > 0 else { return nil }
+        return "Shared with \(summary.sharedWith) \(summary.sharedWith == 1 ? "person" : "people")"
     }
 
     private var metadataLine: String {
