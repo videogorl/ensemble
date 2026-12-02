@@ -1393,3 +1393,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   owner's `xcodebuild` was still running and the simulator was still booted. The new claim was released untracked.
 - Impact: a second runner can appear to own the device while the first runner still controls it.
 - Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.
+
+## Suspected: the app can stay "animating" for two minutes after adding a song from the picker (2026-12-02)
+
+- Evidence: iPhone 17 Pro simulator, iOS 27. In one of three runs of `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete`,
+  XCTest logged "App animations complete notification not received" twice (60 s each) right after tapping a Shared
+  Playlist in the Add to Playlist picker. The picker had closed, so the add was confirmed, and the app answered
+  accessibility queries in 50 ms afterwards. The "Added to…" toast was gone by the time the wait ended, which failed
+  the test. A row of the page behind showed "Playing" in that run. The two other runs had no stall.
+- Impact: an intermittent test failure. If a repeating animation really runs that long, it costs battery on a device.
+- Next step: when it recurs, sample the app during the wait to find the running animation (the picker's submit
+  spinner, the toast, or the playing-row indicator).

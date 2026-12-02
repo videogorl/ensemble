@@ -424,7 +424,9 @@ extension PlaybackService {
         inputIndices: [Int]? = nil
     ) -> [QueueItem] {
         tracks.enumerated().map { index, track in
-            let id = ids.map { $0[inputIndices?[index] ?? index] }
+            // A caller whose IDs don't line up gets fresh IDs, never an out-of-range read.
+            let inputIndex = inputIndices.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index
+            let id = ids.flatMap { $0.indices.contains(inputIndex) ? $0[inputIndex] : nil }
             return makeQueueItem(track: track, source: source, playlistOrigin: playlistOrigins.origin(for: track), id: id)
         }
     }

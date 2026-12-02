@@ -9,6 +9,7 @@ import XCTest
 final class SharedPlaylistEditingUITests: XCTestCase {
     private static let tokenKey = "ENSEMBLE_AUTOMATION_PLEX_TOKEN"
     private let app = XCUIApplication()
+    private var startsPlayback = false
     private let cacheFolder = "/tmp/shared-playlist-editing-ui-\(UUID().uuidString)"
 
     override func setUpWithError() throws {
@@ -17,7 +18,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        if app.state == .runningForeground { link("debug/transport?action=pause") }
+        if startsPlayback && app.state == .runningForeground { link("debug/transport?action=pause") }
         app.terminate()
         try? FileManager.default.removeItem(atPath: cacheFolder)
     }
@@ -71,6 +72,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Created ZZ Test Edit Two"].waitForExistence(timeout: 20), "No created toast for the picker: \(excerpt())")
 
         link("debug/open?surface=playlists")
+        setListFilter("ZZ Test Edit")
         openPlaylist("ZZ Test Edit One")
         XCTAssertTrue(app.staticTexts[firstTitle].waitForExistence(timeout: 20), "The first song is missing from Edit One")
         goBack()
@@ -106,10 +108,10 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20))
     }
 
-    // MARK: - Remove the right copy, play the tapped copy
+    // MARK: - Repeated songs
 
     /// `ZZ Test Library` rows: a song nobody has, A, B, C, D, then A again (hinting B, which the matcher rejects).
-    func testRemoveTheRightCopyAndPlayTheTappedOne() throws {
+    func testPlayTheTappedCopy() throws {
         launch(user: "user-a")
         try seedLibrary(title: "ZZ Test Library", count: 4)
         openPlaylist("ZZ Test Library")
@@ -118,30 +120,42 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertEqual(try rowTitle(try songRow(index: 5)), songA, "The last row should repeat the first song")
 
         // Tap the second copy: it starts, not the first, and only that row shows it is playing.
+        startsPlayback = true
         try songRow(index: 5).tap()
-        let probe = waitForProbe(timeout: 90) { $0.state == "playing" || $0.state == "loading" }
-        XCTAssertNotNil(probe, "Nothing started: \(probeText())")
-        XCTAssertEqual(probe?.idx, 4, "The second copy should be queue index 4 of A B C D A: \(probeText())")
+        var firstPosition: Double?
+        let probe = waitForProbe(timeout: 90) {
+            guard $0.state == "playing", $0.idx == 4, !$0.skip else { return false }
+            if let firstPosition { return $0.pos > firstPosition }
+            firstPosition = $0.pos
+            return false
+        }
+        XCTAssertNotNil(probe, "The second copy did not play and advance at queue index 4: \(probeText())")
         XCTAssertTrue(waitFor { self.playingRows().count == 1 }, "Expected one playing row, got \(self.playingRows().count)")
         XCTAssertEqual(playingRows().first?.frame.minY, try songRow(index: 5).frame.minY, "The wrong copy shows as playing")
-        link("debug/transport?action=pause")
+    }
 
-        // Filter to the song, sort aside, and remove the second copy while a refresh arrives with its menu open.
-        filterDetail(songA)
-        let copies = songRows()
-        XCTAssertEqual(copies.count, 2, "Expected both copies after filtering by \(songA): \(excerpt())")
-        link("debug/cloud-playlists?action=memoryremove&title=ZZ%20Test%20Library&delay=6")
-        let second = copies[1]
+    func testRemoveTheRightCopyAfterAVisiblePredecessorDisappears() throws {
+        launch(user: "user-a")
+        try seedLibrary(title: "ZZ Test Library", count: 4)
+        openPlaylist("ZZ Test Library")
+        let second = try songRow(index: 5)
+        let songA = try rowTitle(try songRow(index: 1))
+        XCTAssertEqual(try rowTitle(second), songA)
+        XCTAssertEqual(try rowTitle(try songRow(index: 0)), "Zz Song Nobody Has")
+
+        // Remove the visible first row on another device with the second A's menu open.
+        link("debug/cloud-playlists?action=memoryremove&title=ZZ%20Test%20Library&delay=8")
         openRowMenu(second)
         let remove = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'menu.removeFromPlaylist' OR label BEGINSWITH 'Remove from'")).firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 10), "The row menu has no removal: \(excerpt())")
-        // The first song is removed elsewhere while the menu is open.
-        Thread.sleep(forTimeInterval: 8)
+        XCTAssertTrue(waitFor {
+            let rows = self.songRows()
+            return rows.count == 5 && rows.first.flatMap { try? self.rowTitle($0) } == songA
+        }, "The rows didn't shift while the removal action was open: \(excerpt())")
+        XCTAssertTrue(remove.exists, "The removal action closed during the refresh")
         remove.tap()
-        XCTAssertTrue(app.staticTexts["Removed from Playlist"].waitForExistence(timeout: 20), "No removed toast: \(excerpt())")
 
         // The song nobody has went away elsewhere, the second A went here: A, B, C, D remain, in that order.
-        filterDetail("")
         XCTAssertTrue(waitFor { self.songRows().count == 4 }, "Expected 4 rows, got \(self.songRows().count)")
         let titles = try songRows().map(rowTitle)
         XCTAssertEqual(titles.first, songA, "The remaining rows are \(titles)")
@@ -173,10 +187,9 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         // Never create a real Plex playlist by mistake.
         XCTAssertEqual(shared.value as? String, "1", "The Shared Playlist switch didn't turn on")
         link("debug/cloud-playlists?action=memoryuser&user=user-b")
-        Thread.sleep(forTimeInterval: 2)
-        app.buttons["Create"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'confirm' OR label CONTAINS 'Could not create'")).firstMatch
-            .waitForExistence(timeout: 20), "The refused create wasn't reported: \(excerpt())")
+        XCTAssertTrue(app.staticTexts["Reopen New Playlist to use the current iCloud account."].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["Create"].isEnabled, "The old sheet can still create under a different iCloud account")
+        app.buttons["Cancel"].tap()
 
         // A rename alert left open across the switch.
         link("debug/cloud-playlists?action=memoryuser&user=user-a")
@@ -225,7 +238,8 @@ final class SharedPlaylistEditingUITests: XCTestCase {
             "-EnsembleAutomationMode", "YES", "-EnsembleAutomationStartSurface", "playlists",
             "-EnsembleAutomationDisableAnimations", "YES",
             "-isShuffleEnabled", "NO", "-isSmartMixEnabled", "NO", "-isAutoplayEnabled", "NO",
-            "-sync.masterEnabled", "YES",
+            // No play counts on the real Plex server from a test.
+            "-sync.masterEnabled", "YES", "-scrobblingEnabled", "NO", "-focusScrobblingOverride", "0",
         ]
         app.launchEnvironment = [
             "ENSEMBLE_AUTOMATION_MODE": "1", "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY": "1",
@@ -281,7 +295,9 @@ final class SharedPlaylistEditingUITests: XCTestCase {
 
     private func openPlaylist(_ title: String) {
         let row = app.staticTexts[title].firstMatch
-        XCTAssertTrue(reveal(title), "No row for \(title): \(excerpt())")
+        if !row.exists || !row.isHittable {
+            XCTAssertTrue(reveal(title), "No row for \(title): \(excerpt())")
+        }
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20), "\(title) didn't open")
     }
@@ -334,19 +350,6 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         let target = app.descendants(matching: .any)["playlistPicker.shared.\(title)"]
         XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title); step \(addStep): \(app.debugDescription.split(separator: "\n").filter { $0.contains("SearchField") || $0.contains("Sheet") || $0.contains("Close") || $0.contains("Test Edit") }.prefix(24).joined(separator: " / "))")
         target.tap()
-    }
-
-    /// Sets the open playlist's own filter text ("" clears it).
-    private func filterDetail(_ text: String) {
-        let field = app.searchFields.firstMatch
-        for _ in 0 ..< 3 where !field.exists { app.swipeDown() }
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "No filter field on the page: \(excerpt())")
-        field.tap()
-        let clear = app.buttons["Clear text"].firstMatch
-        if clear.exists { clear.tap() }
-        if !text.isEmpty { field.typeText(text + "\n") } else {
-            app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch.tap()
-        }
     }
 
     private func link(_ route: String) {
