@@ -1902,3 +1902,26 @@ The iPhone run drove the menu, the name prompt and the filter rows on the simula
 - iPhone with a large library: tap the first song in Songs and resolve a Shared
   Playlist with common track numbers and durations. Check start responsiveness
   and peak memory during candidate lookup.
+
+## Shared Playlists stage 2, slice B: live two-account run
+
+Needs Development iCloud, the Mac or iPad on Felicity's account as owner and the iPhone SE on the second
+account as participant (then the reverse). Use `ZZ Test…` playlists and the Debug route
+(`ensemble://debug/cloud-playlists`); log lines carry counts only.
+
+1. Owner: `create`, then `add`, then `share&zone=` and paste the pasteboard link where the participant can open it.
+2. Participant: `accept&url=<link>`. The playlist lists with its own zone and the owner's name, `access` edit or view.
+3. Participant `add`; the owner's next fetch (or push) shows the song.
+4. Rename from both sides at once; the later save wins and both converge.
+5. Share a second playlist view-only: the participant's `add` and `rename` refuse locally with no request, and the
+   picker omits it. Lower an edit participant to view in the system controller, then `add`: `permissionFailure`
+   is reported and a refresh follows.
+6. With two participants, remove one in the system controller: only that one loses the playlist ("No longer
+   shared with you"). This also checks the assumption that removing one participant leaves the other.
+7. Stop sharing: the participant's row disappears on the next fetch; the owner's zone and songs stay.
+8. Participant `leave`: only the participant loses it. Confirm the owner's share still lists the others.
+9. Owner `delete` of a shared playlist: participants lose it the same way.
+10. Join a 2,000-song playlist: record the time from `accept` to the list showing it, and peak memory.
+11. Confirm a push reaches the participant's app (`scheduleRefresh(.push)` logs `refresh reason=push`).
+12. Owner's own zone stays intact after an accept (forum 822937).
+

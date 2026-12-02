@@ -381,6 +381,41 @@ final class SharedPlaylistsUITests: XCTestCase {
         filterList("")
     }
 
+    /// A playlist another person shared and one of the user's own can have the same name. Both show, each opens its own
+    /// songs, and neither account's rows show under the other after a switch.
+    func testJoinedAndOwnedPlaylistsWithOneNameStaySeparateAcrossAnAccountSwitch() throws {
+        let title = "Zz Same Name"
+        launchMemoryCloud(user: "user-a")
+        filterList(Self.titlePrefix)
+        link("memoryseed&user=user-a&title=\(escaped(title))&songs=Mine&count=2")
+        link("memoryseed&user=user-b&title=\(escaped(title))&songs=Theirs&count=3")
+        link("memoryshare&title=\(escaped(title))&with=user-b&permission=edit")
+        link("memoryuser&user=user-b")
+        link("memoryshare&title=\(escaped(title))&with=user-a&permission=edit")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 2 }, "user-b's own and joined rows did not both appear: \(hierarchyExcerpt())")
+        let rowsB = sharedRowIDs()
+        link("memoryuser&user=user-a")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 2 && Set(self.sharedRowIDs()).isDisjoint(with: rowsB) },
+                      "user-a's rows did not replace user-b's: \(self.sharedRowIDs()) vs \(rowsB)")
+        let rowsA = sharedRowIDs()
+
+        // Each account has its own row and the joined one, the joined ID naming the other account.
+        for (rows, other, joinedSongs, ownSongs) in [(rowsA, "user-b", "Theirs", "Mine"), (rowsB, "user-a", "Mine", "Theirs")] {
+            XCTAssertEqual(rows.filter { $0.hasSuffix("/\(other)") }.count, 1, "No joined row from \(other): \(rows)")
+            for id in rows {
+                let expected = id.hasSuffix("/\(other)") ? joinedSongs : ownSongs
+                XCTAssertEqual(try openAndReadSongs(of: id, title: title), expected, "\(id) opened the wrong songs")
+            }
+            if other == "user-b" {
+                link("memoryuser&user=user-b")
+                XCTAssertTrue(waitFor { self.sharedRowIDs() == rowsB }, "user-b's rows did not return: \(self.sharedRowIDs())")
+            }
+        }
+        link("memoryuser&user=user-a")
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == rowsA }, "user-a's rows did not return")
+        filterList("")
+    }
+
     // MARK: - Helpers
 
     private static let titlePrefix = "Zz"
@@ -451,6 +486,22 @@ final class SharedPlaylistsUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.3)
         }
         return true
+    }
+
+    /// Opens the row, checks the page's title, and returns the prefix of its songs ("Mine" or "Theirs").
+    private func openAndReadSongs(of id: String, title: String) throws -> String {
+        XCTAssertTrue(waitFor { self.app.buttons[id].exists && self.app.buttons[id].isHittable }, "Row \(id) is not tappable: \(hierarchyExcerpt())")
+        app.buttons[id].tap()
+        let detailTitle = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
+        XCTAssertTrue(detailTitle.waitForExistence(timeout: 20), "Row \(id) did not open: \(hierarchyExcerpt())")
+        XCTAssertEqual(detailTitle.label, title)
+        let songs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Mine Song' OR label BEGINSWITH 'Theirs Song'"))
+        XCTAssertTrue(waitFor { songs.count >= 2 }, "No songs on the page: \(hierarchyExcerpt())")
+        let prefix = String(try XCTUnwrap(songs.element(boundBy: 0).label.split(separator: " ").first))
+        XCTAssertEqual(songs.count, prefix == "Mine" ? 2 : 3)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 10))
+        return prefix
     }
 
     /// Opens the Shared Playlist row, checks the page, and returns the prefix of its songs ("Alpha" or "Beta").
