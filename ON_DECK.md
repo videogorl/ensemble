@@ -5,6 +5,22 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: deleting a playlist from a merged row's swipe action crashes the Playlists list (2026-12-02)
+
+- Evidence: iPhone 17 Pro simulator, iOS 27: swipe Delete on a playlist that two sources share, pick one source, confirm.
+  The app aborted with `NSInternalInconsistencyException`, "Invalid update: invalid number of items in section 0",
+  from SwiftUI's `UICollectionViewListCoordinatorBase.performUpdates` (report `Ensemble-2026-12-02-015757.ips`). The
+  same delete from the playlist's own page menu worked. Not checked against `develop`, so it may predate Shared Playlists.
+- Impact: a crash when removing one copy of a merged playlist from the list.
+- Next step: reproduce on `develop`; look at how the list's rows change when one source's copy goes but the merged row stays.
+
+## Suspected: a deleted playlist's page stays open (2026-12-02)
+
+- Evidence: deleting a source playlist from its page's menu left the page showing, with the title and "2 sources" until
+  the list refreshed. Shared Playlist pages close on delete; source pages don't.
+- Impact: a page for a playlist that no longer exists.
+- Next step: have the source playlist page pop when its playlist is gone.
+
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
 - Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at

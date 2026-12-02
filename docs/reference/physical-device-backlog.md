@@ -1629,3 +1629,17 @@ missing song and the hint check chose the right copy). Not provable there:
   copies need a current subscription.
 - Mac: double-click a Shared Playlist song labeled “Not in your libraries” and confirm the toast repeats the reason.
   The desktop interaction still needs a runtime check.
+
+## Shared Playlists: editing, 2026-12-02 (slice 5)
+
+The simulator ran every edit against the Debug in-memory cloud (two users, hold, sign-out), with songs from the synced Plex
+library. Real iCloud timing and conflicts are not provable there:
+
+- iPhone and Mac signed in to one iCloud test account, both editing the same Shared Playlist at once: add, remove, rename
+  and delete each show on the other device, and a rename racing a delete leaves no half-deleted page.
+- iPhone with a poor connection (Network Link Conditioner, then Airplane Mode mid-edit): an edit that can't be confirmed
+  shows "Couldn’t confirm the change", the rows refresh to what iCloud holds, and nothing retries by itself.
+- iPhone with a real iCloud account switch (Settings > Apple Account) while a rename alert or the New Playlist sheet is
+  open: nothing lands in the new account's list.
+- iPhone: sign out of iCloud, then confirm every Shared Playlist edit control is off and the saved playlists stay readable.
+- iPad: the Shared Playlist row menus, swipe delete and the sidebar rows (the scripted tests ran on a phone only).
