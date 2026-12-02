@@ -137,6 +137,11 @@ struct TVTrackRow: View {
     let track: Track
     var showsArtwork = true
     var number: Int?
+    /// A Shared Playlist row stays selectable when its song is unavailable, so selecting it can say why, and has no
+    /// long-press actions, which would queue the copy shown instead of choosing again.
+    var isInSharedPlaylist = false
+    /// Whether this row is the one playing, where the list decides it rather than the song.
+    var isPlaying: Bool?
     let action: () -> Void
 
     @Environment(TVShell.self) private var shell
@@ -160,7 +165,7 @@ struct TVTrackRow: View {
                     }
                 }
                 Spacer(minLength: 24)
-                if shell.nowPlaying.currentTrack?.playbackIdentity == track.playbackIdentity {
+                if isPlaying ?? (shell.nowPlaying.currentTrack?.playbackIdentity == track.playbackIdentity) {
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.tint)
                 }
                 if shell.nowPlaying.isTrackFavorited(track) {
@@ -174,8 +179,9 @@ struct TVTrackRow: View {
             .frame(minHeight: TVMetrics.rowHeight)
         }
         .buttonStyle(TVRowButtonStyle())
-        .contextMenu { if track.isPlayable { TVTrackActions(track: track) } }
-        .disabled(!track.isPlayable)
+        .contextMenu { if track.isPlayable && !isInSharedPlaylist { TVTrackActions(track: track) } }
+        .disabled(!track.isPlayable && !isInSharedPlaylist)
+        .opacity(track.isPlayable ? 1 : 0.5)
         .accessibilityIdentifier("tv.track.\(track.title)")
     }
 

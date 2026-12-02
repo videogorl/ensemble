@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleDesignTokens
 import EnsembleUI
 import SwiftUI
 
@@ -155,17 +156,24 @@ struct TVPlaylistCard: View {
             )
             .overlay(alignment: .topTrailing) {
                 if playlist.isSmart {
-                    Image(systemName: "gearshape.fill")
-                        .font(.caption)
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .padding(10)
+                    badge("gearshape.fill")
+                } else if playlist.cloudPlaylistID != nil {
+                    badge(EnsembleDesign.Icon.sharedPlaylist).accessibilityLabel("Shared Playlist")
                 }
             }
         }
         .buttonStyle(TVPosterButtonStyle())
-        .contextMenu { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } }
+        // A Shared Playlist has no source copy to pin, and its songs are chosen when it plays.
+        .contextMenu { if playlist.cloudPlaylistID == nil { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } } }
         .accessibilityIdentifier("tv.playlist.\(playlist.title)")
+    }
+
+    private func badge(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.caption)
+            .padding(10)
+            .background(.ultraThinMaterial, in: Circle())
+            .padding(10)
     }
 }
 
@@ -251,6 +259,7 @@ struct TVGenresGrid: View {
 
 struct TVPlaylistsGrid: View {
     @Bindable var viewModel: PlaylistViewModel
+    @Environment(DependencyContainer.self) private var container
 
     var body: some View {
         Group {
@@ -263,6 +272,7 @@ struct TVPlaylistsGrid: View {
         .task {
             viewModel.start()
             await viewModel.loadPlaylistsIfNeeded()
+            await container.cloudPlaylistService.refresh(.listOpened)
         }
     }
 }

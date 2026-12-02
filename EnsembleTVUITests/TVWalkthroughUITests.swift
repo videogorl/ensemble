@@ -9,9 +9,10 @@ class TVUITestCase: XCTestCase {
         continueAfterFailure = false
     }
 
-    func launch(_ arguments: [String]) -> XCUIApplication {
+    func launch(_ arguments: [String], environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = arguments
+        app.launchEnvironment = environment
         app.launch()
         pause(2)
         return app

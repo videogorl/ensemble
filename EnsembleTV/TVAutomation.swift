@@ -12,6 +12,10 @@ import Foundation
 /// - `-EnsembleTVSeedAppleMusic YES`: with the seeded library, turns Apple Music on and adds the album "Library Only", whose two
 ///   songs exist only in the Apple Music library (no catalog ID), which tvOS cannot play. A launch without it turns Apple Music off
 ///   again in the simulator.
+/// - `-EnsembleTVSeedSharedPlaylist YES`: with the seeded account and library, `ENSEMBLE_AUTOMATION_MODE=1` and
+///   `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1`, adds "Zz TV Playlist" to the in-memory iCloud stand-in: a song nobody has,
+///   three library songs, then a repeat of the first (the iPhone's `memoryseedlibrary` rows). A URL can't do this, because
+///   opening one relaunches the tvOS app.
 /// - `-EnsembleTVOpenTab home|library|nowPlaying|search|settings`: selects that tab at launch.
 enum TVAutomation {
     static var seedsQueue: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedQueue") }
@@ -19,12 +23,13 @@ enum TVAutomation {
     static var seedsPins: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedPin") }
     static var seedsAppleMusic: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedAppleMusic") }
     static var seedsAccount: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedAccount") }
+    static var seedsSharedPlaylist: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedSharedPlaylist") }
     static var openTab: String? {
         UserDefaults.standard.string(forKey: "EnsembleTVOpenTab")
     }
 
     /// True when a scripted run launched the app, so destructive actions can be confined to seeded data.
-    static var isActive: Bool { seedsQueue || seedsLibrary || seedsPins || seedsAccount || seedsAppleMusic || openTab != nil }
+    static var isActive: Bool { seedsQueue || seedsLibrary || seedsPins || seedsAccount || seedsAppleMusic || seedsSharedPlaylist || openTab != nil }
     static let seedAccountId = "seed"
     private static let seedSource = MusicSourceIdentifier(type: .plex, accountId: "seed", serverId: "seed", libraryId: "1")
 
@@ -46,6 +51,12 @@ enum TVAutomation {
             ])
         }
         await syncSeedAccount(container)
+        if seedsSharedPlaylist {
+            let link = URL(string: "ensemble://debug/cloud-playlists?action=memoryseedlibrary&user=user-a&title=Zz%20TV%20Playlist&count=3")!
+            if !CloudPlaylistDebugRoute.handleLibrarySeed(link, container: container) {
+                TVRoot.logger.error("Seeding the Shared Playlist failed: the route was not accepted")
+            }
+        }
         if seedsQueue { await container.playbackService.play(tracks: seededTracks(), startingAt: 0) }
     }
 

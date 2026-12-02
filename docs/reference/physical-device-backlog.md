@@ -1676,3 +1676,18 @@ MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of
 - Leaving the page mid-lookup stops it; a timeout (Airplane Mode) is retried the next time the page opens, not cached as a
   miss.
 - Apple TV: no library lookup runs; catalog search resolves and plays a catalog-only song.
+
+## Shared Playlists on Apple TV (slice 7)
+
+The simulator ran the seeded library (generated tones) and the in-memory iCloud stand-in, so these remain:
+
+- A real Apple TV signed in to the same iCloud account as the phone: the playlists grid shows the phone's Shared Playlists
+  with the share icon, a playlist made or renamed on the phone appears after returning to the app (foreground fetch), and a
+  deleted one leaves a "Couldn't Load Playlist" page rather than a stale one.
+- Play, Shuffle and a row on real Plex songs (direct and transcoded streams): the first available copy plays, Next skips a
+  song nothing here can play, and selecting the second copy of a repeated song starts that copy.
+- A song whose cached file was purged, or a Plex server that is offline: it is dimmed with its reason, not queued.
+- Account change: signing out of iCloud, or switching Apple TV profiles, closes an open Shared Playlist page and the grid
+  shows only the current account's rows. The simulator could not switch iCloud accounts (the debug route needs a URL, and
+  opening one relaunches the tvOS app).
+- Apple Music: a library-only song stays "Not playable on Apple TV" inside a Shared Playlist.

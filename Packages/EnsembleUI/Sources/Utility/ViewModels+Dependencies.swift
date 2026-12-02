@@ -50,18 +50,9 @@ public extension PlaylistViewModel {
             settingsManager: dependencies.settingsManager,
             observesExternalChanges: observesExternalChanges,
             libraryChanges: dependencies.libraryChanges,
-            // Apple TV shows Shared Playlists in a later slice.
-            cloudPlaylistService: sharedPlaylistsService(dependencies)
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
     }
-}
-
-private func sharedPlaylistsService(_ dependencies: DependencyContainer) -> CloudPlaylistService? {
-    #if os(tvOS)
-    nil
-    #else
-    dependencies.cloudPlaylistService
-    #endif
 }
 
 extension AlbumDetailViewModel {
