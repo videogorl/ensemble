@@ -916,27 +916,45 @@ public final class NowPlayingViewModel {
     /// `rowID` is the tapped row of a list that can hold a song twice.
     @discardableResult
     public func playSharedPlaylist(
-        _ model: CloudPlaylistDetailViewModel, action: SharedPlaylistPlaybackAction, track: Track? = nil, rowID: String? = nil
+        _ model: CloudPlaylistDetailViewModel, action: SharedPlaylistPlaybackAction, track: Track? = nil, rowID: String? = nil,
+        onUnavailable: (@MainActor (Track, TrackAvailability) -> Void)? = nil
     ) -> Task<Void, Never>? {
         guard let request = model.playbackRequest(for: track, rowID: rowID) else { return nil }
         let revision = switch action {
         case .playNext, .playLast: playbackService.playbackRequestRevision
         default: playbackService.beginPlaybackRequest()
         }
-        return performSharedPlaylistAction(model, request: request, action: action, revision: revision)
+        return performSharedPlaylistAction(
+            model, request: request, action: action, revision: revision, onUnavailable: onUnavailable
+        )
     }
 
     private func performSharedPlaylistAction(
-        _ model: CloudPlaylistDetailViewModel,
+        _ model: CloudPlaylistDetailViewModel?,
         request: CloudPlaylistDetailViewModel.PlaybackRequest,
         action: SharedPlaylistPlaybackAction,
         revision: UInt64,
-        approvedQueue: [String]? = nil
+        approvedQueue: [String]? = nil,
+        onUnavailable: (@MainActor (Track, TrackAvailability) -> Void)? = nil
     ) -> Task<Void, Never>? {
         guard revision == playbackService.playbackRequestRevision else { return nil }
-        return model.withFreshPlayback(request, onUnavailable: { [weak self] track, availability in
+        let onMissing: @MainActor () -> Void = { [weak self] in
+            guard let self, approvedQueue != nil, revision == playbackService.playbackRequestRevision else { return }
+            toastCenter.show(.unavailableSharedPlaylistPlayback)
+        }
+        guard let model else {
+            onMissing()
+            return nil
+        }
+        return model.withFreshPlayback(request, onMissing: onMissing, onUnavailable: { [weak self] track, availability in
             guard let self, revision == playbackService.playbackRequestRevision else { return }
-            toastCenter.show(.unavailablePlayback(for: track, availability: availability))
+            if approvedQueue != nil {
+                onMissing()
+            } else if let onUnavailable {
+                onUnavailable(track, availability)
+            } else {
+                toastCenter.show(.unavailablePlayback(for: track, availability: availability))
+            }
         }) { [weak self, weak model] tracks, rowIDs, index in
             guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
             let selected = tracks[index]
@@ -949,10 +967,12 @@ public final class NowPlayingViewModel {
                 let includesHidden = hiddenPlaybackScopeDepth > 0
                 let entries = zip(tracks, rowIDs).filter { includesHidden || !hidden.isHidden($0.0) }
                 let visible = tracksWithDisplayRatings(entries.map(\.0))
-                guard !visible.isEmpty else { return }
                 let visibleRowIDs = entries.map(\.1)
                 let startIndex = visibleRowIDs.firstIndex(of: rowIDs[index])
-                if request.recordName != nil, startIndex == nil { return }
+                guard !visible.isEmpty, request.recordName == nil || startIndex != nil else {
+                    onMissing()
+                    return
+                }
                 let replacement: QueueReplacementAction
                 switch action {
                 case .shuffle:
@@ -967,7 +987,7 @@ public final class NowPlayingViewModel {
                 // The approval covers the queue's songs, wherever the playhead is by now.
                 let queueIDs = playbackService.queue.map(\.id)
                 if approvedQueue != queueIDs, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
-                    guard let self, let model else { return nil }
+                    guard let self else { return nil }
                     // Confirming is a new request: playback may have moved on while the question was up.
                     return performSharedPlaylistAction(
                         model, request: request, action: action,
@@ -976,7 +996,10 @@ public final class NowPlayingViewModel {
                 }) { return }
                 let queuedRowIDs = action == .trackRadio ? [visibleRowIDs[startIndex ?? 0]] : visibleRowIDs
                 let itemIDs = model.playingRow.willStart(rowIDs: queuedRowIDs)
-                await performPlayback(replacement, request: .sharedPlaylist(revision), queueItemIDs: itemIDs)
+                await performPlayback(
+                    replacement, request: .sharedPlaylist(revision: revision, generation: request.generation, service: model.service),
+                    queueItemIDs: itemIDs
+                )
             }
         }
     }
@@ -1122,8 +1145,7 @@ public final class NowPlayingViewModel {
         }
 
         func isCurrentRequest() -> Bool {
-            guard case let .sharedPlaylist(revision) = request else { return true }
-            return revision == playbackService.playbackRequestRevision
+            request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
         }
 
         switch action {

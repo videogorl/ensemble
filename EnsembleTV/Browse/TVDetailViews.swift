@@ -280,7 +280,7 @@ struct TVPlaylistDetail: View {
 /// A song no library has is dimmed, and selecting it says why instead of playing. Read-only on this TV.
 struct TVSharedPlaylistDetail: View {
     @State private var model: CloudPlaylistDetailViewModel
-    @State private var unavailable: Track?
+    @State private var unavailable: (title: String, reason: String)?
     @Environment(TVShell.self) private var shell
 
     init(playlistID: CloudPlaylistID, dependencies: DependencyContainer) {
@@ -308,7 +308,7 @@ struct TVSharedPlaylistDetail: View {
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(unavailable.flatMap { $0.unavailableReason ?? $0.platformUnplayableReason } ?? "")
+                Text(unavailable?.reason ?? "")
             }
     }
 
@@ -322,6 +322,8 @@ struct TVSharedPlaylistDetail: View {
         } else {
             let tracks = model.filteredTracks
             let rowIDs = model.filteredRowIDs
+            let resolver = shell.dependencies.trackAvailabilityResolver
+            let _ = resolver.availabilityGeneration
             TVMediaDetail(
                 artwork: Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
                     .font(.system(size: 160))
@@ -333,7 +335,7 @@ struct TVSharedPlaylistDetail: View {
                     .accessibilityHidden(true),
                 tracks: tracks, isLoading: model.isLoading, showsTrackArtwork: true,
                 playback: TVMediaPlayback(
-                    canPlay: !shell.playable(tracks).isEmpty,
+                    canPlay: shell.playable(tracks).contains { resolver.availability(for: $0).canPlay },
                     play: { start(.play) },
                     shuffle: { start(.shuffle) },
                     playNext: { shell.nowPlaying.playSharedPlaylist(model, action: .playNext) },
@@ -356,11 +358,33 @@ struct TVSharedPlaylistDetail: View {
     private func select(_ index: Int, tracks: [Track], rowIDs: [String]) {
         guard tracks.indices.contains(index), rowIDs.indices.contains(index) else { return }
         let track = tracks[index]
+        let availability = shell.dependencies.trackAvailabilityResolver.availability(for: track)
         guard !shell.playable([track]).isEmpty else {
-            unavailable = track
+            showUnavailable(track, availability)
             return
         }
-        start(.play, track: track, rowID: rowIDs[index])
+        let rowID = rowIDs[index]
+        if availability.canPlay {
+            start(.play, track: track, rowID: rowID)
+            return
+        }
+        // A dimmed copy can still have a newly available alternative when tapped.
+        guard let resolution = shell.nowPlaying.playSharedPlaylist(
+            model, action: .play, track: track, rowID: rowID, onUnavailable: showUnavailable
+        ) else { return }
+        Task {
+            await resolution.value
+            updatePlayingRow()
+            if unavailable == nil,
+               model.playingRow.rowID == rowID || shell.nowPlaying.isQueueReplacementConfirmationPresented {
+                shell.selectedTab = .nowPlaying
+            }
+        }
+    }
+
+    private func showUnavailable(_ track: Track, _ availability: TrackAvailability) {
+        let reason = track.unavailableReason ?? track.platformUnplayableReason ?? availability.userMessage
+        unavailable = (track.title, reason ?? "This song isn't available right now.")
     }
 
     /// Starts playback and shows Now Playing, as the shell's own Play does.
@@ -370,8 +394,8 @@ struct TVSharedPlaylistDetail: View {
     }
 
     private func updatePlayingRow() {
-        let queue = shell.nowPlaying.queueProjection
-        model.playingRow.queueChanged(queue.queue, currentIndex: queue.currentQueueIndex)
+        let playback = shell.dependencies.playbackService
+        model.playingRow.queueChanged(playback.queue, currentIndex: playback.currentQueueIndex)
     }
 }
 

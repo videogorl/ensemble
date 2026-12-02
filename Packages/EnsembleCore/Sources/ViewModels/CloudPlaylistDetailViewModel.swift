@@ -394,18 +394,29 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     @discardableResult
     func withFreshPlayback(
         _ request: PlaybackRequest,
+        onMissing: @escaping @MainActor () -> Void = {},
         onUnavailable: @escaping @MainActor (Track, TrackAvailability) -> Void,
         perform: @escaping @MainActor ([Track], [String], Int) async -> Void
     ) -> Task<Void, Never>? {
-        guard pageID == request.pageID, service.generation == request.generation else { return nil }
+        guard pageID == request.pageID, service.generation == request.generation else {
+            onMissing()
+            return nil
+        }
         playbackTask?.cancel()
         let task = Task<Void, Never> { [weak self] in
-            guard let self else { return }
+            guard !Task.isCancelled else { return }
+            guard let self else {
+                onMissing()
+                return
+            }
             while !Task.isCancelled, pageID == request.pageID, service.generation == request.generation {
                 let inputs = inputs
                 let read = await service.playlist(id: playlistID)
                 guard isCurrent(inputs) else { continue }
-                guard let (snapshot, generation) = read, generation == request.generation else { return }
+                guard let (snapshot, generation) = read, generation == request.generation else {
+                    onMissing()
+                    return
+                }
                 // Bypass the display cache. A source clear can delete rows before its completion event.
                 let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: nil, startingLookups: false)
                 guard isCurrent(inputs) else { continue }
@@ -420,18 +431,24 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                     guard let selectedIndex = rowIDs.firstIndex(of: recordName) else {
                         if let item = result.items.first(where: { $0.id == recordName }), !context.canPlay(item.track) {
                             onUnavailable(item.track, availabilityResolver.availability(for: item.track))
+                        } else {
+                            onMissing()
                         }
                         return
                     }
                     index = selectedIndex
                 } else {
-                    guard !tracks.isEmpty else { return }
+                    guard !tracks.isEmpty else {
+                        onMissing()
+                        return
+                    }
                     index = 0
                 }
                 playbackTask = nil
                 await perform(tracks, rowIDs, index)
                 return
             }
+            if !Task.isCancelled { onMissing() }
         }
         playbackTask = task
         return task

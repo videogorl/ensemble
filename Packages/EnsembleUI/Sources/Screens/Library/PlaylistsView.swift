@@ -30,13 +30,13 @@ private struct PlaylistCreateOptions {
     /// Offer a source playlist. Without sources it is hidden, unless Shared Playlists are hidden too (the sheet then explains).
     let offersSource: Bool
     let offersShared: Bool
-    /// A generation is known to create under.
-    let canCreateShared: Bool
+    /// The account generation under which the Shared Playlist control was shown.
+    let sharedGeneration: Int?
 
     @MainActor
     init(hasSources: Bool, service: CloudPlaylistService) {
         offersShared = service.editBlockedReason() == nil
-        canCreateShared = offersShared && service.generation != nil
+        sharedGeneration = offersShared ? service.generation : nil
         offersSource = hasSources || !offersShared
     }
 }
@@ -45,7 +45,7 @@ struct PlaylistBrowseControls: View {
     @Bindable var viewModel: PlaylistViewModel
     fileprivate let options: PlaylistCreateOptions
     let onNewPlaylist: () -> Void
-    let onNewShared: () -> Void
+    let onNewShared: (Int) -> Void
 
     var body: some View {
         PlaylistsNewButton(options: options, onNewPlaylist: onNewPlaylist, onNewShared: onNewShared)
@@ -192,7 +192,9 @@ public struct PlaylistsView: View {
                     hasAnySources: accountManager.hasAnySources,
                     isSyncing: syncCoordinator.isSyncing,
                     hasEnabledLibraries: hasEnabledLibraries,
-                    emptyMessage: "Create playlists in your music sources to see them here"
+                    emptyMessage: createOptions.offersShared
+                        ? "Create a Shared Playlist to get started."
+                        : "Create playlists in your music sources to see them here"
                 )
             ),
             search: LibraryBrowseSearch(
@@ -338,7 +340,7 @@ public struct PlaylistsView: View {
         let name: String
     }
 
-    /// The iCloud account generation the list showed when the name prompt opened.
+    /// The iCloud account generation the tapped create control showed.
     private struct SharedCreateRequest: Equatable {
         let generation: Int
     }
@@ -349,17 +351,18 @@ public struct PlaylistsView: View {
         PlaylistCreateOptions(hasSources: hasPlaylistSources, service: deps.cloudPlaylistService)
     }
 
-    private func presentSharedCreate() {
-        guard let generation = deps.cloudPlaylistService.generation else { return }
+    private func presentSharedCreate(generation: Int) {
         sharedCreateName = ""
         sharedCreate = SharedCreateRequest(generation: generation)
     }
 
     /// The filter text, when it matches no playlist: the New Playlist controls then become rows.
     private var filterCreateName: String? {
-        let name = viewModel.filterOptions.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !viewModel.isLoading, effectivePlaylists.isEmpty else { return nil }
-        return name
+        let text = viewModel.filterOptions.searchText
+        guard !text.isEmpty, text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+              !viewModel.isLoading, !viewModel.isRefreshingFromServer, effectivePlaylists.isEmpty,
+              viewModel.hasCurrentSearchProjection, filteredDisplayedPlaylists(viewModel.displayPlaylists).isEmpty else { return nil }
+        return text
     }
 
     private var showsFilterCreateRows: Bool {
@@ -373,7 +376,10 @@ public struct PlaylistsView: View {
             // Offline, these rows are off like the New Playlist button.
             let isOffline = deps.syncCoordinator.isOffline
             if hasPlaylistSources {
-                Button { sourceCreate = SourceCreateRequest(name: name) } label: {
+                Button {
+                    guard filterCreateName == name, hasPlaylistSources, !deps.syncCoordinator.isOffline else { return }
+                    sourceCreate = SourceCreateRequest(name: name)
+                } label: {
                     Label("Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add)
                 }
                 .disabled(isOffline)
@@ -381,13 +387,13 @@ public struct PlaylistsView: View {
             }
             if options.offersShared {
                 Button {
-                    guard let generation = deps.cloudPlaylistService.generation else { return }
+                    guard filterCreateName == name, !deps.syncCoordinator.isOffline,
+                          let generation = options.sharedGeneration else { return }
                     createSharedPlaylist(named: name, generation: generation)
                 } label: {
                     Label("Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
                 }
-                // Off while a create is in flight, and while a first fetch could still bring a playlist of this name.
-                .disabled(!options.canCreateShared || isOffline || isCreatingShared || isAwaitingFirstSharedPlaylists)
+                .disabled(options.sharedGeneration == nil || isOffline || isCreatingShared)
                 .accessibilityIdentifier("playlists.createFromFilter.shared")
             }
         }
@@ -400,10 +406,6 @@ public struct PlaylistsView: View {
                 name: DemoModeRedaction.serverName(option.name, isEnabled: deps.settingsManager.demoModeEnabled)
             )
         }
-    }
-
-    private var isAwaitingFirstSharedPlaylists: Bool {
-        deps.cloudPlaylistService.isRefreshing && deps.cloudPlaylistService.playlists.isEmpty
     }
 
     private func createSharedPlaylist(named title: String, generation: Int) {
@@ -762,7 +764,7 @@ private struct PlaylistsNewButton: View {
     @Environment(DependencyContainer.self) private var dependencies
     fileprivate let options: PlaylistCreateOptions
     let onNewPlaylist: () -> Void
-    let onNewShared: () -> Void
+    let onNewShared: (Int) -> Void
     private var syncCoordinator: SyncCoordinator { dependencies.syncCoordinator }
 
     var body: some View {
@@ -787,9 +789,14 @@ private struct PlaylistsNewButton: View {
     }
 
     private var sharedButton: some View {
-        Button(action: onNewShared) { Label("New Shared Playlist…", systemImage: EnsembleDesign.Icon.sharedPlaylist) }
-            .disabled(!options.canCreateShared)
-            .accessibilityIdentifier("playlists.new.shared")
+        Button {
+            guard let generation = options.sharedGeneration else { return }
+            onNewShared(generation)
+        } label: {
+            Label("New Shared Playlist…", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+        }
+        .disabled(options.sharedGeneration == nil)
+        .accessibilityIdentifier("playlists.new.shared")
     }
 }
 

@@ -7,11 +7,38 @@ An entry does not authorize the work; Felicity picks what gets done.
 
 ## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
 
-- Evidence: `PlaybackService.play(tracks:startingAt:context:)` and `shufflePlay(tracks:context:)` await playable-queue
-  resolution before assigning the queue. The Shared Playlist request check guards Shared Playlist starts only.
-- Impact: if an earlier ordinary start has a slower offline or download lookup, its queue could replace a later start.
-- Next step: gate the first ordinary queue preparation in a focused test, start a second queue, then release the first
-  and check which queue survives.
+- Evidence: [PlaybackService+Session.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Session.swift)
+  awaits playable-queue resolution before assigning the queue in `play` and `shufflePlay`. An ordinary start that
+  suspends there can install its queue after a second start has installed a newer one. The request revision check
+  applies to Shared Playlist starts.
+- Evidence: after confirming Replace Queue in [NowPlayingViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/NowPlayingViewModel.swift),
+  Play Last on an active queue or a reorder can still run during that same wait.
+  [PlaybackService+Queue.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Queue.swift) applies the edit without
+  advancing the playback request revision, so the approved start can overwrite the edit. Ordinary starts have the same window.
+- Impact: playback can use the older selection or lose a queue addition or reorder the user made after confirming.
+- Next step: gate queue preparation in a focused test. Start a second queue, add a song with Play Last, or reorder
+  during the wait, then release the first request and check which queue survives.
+
+## Confirmed, pre-existing: Apple Music playlist edits can overwrite changes from another device (2026-12-02)
+
+- Evidence: [PlaylistViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/PlaylistViewModel.swift) builds removals
+  from its loaded items. The default edit in [MusicSourceConnector.swift](Packages/EnsembleCore/Sources/Services/MusicSourceConnector.swift)
+  passes the full edited list to `replacePlaylistContents`.
+  [AppleMusicConnector.swift](Packages/EnsembleCore/Sources/Services/AppleMusicConnector.swift) supplies that list to
+  `MusicLibrary.shared.edit(playlist, items:)` without comparing the current membership to the original items.
+- Impact: a removal or reorder can overwrite a change made elsewhere that has yet to reach this device.
+- Next step: check whether MusicKit offers item-level or conditional edits. If it requires a full replacement,
+  test checking the latest membership before writing and surfacing a conflict when it changed.
+
+## Confirmed: Shared Playlist listens are missing from playlist insights (2026-12-02)
+
+- Evidence: [NowPlayingViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/NowPlayingViewModel.swift) starts
+  Shared Playlist playback without a playlist listening context. [ListeningRecorder.swift](Packages/EnsembleCore/Sources/Services/ListeningRecorder.swift)
+  still records the chosen track and source. [StatsViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/StatsViewModel.swift)
+  resolves playlist IDs through the source playlist repository, which holds no Shared Playlists.
+- Impact: these listens count toward their songs and sources but do not count toward playlist insights.
+- Next step: add a typed Shared Playlist listening context and resolve its ID against the current iCloud account's
+  Shared Playlist summaries when producing Stats insights.
 
 ## Confirmed: Shared Playlist adds can store unknown disc numbers as disc 1 (2026-12-02)
 

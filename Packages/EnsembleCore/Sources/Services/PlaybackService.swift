@@ -370,8 +370,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     }
 
     func isCurrentPlaybackRequest(_ context: PlaybackStartContext) -> Bool {
-        guard case let .sharedPlaylist(revision) = context.request else { return true }
-        return revision == playbackRequestRevision
+        context.request?.isCurrent(playbackRevision: playbackRequestRevision) ?? true
     }
     var hasUserQueueEdits = false
     public internal(set) var isShuffleEnabled: Bool {
