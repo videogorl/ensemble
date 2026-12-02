@@ -18,7 +18,7 @@ struct CloudPlaylistDetailView: View {
             .navigationTitle(viewModel.title)
             .accessibilityIdentifier("cloudPlaylist.detail")
             .task { await viewModel.appeared() }
-            .onChange(of: viewModel.service.playlists) { Task { await viewModel.load() } }
+            .onChange(of: viewModel.service.revision) { Task { await viewModel.load() } }
             .onDisappear { viewModel.disappeared() }
     }
 

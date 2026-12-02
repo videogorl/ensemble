@@ -41,6 +41,9 @@ public final class CloudPlaylistService {
     /// Capture with the rows or when presenting Create. Pass it back with the action.
     public var generation: Int? { visibleList?.generation }
     public var isRefreshing: Bool { refreshTask != nil }
+    /// Advances each time the saved copy is reread. An open page reloads on it, because another
+    /// device can change a playlist's songs without changing its title or count.
+    public private(set) var revision = 0
 
     public var availability: Availability {
         if store == nil || CloudSyncService.simulatesUnreachableCloudKit { return .unavailable }
@@ -254,6 +257,7 @@ public final class CloudPlaylistService {
         let read = await store.summaries()
         guard read.generation != hiddenGeneration, store.isCurrent(generation: read.generation) else { return }
         list = read
+        revision += 1
         if visibleList != nil {
             EnsembleLogger.info("Shared playlists: list shows \(read.value.count) signedOut=\(read.isSignedOut)")
         }
