@@ -41,7 +41,9 @@ extension StatsService {
     // MARK: - Helpers
 
     static func percent(_ fraction: Double) -> String {
-        "\(Int((fraction * 100).rounded()))%"
+        // A share that exists but rounds to nothing reads "<1%", not "0%".
+        let rounded = Int((fraction * 100).rounded())
+        return rounded == 0 && fraction > 0 ? "<1%" : "\(rounded)%"
     }
 
     static func count(_ n: Int, _ noun: String) -> String {

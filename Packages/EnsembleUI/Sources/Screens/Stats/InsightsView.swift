@@ -620,7 +620,7 @@ struct InsightShareRows: View {
                             .foregroundColor(EnsembleDesign.Color.primaryText)
                             .lineLimit(1)
                         Spacer(minLength: EnsembleDesign.Spacing.sm)
-                        Text("\(Int((share.fraction * 100).rounded()))%")
+                        Text(StatsFormat.percent(share.fraction))
                             .font(EnsembleDesign.Typography.cardMetadata.monospacedDigit())
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
@@ -636,7 +636,7 @@ struct InsightShareRows: View {
                         }
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(share.label), \(Int((share.fraction * 100).rounded())) percent")
+                .accessibilityLabel("\(share.label), \(StatsFormat.spokenPercent(share.fraction))")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -736,7 +736,8 @@ struct InsightChart: View {
             }
         }
         .chartYAxis {
-            AxisMarks(values: Array(0..<7)) { value in
+            // Weekday letters on the leading edge, as on the days-listened calendar.
+            AxisMarks(position: .leading, values: Array(0..<7)) { value in
                 AxisValueLabel {
                     if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
                 }

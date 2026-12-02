@@ -28,7 +28,7 @@ extension StatsService {
         let shown = artists.reduce(0) { $0 + $1.seconds }
         return InsightCard(
             kind: .artistOrbit,
-            headline: "\(top.title) is at the centre of your listening, \(Self.percent(top.seconds / total)) of your time.",
+            headline: "\(top.title) is at the center of your listening, \(Self.percent(top.seconds / total)) of your time.",
             number: "\(Int((top.seconds / 60).rounded()).formatted())", numberCaption: "minutes with \(top.title)",
             facts: ["These \(artists.count) artists made up \(Self.percent(shown / total)) of your listening time."],
             chart: .orbit(shares),

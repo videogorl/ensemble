@@ -87,6 +87,17 @@ enum StatsFormat {
         counted(count, "play", "plays")
     }
 
+    /// "45%"; a share that exists but rounds to nothing is "<1%".
+    static func percent(_ fraction: Double) -> String {
+        let rounded = Int((fraction * 100).rounded())
+        return rounded == 0 && fraction > 0 ? "<1%" : "\(rounded)%"
+    }
+
+    static func spokenPercent(_ fraction: Double) -> String {
+        let rounded = Int((fraction * 100).rounded())
+        return rounded == 0 && fraction > 0 ? "less than 1 percent" : "\(rounded) percent"
+    }
+
     /// "1 minute", "1,234 minutes".
     static func counted(_ count: Int, _ singular: String, _ plural: String) -> String {
         "\(count.formatted()) \(count == 1 ? singular : plural)"
