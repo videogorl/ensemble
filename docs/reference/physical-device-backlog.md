@@ -1417,6 +1417,28 @@ Still owed on the iPhone 16 Pro / iPad:
 - Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
 - Mac: the visualizer and Aurora on together.
 
+## Aurora edges, minimum width and loud songs (2026-12-01, `t3/8603e417`)
+
+Checked offline on the Mac only. The real shader matches the approved look within 1/255. With 48 bands the glow reaches
+11.25% past each side of them (7.1% in Low Power Mode), inside the 12.5% margin; with 24 bands and all three layers (Macs
+with two cores) it reaches 20%, so a faint edge can remain there. The real analysis code, run on four loud Plex songs
+(-10.1 to -6.1 LUFS), dropped from 66-89% of on-screen levels at the ceiling to 0-1%, with 3.4 to 5.2 times the movement.
+Felicity tried the changes up to `3af3b535` and liked them.
+
+After that, the width limit rose from 900 to 1080 pt, large screens went from 48 to 60 bands (phones keep 48), and the
+attack time dropped from 30 to 15 ms. Offline, Aurora reaches 80% of a short burst's height in 43 ms instead of 69 ms,
+and 60 updates a second was no faster. On Minibar, a Retina Mac surface takes 5.15 ms of GPU time a frame, up from
+3.60 ms. With 60 bands the glow reaches 9.4% past each side. These later changes haven't been seen in the running app.
+
+- iPad: scrolling, heat and battery with Aurora on at the new width and band count.
+- Beats look quicker but don't flicker, on both a loud and a quiet song.
+- Mac and iPad, content area wider than about 1,350 pt: both edges of Aurora fade out with no straight cut, with the
+  sidebar open and closed. Aurora stays centered on the mini player and never draws over the sidebar.
+- iPhone, and a Mac or iPad content area narrower than 480 pt: Aurora is cropped evenly on both sides, not squeezed.
+- A loud song keeps moving, and a long loud section settles over a few seconds without visible pumping. A quiet song
+  looks the same as before. Check a loud-to-quiet track change too.
+- Apple TV and external display: Aurora is still centered, and its edges fade out.
+
 ## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
 
 Run on the iPhone SE on 2026-11-28 through Device MCP (Debug build 202611281019.0476, commit 0de4e7a6; two Plex
@@ -1750,3 +1772,14 @@ Built and unit-tested (breakdowns, rank movement, layout decoding); the screens 
 - Rank movement: arrows and sparkles beside the rank on Stats and the See All pages after a moment; stepping back
   compares with the period before; a first period of history and All Time show none; the measure switch on the song
   list reorders without the list disappearing; VoiceOver reads "up 2 from 5", "new this week".
+
+## Search scope when Apple Music is hidden, 2026-11-30
+
+On an iOS 27.0 simulator, hiding Apple Music in the profile menu with its scope selected removed the scope tabs and
+returned to Library results; showing it again brought the tabs back. A unit test covers Focus filters and removing
+the source. The simulator has no Apple Music access, so no catalog results were loaded. The Apple TV app was only built.
+
+Still owed:
+
+- iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
+- Apple TV: the search scopes disappear and return the same way.

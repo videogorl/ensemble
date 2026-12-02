@@ -57,6 +57,14 @@ public final class SearchViewModel {
             performSearch(query: searchQuery, scope: scope)
         }
     }
+    /// Whether Apple Music is a source that neither the visibility profile nor a Focus filter hides.
+    public var isAppleMusicScopeAvailable: Bool {
+        let sourceKey = MusicSourceIdentifier.appleMusic.compositeKey
+        return accountManager.isAppleMusicEnabled &&
+            !visibilityStore.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: [sourceKey]
+            ).contains(sourceKey)
+    }
     public private(set) var recentSearches: [String] = []
     public private(set) var trackResults: [Track] = []
     public private(set) var artistResults: [Artist] = []
@@ -191,11 +199,13 @@ public final class SearchViewModel {
 
         // Reload search/explore content when any source configuration changes.
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+            model.leaveUnavailableScope()
             model.invalidateExploreLoad(resetCadence: true)
             Task { await model.reloadAfterExternalLibraryChange(forceExploreReload: false) }
         })
 
         subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+            model.leaveUnavailableScope()
             model.applyVisibilityToSearchResults()
             model.applyVisibilityToExploreContent()
         })
@@ -219,6 +229,12 @@ public final class SearchViewModel {
             subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
                 await model.reloadAfterExternalLibraryChange(forceExploreReload: true)
             })
+        }
+    }
+
+    private func leaveUnavailableScope() {
+        if scope == .appleMusic, !isAppleMusicScopeAvailable {
+            scope = .library
         }
     }
 

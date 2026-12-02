@@ -87,7 +87,7 @@ swift test --package-path Packages/EnsembleUI
 ```
 
 For app-facing UI cleanup, build and launch at least one phone and one iPad
-simulator. Resolve and assign exact UUIDs first; use the UUID in XcodeBuildMCP,
+simulator. Resolve and assign exact UUIDs first; use the UUID in Device MCP,
 `xcodebuild`, and `simctl`, with a unique DerivedData path per concurrent runner.
 
 Required closeout checks for broad cleanup:

@@ -13,6 +13,27 @@ public enum VisualizationConsumer: String, CaseIterable, Sendable {
     case tvNowPlaying
 }
 
+/// Turns every band down together while the recent average is too loud, so dense
+/// masters keep moving instead of pinning at the top. Never turns quiet music up.
+struct AuroraLevelBalancer {
+    private static let highestAverage = 0.2
+    private static let averagingSeconds = 3.0
+    /// Aurora doesn't draw the bass bands below these.
+    private static let drawnBands = 8..<LiveFrequencyBands.bandCount
+    private static let smoothing = 1 - exp(-1 / (LiveFrequencyBands.framesPerSecond * averagingSeconds))
+
+    private var average: Double?
+
+    /// Call once per frame with decibel-scaled levels, where subtracting acts as a volume change.
+    mutating func balance(_ levels: [Double]) -> [Double] {
+        let level = levels[Self.drawnBands].reduce(0, +) / Double(Self.drawnBands.count)
+        let average = average.map { $0 + (level - $0) * Self.smoothing } ?? level
+        self.average = average
+        let reduction = max(0, average - Self.highestAverage)
+        return levels.map { max(0, $0 - reduction) }
+    }
+}
+
 /// Publishes Aurora's 24 frequency bands from the audio actually playing.
 ///
 /// Reads the playback engine's live PCM tap (`LiveAudioFeed`), so it behaves the
@@ -20,11 +41,11 @@ public enum VisualizationConsumer: String, CaseIterable, Sendable {
 /// timer run only while an Aurora surface is visible.
 @MainActor
 final class LiveFrequencyBands {
-    static let bandCount = 24
+    nonisolated static let bandCount = 24
+    nonisolated static let framesPerSecond = 30.0
     /// Lifts the live spectrum to the level Aurora's shaping was tuned for.
     private static let responseExponent = 0.7
     private static let gain = 1.35
-    private static let framesPerSecond = 30.0
     private static let lowestFrequency = 60.0
     private static let highestFrequency = 16_000.0
 
@@ -36,6 +57,7 @@ final class LiveFrequencyBands {
     private var visibleConsumers = Set<VisualizationConsumer>()
     private var isBackgrounded = false
     private var timer: Timer?
+    private var balancer = AuroraLevelBalancer()
     /// For each Aurora band, the live spectrum bands it summarises.
     private let sourceRanges: [Range<Int>]
 
@@ -74,6 +96,7 @@ final class LiveFrequencyBands {
         let shouldRun = !visibleConsumers.isEmpty && !isBackgrounded
         feed.setReader(readerID, isActive: shouldRun)
         if shouldRun, timer == nil {
+            balancer = AuroraLevelBalancer()
             let timer = Timer(timeInterval: 1 / Self.framesPerSecond, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
@@ -89,12 +112,12 @@ final class LiveFrequencyBands {
     }
 
     private func tick() {
-        analyzer.update()
+        let hasAudio = analyzer.update()
         let spectrum = analyzer.spectrum
-        let bands = sourceRanges.map { range in
-            min(1, pow(Double(spectrum[range].max() ?? 0), Self.responseExponent) * Self.gain)
-        }
-        publish(bands)
+        let levels = sourceRanges.map { Double(spectrum[$0].max() ?? 0) }
+        // A stall or pause says nothing about how loud the music is.
+        let balanced = hasAudio ? balancer.balance(levels) : levels
+        publish(balanced.map { min(1, pow($0, Self.responseExponent) * Self.gain) })
     }
 
     private func publish(_ bands: [Double]) {

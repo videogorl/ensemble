@@ -7,7 +7,6 @@ import SwiftUI
 struct TVSearchView: View {
     @Bindable var viewModel: SearchViewModel
     @Environment(TVShell.self) private var shell
-    @Environment(DependencyContainer.self) private var container
 
     private var hasQuery: Bool { !viewModel.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -30,14 +29,11 @@ struct TVSearchView: View {
             }
         }
         .searchable(text: $viewModel.searchQuery, prompt: "Songs, artists, albums, playlists")
-        // The same Library / Apple Music scope as the iPhone, offered only while Apple Music is a source.
+        // The same Library / Apple Music scope as the iPhone, offered only while Apple Music is a visible source.
         .searchScopes($viewModel.scope) {
-            if container.accountManager.isAppleMusicEnabled {
+            if viewModel.isAppleMusicScopeAvailable {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-        }
-        .onChange(of: container.accountManager.isAppleMusicEnabled) { _, enabled in
-            if !enabled, viewModel.scope == .appleMusic { viewModel.scope = .library }
         }
         .onSubmit(of: .search) { viewModel.commitCurrentSearch() }
         .task { viewModel.start() }

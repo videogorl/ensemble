@@ -48,7 +48,7 @@ Do not call the download system fully swept until every applicable row below pas
 1. Start from a clean worktree and record the source commit.
 2. Discover the current physical device instead of hard-coding its identifier. Confirm it is Felicity's iPhone 16 Pro and record its current iOS version.
 3. Build `Ensemble.xcworkspace` into a fresh DerivedData directory, install it, relaunch with `--terminate-existing`, and prove the installed build number and running executable path.
-4. Check device lock state before installation. Use the passcode from `.env` only through Device Hub when needed; never print or persist it in artifacts.
+4. Check device lock state before installation. If the phone is locked, ask Felicity to unlock it; never enter, print or save the passcode.
 5. Create an artifact root such as `/tmp/ensemble-download-sweep-<run-id>` with `screenshots`, `ui`, `logs`, `traces`, and `reports` subdirectories.
 6. Capture a baseline before changing downloads:
    - every download-library toggle and every configured source-library enabled flag, with account/server/library labels kept distinct;

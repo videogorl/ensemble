@@ -145,24 +145,10 @@ sidebar.pin.<artist|album|playlist>.<id>.source.<source-key>
 
 ## Reliable Simulator Control
 
-Prefer XcodeBuildMCP for accessibility snapshots and input. Configure the
-current agent's session with `persist: false`, the exact `simulatorId`, and a
-unique `derivedDataPath`. Use `snapshot_ui` to resolve an `elementRef`, then use
-low-level `touch` with `down: true`, `up: true`, and a short delay for taps.
-Use `swipe` or `gesture` for movement. Immediately verify the expected state
-with a fresh snapshot, screenshot, journey log, or app log.
-
-On the current toolchain, high-level `tap` and `ios-simulator-mcp` `ui_tap` can
-report success without changing the UI. Do not retry those blindly or classify
-the app as unresponsive. The iOS Simulator MCP remains useful for screenshots
-and accessibility inspection only when every call includes the exact `udid`;
-never call `get_booted_sim_id` or omit `udid` when another simulator may be
-running.
-
-Do not use Device Hub, Simulator.app Computer Use, or iPhone Mirroring for
-concurrent simulator control. They share foreground focus and process state.
-Use them only under the GUI lease described in
-`docs/reference/agent-runtime-testing.md`.
+Drive simulators only with Device MCP, following "Drive And Verify Simulator
+Input" in `docs/reference/agent-runtime-testing.md`. Check the expected state
+after every action with fresh elements, a screenshot, journey log or app log.
+If Device MCP can't do the check, stop and report it.
 
 ### Pin The Exact Simulator
 
@@ -171,14 +157,15 @@ When a specific runtime is requested, use its current UUID everywhere. Do not pu
 ```bash
 xcrun simctl list devices available
 ENSEMBLE_SIMULATOR_UDID='replace-with-discovered-uuid'
-# Boot only if this exact simulator is shut down.
-xcrun simctl boot "$ENSEMBLE_SIMULATOR_UDID"
+~/.t3/bin/device-lock acquire "sim-$ENSEMBLE_SIMULATOR_UDID" "<thread title>"
+~/.t3/bin/device-lock track "sim-$ENSEMBLE_SIMULATOR_UDID" "<thread title>" "$ENSEMBLE_SIMULATOR_UDID"
+# Then boot this UDID with Device MCP's start_simulator.
 ```
 
 Continue with [Build And Capture One Run](#build-and-capture-one-run) for the
 build, install, launch, and log capture commands.
 
-Use an ID-only, non-persisted session. Do not change global `xcode-select`; pin a
+Do not change global `xcode-select`; pin a
 consistent toolchain with per-command `DEVELOPER_DIR` when necessary. After
 every tool-driven build or launch, compare the returned target with the requested
 UUID. Reject UI evidence until the fresh app was explicitly installed on that
