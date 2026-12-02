@@ -23,6 +23,8 @@ public enum CloudPlaylistRecord {
     }
 
     /// True only for an item record name this feature makes: an uppercase UUID.
+    static func isPlaylistRecordName(_ name: String) -> Bool { name == rootName || isItemName(name) }
+
     /// Never the root, a zone share or another feature's record.
     public static func isItemName(_ name: String) -> Bool {
         UUID(uuidString: name)?.uuidString == name

@@ -113,6 +113,8 @@ public actor CloudPlaylistStore {
     private let privateTransport: CloudPlaylistTransport
     private let sharedTransport: CloudPlaylistTransport
     private let isSyncAllowed: @Sendable () async -> Bool
+    /// The app's container; an invitation for another one is never accepted. Nil only in tests.
+    private let containerIdentifier: String?
     /// Single consumer. Each transition carries the generation to publish on the UI actor.
     public nonisolated let accountEvents: AsyncStream<CloudPlaylistAccountEvent>
     private var lane: Task<Void, Never>?
@@ -124,7 +126,8 @@ public actor CloudPlaylistStore {
         self.init(
             transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
             sharedTransport: CloudPlaylistTransport(container: container, database: container.sharedCloudDatabase),
-            directory: directory ?? CloudPlaylistFiles.defaultRoot, isSyncAllowed: isSyncAllowed
+            directory: directory ?? CloudPlaylistFiles.defaultRoot, isSyncAllowed: isSyncAllowed,
+            containerIdentifier: container.containerIdentifier
         )
     }
 
@@ -138,8 +141,9 @@ public actor CloudPlaylistStore {
 
     init(
         transport: CloudPlaylistTransport, sharedTransport: CloudPlaylistTransport, directory: URL,
-        isSyncAllowed: @escaping @Sendable () async -> Bool = { true }
+        isSyncAllowed: @escaping @Sendable () async -> Bool = { true }, containerIdentifier: String? = nil
     ) {
+        self.containerIdentifier = containerIdentifier
         privateTransport = transport
         self.sharedTransport = sharedTransport
         self.isSyncAllowed = isSyncAllowed
@@ -239,7 +243,10 @@ public actor CloudPlaylistStore {
     public func summaries() async -> CloudPlaylistRead<[CloudPlaylistSummary]> {
         let ticket = gate.ticket()
         let rows = ticket.folder.map { folder in
-            CloudPlaylistDatabase.allCases.flatMap { loadIndex(folder, $0).zones.values.map(\.summary) }
+            CloudPlaylistDatabase.allCases.flatMap { database in
+                let index = loadIndex(folder, database)
+                return index.zones.filter { index.work[$0.key] != .delete }.values.map(\.summary)
+            }
                 .sorted { ($0.id.zoneName, $0.id.owner ?? "") < ($1.id.zoneName, $1.id.owner ?? "") }
         } ?? []
         return read(rows, fallback: [], ticket: ticket)
@@ -247,7 +254,9 @@ public actor CloudPlaylistStore {
 
     public func playlist(id: CloudPlaylistID) async -> CloudPlaylistRead<CloudPlaylistSnapshot?> {
         let ticket = gate.ticket()
-        guard let folder = ticket.folder, loadIndex(folder, id.database).zones[id.key] != nil
+        // A recorded deletion is never served again, even while its cleanup is still being retried.
+        guard let folder = ticket.folder, case let index = loadIndex(folder, id.database),
+              index.zones[id.key] != nil, index.work[id.key] != .delete
         else { return read(nil, fallback: nil, ticket: ticket) }
         guard let file = files.loadFile(id, folder: folder), let summary = file.summary else {
             _ = enqueue { store in
@@ -288,10 +297,23 @@ public actor CloudPlaylistStore {
         let folder = try await confirmAccount(ticket)
         try await requireSync()
         var summary = CloudPlaylistFetchSummary()
+        var failure: Error?
+        // One database failing never stops the other's pass; each reports its own outcome.
         for database in CloudPlaylistDatabase.allCases {
-            try await fetchDatabase(database, folder: folder, ticket: ticket, summary: &summary)
+            do {
+                try await fetchDatabase(database, folder: folder, ticket: ticket, summary: &summary)
+            } catch {
+                switch error as? CloudPlaylistStoreError {
+                case .accountChanged?, .accountNotSettled?, .syncUnavailable?: throw error
+                default: break
+                }
+                try requireCurrent(ticket.generation)
+                EnsembleCloudLogger.error("Shared playlists: \(database) pass failed: \(Self.describe(error))")
+                failure = failure ?? error
+            }
         }
         try requireCurrent(ticket.generation)
+        if let failure { throw failure }
         return summary
     }
 
@@ -307,8 +329,9 @@ public actor CloudPlaylistStore {
             do {
                 switch work {
                 case .delete:
-                    try removeFile(id, folder: folder, ticket: ticket)
+                    // Leave the row first, so a failed cleanup below is retried without serving it.
                     index.zones[key] = nil
+                    try removeFile(id, folder: folder, ticket: ticket)
                 case .fetch:
                     index.zones[key] = try await readZone(id, token: index.zones[key]?.token, folder: folder,
                                                           ticket: ticket, summary: &summary)
@@ -350,8 +373,9 @@ public actor CloudPlaylistStore {
             while true {
                 let page = try await cloud(ticket.generation) { try await transport.databaseChanges(cursor) }
                 summary.databasePages += 1
-                for zone in page.changed { if let id = CloudPlaylistID(zoneID: zone, database: database) { work[id.key] = .fetch } }
+                // A zone listed as both changed and deleted (left, then joined again) is read, not dropped.
                 for zone in page.deleted { if let id = CloudPlaylistID(zoneID: zone, database: database) { work[id.key] = .delete } }
+                for zone in page.changed { if let id = CloudPlaylistID(zoneID: zone, database: database) { work[id.key] = .fetch } }
                 if !page.moreComing { return (work, page.token) }
                 cursor = page.token
             }
@@ -369,10 +393,15 @@ public actor CloudPlaylistStore {
             let local = files.idsWithFiles(folder: folder, database: database).union(index.ids)
             for id in local where listing.work[id.key] == nil { listing.work[id.key] = .delete }
         }
-        // Both a complete inventory and explicit deletions can unlink cached files.
-        if start == nil || listing.work.values.contains(.delete) { _ = try await confirmAccount(ticket) }
+        // A complete inventory and explicit deletions can unlink cached files. Another account may
+        // reach the same shared zone, so shared data is committed only after a live check.
+        if database == .shared || start == nil || listing.work.values.contains(.delete) { _ = try await confirmAccount(ticket) }
         summary.zonesListed += listing.work.count
         index.work.merge(listing.work) { _, latest in latest }
+        // Remember deletions in memory first: they hide the playlist even if the index write below fails.
+        for (key, work) in listing.work where work == .delete {
+            if let id = CloudPlaylistID(key: key) { repairs[folder, default: [:]][id] = .delete }
+        }
         index.databaseToken = listing.token
         try writeIndex(index, folder: folder, database: database, ticket: ticket)
     }
@@ -382,7 +411,7 @@ public actor CloudPlaylistStore {
     ) async throws -> CloudPlaylistIndex.Zone? {
         func collect(into file: inout CloudPlaylistFile, from start: Data?) async throws -> Data {
             try await zonePages(id, from: start, ticket: ticket) { page in
-                let records = page.records.filter { Self.isPlaylistRecordName($0.key.recordName) }
+                let records = page.records.filter { CloudPlaylistRecord.isPlaylistRecordName($0.key.recordName) }
                 // A failed record invalidates the whole zone read, even if it was on the final page.
                 let errors = records.values.compactMap { result -> Error? in
                     if case let .failure(error) = result { return error }
@@ -392,13 +421,13 @@ public actor CloudPlaylistStore {
                 if let error = errors.first { throw error }
                 for (recordID, result) in records { Self.apply(try result.get(), name: recordID.recordName, to: &file) }
                 for recordID in page.deleted {
-                    if recordID.recordName == CKRecordNameZoneWideShare { file.share = nil }
+                    if recordID.recordName == file.share?.recordName { file.share = nil }
                     file.apply(nil, name: recordID.recordName)
                 }
                 // A token read returns the share only when it changed, so keep the cached one otherwise.
                 if let share = page.share { file.share = share }
                 summary.recordsRead += records.count
-                summary.deletionsRead += page.deleted.lazy.filter { Self.isPlaylistRecordName($0.recordName) }.count
+                summary.deletionsRead += page.deleted.lazy.filter { CloudPlaylistRecord.isPlaylistRecordName($0.recordName) }.count
             }
         }
 
@@ -413,7 +442,7 @@ public actor CloudPlaylistStore {
             file = empty
             end = try await collect(into: &file, from: nil)
         }
-        if start == nil || file.root == nil { _ = try await confirmAccount(ticket) }
+        if id.database == .shared || start == nil || file.root == nil { _ = try await confirmAccount(ticket) }
         try requireCurrent(ticket.generation)
         let cached = file.summary
         if cached != nil { try files.saveFile(file, folder: folder) }
@@ -550,12 +579,13 @@ public actor CloudPlaylistStore {
                 result.failed += batch.count
                 continue
             }
+            try await confirmSharedAccount(id, ticket)
             let records = batch.map { item in
                 let record = CKRecord(recordType: CloudPlaylistRecord.itemType,
                                       recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: id.zoneID))
                 Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
                 // Each song hangs off the playlist record, so sharing that record shares its songs.
-                record.setParent(CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: Self.zoneID(zone)))
+                record.setParent(id.rootID)
                 return record
             }
             let responses: CloudPlaylistTransport.Records
@@ -604,6 +634,7 @@ public actor CloudPlaylistStore {
             do {
                 // A device can delete the root between preflight and the add. Keep orphans out of the cache.
                 try await requireLiveRoot(id, ticket: ticket)
+                try await confirmSharedAccount(id, ticket)
                 for record in confirmed { Self.apply(record, name: record.recordID.recordName, to: &file) }
                 cacheEdit(file, folder: folder, ticket: ticket)
             } catch {
@@ -664,6 +695,7 @@ public actor CloudPlaylistStore {
                 result.failed += batch.count
                 continue
             }
+            try await confirmSharedAccount(id, ticket)
             let ids = batch.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) }
             let responses: CloudPlaylistTransport.Modification
             do {
@@ -700,6 +732,7 @@ public actor CloudPlaylistStore {
             }
         }
         if !result.removed.isEmpty {
+            try await confirmSharedAccount(id, ticket)
             for name in result.removed { file.items[name] = nil }
             cacheEdit(file, folder: folder, ticket: ticket)
         }
@@ -724,29 +757,39 @@ public actor CloudPlaylistStore {
     }
 
     // MARK: - Sharing
+    //
+    // A playlist is shared as a record hierarchy: `CKShare(rootRecord:)` on the playlist record, so only
+    // the owner can delete it, and every song hangs off it through `parent`. These points are assumptions
+    // until a second two-account spike confirms them, and each has one seam:
+    //  - a song record without a parent is not shared (stamped in `performAdd`, repaired in `prepareShare`);
+    //  - a participant deleting the share record removes only themselves (`leave`);
+    //  - removal and stop-sharing reach a participant as a shared-database deletion (`readDatabase`).
 
-    /// Owner only: the zone's share, created invited-only if there is none and renamed to
-    /// the playlist's current title if it differs. A save that cannot be confirmed throws
-    /// and queues a refresh.
+    /// Owner only: the root's share, created invited-only if there is none and renamed to the playlist's
+    /// current title if it differs. A save that cannot be confirmed throws and queues a refresh.
     public func prepareShare(_ id: CloudPlaylistID, generation: Int) async throws -> CKShare {
         guard id.isOwned else { throw CloudPlaylistStoreError.notEditable }
         return try await edit(generation: generation) { store, ticket, folder in
             guard let title = try store.editableFile(id, folder: folder, ticket: ticket).root?.value?.title
             else { throw CloudPlaylistStoreError.notEditable }
             do {
-                let share: CKShare
-                do {
-                    let record = try await store.cloud(generation) { try await store.privateTransport.record(id.shareID) }
+                let root = try await store.cloud(generation) { try await store.privateTransport.record(id.rootID) }
+                guard case .root = Self.decode(root) else { throw CloudPlaylistStoreError.notEditable }
+                if let reference = root.share {
+                    let record = try await store.cloud(generation) { try await store.privateTransport.record(reference.recordID) }
                     guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
                     if existing[CKShare.SystemFieldKey.title] as? String == title { return existing }
-                    share = existing
-                } catch let error as CKError where error.code == .unknownItem {
-                    share = CKShare(recordZoneID: id.zoneID)
-                    share.publicPermission = .none
+                    existing[CKShare.SystemFieldKey.title] = title
+                    guard let saved = try await store.saveRecord(existing, in: id, ticket: ticket) as? CKShare
+                    else { throw CloudPlaylistStoreError.unexpectedResponse }
+                    return saved
                 }
+                try await store.parentOrphanedSongs(id, ticket: ticket)
+                let share = CKShare(rootRecord: root)
+                share.publicPermission = .none
                 share[CKShare.SystemFieldKey.title] = title
-                guard let saved = try await store.saveRecord(share, in: id, ticket: ticket) as? CKShare
-                else { throw CloudPlaylistStoreError.unexpectedResponse }
+                let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
+                guard let saved = try responses.saveResults[share.recordID]?.get() as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
                 return saved
             } catch {
                 try await store.repairMissing(error, id, folder: folder, ticket: ticket)
@@ -755,29 +798,62 @@ public actor CloudPlaylistStore {
         }
     }
 
-    /// Joins the playlist a share link names, then reads the shared database so it is cached.
-    public func accept(_ metadata: CKShare.Metadata, generation: Int) async throws -> CloudPlaylistID {
-        let transport = privateTransport
-        return try await accept(zoneID: metadata.share.recordID.zoneID, role: metadata.participantRole, generation: generation) {
-            try await transport.acceptShare(metadata)
+    /// Songs saved before sharing existed have no parent, and only records under the root are shared.
+    private func parentOrphanedSongs(_ id: CloudPlaylistID, ticket: Ticket) async throws {
+        var orphans: [CKRecord] = []
+        _ = try await zonePages(id, from: nil, ticket: ticket) { page in
+            for (recordID, result) in page.records where CloudPlaylistRecord.isItemName(recordID.recordName) {
+                if let record = try? result.get(), record.parent == nil {
+                    record.setParent(id.rootID)
+                    orphans.append(record)
+                }
+            }
+        }
+        let transport = transport(id.database)
+        for batch in Self.batches(orphans) {
+            let responses = try await cloud(ticket.generation) { try await transport.modify(Array(batch), [], false) }
+            for result in responses.saveResults.values { _ = try result.get() }
         }
     }
 
-    /// `CKShare.Metadata` can't be built offline, so tests drive this with the zone and role.
-    /// The owner opening their own link accepts nothing. A zone that is not a playlist zone
-    /// is refused before any request.
+    /// Joins the playlist a share link names, then reads the shared database so it is cached.
+    public func accept(_ metadata: CKShare.Metadata, generation: Int) async throws -> CloudPlaylistID {
+        guard containerIdentifier == nil || metadata.containerIdentifier == containerIdentifier,
+              let root = metadata.hierarchicalRootRecordID
+        else { throw CloudPlaylistStoreError.notAPlaylistZone }
+        let transport = privateTransport
+        return try await accept(
+            root: root, role: metadata.participantRole, status: metadata.participantStatus, generation: generation
+        ) { try await transport.acceptShare(metadata) }
+    }
+
+    /// `CKShare.Metadata` can't be built offline, so tests drive this with its parts. The root must be the
+    /// playlist record of a playlist zone, refused before any request. The owner opening their own link
+    /// accepts nothing. An invitation already accepted skips the accept call and only reads. A removed
+    /// participant gets `playlistMissing`.
     func accept(
-        zoneID: CKRecordZone.ID, role: CKShare.ParticipantRole, generation: Int,
+        root: CKRecord.ID, role: CKShare.ParticipantRole, status: CKShare.ParticipantAcceptanceStatus, generation: Int,
         accepting: @escaping @Sendable () async throws -> Void
     ) async throws -> CloudPlaylistID {
-        guard let id = CloudPlaylistID(zoneID: zoneID, database: role == .owner ? .private : .shared)
+        guard root.recordName == CloudPlaylistRecord.rootName,
+              let id = CloudPlaylistID(zoneID: root.zoneID, database: role == .owner ? .private : .shared)
         else { throw CloudPlaylistStoreError.notAPlaylistZone }
+        if status == .removed { throw CloudPlaylistStoreError.playlistMissing }
         return try await edit(generation: generation) { store, ticket, folder in
-            guard !id.isOwned else { return id }
-            try await store.cloud(generation) { try await accepting() }
+            if id.isOwned {
+                if store.loadIndex(folder, .private).zones[id.key] == nil {
+                    var summary = CloudPlaylistFetchSummary()
+                    try await store.fetchDatabase(.private, folder: folder, ticket: ticket, summary: &summary)
+                }
+                return id
+            }
+            if status != .accepted { try await store.cloud(generation) { try await accepting() } }
             var summary = CloudPlaylistFetchSummary()
             try await store.fetchDatabase(.shared, folder: folder, ticket: ticket, summary: &summary)
-            guard store.loadIndex(folder, .shared).zones[id.key] != nil else { throw CloudPlaylistStoreError.playlistMissing }
+            // Joined and cached, or joined and still loading (its read failed and is queued). Only a
+            // complete listing that omits the zone means it is not there.
+            let index = store.loadIndex(folder, .shared)
+            guard index.zones[id.key] != nil || index.work[id.key] == .fetch else { throw CloudPlaylistStoreError.playlistMissing }
             return id
         }
     }
@@ -788,8 +864,17 @@ public actor CloudPlaylistStore {
         guard !id.isOwned else { throw CloudPlaylistStoreError.notEditable }
         try await edit(generation: generation) { store, ticket, folder in
             do {
-                let responses = try await store.cloud(generation) { try await store.sharedTransport.modify([], [id.shareID], false) }
-                switch responses.deleteResults[id.shareID] {
+                var share = store.files.loadFile(id, folder: folder)?.share?.recordName
+                if share == nil {
+                    // Not cached yet: read the zone to learn the share record's name.
+                    var summary = CloudPlaylistFetchSummary()
+                    _ = try await store.readZone(id, token: nil, folder: folder, ticket: ticket, summary: &summary)
+                    share = store.files.loadFile(id, folder: folder)?.share?.recordName
+                }
+                guard let share else { throw CloudPlaylistStoreError.playlistMissing }
+                let shareID = CKRecord.ID(recordName: share, zoneID: id.zoneID)
+                let responses = try await store.cloud(generation) { try await store.sharedTransport.modify([], [shareID], false) }
+                switch responses.deleteResults[shareID] {
                 case .success?: break
                 // Already gone: the same end state as leaving.
                 case let .failure(error as CKError)? where error.code == .unknownItem: break
@@ -875,6 +960,12 @@ public actor CloudPlaylistStore {
         return file
     }
 
+    /// Two iCloud accounts can reach one shared zone, and `CKAccountChanged` can arrive late. Shared work
+    /// checks the live account again before each write and before it commits what it read or wrote.
+    private func confirmSharedAccount(_ id: CloudPlaylistID, _ ticket: Ticket) async throws {
+        if id.database == .shared { _ = try await confirmAccount(ticket) }
+    }
+
     private func requireLiveRoot(_ id: CloudPlaylistID, ticket: Ticket) async throws {
         let transport = transport(id.database)
         let record = try await cloud(ticket.generation) { try await transport.record(id.rootID) }
@@ -932,10 +1023,6 @@ public actor CloudPlaylistStore {
             return error.partialErrorsByItemID?.values.lazy.compactMap { serviceError($0, includeZoneBusy: includeZoneBusy) }.first
         default: return nil
         }
-    }
-
-    private static func isPlaylistRecordName(_ name: String) -> Bool {
-        name == CloudPlaylistRecord.rootName || CloudPlaylistRecord.isItemName(name)
     }
 
     private static func decode(_ record: CKRecord) -> CloudPlaylistDecoded {
@@ -1033,8 +1120,12 @@ extension CloudPlaylistTransport {
         zoneChanges = { zone, cursor in
             try await database.configuredWith(configuration: configuration) { db in
                 let page = try await db.recordZoneChanges(inZoneWith: zone, since: Self.token(cursor))
-                let share = page.modificationResultsByID.values.lazy
-                    .compactMap { try? $0.get().record as? CKShare }.first.map(Self.shareInfo)
+                // The share decides access, so a share record that failed to read fails the whole read and
+                // the zone's token stays where it was.
+                var share: CloudPlaylistShareInfo?
+                for (recordID, result) in page.modificationResultsByID where !CloudPlaylistRecord.isPlaylistRecordName(recordID.recordName) {
+                    if let record = try result.get().record as? CKShare { share = Self.shareInfo(record) }
+                }
                 return ZonePage(records: page.modificationResultsByID.mapValues { $0.map(\.record) },
                                 deleted: Set(page.deletions.map(\.recordID)),
                                 token: try Self.encode(page.changeToken), moreComing: page.moreComing, share: share)
@@ -1064,21 +1155,18 @@ extension CloudPlaylistTransport {
         }
     }
 
-    /// This user's access as the share reports it. A participant who joined by link may have
-    /// no participant entry, so the link's permission applies. Anything unclear is view-only.
+    /// This user's access as the share reports it. With no entry for this user, or anything else
+    /// unclear, access is view-only: a link joiner's permission is settled by a live run, not guessed.
     static func shareInfo(_ share: CKShare) -> CloudPlaylistShareInfo {
         let me = share.currentUserParticipant
-        let access: CloudPlaylistAccess
-        if me?.role == .owner {
-            access = .owner
-        } else {
-            access = (me?.permission ?? share.publicPermission) == .readWrite ? .edit : .view
-        }
+        let access: CloudPlaylistAccess = me?.role == .owner ? .owner : me?.permission == .readWrite ? .edit : .view
+        let myID = me?.userIdentity.userRecordID
         let others = share.participants.filter {
-            $0.role != .owner && $0.acceptanceStatus == .accepted && $0.userIdentity.userRecordID != me?.userIdentity.userRecordID
+            $0.role != .owner && $0.acceptanceStatus == .accepted && (myID == nil || $0.userIdentity.userRecordID != myID)
         }
         let name = share.owner.userIdentity.nameComponents.map { PersonNameComponentsFormatter().string(from: $0) }
-        return CloudPlaylistShareInfo(access: access, sharedWith: others.count, ownerName: name?.isEmpty == false ? name : nil)
+        return CloudPlaylistShareInfo(access: access, sharedWith: others.count, ownerName: name?.isEmpty == false ? name : nil,
+                                      recordName: share.recordID.recordName)
     }
 
     private static func token(_ data: Data?) throws -> CKServerChangeToken? {

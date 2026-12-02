@@ -35,7 +35,6 @@ public struct CloudPlaylistID: Hashable, Codable, Sendable {
     }
 
     var rootID: CKRecord.ID { CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: zoneID) }
-    var shareID: CKRecord.ID { CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zoneID) }
 
     /// The index key: the zone name for a private playlist, which keeps stage 1 caches
     /// valid, and `<owner>/<zone name>` for a joined one.
@@ -72,10 +71,14 @@ public struct CloudPlaylistShareInfo: Codable, Equatable, Sendable {
     /// Other accepted participants, not counting the owner or this user.
     public var sharedWith: Int
     public var ownerName: String?
+    /// The name of the zone's `cloudkit.share` record, which a participant deletes to leave. Nil in files
+    /// cached before sharing, and until the share is read.
+    public var recordName: String?
 
-    public init(access: CloudPlaylistAccess, sharedWith: Int = 0, ownerName: String? = nil) {
+    public init(access: CloudPlaylistAccess, sharedWith: Int = 0, ownerName: String? = nil, recordName: String? = nil) {
         self.access = access
         self.sharedWith = sharedWith
         self.ownerName = ownerName
+        self.recordName = recordName
     }
 }

@@ -9,6 +9,9 @@ import Foundation
 /// directly because `CKShare.Participant` can't be built offline. It simulates no network
 /// errors, conflicts or paging.
 public actor CloudPlaylistMemoryCloud {
+    /// The name of a shared zone's share record here.
+    private static let shareRecordName = "Share-MemoryCloud"
+
     private struct Member {
         var access: CloudPlaylistAccess
         var since: Int
@@ -102,6 +105,8 @@ public actor CloudPlaylistMemoryCloud {
         guard let key = zone(titled: title, for: current), key.owner == current else { return }
         let at = tick()
         users[key.owner]?.zones[key.zone]?.members[user] = Member(access: access == .view ? .view : .edit, since: at)
+        // Joining again after being removed: the old deletion no longer applies.
+        users[user, default: User()].sharedGone[key] = nil
         users[key.owner]?.zones[key.zone]?.changed = at
         users[key.owner]?.zones[key.zone]?.shareChanged = at
     }
@@ -139,6 +144,13 @@ public actor CloudPlaylistMemoryCloud {
         for result in apply(saves: [], deletes: [first], as: user).deleteResults.values { try result.get() }
     }
 
+    /// Deletes the playlist record titled `title` as `user`: only the owner may.
+    public func deletePlaylistRecord(user: String, titled title: String) throws {
+        guard let key = zone(titled: title, for: user) else { throw CKError(.zoneNotFound) }
+        let id = view(Self.recordID(CloudPlaylistRecord.rootName, key.zone, owner: key.owner), of: key, as: user)
+        for result in apply(saves: [], deletes: [id], as: user).deleteResults.values { try result.get() }
+    }
+
     // MARK: - Zones and access
 
     private func tick() -> Int {
@@ -156,6 +168,10 @@ public actor CloudPlaylistMemoryCloud {
     /// The owner and zone name a request names, whichever database it came through.
     private func resolve(_ zoneID: CKRecordZone.ID, as viewer: String) -> ZoneKey {
         ZoneKey(owner: zoneID.ownerName == CKCurrentUserDefaultName ? viewer : zoneID.ownerName, zone: zoneID.zoneName)
+    }
+
+    private func isMember(_ viewer: String, of key: ZoneKey) -> Bool {
+        users[key.owner]?.zones[key.zone]?.members[viewer] != nil
     }
 
     private func access(_ key: ZoneKey, as viewer: String) -> CloudPlaylistAccess? {
@@ -186,8 +202,11 @@ public actor CloudPlaylistMemoryCloud {
 
     private func shareInfo(_ zone: Zone, key: ZoneKey, as viewer: String) -> CloudPlaylistShareInfo? {
         guard !zone.members.isEmpty else { return nil }
-        if key.owner == viewer { return CloudPlaylistShareInfo(access: .owner, sharedWith: zone.members.count, ownerName: key.owner) }
-        return CloudPlaylistShareInfo(access: zone.members[viewer]?.access ?? .view, sharedWith: zone.members.count - 1, ownerName: key.owner)
+        if key.owner == viewer {
+            return CloudPlaylistShareInfo(access: .owner, sharedWith: zone.members.count, ownerName: key.owner, recordName: Self.shareRecordName)
+        }
+        return CloudPlaylistShareInfo(access: zone.members[viewer]?.access ?? .view, sharedWith: zone.members.count - 1,
+                                      ownerName: key.owner, recordName: Self.shareRecordName)
     }
 
     // MARK: - Transport
@@ -224,7 +243,7 @@ public actor CloudPlaylistMemoryCloud {
         let changed = users.flatMap { owner, user in
             user.zones.filter { $0.value.members[current] != nil && $0.value.changed > since }.map { id(ZoneKey(owner: owner, zone: $0.key)) }
         }
-        let deleted = token == nil ? [] : data.sharedGone.filter { $0.value > since }.map { id($0.key) }
+        let deleted = token == nil ? [] : data.sharedGone.filter { $0.value > since && !isMember(current, of: $0.key) }.map { id($0.key) }
         return (changed, deleted, Self.token(clock), false)
     }
 
@@ -240,7 +259,7 @@ public actor CloudPlaylistMemoryCloud {
         if zone.shareChanged > since || token == nil {
             share = shareInfo(zone, key: key, as: current)
             // The owner's share record goes when the last participant does.
-            if share == nil, token != nil { deleted.insert(view(CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: id), of: key, as: current)) }
+            if share == nil, token != nil { deleted.insert(view(CKRecord.ID(recordName: Self.shareRecordName, zoneID: id), of: key, as: current)) }
         }
         return .init(records: records, deleted: deleted, token: Self.token(clock), share: share)
     }
@@ -287,7 +306,7 @@ public actor CloudPlaylistMemoryCloud {
                 deleted[id] = .failure(CKError(.unknownItem))
                 continue
             }
-            if id.recordName == CKRecordNameZoneWideShare {
+            if id.recordName == Self.shareRecordName {
                 let at = tick()
                 for member in zone.members.keys where level == .owner || member == viewer {
                     zone.members[member] = nil
@@ -304,7 +323,8 @@ public actor CloudPlaylistMemoryCloud {
                 deleted[id] = .failure(CKError(.unknownItem))
                 continue
             }
-            guard level != .view else {
+            // Only the owner deletes the playlist record; a view-only member deletes nothing.
+            guard level != .view, id.recordName != CloudPlaylistRecord.rootName || level == .owner else {
                 deleted[id] = .failure(CKError(.permissionFailure))
                 continue
             }
