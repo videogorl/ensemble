@@ -175,6 +175,7 @@ public final class PlaylistViewModel {
         isStarted = true
         setupVisibilityObservation()
         setupPlaylistMergePreferenceObservation()
+        updateCloudPlaylists()
         observeCloudPlaylists()
 
         if observesExternalChanges {

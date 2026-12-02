@@ -274,7 +274,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         app.launch()
 
         // One source playlist to share a name with, once the first sync has brought them in.
-        var title = "Same Name"
+        var title = "Zz Same Name"
         if token != nil {
             let firstRow = app.cells.firstMatch
             XCTAssertTrue(firstRow.waitForExistence(timeout: 600), "No source playlist arrived")
@@ -282,11 +282,13 @@ final class SharedPlaylistsUITests: XCTestCase {
             XCTAssertFalse(title.isEmpty)
         }
         let sourceRows = token == nil ? 0 : 1
+        // A synced library is long and the list lazy: keep only the rows these tests seed, whose titles share a prefix.
+        filterList(Self.titlePrefix)
 
         // Two Shared Playlists with that name and different songs.
         link("memoryseed&user=user-a&title=\(escaped(title))&songs=Alpha&count=2")
         link("memoryseed&user=user-a&title=\(escaped(title))&songs=Beta&count=3")
-        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 2 }, "Seeded rows never appeared")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 2 }, "Seeded rows never appeared: \(hierarchyExcerpt())")
         let ids = sharedRowIDs()
         XCTAssertTrue(waitFor { self.rows(titled: title).count == 2 + sourceRows }, "Same-named playlists must stay separate rows")
 
@@ -297,14 +299,11 @@ final class SharedPlaylistsUITests: XCTestCase {
         }
         XCTAssertEqual(Set(prefixByID.values), ["Alpha", "Beta"])
 
-        // The same rows after a search and after clearing it.
-        let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10))
-        search.tap()
-        search.typeText(title)
+        // The same rows after a narrower search and after widening it again.
+        filterList(title)
         XCTAssertTrue(waitFor { self.sharedRowIDs() == ids })
         XCTAssertEqual(rows(titled: title).count, 2 + sourceRows)
-        app.buttons["Clear text"].firstMatch.tap()
+        filterList(Self.titlePrefix)
         XCTAssertTrue(waitFor { self.sharedRowIDs() == ids })
         try assertOpens(prefixByID, title: title)
 
@@ -315,6 +314,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         XCTAssertTrue(clear.exists)
         clear.tap()
         app.alerts.buttons["Clear All Data"].tap()
+        app.buttons["Done"].firstMatch.tap()
         open("debug/open?surface=playlists")
         XCTAssertTrue(waitFor { self.sharedRowIDs() == ids && self.rows(titled: title).count == 2 }, "Cache reset changed the Shared Playlists")
         try assertOpens(prefixByID, title: title)
@@ -326,7 +326,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         XCTAssertTrue(waitFor(timeout: 10) { !self.app.descendants(matching: .any)["cloudPlaylist.detail.title"].exists },
                       "The first account's open page stayed")
         XCTAssertTrue(waitFor(timeout: 10) { self.sharedRowIDs().isEmpty }, "The first account's rows stayed")
-        link("memoryseed&user=user-b&title=Second%20Account&songs=Gamma&count=1")
+        link("memoryseed&user=user-b&title=Zz%20Second%20Account&songs=Gamma&count=1")
         XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 })
         let secondIDs = sharedRowIDs()
         XCTAssertTrue(Set(secondIDs).isDisjoint(with: ids))
@@ -363,31 +363,59 @@ final class SharedPlaylistsUITests: XCTestCase {
             app.launch()
         }
         launch(user: "user-a")
-        link("memoryseed&user=user-a&title=First%20Account&songs=Alpha&count=2")
+        filterList(Self.titlePrefix)
+        link("memoryseed&user=user-a&title=Zz%20First%20Account&songs=Alpha&count=2")
         XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 })
         let ids = sharedRowIDs()
         app.terminate()
 
         launch(user: "user-b")
+        filterList(Self.titlePrefix)
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 30))
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             XCTAssertTrue(sharedRowIDs().isEmpty, "The previous user's rows showed after a cold launch as another user")
             Thread.sleep(forTimeInterval: 0.3)
         }
-        link("memoryseed&user=user-b&title=Second%20Account&songs=Gamma&count=1")
+        link("memoryseed&user=user-b&title=Zz%20Second%20Account&songs=Gamma&count=1")
         XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 && Set(self.sharedRowIDs()).isDisjoint(with: ids) })
     }
 
     // MARK: - Helpers
 
+    private static let titlePrefix = "Zz"
+
+    /// Sets the playlist search text, replacing any a previous run left behind.
+    private func filterList(_ text: String) {
+        let field = app.searchFields.firstMatch
+        // The field sits above the list's first row until the list is pulled down.
+        XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 30))
+        for _ in 0..<3 where !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No playlist search field")
+        if field.value as? String == text { return }
+        field.tap()
+        let clear = app.buttons["Clear text"].firstMatch
+        if clear.exists { clear.tap() }
+        field.typeText(text + "\n")
+    }
+
     /// An action of the Shared Playlists debug route, such as `memoryuser&user=user-b`.
     private func link(_ action: String) { open("debug/cloud-playlists?action=\(action)") }
 
-    private func open(_ route: String) { XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!) }
+    /// Opens a link; a simulator may ask "Open in Ensemble?" first.
+    private func open(_ route: String) {
+        XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+    }
 
     private func escaped(_ text: String) -> String {
         text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? text
+    }
+
+    /// The lines of the accessibility hierarchy that mention a playlist, for a failure message.
+    private func hierarchyExcerpt() -> String {
+        app.debugDescription.split(separator: "\n").filter { $0.contains("laylist") || $0.contains("Cell") }.prefix(12).joined(separator: " / ")
     }
 
     private func sharedRowQuery() -> XCUIElementQuery {
@@ -403,15 +431,20 @@ final class SharedPlaylistsUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).allElementsBoundByIndex
     }
 
-    private func waitFor(timeout: TimeInterval = 30, _ condition: @escaping () -> Bool) -> Bool {
-        let predicate = NSPredicate { _, _ in condition() }
-        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout) == .completed
+    private func waitFor(timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return false }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return true
     }
 
     /// Opens the Shared Playlist row, checks the page, and returns the prefix of its songs ("Alpha" or "Beta").
     private func openAndReadSongs(_ id: String, title: String) throws -> String {
+        XCTAssertTrue(waitFor { self.app.buttons[id].exists && self.app.buttons[id].isHittable }, "Row \(id) is not tappable: \(hierarchyExcerpt())")
         app.buttons[id].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20), "Row \(id) did not open: \(hierarchyExcerpt())")
         XCTAssertEqual(app.descendants(matching: .any)["cloudPlaylist.detail.title"].label, title)
         let songs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cloudPlaylist.song.'"))
         XCTAssertTrue(waitFor { songs.count >= 2 })
