@@ -8,6 +8,7 @@ import Intents
 import SwiftUI
 #if os(macOS)
 import AppKit
+import CloudKit
 #endif
 #if os(iOS)
 import BackgroundTasks
@@ -798,6 +799,10 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         AppLogger.info("Remote notifications: received a push")
         Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
+    }
+
+    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        handleAcceptedCloudPlaylistShare(metadata)
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
