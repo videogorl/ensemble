@@ -58,7 +58,7 @@ public struct CloudPlaylistRemoveResult: Equatable, Sendable {
 }
 
 public enum CloudPlaylistStoreError: Error, Equatable {
-    case accountNotSettled, accountChanged, notAPlaylistZone, notEditable, playlistMissing, unexpectedResponse
+    case syncUnavailable, accountNotSettled, accountChanged, notAPlaylistZone, notEditable, playlistMissing, unexpectedResponse
 }
 
 /// Requests and cache writes share a lane. Cached reads run directly on the actor.
@@ -67,7 +67,7 @@ public actor CloudPlaylistStore {
     private let gate: CloudPlaylistAccountGate
     private let files: CloudPlaylistFiles
     private let transport: CloudPlaylistTransport
-    private let shouldProbeAccount: @Sendable () async -> Bool
+    private let isSyncAllowed: @Sendable () async -> Bool
     /// Single consumer. Each transition carries the generation to publish on the UI actor.
     public nonisolated let accountEvents: AsyncStream<CloudPlaylistAccountEvent>
     private var lane: Task<Void, Never>?
@@ -77,28 +77,28 @@ public actor CloudPlaylistStore {
 
     public init(
         container: CKContainer, database: CKDatabase? = nil, directory: URL? = nil,
-        shouldProbeAccount: @escaping @Sendable () async -> Bool = { true }
+        isSyncAllowed: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.init(transport: CloudPlaylistTransport(container: container, database: database ?? container.privateCloudDatabase),
-                  directory: directory ?? CloudPlaylistFiles.defaultRoot, shouldProbeAccount: shouldProbeAccount)
+                  directory: directory ?? CloudPlaylistFiles.defaultRoot, isSyncAllowed: isSyncAllowed)
     }
 
     #if DEBUG
     /// A disposable cache for route tests.
-    public init(container: CKContainer, debugSession: UUID, shouldProbeAccount: @escaping @Sendable () async -> Bool) {
+    public init(container: CKContainer, debugSession: UUID, isSyncAllowed: @escaping @Sendable () async -> Bool) {
         self.init(
             transport: CloudPlaylistTransport(container: container, database: container.privateCloudDatabase),
             directory: CloudPlaylistFiles.defaultRoot.appendingPathComponent("Debug-" + debugSession.uuidString),
-            shouldProbeAccount: shouldProbeAccount
+            isSyncAllowed: isSyncAllowed
         )
     }
     #endif
 
     init(
-        transport: CloudPlaylistTransport, directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool = { true }
+        transport: CloudPlaylistTransport, directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool = { true }
     ) {
         self.transport = transport
-        self.shouldProbeAccount = shouldProbeAccount
+        self.isSyncAllowed = isSyncAllowed
         files = CloudPlaylistFiles(root: directory)
         let (stream, continuation) = AsyncStream.makeStream(of: CloudPlaylistAccountEvent.self)
         accountEvents = stream
@@ -108,6 +108,8 @@ public actor CloudPlaylistStore {
     public static func requirePlaylistZone(_ zone: String) throws {
         guard CloudPlaylistRecord.playlistID(ofZone: zone) != nil else { throw CloudPlaylistStoreError.notAPlaylistZone }
     }
+
+    public nonisolated var accountGeneration: Int { gate.ticket().generation }
 
     public nonisolated func isCurrent(generation: Int) -> Bool { gate.isCurrent(generation) }
 
@@ -125,6 +127,10 @@ public actor CloudPlaylistStore {
 
     private func requireCurrent(_ generation: Int) throws {
         guard isCurrent(generation: generation) else { throw CloudPlaylistStoreError.accountChanged }
+    }
+
+    private func requireSync() async throws {
+        guard await isSyncAllowed() else { throw CloudPlaylistStoreError.syncUnavailable }
     }
 
     private func cloud<T>(_ generation: Int, _ request: () async throws -> T) async throws -> T {
@@ -146,25 +152,32 @@ public actor CloudPlaylistStore {
         do { try gate.savePending(generation) }
         catch CloudPlaylistStoreError.accountChanged { return }
         catch { EnsembleCloudLogger.error("Shared playlists: could not persist pending account check") }
-        Task {
-            _ = try? await enqueue { store in
-                guard await store.shouldProbeAccount() else { return false }
-                return try await store.probeAccount(generation)
-            }.value
-        }
     }
 
     @discardableResult
-    public func checkAccount() async throws -> Bool {
-        try await enqueue { store in try await store.probeAccount(store.gate.ticket().generation) }.value
+    public func checkAccount(generation: Int? = nil) async throws -> Bool {
+        try await enqueue { store in
+            try await store.requireSync()
+            return try await store.probeAccount(generation ?? store.accountGeneration)
+        }.value
     }
 
     private func probeAccount(_ generation: Int) async throws -> Bool {
         try? gate.savePending(generation)
-        let status = try? await cloud(generation, transport.accountStatus)
-        try requireCurrent(generation)
-        let user = status == .available ? try? await cloud(generation, transport.userName) : nil
-        return try gate.settle(user: user, signedOut: status == .noAccount, generation: generation)
+        switch try await cloud(generation, transport.accountStatus) {
+        case .available:
+            try await requireSync()
+            let user = try await cloud(generation, transport.userName)
+            return try gate.settle(user: user, signedOut: false, generation: generation)
+        case .noAccount:
+            return try gate.settle(user: nil, signedOut: true, generation: generation)
+        case .temporarilyUnavailable:
+            throw CKError(.accountTemporarilyUnavailable)
+        case .restricted:
+            throw CKError(.permissionFailure)
+        default:
+            throw CloudPlaylistStoreError.accountNotSettled
+        }
     }
 
     private func confirmAccount(_ ticket: Ticket) async throws -> String {
@@ -222,7 +235,9 @@ public actor CloudPlaylistStore {
     }
 
     private func performFetch(_ ticket: Ticket) async throws -> CloudPlaylistFetchSummary {
+        try await requireSync()
         let folder = try await confirmAccount(ticket)
+        try await requireSync()
         var index = loadIndex(folder)
         var summary = CloudPlaylistFetchSummary()
         do { try await readDatabase(&index, folder: folder, ticket: ticket, summary: &summary) }
@@ -353,7 +368,10 @@ public actor CloudPlaylistStore {
         let ticket = gate.ticket()
         guard ticket.generation == generation else { throw CloudPlaylistStoreError.accountChanged }
         return try await enqueue { store in
+            try await store.requireSync()
             let folder = try await store.confirmAccount(ticket)
+            try await store.requireSync()
+            try store.requireCurrent(generation)
             let result = try await perform(store, ticket, folder)
             try store.requireCurrent(generation)
             return result
@@ -413,6 +431,8 @@ public actor CloudPlaylistStore {
                     saved = try await store.saveRecord(server, ticket: ticket)
                 }
             } catch {
+                // Both change-tag conflicts are definite rejections. Keep the cached title.
+                if (error as? CKError)?.code == .serverRecordChanged { throw error }
                 try await store.repairMissing(error, zone: zone, folder: folder, ticket: ticket)
                 throw error
             }

@@ -58,12 +58,15 @@ public enum CloudPlaylistDebugRoute {
     private static func run(_ action: Action, query: [String: String], service: CloudPlaylistService) async throws {
         var zone = query["zone"] ?? ""
         if [.rename, .add, .remove, .delete].contains(action) { try CloudPlaylistStore.requirePlaylistZone(zone) }
-        let visible = try await service.settleAccount()
+        if [.create, .seed, .rename, .add, .remove, .delete].contains(action), service.generation == nil {
+            await service.refresh(.debug)
+        }
         switch action {
         case .state:
             break
         case .account:
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG account visible=\(visible)")
+            await service.refresh(.debug)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG account visible=\(service.generation != nil)")
         case .fetch:
             await service.refresh(.debug)
         case .watch:
@@ -71,12 +74,13 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG list surface visible=\(query["on"] != "0")")
         case .create, .seed:
             let title = try testTitle(query["title"])
-            switch try await service.create(title: title) {
+            guard let generation = service.generation else { throw CloudPlaylistStoreError.accountNotSettled }
+            switch try await service.create(title: title, generation: generation) {
             case let .saved(created):
                 zone = created
                 EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG created a playlist")
                 if action == .seed {
-                    try await add(count: Int(query["count"] ?? "") ?? 3, zone: zone, service: service)
+                    try await add(count: Int(query["count"] ?? "") ?? 3, zone: zone, generation: generation, service: service)
                 }
             case .rejected:
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create rejected")
@@ -84,35 +88,35 @@ public enum CloudPlaylistDebugRoute {
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create unknown")
             }
         case .rename:
-            try await requireTestPlaylist(zone, service: service)
-            try await service.rename(zone: zone, title: testTitle(query["title"]))
+            let generation = try await requireTestPlaylist(zone, service: service)
+            try await service.rename(zone: zone, title: testTitle(query["title"]), generation: generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG renamed a playlist")
         case .add:
-            try await requireTestPlaylist(zone, service: service)
-            try await add(count: Int(query["count"] ?? "") ?? 1, zone: zone, service: service)
+            let generation = try await requireTestPlaylist(zone, service: service)
+            try await add(count: Int(query["count"] ?? "") ?? 1, zone: zone, generation: generation, service: service)
         case .remove:
-            try await requireTestPlaylist(zone, service: service)
-            let result = try await service.remove([query["item"] ?? ""], from: zone)
+            let generation = try await requireTestPlaylist(zone, service: service)
+            let result = try await service.remove([query["item"] ?? ""], from: zone, generation: generation)
             EnsembleLogger.info(
                 "CLOUD_PLAYLIST_DEBUG removed count=\(result.removed.count) failed=\(result.failed) unknown=\(result.unknown)"
             )
         case .delete:
-            try await requireTestPlaylist(zone, service: service)
-            try await service.delete(zone: zone)
+            let generation = try await requireTestPlaylist(zone, service: service)
+            try await service.delete(zone: zone, generation: generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG deleted a playlist")
         }
         await logState(zone: zone, service: service)
     }
 
     @MainActor
-    private static func add(count: Int, zone: String, service: CloudPlaylistService) async throws {
+    private static func add(count: Int, zone: String, generation: Int, service: CloudPlaylistService) async throws {
         let items = (1...max(1, min(count, 500))).map { number in
             CloudPlaylistItem(
                 addedAt: Date(), title: "\(titlePrefix) Song \(number)", artist: "\(titlePrefix) Artist",
                 album: "\(titlePrefix) Album", trackNumber: number, discNumber: 1, durationMs: Int64(180_000 + number)
             )
         }
-        let result = try await service.add(items, to: zone)
+        let result = try await service.add(items, to: zone, generation: generation)
         EnsembleLogger.info(
             "CLOUD_PLAYLIST_DEBUG added saved=\(result.saved.count) failed=\(result.failed) "
                 + "deletedElsewhere=\(result.deletedElsewhere) unknown=\(result.unknown)"
@@ -122,7 +126,7 @@ public enum CloudPlaylistDebugRoute {
     @MainActor
     private static func logState(zone: String, service: CloudPlaylistService) async {
         if !zone.isEmpty, let detail = await service.playlist(zone: zone) {
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.items.count)")
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.snapshot.items.count)")
         }
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(service.playlists.count)")
     }
@@ -134,10 +138,12 @@ public enum CloudPlaylistDebugRoute {
 
     /// Edits only touch playlists this route created.
     @MainActor
-    private static func requireTestPlaylist(_ zone: String, service: CloudPlaylistService) async throws {
-        guard await service.playlist(zone: zone)?.summary.title?.hasPrefix(titlePrefix) == true else {
+    private static func requireTestPlaylist(_ zone: String, service: CloudPlaylistService) async throws -> Int {
+        guard let detail = await service.playlist(zone: zone),
+              detail.snapshot.summary.title?.hasPrefix(titlePrefix) == true else {
             throw DebugRouteError.notATestPlaylist
         }
+        return detail.generation
     }
 
     private enum DebugRouteError: Error {
@@ -147,6 +153,7 @@ public enum CloudPlaylistDebugRoute {
 
     private static func describe(_ error: Error) -> String {
         switch error {
+        case CloudPlaylistStoreError.syncUnavailable: return "syncUnavailable"
         case CloudPlaylistStoreError.notAPlaylistZone: return "notAPlaylistZone"
         case CloudPlaylistStoreError.accountChanged: return "accountChanged"
         case CloudPlaylistStoreError.accountNotSettled: return "accountNotSettled"

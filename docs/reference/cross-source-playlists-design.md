@@ -236,14 +236,22 @@ a known rejection or a local refusal, tell the user the outcome could not be con
 and refresh. Never retry automatically or publish IDs from the old generation, even
 if the same iCloud user signs back in.
 
-An account-change notification immediately hides the old rows and advances the
-generation. Save the pending check before probing. The store emits hide and settlement
-events so the UI can clear or reload rows and detail. Check the generation around
-requests, before saves and before main-actor publication. Compare the live user before
-fetches and edits. Every permitted fetch trigger calls `checkAccount()` first.
-`fetch()` refuses an unsettled account. Cached reads return independently of that
-check. Offline launch can show the last confirmed folder if no check is pending.
-Confirmed sign-out shows that folder read-only.
+An account-change notification advances the generation and hides old rows and detail.
+Save the pending check before probing. On settlement, replace visibility with the new
+generation's cache without waiting for a fetch. The list and detail expose their
+generation for edits. Check it around requests, before saves, and after the final
+await before main-actor publication or returning an edit result.
+
+Stage the cached list at launch. Publish it after the initial probe verifies the
+account or establishes that iCloud is unreachable, and show the last confirmed folder
+only when no check is pending. With sync deliberately disabled, use the same offline
+fallback. Confirmed sign-out shows that folder read-only. Subsequent cached reads
+return independently of network requests.
+
+Every permitted fetch pass checks the live account first. `fetch()` refuses an
+unsettled account. The pass that settles an account also fetches it. Overlapping
+triggers share a pass, with one follow-up if the in-flight pass cannot cover a newer
+generation or reconcile an unconfirmed edit.
 
 ### 4.4 Sharing the private database
 

@@ -169,7 +169,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
         enum Scenario: CaseIterable {
             case createSaved, createRejected, createUnknown, createZoneUnknown
             case addRejected, addUnknown, addRecovered, addLosesRoot, addOffline
-            case renameConflict, renameConflictMissing, renameSaveFails, removePartial, removeOffline
+            case renameConflict, renameConflictRejected, renameConflictMissing, renameSaveFails, removePartial, removeOffline
             case delete, deleteMissing, deleteWrongAccount, staleEdit
         }
         for scenario in Scenario.allCases {
@@ -214,8 +214,8 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 case .addUnknown, .addRecovered:
                     await calls.remember(saves.first)
                     throw CKError(.networkFailure)
-                case .renameConflict, .renameConflictMissing:
-                    if attempt == 1 {
+                case .renameConflict, .renameConflictRejected, .renameConflictMissing:
+                    if attempt == 1 || scenario == .renameConflictRejected {
                         throw CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: Fixture.root(zone)])
                     }
                     if scenario == .renameConflictMissing { throw CKError(.zoneNotFound) }
@@ -285,16 +285,25 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 XCTAssertEqual(writes, 0)
                 XCTAssertTrue(fixture.index.work.isEmpty)
                 XCTAssertEqual(fixture.index.zones[zone]?.token, Fixture.zoneToken)
-            case .renameConflict, .renameConflictMissing, .renameSaveFails:
+            case .renameConflict, .renameConflictRejected, .renameConflictMissing, .renameSaveFails:
                 do {
                     try await store.rename(zone: zone, title: "Renamed", generation: generation)
-                    XCTAssertNotEqual(scenario, .renameConflictMissing)
+                    XCTAssertFalse([.renameConflictMissing, .renameConflictRejected].contains(scenario))
                 } catch {
-                    XCTAssertEqual(scenario, .renameConflictMissing)
-                    XCTAssertEqual(error as? CloudPlaylistStoreError, .playlistMissing)
+                    if scenario == .renameConflictRejected {
+                        XCTAssertEqual((error as? CKError)?.code, .serverRecordChanged)
+                    } else {
+                        XCTAssertEqual(scenario, .renameConflictMissing)
+                        XCTAssertEqual(error as? CloudPlaylistStoreError, .playlistMissing)
+                    }
                 }
                 if scenario == .renameConflict {
                     XCTAssertEqual(fixture.file(zone)?.root?.value?.title, "Renamed")
+                } else if scenario == .renameConflictRejected {
+                    let attempts = await calls.total("modify")
+                    XCTAssertEqual(attempts, 2)
+                    XCTAssertEqual(fixture.file(zone)?.root?.value?.title, "Cached")
+                    XCTAssertTrue(fixture.index.work.isEmpty)
                 } else {
                     XCTAssertEqual(fixture.index.work[zone], .fetch)
                     XCTAssertNil(fixture.index.zones[zone]?.token)
@@ -329,6 +338,32 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 let writes = await calls.total("saveZone")
                 XCTAssertEqual(writes, 0)
             }
+        }
+    }
+
+    func testThrottledAccountProbePreservesRetryDelayAndCache() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let throttle = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 27.0])
+        for throttlesStatus in [true, false] {
+            var transport = fixture.transport
+            if throttlesStatus { transport.accountStatus = { throw throttle } }
+            transport.userName = {
+                if throttlesStatus { XCTFail("User lookup followed a throttled status request") }
+                throw throttle
+            }
+            let store = fixture.store(transport)
+            let generation = store.accountGeneration
+            do {
+                try await store.checkAccount()
+                XCTFail("Expected account throttling to reach the caller")
+            } catch {
+                XCTAssertEqual((error as? CKError)?.code, .requestRateLimited)
+                XCTAssertEqual((error as? CKError)?.retryAfterSeconds, 27)
+            }
+            let cached = await store.summaries()
+            XCTAssertEqual(cached.generation, generation)
+            XCTAssertEqual(cached.value.count, 2)
         }
     }
 
@@ -426,7 +461,7 @@ private struct Fixture {
     func fileURL(_ zone: String) -> URL { files.root.appendingPathComponent(Self.user).appendingPathComponent(zone + ".json") }
 
     func store(_ transport: CloudPlaylistTransport) -> CloudPlaylistStore {
-        CloudPlaylistStore(transport: transport, directory: files.root, shouldProbeAccount: { false })
+        CloudPlaylistStore(transport: transport, directory: files.root)
     }
 
     var transport: CloudPlaylistTransport {
