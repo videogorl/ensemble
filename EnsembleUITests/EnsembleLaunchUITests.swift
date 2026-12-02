@@ -245,6 +245,142 @@ final class EnsembleLaunchUITests: XCTestCase {
     }
 }
 
+/// Shared Playlists rows and pages on a simulator. The Debug in-memory cloud stands in for iCloud
+/// (`ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY`) and is seeded with `ensemble://debug/cloud-playlists` links.
+/// With a Plex token in `TEST_RUNNER_ENSEMBLE_AUTOMATION_PLEX_TOKEN` one source playlist shares the name too (three rows);
+/// without it the two Shared Playlists are the only rows. The test never changes the library, but it clears the
+/// simulator's synced library data.
+final class SharedPlaylistsUITests: XCTestCase {
+    private static let tokenKey = "ENSEMBLE_AUTOMATION_PLEX_TOKEN"
+    private let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone layout only")
+    }
+
+    override func tearDownWithError() { app.terminate() }
+
+    func testSharedPlaylistsStaySeparateAndOpenTheirOwnSongs() throws {
+        let token = ProcessInfo.processInfo.environment[Self.tokenKey]
+        app.launchArguments = [
+            "-EnsembleAutomationMode", "YES", "-EnsembleAutomationStartSurface", "playlists",
+            "-EnsembleAutomationDisableAnimations", "YES",
+        ]
+        app.launchEnvironment = [
+            "ENSEMBLE_AUTOMATION_MODE": "1", "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY": "1",
+        ]
+        if let token { app.launchEnvironment[Self.tokenKey] = token }
+        app.launch()
+
+        // One source playlist to share a name with, once the first sync has brought them in.
+        var title = "Same Name"
+        if token != nil {
+            let firstRow = app.cells.firstMatch
+            XCTAssertTrue(firstRow.waitForExistence(timeout: 600), "No source playlist arrived")
+            title = firstRow.staticTexts.firstMatch.label
+            XCTAssertFalse(title.isEmpty)
+        }
+        let sourceRows = token == nil ? 0 : 1
+
+        // Two Shared Playlists with that name and different songs.
+        link("memoryseed&user=user-a&title=\(escaped(title))&songs=Alpha&count=2")
+        link("memoryseed&user=user-a&title=\(escaped(title))&songs=Beta&count=3")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 2 }, "Seeded rows never appeared")
+        let ids = sharedRowIDs()
+        XCTAssertTrue(waitFor { self.rows(titled: title).count == 2 + sourceRows }, "Same-named playlists must stay separate rows")
+
+        // Each opens its own songs.
+        var prefixByID: [String: String] = [:]
+        for id in ids {
+            prefixByID[id] = try openAndReadSongs(id, title: title)
+        }
+        XCTAssertEqual(Set(prefixByID.values), ["Alpha", "Beta"])
+
+        // The same rows after a search and after clearing it.
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText(title)
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == ids })
+        XCTAssertEqual(rows(titled: title).count, 2 + sourceRows)
+        app.buttons["Clear text"].firstMatch.tap()
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == ids })
+        try assertOpens(prefixByID, title: title)
+
+        // After the library cache is cleared, only the source playlist goes.
+        open("debug/open?surface=profile-storage")
+        let clear = app.buttons["profile.storage.clearAllLibraryData"]
+        for _ in 0..<6 where !(clear.exists && clear.isHittable) { app.swipeUp() }
+        XCTAssertTrue(clear.exists)
+        clear.tap()
+        app.alerts.buttons["Clear All Data"].tap()
+        open("debug/open?surface=playlists")
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == ids && self.rows(titled: title).count == 2 }, "Cache reset changed the Shared Playlists")
+        try assertOpens(prefixByID, title: title)
+
+        // Another account's list replaces them at once; the first account's return from iCloud.
+        link("memoryuser&user=user-b")
+        XCTAssertTrue(waitFor(timeout: 10) { self.sharedRowIDs().isEmpty }, "The first account's rows stayed")
+        link("memoryseed&user=user-b&title=Second%20Account&songs=Gamma&count=1")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 && !ids.contains(self.sharedRowIDs()[0]) })
+        link("memoryuser&user=user-a")
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == ids }, "The first account's rows did not return")
+        try assertOpens(prefixByID, title: title)
+    }
+
+    // MARK: - Helpers
+
+    /// An action of the Shared Playlists debug route, such as `memoryuser&user=user-b`.
+    private func link(_ action: String) { open("debug/cloud-playlists?action=\(action)") }
+
+    private func open(_ route: String) { XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!) }
+
+    private func escaped(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? text
+    }
+
+    private func sharedRowQuery() -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cloudPlaylist.row.'"))
+    }
+
+    private func sharedRowIDs() -> [String] {
+        sharedRowQuery().allElementsBoundByIndex.map(\.identifier).sorted()
+    }
+
+    /// Every playlist row (Shared or source) whose title starts with `title`.
+    private func rows(titled title: String) -> [XCUIElement] {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).allElementsBoundByIndex
+    }
+
+    private func waitFor(timeout: TimeInterval = 30, _ condition: @escaping () -> Bool) -> Bool {
+        let predicate = NSPredicate { _, _ in condition() }
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout) == .completed
+    }
+
+    /// Opens the Shared Playlist row, checks the page, and returns the prefix of its songs ("Alpha" or "Beta").
+    private func openAndReadSongs(_ id: String, title: String) throws -> String {
+        app.buttons[id].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.descendants(matching: .any)["cloudPlaylist.detail.title"].label, title)
+        let songs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cloudPlaylist.song.'"))
+        XCTAssertTrue(waitFor { songs.count >= 2 })
+        let first = songs.element(boundBy: 0).label
+        let prefix = String(try XCTUnwrap(first.split(separator: " ").first))
+        XCTAssertEqual(songs.count, prefix == "Alpha" ? 2 : 3)
+        XCTAssertTrue(first.hasPrefix("\(prefix) Song 1"), first)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 10))
+        return prefix
+    }
+
+    private func assertOpens(_ prefixByID: [String: String], title: String) throws {
+        for (id, prefix) in prefixByID {
+            XCTAssertEqual(try openAndReadSongs(id, title: title), prefix, "Row \(id) opened different songs")
+        }
+    }
+}
+
 /// Opt-in acceptance against a populated physical iPhone. Never edits library data.
 final class PhoneBrowseAcceptanceUITests: XCTestCase {
     private let app = XCUIApplication()

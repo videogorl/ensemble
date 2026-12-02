@@ -288,11 +288,11 @@ public final class CloudPlaylistService {
     #if DEBUG
     static let memoryUsers = ["user-a", "user-b"]
 
-    /// Adds `count` songs' worth of playlist to a memory-cloud user, then fetches. Nil without the memory cloud.
-    func seedMemoryCloud(user: String, title: String, count: Int) async {
+    /// Adds a playlist of `count` songs named "<songPrefix> Song n" to a memory-cloud user, then fetches.
+    func seedMemoryCloud(user: String, title: String, songPrefix: String, count: Int) async {
         guard let memoryCloud else { return }
         let items = (1...max(1, min(count, 500))).map {
-            CloudPlaylistItem(addedAt: Date(), title: "\(title) Song \($0)", artist: "\(title) Artist", album: "\(title) Album",
+            CloudPlaylistItem(addedAt: Date(), title: "\(songPrefix) Song \($0)", artist: "\(songPrefix) Artist", album: "\(songPrefix) Album",
                               trackNumber: $0, discNumber: 1, durationMs: Int64(180_000 + $0))
         }
         await memoryCloud.seed(user: user, title: title, items: items)

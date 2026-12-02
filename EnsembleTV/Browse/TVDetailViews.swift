@@ -57,7 +57,7 @@ private struct TVDestinationView: View {
                 await models.library.loadLibraryIfNeeded()
                 return models.library.genreBrowse.snapshot.displayGenres.first { $0.id == id }
             } content: { TVGenreDetail(genre: $0, library: models.library) }
-        case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view:
+        case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view, .cloudPlaylist:
             EnsembleStateScaffold(kind: .empty, title: "Not Available", message: "This screen isn't part of the TV app.")
         }
     }

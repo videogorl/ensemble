@@ -18,7 +18,8 @@ import Foundation
 /// With `ENSEMBLE_AUTOMATION_MODE=1` and `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1`, an in-memory
 /// cloud with two users (`user-a` first, then `user-b`) replaces CloudKit and these actions seed it
 /// (the main iCloud Sync switch must still be on, e.g. launch argument `-<defaults key> YES`):
-/// - `memoryseed&user=user-a|user-b&title=&count=` (add a playlist with songs, then fetch)
+/// - `memoryseed&user=user-a|user-b&title=&songs=&count=` (add a playlist titled `title` with `count`
+///   songs named "<songs> Song n" (default `title`), then fetch; any title, as nothing here is real data)
 /// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
@@ -76,9 +77,11 @@ public enum CloudPlaylistDebugRoute {
             service.setSurface(.list, visible: query["on"] != "0")
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG list surface visible=\(query["on"] != "0")")
         case .memoryseed:
+            let title = query["title"] ?? ""
+            guard !title.isEmpty else { throw DebugRouteError.titleMustStartWithZZTest }
             await service.seedMemoryCloud(
-                user: query["user"] ?? CloudPlaylistService.memoryUsers[0], title: try testTitle(query["title"]),
-                count: Int(query["count"] ?? "") ?? 3
+                user: query["user"] ?? CloudPlaylistService.memoryUsers[0], title: title,
+                songPrefix: query["songs"] ?? title, count: Int(query["count"] ?? "") ?? 3
             )
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded")
         case .memoryuser:
