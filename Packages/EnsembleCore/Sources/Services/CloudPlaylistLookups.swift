@@ -92,6 +92,13 @@ final class CloudPlaylistLookups {
         let searchesCatalog: Bool
     }
 
+    enum Outcome: Equatable {
+        case matched
+        case missed
+        case failed
+        case skipped
+    }
+
     static let memoryLimit = 1_000
 
     let supportsLibraryLookup: Bool
@@ -154,60 +161,69 @@ final class CloudPlaylistLookups {
         }
         if kept != matches { store.save(kept) }
 
+        let catalogIDsByIdentity = Dictionary(
+            (kept[zone] ?? [:]).values.map { ($0.identity, $0.catalogID) },
+            uniquingKeysWith: min
+        )
         return items.map { item in
             let identity = item.query.identity
             return Saved(
                 libraryCopy: identity.flatMap { libraryMatches[$0] },
-                catalogID: kept[zone]?[item.recordName]?.catalogID,
+                catalogID: kept[zone]?[item.recordName]?.catalogID ?? identity.flatMap { catalogIDsByIdentity[$0] },
                 libraryMissed: identity.map(libraryMisses.contains) ?? false,
                 catalogMissed: identity.map(catalogMisses.contains) ?? false
             )
         }
     }
 
-    /// Runs the lookups `target` asks for, library first. Returns whether it saved a match.
-    func lookUp(_ target: Target, zone: String, epoch: Epoch, isCurrent: @MainActor () -> Bool) async -> Bool {
-        guard !Task.isCancelled, isCurrent() else { return false }
+    /// Rechecks what earlier lookups learned about this recording before running either request.
+    func lookUp(_ target: Target, zone: String, epoch: Epoch, isCurrent: @MainActor () -> Bool) async -> Outcome {
+        guard !Task.isCancelled, isCurrent() else { return .skipped }
         prepare(epoch)
         func canContinue() -> Bool {
             !Task.isCancelled && self.epoch == epoch && isCurrent()
         }
 
         let query = target.query
-        guard let identity = query.identity else { return false }
-        if target.searchesLibrary, supportsLibraryLookup {
+        guard let identity = query.identity, libraryMatches[identity] == nil else { return .skipped }
+        var missedLibrary = false
+        if target.searchesLibrary, supportsLibraryLookup, !libraryMisses.contains(identity) {
             do {
                 let songs = try await client.librarySongs(titled: query.title)
-                guard canContinue() else { return false }
+                guard canContinue() else { return .skipped }
                 if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
                     remember(libraryMatch: CloudPlaylistResolver.libraryTrack(for: song), identity: identity)
-                    return true
+                    return .matched
                 }
                 libraryMisses.insert(identity)
+                missedLibrary = true
             } catch {
-                guard canContinue() else { return false }
+                guard canContinue() else { return .skipped }
                 EnsembleLogger.info("[CloudPlaylistLookups] library lookup failed: \(error.localizedDescription)")
-                return false
+                return .failed
             }
         }
-        if target.searchesCatalog, supportsCatalogSearch {
-            guard canContinue() else { return false }
-            do {
-                let songs = try await client.catalogSongs(title: query.title, artist: query.artist)
-                guard canContinue() else { return false }
-                if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
-                    var matches = store.load()
-                    matches[zone, default: [:]][target.recordName] = .init(identity: identity, catalogID: song.id)
-                    store.save(matches)
-                    return true
-                }
-                catalogMisses.insert(identity)
-            } catch {
-                guard canContinue() else { return false }
-                EnsembleLogger.info("[CloudPlaylistLookups] catalog search failed: \(error.localizedDescription)")
-            }
+        guard canContinue() else { return .skipped }
+        guard target.searchesCatalog, supportsCatalogSearch, libraryMatches[identity] == nil, !catalogMisses.contains(identity),
+              store.load()[zone]?.values.contains(where: { $0.identity == identity }) != true else {
+            return missedLibrary ? .missed : .skipped
         }
-        return false
+        do {
+            let songs = try await client.catalogSongs(title: query.title, artist: query.artist)
+            guard canContinue() else { return .skipped }
+            if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
+                var matches = store.load()
+                matches[zone, default: [:]][target.recordName] = .init(identity: identity, catalogID: song.id)
+                store.save(matches)
+                return .matched
+            }
+            catalogMisses.insert(identity)
+            return .missed
+        } catch {
+            guard canContinue() else { return .skipped }
+            EnsembleLogger.info("[CloudPlaylistLookups] catalog search failed: \(error.localizedDescription)")
+            return .failed
+        }
     }
 
     private func prepare(_ epoch: Epoch) {

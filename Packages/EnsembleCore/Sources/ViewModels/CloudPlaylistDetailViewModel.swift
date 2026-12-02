@@ -252,7 +252,9 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             }
             return
         }
-        guard let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: candidates),
+        guard let result = await resolve(
+            snapshot, generation: generation, inputs: inputs, cached: candidates, startingLookups: startingLookups
+        ),
               isCurrent(inputs) else { return }
         candidates = result.candidates
         let next = Presentation(generation: generation, title: snapshot.summary.title ?? "Shared Playlist", items: result.items)
@@ -261,7 +263,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             updateDerivedTrackState()
         }
         didFail = false
-        if startingLookups, result.candidates != nil { startLookups(result.lookups, inputs: inputs) }
+        if startingLookups { startLookups(result.lookups, inputs: inputs) }
     }
 
     /// Looks up the songs `resolve` found still missing a copy, one at a time. A match is saved by the lookups and
@@ -271,12 +273,24 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         lookupTask = nil
         guard !targets.isEmpty else { return }
         lookupTask = Task { [weak self] in
+            var consecutiveErrors = 0
             for target in targets {
                 guard let self, isCurrent(inputs) else { return }
-                let found = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs)) {
+                let outcome = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs)) {
                     self.isCurrent(inputs)
                 }
-                if found { await publishResolution(inputs, startingLookups: false) }
+                switch outcome {
+                case .matched:
+                    consecutiveErrors = 0
+                    await publishResolution(inputs, startingLookups: false)
+                case .missed:
+                    consecutiveErrors = 0
+                case .failed:
+                    consecutiveErrors += 1
+                    if consecutiveErrors == 3 { return }
+                case .skipped:
+                    break
+                }
             }
         }
     }
@@ -292,7 +306,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     /// Reads one snapshot's candidates and chooses from live eligibility and availability.
     private func resolve(
-        _ snapshot: CloudPlaylistSnapshot, generation: Int, inputs: Inputs, cached: Candidates?
+        _ snapshot: CloudPlaylistSnapshot, generation: Int, inputs: Inputs, cached: Candidates?, startingLookups: Bool
     ) async -> (candidates: Candidates?, items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target])? {
         let queries = snapshot.items.map { TrackCopyQuery($0.value) }
         let rows: [[Track]]
@@ -334,17 +348,19 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         var targets: [CloudPlaylistLookups.Target] = []
         let items = zip(snapshot.items, queries).enumerated().map { index, pair in
             let (item, query) = pair
-            let needs = CloudPlaylistResolver.lookupNeeds(
-                for: query, copies: ranked[index], eligibility: eligibility, preferences: inputs.candidates.preferences,
-                supportsLibraryLookup: context.lookups.supportsLibraryLookup,
-                supportsCatalogSearch: context.lookups.supportsCatalogSearch
-            )
-            let target = CloudPlaylistLookups.Target(
-                recordName: item.recordName, query: query,
-                searchesLibrary: needs.library && !saved[index].libraryMissed,
-                searchesCatalog: needs.catalog && saved[index].catalogID == nil && !saved[index].catalogMissed
-            )
-            if target.searchesLibrary || target.searchesCatalog { targets.append(target) }
+            if startingLookups, nextCandidates != nil {
+                let needs = CloudPlaylistResolver.lookupNeeds(
+                    for: query, copies: ranked[index], eligibility: eligibility, preferences: inputs.candidates.preferences,
+                    supportsLibraryLookup: context.lookups.supportsLibraryLookup,
+                    supportsCatalogSearch: context.lookups.supportsCatalogSearch
+                )
+                let target = CloudPlaylistLookups.Target(
+                    recordName: item.recordName, query: query,
+                    searchesLibrary: needs.library && !saved[index].libraryMissed,
+                    searchesCatalog: needs.catalog && saved[index].catalogID == nil && !saved[index].catalogMissed
+                )
+                if target.searchesLibrary || target.searchesCatalog { targets.append(target) }
+            }
             let track = CloudPlaylistResolver.chosenTrack(
                 copies: ranked[index], savedCatalogID: saved[index].catalogID, query: query,
                 eligibility: eligibility, canPlay: context.canPlay
@@ -388,7 +404,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 guard isCurrent(inputs) else { continue }
                 guard let (snapshot, generation) = read, generation == request.generation else { return }
                 // Bypass the display cache. A source clear can delete rows before its completion event.
-                let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: nil)
+                let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: nil, startingLookups: false)
                 guard isCurrent(inputs) else { continue }
                 guard let result else { return }
                 // Rows keep their record names through filtering, so a repeated song starts at the tapped copy.

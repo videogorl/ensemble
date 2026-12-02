@@ -137,8 +137,10 @@ has only a library ID and can't play.
 tvOS. `AppleMusicCatalogSearchClient` searches by title and artist (up to 25 songs).
 Accept the first song with an exact merge key; there is no version screen.
 
-Run lookups one song at a time while the detail page is open; leaving cancels them.
-Errors and timeouts aren't misses. Play from a list row uses only saved results.
+Run lookups one song at a time while the detail page is open. Start them only after a
+successful candidate read and run the catalog leg only after a library miss or when
+no library lookup was needed. Leaving cancels the pass, and three consecutive errors
+stop it. Errors and timeouts aren't misses. Play from a list row uses only saved results.
 
 | Cached on this device | Cleared when |
 |---|---|
