@@ -109,7 +109,8 @@ ranking, when playback starts and after either changes:
   `SearchViewModel.isAppleMusicScopeAvailable`'s check) and
   `MusicAuthorization.currentStatus == .authorized`.
 - Catalog-only tracks also need a current
-  `MusicSubscription.current.canPlayCatalogContent`. False, failed or unknown means not
+  `MusicSubscription.current.canPlayCatalogContent`. Display refreshes the answer, and
+  tapping a row uses the latest known answer. False, failed or unknown means not
   eligible. Without it, library rows still count but go after every other copy that can
   play now, since it's unproven which ones play without a subscription.
 
@@ -136,13 +137,15 @@ has only a library ID and can't play.
 tvOS. `AppleMusicCatalogSearchClient` searches by title and artist (up to 25 songs).
 Accept the first song with an exact merge key; there is no version screen.
 
-Run lookups one song at a time while the detail page is open; leaving cancels them.
-Errors and timeouts aren't misses. Play from a list row uses only saved results.
+Run lookups one song at a time while the detail page is open. Start them only after a
+successful candidate read and run the catalog leg only after a library miss or when
+no library lookup was needed. Leaving cancels the pass, and three consecutive errors
+stop it. Errors and timeouts aren't misses. Play from a list row uses only saved results.
 
 | Cached on this device | Cleared when |
 |---|---|
 | Copies and the winner, in the open detail model | Preferred Libraries order changes; a source is enabled, disabled, hidden, shown or removed (including by Focus); the library changes (`.catalogChanged`, `.libraryDataCleared`); or items change. Availability and eligibility changes only choose again |
-| Catalog matches (IDs), in the resolver's local cache | The item is removed or Apple Music is turned off. Steps 1 to 4 always run first, so a saved match can't beat another copy |
+| Catalog matches (IDs and merge identities), in the resolver's local cache | Apple Music is turned off, or a read finds that the zone is absent from the current account's playlist list, the item is gone, or its merge identity changed. Steps 1 to 4 always run first |
 | Library matches and all misses, in memory | Relaunch, or any library, source, visibility or authorization change |
 
 The winner is never saved. Matching misses other albums, different track or disc

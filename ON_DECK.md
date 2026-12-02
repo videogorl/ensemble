@@ -5,6 +5,13 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed Swift 6 capture warning in Shared Playlist playback (2026-12-02)
+
+- The Xcode 27.1 iOS and tvOS builds warn about the implicit `context` capture in the filter inside
+  `CloudPlaylistDetailViewModel.withFreshPlayback`. The same closure is present at `901638f8`.
+- Both builds pass in the current language mode. Swift 6 language mode requires an explicit capture.
+- When addressing Swift 6 warnings, use `self.context` in the filter and rebuild iOS and tvOS.
+
 ## Confirmed: Shared Playlist adds can store unknown disc numbers as disc 1 (2026-12-02)
 
 - Evidence: Plex and Apple Music catalog mapping substitute `1` for a missing disc. `Track.discNumber` and the persisted library row carry only the number, so Shared Playlist conversion cannot tell a default from a real disc 1.
