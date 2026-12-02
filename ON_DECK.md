@@ -1359,3 +1359,10 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   in a separate task.
 - Impact: the test can fail even when each rating reaches its own source.
 - Next step: assert that each source-scoped ID received its expected rating, regardless of callback order.
+
+## Confirmed: An active simulator test can outlive its device lock (2026-12-01)
+
+- Evidence: `~/.t3/bin/device-lock acquire` reclaimed the iOS 27 iPhone 17 Pro lock after 45 minutes while the previous
+  owner's `xcodebuild` was still running and the simulator was still booted. The new claim was released untracked.
+- Impact: a second runner can appear to own the device while the first runner still controls it.
+- Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.
