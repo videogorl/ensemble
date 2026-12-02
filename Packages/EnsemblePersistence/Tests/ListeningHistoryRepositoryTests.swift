@@ -218,6 +218,50 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(own.last?.named(forAuthor: "me").id, "me:legacy-uuid")
     }
 
+    func testRenamesInTheLibraryReachImportedPlaysOfTracksThatStillExist() async throws {
+        let stack = CoreDataStack.inMemory()
+        try await stack.performBackgroundContext { context in
+            let album = CDAlbum(context: context)
+            album.ratingKey = "al1"
+            album.key = "/library/metadata/al1"
+            album.title = "New Album"
+            album.albumArtist = "Janelle Monáe"
+            let track = CDTrack(context: context)
+            track.ratingKey = "t1"
+            track.key = "/library/metadata/t1"
+            track.title = "Make Me Feel"
+            track.albumName = "New Album"
+            track.artistName = "Janelle Monáe feat. X"
+            track.sourceCompositeKey = self.source
+            track.album = album
+            try context.save()
+        }
+        let repository = ListeningHistoryRepository(coreDataStack: stack)
+        func row(_ id: String, track: String, artist: String, origin: ListenOrigin) -> ListenRecord {
+            ListenRecord(
+                id: id, sourceCompositeKey: source, trackKey: track, title: "Make Me Feel", artistName: artist,
+                albumName: "Old Album", startedAt: Date(timeIntervalSince1970: origin == .ensemble ? 90_000 : 5),
+                completed: true, origin: origin
+            )
+        }
+        _ = try await repository.importListens([
+            row("plex:1", track: "t1", artist: "Janelle Mon\u{FFFD}e", origin: .plexHistory),
+            row("plex:2", track: "gone", artist: "Old Name", origin: .plexHistory),
+        ])
+        try await repository.record(row("mine", track: "t1", artist: "Track Artist", origin: .ensemble))
+
+        var changed = try await repository.refreshImportedNames(sourceCompositeKey: source)
+        XCTAssertEqual(changed, 1)
+        let rows = Dictionary(uniqueKeysWithValues: try await repository.fetchListens(limit: 10).map { ($0.id, $0) })
+        XCTAssertEqual(rows["plex:1"]?.artistName, "Janelle Monáe")
+        XCTAssertEqual(rows["plex:1"]?.albumName, "New Album")
+        XCTAssertEqual(rows["plex:2"]?.artistName, "Old Name", "a track the library lacks keeps its snapshot")
+        XCTAssertEqual(rows["mine"]?.artistName, "Track Artist", "Ensemble's own rows are not touched")
+
+        changed = try await repository.refreshImportedNames(sourceCompositeKey: source)
+        XCTAssertEqual(changed, 0)
+    }
+
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {
         let stack = CoreDataStack.inMemory()
         try await stack.performBackgroundContext { context in

@@ -30,6 +30,18 @@ public actor ListeningHistoryImporter {
         self.now = now
     }
 
+    /// Carries the library's current names into the source's imported plays after its library synced,
+    /// for tracks that are still there. Only existing rows change; a source that read nothing changes nothing.
+    func refreshNames(source: MusicSourceIdentifier) async {
+        guard SettingsManager.isListeningHistoryEnabled(in: defaults) else { return }
+        do {
+            let changed = try await history.refreshImportedNames(sourceCompositeKey: source.compositeKey)
+            if changed > 0 { EnsembleLogger.info("Listening history names refreshed for \(changed) plays of a \(source.type.rawValue) source") }
+        } catch {
+            EnsembleLogger.error("Listening history names were not refreshed: \(error.localizedDescription)")
+        }
+    }
+
     /// Returns how many listens were added.
     @discardableResult
     func importHistory(source: MusicSourceIdentifier, provider: MusicSourceConnector) async -> Int {
