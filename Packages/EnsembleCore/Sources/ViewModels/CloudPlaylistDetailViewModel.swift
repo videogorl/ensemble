@@ -275,7 +275,9 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         lookupTask = Task { [weak self] in
             for target in targets {
                 guard let self, isCurrent(inputs) else { return }
-                let found = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs))
+                let found = await context.lookups.lookUp(target, zone: zone, epoch: Self.lookupEpoch(inputs)) {
+                    self.isCurrent(inputs)
+                }
                 if found { await publishResolution(inputs, startingLookups: false) }
             }
         }
@@ -317,6 +319,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
 
         let eligibility = await context.eligibility(for: inputs.sources)
+        guard isCurrent(inputs) else { return nil }
         // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
         let saved = context.lookups.saved(
             zone: zone,

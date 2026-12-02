@@ -136,29 +136,35 @@ final class CloudPlaylistLookups {
     }
 
     /// Runs the lookups `target` asks for, library first. Returns whether it saved a match.
-    func lookUp(_ target: Target, zone: String, epoch: Epoch) async -> Bool {
+    func lookUp(_ target: Target, zone: String, epoch: Epoch, isCurrent: @MainActor () -> Bool) async -> Bool {
+        guard !Task.isCancelled, isCurrent() else { return false }
         prepare(epoch)
+        func canContinue() -> Bool {
+            !Task.isCancelled && self.epoch == epoch && isCurrent()
+        }
+
         let query = target.query
         guard let identity = query.identity else { return false }
         if target.searchesLibrary, supportsLibraryLookup {
             do {
                 let songs = try await client.librarySongs(titled: query.title)
-                guard self.epoch == epoch else { return false }
+                guard canContinue() else { return false }
                 if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
                     remember(libraryMatch: CloudPlaylistResolver.libraryTrack(for: song), identity: identity)
                     return true
                 }
                 libraryMisses.insert(identity)
             } catch {
-                guard !Task.isCancelled else { return false }
+                guard canContinue() else { return false }
                 EnsembleLogger.info("[CloudPlaylistLookups] library lookup failed: \(error.localizedDescription)")
                 return false
             }
         }
         if target.searchesCatalog, supportsCatalogSearch {
+            guard canContinue() else { return false }
             do {
                 let songs = try await client.catalogSongs(title: query.title, artist: query.artist)
-                guard self.epoch == epoch else { return false }
+                guard canContinue() else { return false }
                 if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
                     var matches = store.matches
                     matches[Self.keyPrefix(zone) + target.recordName] = song.id
@@ -167,7 +173,7 @@ final class CloudPlaylistLookups {
                 }
                 catalogMisses.insert(identity)
             } catch {
-                guard !Task.isCancelled else { return false }
+                guard canContinue() else { return false }
                 EnsembleLogger.info("[CloudPlaylistLookups] catalog search failed: \(error.localizedDescription)")
             }
         }
