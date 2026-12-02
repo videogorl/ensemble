@@ -258,9 +258,33 @@ struct RankMovementMarker: View {
                 Color.clear
             }
         }
-        .frame(width: width)
+        .frame(width: width, height: 12)
         .accessibilityHidden(symbol == nil)
         .accessibilityLabel(movement.accessibilityText(for: period) ?? "")
+    }
+}
+
+/// A rank and its movement mark stacked on a material chip, for laying over artwork. The mark is left out
+/// for an entry that did not move, so the chip hugs the numeral.
+struct RankBadge: View {
+    let rank: Int
+    let movement: RankMovement
+    let period: StatsPeriod
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("\(rank)")
+                .font(.footnote.weight(.heavy).monospacedDigit())
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+            if movement != .same {
+                RankMovementMarker(movement: movement, period: period, width: 14)
+            }
+        }
+        .padding(.horizontal, EnsembleDesign.Spacing.xs + 2)
+        .padding(.vertical, EnsembleDesign.Spacing.xs)
+        .frame(minWidth: 26)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card / 2, style: .continuous))
+        .padding(EnsembleDesign.Spacing.sm)
     }
 }
 
@@ -279,13 +303,14 @@ struct StatsRankedRowLabel: View {
 
     var body: some View {
         HStack(spacing: EnsembleDesign.Spacing.md) {
-            HStack(spacing: 0) {
+            // One column: the rank numeral with its movement mark stacked beneath, both centred.
+            VStack(spacing: 0) {
                 Text("\(rank)")
                     .font(.title3.weight(.bold).monospacedDigit())
                     .foregroundColor(EnsembleDesign.Color.accent)
-                    .frame(width: 28)
                 RankMovementMarker(movement: movement, period: period)
             }
+            .frame(width: 32)
             StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)

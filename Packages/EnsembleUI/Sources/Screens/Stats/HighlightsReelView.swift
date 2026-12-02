@@ -283,8 +283,13 @@ private struct HighlightsPageView: View {
     var body: some View {
         // Every page is one centred column, centred in the room between the progress bar and the bottom
         // (the summary keeps room for Share).
-        VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
-            content
+        // Tries the full page first, then drops the runners-up, then shrinks the artwork and the text, taking
+        // the first that fits the room: a short phone, a long title or a larger text size never pushes a page off screen.
+        ViewThatFits(in: .vertical) {
+            column(artwork: 220, runnersUp: true)
+            column(artwork: 220, runnersUp: false)
+            column(artwork: 150, runnersUp: false)
+            column(artwork: 96, runnersUp: false).dynamicTypeSize(...DynamicTypeSize.small)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
@@ -300,8 +305,14 @@ private struct HighlightsPageView: View {
 
     // MARK: Content
 
+    private func column(artwork: CGFloat, runnersUp: Bool) -> some View {
+        VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
+            content(artwork: artwork, runnersUp: runnersUp)
+        }
+    }
+
     @ViewBuilder
-    private var content: some View {
+    private func content(artwork size: CGFloat, runnersUp showsRunners: Bool) -> some View {
         switch page {
         case .total:
             eyebrow(periodTitle)
@@ -317,26 +328,26 @@ private struct HighlightsPageView: View {
         case .artist:
             if let lead = reel.topArtist {
                 eyebrow("Top Artist")
-                artwork(.artists, lead)
+                artwork(.artists, lead, dimension: size)
                 title(lead.title)
                 detail(StatsFormat.minutes(lead.seconds))
-                runnersUp(reel.artists.dropFirst())
+                if showsRunners { runnersUp(reel.artists.dropFirst()) }
             }
         case .song:
             if let lead = reel.topSong {
                 eyebrow("Top Song")
-                artwork(.songs, lead)
+                artwork(.songs, lead, dimension: size)
                 title(lead.title)
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(lead.plays)) · \(StatsFormat.minutes(lead.seconds))")
-                runnersUp(reel.songs.dropFirst())
+                if showsRunners { runnersUp(reel.songs.dropFirst()) }
             }
         case .album:
             if let lead = reel.topAlbum {
                 eyebrow("Top Album")
-                artwork(.albums, lead)
+                artwork(.albums, lead, dimension: size)
                 title(lead.title)
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(lead.seconds))")
-                runnersUp(reel.albums.dropFirst())
+                if showsRunners { runnersUp(reel.albums.dropFirst()) }
             }
         case .insight(let card):
             eyebrow(card.kind.label)
@@ -350,14 +361,14 @@ private struct HighlightsPageView: View {
             }
             Text(card.headline).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
         case .summary:
-            summary
+            summary(artwork: size)
         }
     }
 
-    private var summary: some View {
+    private func summary(artwork size: CGFloat) -> some View {
         VStack(spacing: EnsembleDesign.Spacing.lg) {
             eyebrow("Your Highlights · \(periodTitle)")
-            if let album = reel.topAlbum { artwork(.albums, album, dimension: 220) }
+            if let album = reel.topAlbum { artwork(.albums, album, dimension: size) }
             Text("\(minutesText) \(minutesNoun)")
                 .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .lineLimit(1)
@@ -406,7 +417,7 @@ private struct HighlightsPageView: View {
         }
     }
 
-    private func artwork(_ kind: StatsRankingKind, _ entry: StatsEntry, dimension: CGFloat = 220) -> some View {
+    private func artwork(_ kind: StatsRankingKind, _ entry: StatsEntry, dimension: CGFloat) -> some View {
         StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: .large, dimension: dimension)
             .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
     }

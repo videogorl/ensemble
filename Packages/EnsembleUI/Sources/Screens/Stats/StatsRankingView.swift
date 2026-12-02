@@ -9,6 +9,8 @@ struct StatsRankingView: View {
     let nowPlayingVM: NowPlayingViewModel
     @State private var metric: StatsMetric = .minutes
     @State private var items = StatsLibraryItems()
+    /// The lists `items` were resolved for, so a period or source switch keeps the old rows until the new ones land.
+    @State private var resolvedLists: [StatsMetric: [StatsEntry]] = [:]
 
     private var entryKind: StatsEntry.Kind {
         switch kind {
@@ -18,8 +20,6 @@ struct StatsRankingView: View {
         }
     }
 
-    private var rankedEntries: [StatsEntry] { viewModel.ranked(entryKind, by: metric) }
-
     /// The rows resolved for exactly this snapshot; rows for another are ignored, so a source or range
     /// switch never leaves Play and Shuffle on the old copies. They cover both measures' lists, so
     /// switching Minutes and Plays only reorders what is already on screen.
@@ -28,17 +28,15 @@ struct StatsRankingView: View {
         var seen = Set<String>()
         return (viewModel.ranked(entryKind, by: .minutes) + viewModel.ranked(entryKind, by: .plays)).filter { seen.insert($0.id).inserted }
     }
-    private var isResolved: Bool { items.key == itemsKey }
-    private var currentItems: StatsLibraryItems { isResolved ? items : StatsLibraryItems() }
-    private var entries: [StatsEntry] { isResolved ? items.visible(rankedEntries) : [] }
+    private var entries: [StatsEntry] { items.visible(resolvedLists[metric] ?? []) }
 
     var body: some View {
         Group {
             switch kind {
             case .songs:
-                StatsSongsList(entries: entries, items: currentItems, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                StatsSongsList(entries: entries, items: items, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
             case .artists, .albums:
-                StatsEntryList(kind: kind, entries: entries, items: currentItems, metric: $metric, viewModel: viewModel)
+                StatsEntryList(kind: kind, entries: entries, items: items, metric: $metric, viewModel: viewModel)
             }
         }
         .navigationTitle(kind.title)
@@ -51,8 +49,12 @@ struct StatsRankingView: View {
         }
         .task(id: itemsKey) {
             let key = itemsKey
+            let lists = Dictionary(uniqueKeysWithValues: StatsMetric.allCases.map { ($0, viewModel.ranked(entryKind, by: $0)) })
             let resolved = await viewModel.libraryItems(for: resolvedEntries, key: key)
-            if !Task.isCancelled { items = resolved }
+            if !Task.isCancelled {
+                items = resolved
+                resolvedLists = lists
+            }
         }
         // The previous period's ranking arrives after the list, which never waits for it.
         .task(id: viewModel.revision) { await viewModel.loadMovements() }

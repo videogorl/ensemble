@@ -445,6 +445,15 @@ final class StatsUITests: XCTestCase {
             check(waitFor("insights.detail", 20), "\(kind) detail opens")
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
+            if kind == "artistOrbit" {
+                // Tap a ring artist: it moves to the middle, the stats follow, and the button restores the top artist.
+                for _ in 0..<4 where !el("insights.orbit.node.2").isHittable { app.swipeDown() }
+                el("insights.orbit.node.2").tap()
+                check(waitFor("insights.detail.orbitReset", 10), "tapping an orbit artist recentres it: \(label("insights.detail.number"))")
+                Thread.sleep(forTimeInterval: 1.5)
+                shot("\(prefix)-recentred")
+                check(el("insights.detail.orbitReset").exists, "a way back to the top artist is offered")
+            }
             // On to what made the number up.
             // The breakdown's top edge under the pinned bar. If that did not move the page, swipe.
             let breakdown = el("insights.detail.breakdown")
@@ -476,12 +485,9 @@ final class StatsUITests: XCTestCase {
                 }
             }
             if kind == "artistOrbit" {
-                // On to the ranked list under the orbit.
-                let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1. '")).firstMatch
-                for _ in 0..<4 where !(first.exists && first.isHittable) { app.swipeUp() }
-                scrollContent(by: 120)
-                Thread.sleep(forTimeInterval: 1)
-                shot("\(prefix)-detail-ranked")
+                for _ in 0..<12 where !el("insights.detail.orbitReset").isHittable { app.swipeDown() }
+                el("insights.detail.orbitReset").tap()
+                check(waitUntil(5) { !self.el("insights.detail.orbitReset").exists }, "Back to the top artist restores the orbit")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             check(waitFor("insights.screen", 15), "back on Insights from \(kind)")
