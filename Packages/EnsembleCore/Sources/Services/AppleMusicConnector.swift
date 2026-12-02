@@ -558,16 +558,26 @@ public actor AppleMusicConnector:
         return !response.data.isEmpty
     }
 
+    private nonisolated static func libraryRequest(titled title: String, offset: Int = 0) -> MusicLibraryRequest<Song> {
+        var request = MusicLibraryRequest<Song>()
+        request.limit = 100
+        request.offset = offset
+        request.filter(matching: \.title, equalTo: title)
+        return request
+    }
+
+    /// One page (up to 100) of the user's library songs titled exactly `title`. Never reads the catalog or writes rows.
+    nonisolated static func librarySongs(titled title: String) async throws -> [AppleMusicLookupSong] {
+        try await libraryRequest(titled: title).response().items.map(AppleMusicLookupSong.init)
+    }
+
     private nonisolated static func libraryRecordings(titled title: String) async throws
         -> [AppleMusicLibraryRecording]
     {
         var recordings: [AppleMusicLibraryRecording] = []
         var offset = 0
         while true {
-            var request = MusicLibraryRequest<Song>()
-            request.limit = 100
-            request.offset = offset
-            request.filter(matching: \.title, equalTo: title)
+            let request = Self.libraryRequest(titled: title, offset: offset)
             let songs = Array(try await request.response().items)
             recordings.append(contentsOf: songs.map {
                 AppleMusicLibraryRecording(

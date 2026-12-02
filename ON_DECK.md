@@ -1404,3 +1404,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: an intermittent test failure. If a repeating animation really runs that long, it costs battery on a device.
 - Next step: when it recurs, sample the app during the wait to find the running animation (the picker's submit
   spinner, the toast, or the playing-row indicator).
+
+## Suspected: Full EnsembleCore test run hangs, and a rating-queue test flakes (2026-12-02)
+
+- Evidence: `swift test` on the whole `EnsembleCore` package stalled at 0% CPU for 20 minutes after
+  `StreamingAudioDecoderTests testDecoderEmitsPCMBeforeEndOfGeneratedMP3File` started. In another full run
+  `PlaylistDetailViewModelTests.testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` failed (`["older", "other-album"]`
+  instead of `["older"]`) and passed when run with `--filter PlaylistDetailViewModelTests|CloudPlaylist`. Neither area is touched
+  by the lookups branch; not checked against the base commit.
+- Impact: the whole-package check can't finish here; the rating test is order- or timing-sensitive.
+- Next step: run the MP3 decoder test alone on the base commit to see if it hangs there; make the rating test wait on its
+  completion instead of timing.

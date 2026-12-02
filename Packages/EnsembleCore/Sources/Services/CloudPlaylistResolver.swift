@@ -111,19 +111,101 @@ public enum CloudPlaylistResolver {
             seen.insert($0.playbackIdentity).inserted
         }
 
-        // 2. Eligible copies in source order, library rows before catalog tracks, then by ID; then ranked.
+        // 2. Eligible copies in source order, then ranked.
+        return order(proven.filter { isEligible($0, eligibility) }, eligibility: eligibility, preferences: preferences)
+    }
+
+    /// Source order, library rows before catalog tracks, then ID; then ranked by Preferred Libraries.
+    private static func order(
+        _ eligible: [Track], eligibility: Eligibility, preferences: EnsembleMergingPreferences
+    ) -> [Track] {
         let sourceOrder = Dictionary(
             eligibility.sourceKeys.enumerated().map { ($1, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let eligible = proven.filter { isEligible($0, eligibility) }.sorted { lhs, rhs in
+        let sorted = eligible.sorted { lhs, rhs in
             let lhsSource = lhs.sourceCompositeKey.flatMap { sourceOrder[$0] } ?? Int.max
             let rhsSource = rhs.sourceCompositeKey.flatMap { sourceOrder[$0] } ?? Int.max
             if lhsSource != rhsSource { return lhsSource < rhsSource }
             if lhs.isCatalogOnly != rhs.isCatalogOnly { return !lhs.isCatalogOnly }
             return lhs.id < rhs.id
         }
-        return preferences.ordered(eligible, sourceKey: \.sourceCompositeKey)
+        return preferences.ordered(sorted, sourceKey: \.sourceCompositeKey)
+    }
+
+    // MARK: - Lookups (design 3.2 steps 3 and 5)
+
+    /// Which extra lookups a song still needs, given its ranked copies. The library lookup needs Apple Music
+    /// eligible, outranking the best copy and with no copy of its own. The catalog is searched only when the
+    /// song has no copy at all, and needs a current subscription. A lookup the platform can't make, or that
+    /// already missed, is not needed; a query without a merge key can't be accepted, so needs neither.
+    static func lookupNeeds(
+        for query: TrackCopyQuery,
+        copies: [Track],
+        eligibility: Eligibility,
+        preferences: EnsembleMergingPreferences,
+        supportsLibraryLookup: Bool,
+        supportsCatalogSearch: Bool
+    ) -> (library: Bool, catalog: Bool) {
+        let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
+        guard query.identity != nil, eligibility.isAppleMusicAuthorized, eligibility.sourceKeys.contains(appleKey) else {
+            return (false, false)
+        }
+        let library = supportsLibraryLookup && !copies.contains(where: \.isAppleMusic) && appleOutranks(copies, eligibility, preferences)
+        let catalog = supportsCatalogSearch && eligibility.canPlayAppleMusicCatalog && copies.isEmpty
+        return (library, catalog)
+    }
+
+    private static func appleOutranks(
+        _ copies: [Track], _ eligibility: Eligibility, _ preferences: EnsembleMergingPreferences
+    ) -> Bool {
+        guard let best = copies.first else { return true }
+        let probe = Track(
+            id: "", key: "apple-library:", title: "", sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
+        )
+        return order([best, probe], eligibility: eligibility, preferences: preferences).first?.isAppleMusic == true
+    }
+
+    /// The first song whose merge key equals the query's. Raw numbers are checked, so a missing disc or track
+    /// number never matches.
+    static func exactMatch(in songs: [AppleMusicLookupSong], for query: TrackCopyQuery) -> AppleMusicLookupSong? {
+        guard let identity = query.identity else { return nil }
+        return songs.first { song in
+            let standIn = Track(
+                id: song.id, key: "", title: song.title, artistName: song.artist, albumName: song.album,
+                trackNumber: song.trackNumber ?? 0, discNumber: song.discNumber ?? 0, duration: song.duration ?? 0
+            )
+            return MergingProjection.trackIdentity(standIn) == identity
+        }
+    }
+
+    /// An Apple Music library row for a song found by the library lookup. Nothing is written to the database.
+    static func libraryTrack(for song: AppleMusicLookupSong) -> Track {
+        Track(
+            id: song.id,
+            key: "apple-library:\(song.id)",
+            title: song.title,
+            artistName: song.artist,
+            albumName: song.album,
+            trackNumber: song.trackNumber ?? 0,
+            discNumber: song.discNumber ?? 0,
+            duration: song.duration ?? 0,
+            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey
+        )
+    }
+
+    /// Step 4, then a saved catalog match only when the song has no copy at all, so a saved match never beats
+    /// another copy. Nil means the placeholder.
+    static func chosenTrack(
+        copies: [Track],
+        savedCatalogID: String?,
+        query: TrackCopyQuery,
+        eligibility: Eligibility,
+        canPlay: (Track) -> Bool
+    ) -> Track? {
+        if let track = preferredCopy(from: copies, eligibility: eligibility, canPlay: canPlay) { return track }
+        guard let track = catalogTrack(for: query, catalogID: savedCatalogID), isEligible(track, eligibility) else { return nil }
+        return track
     }
 
     // MARK: - Rules
@@ -168,8 +250,8 @@ public enum CloudPlaylistResolver {
     }
 
     /// The catalog song a stored catalog ID names, needing no lookup. It has no artwork.
-    private static func catalogTrack(for query: TrackCopyQuery) -> Track? {
-        guard let catalogID = query.appleCatalogID else { return nil }
+    private static func catalogTrack(for query: TrackCopyQuery, catalogID: String? = nil) -> Track? {
+        guard let catalogID = catalogID ?? query.appleCatalogID else { return nil }
         let standIn = query.standIn
         return Track(
             id: catalogID,
