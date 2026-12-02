@@ -1691,3 +1691,20 @@ The simulator ran the seeded library (generated tones) and the in-memory iCloud 
   shows only the current account's rows. The simulator could not switch iCloud accounts (the debug route needs a URL, and
   opening one relaunches the tvOS app).
 - Apple Music: a library-only song stays "Not playable on Apple TV" inside a Shared Playlist.
+
+## Shared Playlists: whole-branch regression fixes, 2026-12-02
+
+- Mac: start resolving a large Shared Playlist in one window and start a source
+  playlist in another. Repeat after confirming a protected queue replacement.
+  Verify the newer queue stays in place and no stale prompt appears.
+- iPhone and Mac: open Remove on a Plex playlist row, then refresh so another
+  server's track with the same rating key occupies its place. Confirm the menu
+  removes only the original membership if it still exists.
+- iPhone and Mac: delay iCloud during foreground activation and pull-to-refresh.
+  Verify Plex refresh, Spotlight on iPhone, and the Mac sync timer proceed while
+  the Shared Playlist pass is still pending.
+- iPhone: while a large Shared Playlist resolves, start another queue from Siri
+  or a Watch request. Verify the later choice stays in place.
+- iPhone with a large library: tap the first song in Songs and resolve a Shared
+  Playlist with common track numbers and durations. Check start responsiveness
+  and peak memory during candidate lookup.

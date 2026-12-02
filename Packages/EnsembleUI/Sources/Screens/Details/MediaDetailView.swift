@@ -971,17 +971,17 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
         if let playlistViewModel = viewModel as? PlaylistDetailViewModel,
            playlistViewModel.playlist.supportsPlaylistEditing {
-            return { track, displayIndex, _ in
-                removeTrackFromPlaylist(track, displayIndex: displayIndex, playlistViewModel: playlistViewModel)
+            return { track, _, rowID in
+                removeTrackFromPlaylist(track, rowID: rowID, playlistViewModel: playlistViewModel)
             }
         }
 
         if let mergedPlaylistViewModel = viewModel as? MergedPlaylistDetailViewModel,
            !mergedPlaylistViewModel.displayPlaylist.editablePlaylists.isEmpty {
-            return { track, displayIndex, _ in
+            return { track, _, rowID in
                 removeTrackFromMergedPlaylist(
                     track,
-                    displayIndex: displayIndex,
+                    rowID: rowID,
                     playlistViewModel: mergedPlaylistViewModel
                 )
             }
@@ -1009,7 +1009,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private func removeTrackFromPlaylist(
         _ track: Track,
-        displayIndex: Int,
+        rowID: String?,
         playlistViewModel: PlaylistDetailViewModel
     ) {
         Task { @MainActor in
@@ -1017,7 +1017,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 trackTitle: track.title,
                 dedupeSuffix: "\(playlistViewModel.playlist.id)-\(track.sourceScopedID)"
             ) {
-                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                await playlistViewModel.removeTrackFromPlaylist(track, rowID: rowID)
                     ? nil
                     : playlistViewModel.error
             }
@@ -1026,7 +1026,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private func removeTrackFromMergedPlaylist(
         _ track: Track,
-        displayIndex: Int,
+        rowID: String?,
         playlistViewModel: MergedPlaylistDetailViewModel
     ) {
         Task { @MainActor in
@@ -1034,7 +1034,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 trackTitle: track.title,
                 dedupeSuffix: "merged-\(playlistViewModel.displayPlaylist.id)-\(track.sourceScopedID)"
             ) {
-                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                await playlistViewModel.removeTrackFromPlaylist(track, rowID: rowID)
                     ? nil
                     : playlistViewModel.error
             }
@@ -1608,7 +1608,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private var tracksSection: some View {
         TrackListHost(
             tracks: viewModel.filteredTracks,
-            rowIDs: cloudViewModel?.filteredRowIDs,
+            rowIDs: cloudViewModel?.filteredRowIDs
+                ?? (viewModel as? PlaylistDetailViewModel)?.filteredRowIDs
+                ?? (viewModel as? MergedPlaylistDetailViewModel)?.filteredRowIDs,
             configuration: NativeTrackListConfiguration(
                 showArtwork: showArtwork,
                 showTrackNumbers: showTrackNumbers,

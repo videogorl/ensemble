@@ -12,6 +12,14 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Both builds pass in the current language mode. Swift 6 language mode requires an explicit capture.
 - When addressing Swift 6 warnings, use `self.context` in the filter and rebuild iOS and tvOS.
 
+## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
+
+- Evidence: `PlaybackService.play(tracks:startingAt:context:)` and `shufflePlay(tracks:context:)` await playable-queue
+  resolution before assigning the queue. The Shared Playlist request check guards Shared Playlist starts only.
+- Impact: if an earlier ordinary start has a slower offline or download lookup, its queue could replace a later start.
+- Next step: gate the first ordinary queue preparation in a focused test, start a second queue, then release the first
+  and check which queue survives.
+
 ## Confirmed: Shared Playlist adds can store unknown disc numbers as disc 1 (2026-12-02)
 
 - Evidence: Plex and Apple Music catalog mapping substitute `1` for a missing disc. `Track.discNumber` and the persisted library row carry only the number, so Shared Playlist conversion cannot tell a default from a real disc 1.

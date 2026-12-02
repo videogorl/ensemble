@@ -132,6 +132,7 @@ extension PlaybackService {
     @MainActor
     public func restorePlaybackState() async {
         guard startupCoordinator.beginRestoration() else { return }
+        beginPlaybackRequest()
         EnsembleLogger.debug("🔄 restorePlaybackState() called")
         let storedSnapshot: PlaybackQueueSnapshot?
         do {
