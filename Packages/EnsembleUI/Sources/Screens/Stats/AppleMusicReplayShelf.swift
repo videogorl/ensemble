@@ -2,17 +2,15 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Apple's own top songs of the latest year, from Apple Music. It loads apart from the Stats snapshot
-/// and is absent unless Apple Music is connected, selected (or All Sources) and Apple answered with songs.
-struct AppleMusicReplayShelf: View {
+/// Loads Apple's own top songs of the latest year into `replay`, apart from the Stats snapshot. The
+/// value stays nil unless Apple Music is connected, selected (or All Sources) and Apple answered with
+/// songs. It hangs off the screen, not the shelf: an absent shelf is no view, so its tasks never start.
+struct AppleMusicReplayLoading: ViewModifier {
     let viewModel: StatsViewModel
-    let nowPlayingVM: NowPlayingViewModel
+    /// What is left of Apple's ranking after hidden media is removed.
+    @Binding var replay: AppleMusicReplay?
     @Environment(DependencyContainer.self) private var deps
-    /// What Apple returned, and the part of it left after hidden media is removed.
     @State private var loaded: AppleMusicReplay?
-    @State private var replay: AppleMusicReplay?
-
-    private static let previewCount = 4
 
     private var appleKey: String? {
         deps.accountManager.enabledSources().first { $0.type == .appleMusic }?.compositeKey
@@ -23,29 +21,33 @@ struct AppleMusicReplayShelf: View {
         return viewModel.sourceCompositeKey == nil || viewModel.sourceCompositeKey == appleKey
     }
 
-    var body: some View {
-        Group {
-            if isShown, let replay, !replay.tracks.isEmpty {
-                shelf(replay)
+    func body(content: Content) -> some View {
+        content
+            .task(id: appleKey) {
+                loaded = appleKey == nil ? nil : await deps.appleMusicReplay.replay()
             }
-        }
-        .task(id: appleKey) {
-            guard appleKey != nil else { return }
-            loaded = await deps.appleMusicReplay.replay()
-        }
-        .task(id: ReplayKey(loaded: loaded?.tracks.map(\.id), hidden: viewModel.hiddenSnapshot)) {
-            guard let loaded else { replay = nil; return }
-            let visible = await loaded.visible(hidden: viewModel.hiddenSnapshot, library: deps.libraryRepository)
-            if !Task.isCancelled { replay = visible }
-        }
+            .task(id: ReplayKey(loaded: loaded?.tracks.map(\.id), hidden: viewModel.hiddenSnapshot, isShown: isShown)) {
+                guard isShown, let loaded else { replay = nil; return }
+                let visible = await loaded.visible(hidden: viewModel.hiddenSnapshot, library: deps.libraryRepository)
+                if !Task.isCancelled { replay = visible.tracks.isEmpty ? nil : visible }
+            }
     }
 
     private struct ReplayKey: Equatable {
         let loaded: [String]?
         let hidden: HiddenMediaSnapshot
+        let isShown: Bool
     }
+}
 
-    private func shelf(_ replay: AppleMusicReplay) -> some View {
+/// The Stats shelf for Apple Music Replay: the first few songs of Apple's ranking and a link to all.
+struct AppleMusicReplayShelf: View {
+    let replay: AppleMusicReplay
+    let nowPlayingVM: NowPlayingViewModel
+
+    private static let previewCount = 4
+
+    var body: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
