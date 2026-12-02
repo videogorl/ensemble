@@ -83,11 +83,16 @@ public enum CloudPlaylistResolver {
         canPlay: (Track) -> Bool
     ) -> Resolution {
         let copies = rankedCopies(of: query, rows: rows, eligibility: eligibility, preferences: preferences)
+        return Resolution(copies: copies, track: preferredCopy(from: copies, eligibility: eligibility, canPlay: canPlay))
+    }
+
+    /// Step 4 uses live availability and keeps the best copy for display if none can play.
+    static func preferredCopy(from copies: [Track], eligibility: Eligibility, canPlay: (Track) -> Bool) -> Track? {
         let playable = copies.filter(canPlay)
         let choice = eligibility.canPlayAppleMusicCatalog
             ? playable.first
             : playable.first { !$0.isAppleMusic } ?? playable.first
-        return Resolution(copies: copies, track: choice ?? copies.first)
+        return choice ?? copies.first
     }
 
     static func rankedCopies(

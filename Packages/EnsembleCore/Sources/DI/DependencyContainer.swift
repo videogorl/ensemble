@@ -259,7 +259,6 @@ public final class DependencyContainer: @unchecked Sendable {
             CloudPlaylistResolverContext(
                 accountManager: network.accountManager,
                 visibilityStore: core.libraryVisibilityStore,
-                settingsManager: core.settingsManager,
                 libraryRepository: core.libraryRepository,
                 availabilityResolver: network.trackAvailabilityResolver
             )

@@ -22,10 +22,12 @@ extension CloudPlaylistDebugRoute {
         let title = value("title") ?? "Zz Library Playlist"
         let count = min(max(Int(value("count") ?? "") ?? 3, 2), 500)
         let service = container.cloudPlaylistService
-        let plexKeys = Set(container.accountManager.enabledSources().filter { $0.type == .plex }.map(\.compositeKey))
+        let plexKeys = Set(container.cloudPlaylistResolverContext.sources.keys.filter {
+            MusicSourceIdentifier(compositeKey: $0)?.type == .plex
+        })
         Task {
             let songs = await librarySongs(count: count, sourceKeys: plexKeys, repository: container.libraryRepository)
-            guard songs.count >= 2, let memoryCloud = service.memoryCloud else {
+            guard songs.count == count, let memoryCloud = service.memoryCloud else {
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG memoryseedlibrary found \(songs.count) library songs")
                 return
             }
@@ -33,34 +35,44 @@ extension CloudPlaylistDebugRoute {
                 addedAt: Date(), title: "Zz Song Nobody Has", artist: "Zz Nobody", album: "Zz Nowhere",
                 trackNumber: 1, discNumber: 1, durationMs: 123_000
             )
-            var wrongHint = songs[0]
-            wrongHint.plexServerID = songs[1].plexServerID
-            wrongHint.plexRatingKey = songs[1].plexRatingKey
-            let items = [missing] + songs + [wrongHint]
+            var wrongHint = songs[0].item
+            wrongHint.plexServerID = songs[1].item.plexServerID
+            wrongHint.plexRatingKey = songs[1].item.plexRatingKey
+            let items = [missing] + songs.map(\.item) + [wrongHint]
             _ = await memoryCloud.seed(user: user, title: title, items: items)
+            service.automationSeededTrackIDs = songs.map(\.sourceScopedID) + [songs[0].sourceScopedID]
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded from library songs=\(songs.count)")
         }
         return true
     }
 
-    /// Up to `count` Plex songs with every field a merge key needs, spread across the library by rating key.
+    private struct SeedSong: Sendable {
+        let item: CloudPlaylistItem
+        let identity: String
+        let sourceScopedID: String
+    }
+
+    /// Spreads distinct Plex recordings across the library. Each recording has one
+    /// eligible copy so the expected queue IDs come directly from the seed.
     private static func librarySongs(
         count: Int, sourceKeys: Set<String>, repository: LibraryRepositoryProtocol
-    ) async -> [CloudPlaylistItem] {
-        let all: [CloudPlaylistItem] = ((try? await repository.mapTracks(forSources: sourceKeys, batchSize: 200) { row -> CloudPlaylistItem? in
+    ) async -> [SeedSong] {
+        let all = (try? await repository.mapTracks(forSources: sourceKeys, batchSize: 200) { row -> SeedSong? in
             let track = Track(from: row)
             guard let artist = track.artistName ?? track.albumArtistName, let album = track.albumName,
-                  track.trackNumber > 0, track.discNumber > 0, track.duration > 0,
+                  let identity = MergingProjection.trackIdentity(track),
                   let scope = EnsembleSourceScope(sourceKey: track.sourceCompositeKey) else { return nil }
-            return CloudPlaylistItem(
+            let item = CloudPlaylistItem(
                 addedAt: Date(), title: track.title, artist: artist, album: album,
                 trackNumber: track.trackNumber, discNumber: track.discNumber,
                 durationMs: Int64((track.duration * 1000).rounded(.down)),
                 plexServerID: scope.serverID, plexRatingKey: track.id
             )
-        }) ?? [])
-        let sorted = all.sorted { ($0.plexRatingKey ?? "") < ($1.plexRatingKey ?? "") }
+            return SeedSong(item: item, identity: identity, sourceScopedID: track.sourceScopedID)
+        }) ?? []
+        let grouped = Dictionary(grouping: all, by: \.identity)
+        let sorted = all.filter { grouped[$0.identity]?.count == 1 }.sorted { $0.sourceScopedID < $1.sourceScopedID }
         guard sorted.count > count else { return sorted }
         let stride = sorted.count / count
         return (0 ..< count).map { sorted[$0 * stride] }

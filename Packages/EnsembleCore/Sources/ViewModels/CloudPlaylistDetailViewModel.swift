@@ -71,7 +71,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let surfaceID = UUID()
 
     private struct CandidateInputs: Equatable {
-        let sources: CloudPlaylistResolverContext.Sources
+        let sourceKeys: [String]
         let preferences: EnsembleMergingPreferences
         let libraryRevision: UInt64
     }
@@ -81,6 +81,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         let generation: Int?
         let revision: Int
         let candidates: CandidateInputs
+        let sources: CloudPlaylistResolverContext.Sources
+        let subscriptionRevision: UInt64
     }
 
     private struct Candidates {
@@ -99,17 +101,21 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     @ObservationIgnored private var resolutionTask: Task<Void, Never>?
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
+    @ObservationIgnored private var subscriptionRevision: UInt64 = 0
 
     private var inputs: Inputs {
-        Inputs(
+        let sources = context.sources
+        return Inputs(
             pageID: pageID,
             generation: service.generation,
             revision: service.revision,
             candidates: CandidateInputs(
-                sources: context.sources,
+                sourceKeys: sources.keys,
                 preferences: settingsManager.mergingPreferences,
                 libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0
-            )
+            ),
+            sources: sources,
+            subscriptionRevision: subscriptionRevision
         )
     }
 
@@ -164,12 +170,15 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             model.requestResolution()
         })
         subscriptions.append(context.subscriptionChanges().observe(self) { model, _ in
+            guard !Task.isCancelled else { return }
+            model.subscriptionRevision &+= 1
             model.requestResolution()
         })
         if let libraryChanges {
-            subscriptions.append(libraryChanges.events([.catalogChanged, .libraryDataCleared]).observe(self) { model, _ in
-                model.requestResolution()
-            })
+            subscriptions.append(libraryChanges.events().filter(\.invalidatesPlaylistCandidates)
+                .debounce(for: .milliseconds(300)).observe(self) { model, _ in
+                    model.requestResolution()
+                })
         }
     }
 
@@ -200,7 +209,12 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     public func loadTracks() async {
-        await requestResolution()?.value
+        var resolution = requestResolution()
+        while let task = resolution {
+            await task.value
+            guard task.isCancelled, !Task.isCancelled else { return }
+            resolution = resolutionTask
+        }
     }
 
     public func savedCopyChanged() {
@@ -245,9 +259,6 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private func resolve(
         _ snapshot: CloudPlaylistSnapshot, generation: Int, inputs: Inputs, cached: Candidates?
     ) async -> (candidates: Candidates?, items: [PlaylistItem])? {
-        let eligibility = await context.eligibility(for: inputs.candidates.sources)
-        guard isCurrent(inputs) else { return nil }
-
         let queries = snapshot.items.map { TrackCopyQuery($0.value) }
         let rows: [[Track]]
         let nextCandidates: Candidates?
@@ -256,7 +267,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             nextCandidates = cached
         } else {
             do {
-                let read = try await context.rows(for: queries, sourceKeys: eligibility.sourceKeys)
+                let read = try await context.rows(for: queries, sourceKeys: inputs.sources.keys)
                 guard isCurrent(inputs), read.count == queries.count else { return nil }
                 rows = read
                 nextCandidates = Candidates(generation: generation, inputs: inputs.candidates, items: snapshot.items, rows: rows)
@@ -270,10 +281,17 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             }
         }
 
+        let eligibility = await context.eligibility(for: inputs.sources)
+        guard isCurrent(inputs),
+              let ranked = await CloudPlaylistResolverContext.rankedCopies(
+                for: queries, rows: rows, eligibility: eligibility, preferences: inputs.candidates.preferences
+              ),
+              isCurrent(inputs) else { return nil }
         let items = zip(snapshot.items, queries).enumerated().map { index, pair in
             let (item, query) = pair
-            let track = context.resolve(query, rows: rows[index], eligibility: eligibility).track
-                ?? Self.placeholder(recordName: item.recordName, query: query)
+            let track = CloudPlaylistResolver.preferredCopy(
+                from: ranked[index], eligibility: eligibility, canPlay: context.canPlay
+            ) ?? Self.placeholder(recordName: item.recordName, query: query)
             return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
         }
         return (nextCandidates, items)
@@ -300,7 +318,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     func withFreshPlayback(
         _ request: PlaybackRequest,
         perform: @escaping @MainActor ([Track], Int) async -> Void
-    ) -> Task<Void, Never> {
+    ) -> Task<Void, Never>? {
+        guard pageID == request.pageID, service.generation == request.generation else { return nil }
         playbackTask?.cancel()
         let task = Task<Void, Never> { [weak self] in
             guard let self else { return }

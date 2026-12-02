@@ -1040,7 +1040,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 var chosen: String?
                 await model.withFreshPlayback(request) { tracks, index in
                     chosen = tracks[index].sourceCompositeKey
-                }.value
+                }?.value
                 XCTAssertEqual(chosen, expected, reason)
             }
 
@@ -1051,6 +1051,14 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             account.updatePlexAccount(makePlaylistAccount(libraryEnabled: false, includesSecondLibrary: true))
             await assertChoice(fallback, "Preferred library disabled")
             account.updatePlexAccount(makePlaylistAccount(libraryEnabled: true, includesSecondLibrary: true))
+            await model.loadTracks()
+
+            let savedPreferredRows = repository.sourceTracks.removeValue(forKey: preferred)
+            changes.send(.downloadsChanged)
+            await model.loadTracks()
+            XCTAssertEqual(model.tracks.first?.sourceCompositeKey, fallback, "Downloads must invalidate cached candidates")
+            repository.sourceTracks[preferred] = savedPreferredRows
+
             repository.sourceTracks = [:]
             await assertChoice(nil, "Library rows cleared before the completion notification")
             changes.send(.libraryDataCleared)
@@ -1109,7 +1117,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             serverHealthChecker: ServerHealthChecker(accountManager: account, networkMonitor: network)
         )
         let context = CloudPlaylistResolverContext(
-            accountManager: account, visibilityStore: visibility, settingsManager: settings,
+            accountManager: account, visibilityStore: visibility,
             libraryRepository: repository, availabilityResolver: availability
         )
         let model = CloudPlaylistDetailViewModel(

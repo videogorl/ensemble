@@ -18,6 +18,10 @@ public final class LibraryChanges {
         case artworkInvalidated(ratingKeys: Set<String>)
         /// Servers that were unreachable are available; failed artwork can retry.
         case artworkServersAvailable
+
+        var invalidatesPlaylistCandidates: Bool {
+            self == .catalogChanged || self == .libraryDataCleared || self == .downloadsChanged
+        }
     }
 
     private let broadcast = Broadcast<Event>()
@@ -27,7 +31,7 @@ public final class LibraryChanges {
     public init() {}
 
     public func send(_ event: Event) {
-        if event == .catalogChanged || event == .libraryDataCleared {
+        if event.invalidatesPlaylistCandidates {
             playlistCandidateRevision &+= 1
         }
         broadcast.send(event)

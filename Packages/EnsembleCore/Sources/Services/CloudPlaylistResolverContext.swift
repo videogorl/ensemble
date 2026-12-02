@@ -31,20 +31,17 @@ extension TrackCopyQuery {
 public final class CloudPlaylistResolverContext {
     private let accountManager: AccountManager
     private let visibilityStore: LibraryVisibilityStore
-    private let settingsManager: SettingsManager
     private let libraryRepository: LibraryRepositoryProtocol
     private let availabilityResolver: TrackAvailabilityResolver
 
     public init(
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore,
-        settingsManager: SettingsManager,
         libraryRepository: LibraryRepositoryProtocol,
         availabilityResolver: TrackAvailabilityResolver
     ) {
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore
-        self.settingsManager = settingsManager
         self.libraryRepository = libraryRepository
         self.availabilityResolver = availabilityResolver
     }
@@ -88,13 +85,19 @@ public final class CloudPlaylistResolverContext {
         try await CloudPlaylistResolver.libraryRows(for: queries, sourceKeys: Set(sourceKeys), repository: libraryRepository)
     }
 
-    public func resolve(
-        _ query: TrackCopyQuery, rows: [Track], eligibility: CloudPlaylistResolver.Eligibility
-    ) -> CloudPlaylistResolver.Resolution {
-        CloudPlaylistResolver.resolve(
-            query, rows: rows, eligibility: eligibility,
-            preferences: settingsManager.mergingPreferences, canPlay: canPlay
-        )
+    @concurrent nonisolated static func rankedCopies(
+        for queries: [TrackCopyQuery], rows: [[Track]], eligibility: CloudPlaylistResolver.Eligibility,
+        preferences: EnsembleMergingPreferences
+    ) async -> [[Track]]? {
+        var ranked: [[Track]] = []
+        ranked.reserveCapacity(queries.count)
+        for (query, copies) in zip(queries, rows) {
+            guard !Task.isCancelled else { return nil }
+            ranked.append(CloudPlaylistResolver.rankedCopies(
+                of: query, rows: copies, eligibility: eligibility, preferences: preferences
+            ))
+        }
+        return ranked
     }
 
     func canPlay(_ track: Track) -> Bool {

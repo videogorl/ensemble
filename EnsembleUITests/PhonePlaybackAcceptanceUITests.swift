@@ -33,6 +33,8 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
         let fb: String, skip: Bool, toast: String
         /// `stream` while playing from a progressive download, `file` from a complete file.
         let src: String
+        let sourceScopedID: String
+        let sharedPlaylistSeed: [String]
 
         init?(_ value: String?) {
             guard let value else { return nil }
@@ -56,6 +58,10 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
             skip = fields["skip"] == "1"
             toast = fields["toast"] ?? ""
             src = fields["src"] ?? ""
+            sourceScopedID = fields["scopedID"]?.removingPercentEncoding ?? ""
+            sharedPlaylistSeed = (fields["sharedSeed"] ?? "").split(separator: ",").compactMap {
+                String($0).removingPercentEncoding
+            }
         }
 
         var text: String { "pid=\(pid) net=\(net) mix=\(mix) state=\(state) id=\(id) pos=\(pos) dur=\(dur) idx=\(idx)/\(count) err=\(err) fb=\(fb) skip=\(skip) src=\(src) toast=\(toast)" }

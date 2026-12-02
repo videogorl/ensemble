@@ -93,6 +93,16 @@ enum TrackActionPresentation {
         }
     }
 
+    static func unavailablePlaybackToast(for track: Track, availability: TrackAvailability) -> ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "wifi.slash",
+            title: track.unavailableReason ?? availability.userMessage ?? "Not available offline",
+            message: track.unavailableReason == nil ? "Download this track before going offline." : nil,
+            dedupeKey: "table-offline-track-blocked-\(track.sourceScopedID)"
+        )
+    }
+
     static func confirmationToast(
         for action: TrackSwipeAction,
         track: Track,
