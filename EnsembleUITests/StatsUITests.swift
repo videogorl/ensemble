@@ -391,8 +391,8 @@ final class StatsUITests: XCTestCase {
                 current = page
                 seen.append(page)
                 let name = page.replacingOccurrences(of: "stats.highlights.page.", with: "")
-                // Let the cross-fade finish so the shot shows one page.
-                Thread.sleep(forTimeInterval: 1.2)
+                // Let the cross-fade and the page's own entrance (about 2 s with the counter) finish before the shot.
+                Thread.sleep(forTimeInterval: 2.4)
                 log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
                 let windowWidth = app.windows.firstMatch.frame.width

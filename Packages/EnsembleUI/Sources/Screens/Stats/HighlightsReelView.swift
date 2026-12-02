@@ -275,26 +275,61 @@ struct HighlightsReelView: View {
 
 // MARK: - Pages
 
-/// One page: a single accessibility element that reads as a sentence.
+/// Fades (and, unless Reduce Motion is on, slides or scales) a piece of a page in when `on` turns true, each piece
+/// a little after the one before it.
+private struct Reveal: ViewModifier {
+    let on: Bool
+    let order: Int
+    let slides: Bool
+    var scales = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(on ? 1 : 0)
+            .offset(y: on || !slides || scales ? 0 : 18)
+            .scaleEffect(on || !slides || !scales ? 1 : 0.85)
+            .animation(.easeOut(duration: 0.55).delay(Double(order) * 0.12), value: on)
+    }
+}
+
+/// One page: a single accessibility element that reads as a sentence. Its parts come in when the page appears:
+/// numbers count up, lines slide in one after another, artwork scales in. Nothing moves while VoiceOver is on;
+/// with Reduce Motion the parts only fade and numbers do not count.
 private struct HighlightsPageView: View {
     let page: HighlightReel.Page
     let reel: HighlightReel
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealed = false
+    @State private var counter = 0
 
     private var snapshot: StatsSnapshot { reel.snapshot }
     private var periodTitle: String { StatsFormat.periodTitle(for: snapshot, period: snapshot.period) }
-    private var minutesText: String { StatsFormat.minuteCount(snapshot.totalSeconds).formatted() }
-    private var minutesNoun: String { StatsFormat.minuteCount(snapshot.totalSeconds) == 1 ? "minute" : "minutes" }
+    private var minutesCount: Int { StatsFormat.minuteCount(snapshot.totalSeconds) }
+    private var minutesText: String { minutesCount.formatted() }
+    private var minutesNoun: String { minutesCount == 1 ? "minute" : "minutes" }
+
+    /// The whole number the page counts up to, when it has one.
+    private var countTarget: Int? {
+        switch page {
+        case .total: return minutesCount
+        case .insight(let card): return Int(card.number.replacingOccurrences(of: ",", with: ""))
+        default: return nil
+        }
+    }
+    private var counts: Bool { !voiceOverOn && !reduceMotion }
+    private var shownCount: Int { counts ? counter : (countTarget ?? 0) }
 
     var body: some View {
         // Every page is one centred column, centred in the room between the progress bar and the bottom
-        // (the summary keeps room for Share).
-        // Tries the full page first, then drops the runners-up, then shrinks the artwork and the text, taking
-        // the first that fits the room: a short phone, a long title or a larger text size never pushes a page off screen.
+        // (the summary keeps room for Share). Tries the full page first, then drops the extras, then shrinks the
+        // artwork and the text, taking the first that fits: a short phone, a long title or a larger text size
+        // never pushes a page off screen.
         ViewThatFits(in: .vertical) {
-            column(artwork: 220, runnersUp: true)
-            column(artwork: 220, runnersUp: false)
-            column(artwork: 150, runnersUp: false)
-            column(artwork: 96, runnersUp: false).dynamicTypeSize(...DynamicTypeSize.small)
+            column(artwork: 220, extras: true)
+            column(artwork: 220, extras: false)
+            column(artwork: 150, extras: false)
+            column(artwork: 96, extras: false).dynamicTypeSize(...DynamicTypeSize.small)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, EnsembleDesign.Spacing.xl)
@@ -303,94 +338,198 @@ private struct HighlightsPageView: View {
         .padding(.bottom, 130)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .foregroundColor(.white)
+        .background { if page == .total { mosaic } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityIdentifier(StatsIdentifiers.highlightsPage(page.name))
+        .onAppear(perform: reveal)
+    }
+
+    private func reveal() {
+        guard !voiceOverOn else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { revealed = true }
+            return
+        }
+        revealed = true
+        if counts, let target = countTarget {
+            withAnimation(.easeOut(duration: 1.1).delay(0.25)) { counter = target }
+        }
+    }
+
+    private func piece(_ order: Int, scales: Bool = false) -> Reveal {
+        Reveal(on: revealed, order: order, slides: !reduceMotion, scales: scales)
     }
 
     // MARK: Content
 
-    private func column(artwork: CGFloat, runnersUp: Bool) -> some View {
+    private func column(artwork: CGFloat, extras: Bool) -> some View {
         VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
-            content(artwork: artwork, runnersUp: runnersUp)
+            content(artwork: artwork, extras: extras)
         }
     }
 
     @ViewBuilder
-    private func content(artwork size: CGFloat, runnersUp showsRunners: Bool) -> some View {
+    private func content(artwork size: CGFloat, extras: Bool) -> some View {
         switch page {
         case .total:
-            eyebrow(periodTitle)
-            Text(minutesText)
+            eyebrow(periodTitle).modifier(piece(0))
+            Text(shownCount.formatted())
+                .contentTransition(.numericText(value: Double(shownCount)))
                 .font(.system(size: 104, weight: .heavy, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
+                .modifier(piece(1))
             Text("\(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period))")
                 .font(.title2.weight(.bold))
+                .modifier(piece(2))
             if let comparison = StatsFormat.comparison(for: snapshot) {
-                StatsTrendLabel(comparison, color: .white.opacity(0.9)).font(.title3)
+                StatsTrendLabel(comparison, color: .white.opacity(0.9)).font(.title3).modifier(piece(3))
             }
         case .artist:
             if let lead = reel.topArtist {
-                eyebrow("Top Artist")
-                artwork(.artists, lead, dimension: size)
-                title(lead.title)
-                detail(StatsFormat.minutes(lead.seconds))
-                if showsRunners { runnersUp(reel.artists.dropFirst()) }
+                eyebrow("Top Artist").modifier(piece(0))
+                artwork(.artists, lead, dimension: size).modifier(piece(1, scales: true))
+                title(lead.title).modifier(piece(2))
+                detail(StatsFormat.minutes(lead.seconds)).modifier(piece(3))
+                if extras { runnersUp(.artists, reel.artists.dropFirst()).modifier(piece(4)) }
             }
         case .song:
             if let lead = reel.topSong {
-                eyebrow("Top Song")
-                artwork(.songs, lead, dimension: size)
-                title(lead.title)
+                eyebrow("Top Song").modifier(piece(0))
+                artwork(.songs, lead, dimension: size).modifier(piece(1, scales: true))
+                title(lead.title).modifier(piece(2))
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(lead.plays)) · \(StatsFormat.minutes(lead.seconds))")
-                if showsRunners { runnersUp(reel.songs.dropFirst()) }
+                    .modifier(piece(3))
+                if extras { runnersUp(.songs, reel.songs.dropFirst()).modifier(piece(4)) }
             }
         case .album:
             if let lead = reel.topAlbum {
-                eyebrow("Top Album")
-                artwork(.albums, lead, dimension: size)
-                title(lead.title)
-                detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(lead.seconds))")
-                if showsRunners { runnersUp(reel.albums.dropFirst()) }
+                eyebrow("Top Album").modifier(piece(0))
+                artwork(.albums, lead, dimension: size).modifier(piece(1, scales: true))
+                title(lead.title).modifier(piece(2))
+                detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(lead.seconds))").modifier(piece(3))
+                if extras { runnersUp(.albums, reel.albums.dropFirst()).modifier(piece(4)) }
             }
         case .insight(let card):
-            eyebrow(card.kind.label)
-            Text(card.number)
-                .font(.system(size: 96, weight: .heavy, design: .rounded))
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
+            eyebrow(card.kind.label).modifier(piece(0))
+            if extras, let entry = card.featuredEntry, let kind = featuredCoverKind(entry) {
+                artwork(kind, entry, dimension: size * 0.6).modifier(piece(1, scales: true))
+            }
+            Group {
+                if let target = countTarget {
+                    Text(shownCount.formatted()).contentTransition(.numericText(value: Double(shownCount)))
+                        .accessibilityLabel(target.formatted())
+                } else {
+                    Text(card.number)
+                }
+            }
+            .font(.system(size: 96, weight: .heavy, design: .rounded))
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .modifier(piece(2))
             // The caption would only repeat a headline that already names what the number counts.
             if !Self.repeats(card.numberCaption, in: card.headline) {
-                Text(card.numberCaption).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.9))
+                Text(card.numberCaption).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.9)).modifier(piece(3))
             }
-            Text(card.headline).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+            Text(card.headline).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true).modifier(piece(4))
         case .summary:
-            summary(artwork: size)
+            summary(artwork: size, extras: extras)
         }
     }
 
-    private func summary(artwork size: CGFloat) -> some View {
+    private func summary(artwork size: CGFloat, extras: Bool) -> some View {
         VStack(spacing: EnsembleDesign.Spacing.lg) {
-            eyebrow("Your Highlights · \(periodTitle)")
-            if let album = reel.topAlbum { artwork(.albums, album, dimension: size) }
+            eyebrow("Your Highlights · \(periodTitle)").modifier(piece(0))
+            // The three top picks side by side: the artist, the song and the album.
+            let picks = summaryPicks
+            if picks.isEmpty == false {
+                HStack(spacing: EnsembleDesign.Spacing.md) {
+                    ForEach(picks, id: \.entry.id) { pick in
+                        artwork(pick.kind, pick.entry, dimension: min(size * 0.62, 132))
+                    }
+                }
+                .modifier(piece(1, scales: true))
+            }
             Text("\(minutesText) \(minutesNoun)")
                 .font(.system(size: 52, weight: .heavy, design: .rounded))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                .modifier(piece(2))
             VStack(spacing: EnsembleDesign.Spacing.md) {
                 summaryLine("Top Artist", reel.topArtist?.title)
                 summaryLine("Top Song", reel.topSong?.title)
                 summaryLine("Top Album", reel.topAlbum?.title)
             }
+            .modifier(piece(3))
         }
     }
 
-    /// True when every notable word of the caption already appears in the headline.
+    private var summaryPicks: [(kind: StatsRankingKind, entry: StatsEntry)] {
+        [reel.topArtist.map { (StatsRankingKind.artists, $0) },
+         reel.topSong.map { (StatsRankingKind.songs, $0) },
+         reel.topAlbum.map { (StatsRankingKind.albums, $0) }]
+            .compactMap { $0 }
+            .filter { hasCover($0.kind, $0.entry) }
+    }
+
+    /// True when the caption's notable words all appear in the headline.
     private static func repeats(_ caption: String, in headline: String) -> Bool {
         let words = caption.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 3 }
         let headline = headline.lowercased()
         return !words.isEmpty && words.allSatisfy { headline.contains($0) }
+    }
+
+    // MARK: Covers
+
+    private func hasCover(_ kind: StatsRankingKind, _ entry: StatsEntry) -> Bool {
+        let items = reel.items
+        guard !items.hidden.contains(entry.id) else { return false }
+        switch kind {
+        case .songs: return items.tracks[entry.id] != nil
+        case .artists: return items.artists[entry.id] != nil
+        case .albums: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
+        }
+    }
+
+    private func featuredCoverKind(_ entry: StatsEntry) -> StatsRankingKind? {
+        let kind: StatsRankingKind = switch entry.kind {
+        case .song: .songs
+        case .artist: .artists
+        case .album: .albums
+        }
+        return hasCover(kind, entry) ? kind : nil
+    }
+
+    /// A soft mosaic of the period's covers behind the total, never louder than the text over it.
+    @ViewBuilder
+    private var mosaic: some View {
+        let covers = (reel.albums.map { (StatsRankingKind.albums, $0) } + reel.artists.map { (StatsRankingKind.artists, $0) })
+            .filter { hasCover($0.0, $0.1) }
+            .prefix(6)
+        if covers.count >= 3 {
+            GeometryReader { proxy in
+                let tile = proxy.size.width / 2.6
+                VStack(spacing: 12) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 12) {
+                            ForEach(Array(covers.dropFirst(row * 3).prefix(3)), id: \.1.id) { cover in
+                                StatsEntryArtwork(kind: cover.0, entry: cover.1, items: reel.items, size: .card, dimension: tile)
+                            }
+                        }
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .rotationEffect(.degrees(-8))
+                .scaleEffect(1.15)
+                .opacity(revealed ? 0.3 : 0)
+                .blur(radius: 1.5)
+                .animation(.easeOut(duration: 0.8), value: revealed)
+            }
+            .clipped()
+            .accessibilityHidden(true)
+        }
     }
 
     // MARK: Pieces
@@ -423,17 +562,22 @@ private struct HighlightsPageView: View {
     }
 
     private func artwork(_ kind: StatsRankingKind, _ entry: StatsEntry, dimension: CGFloat) -> some View {
-        StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: .large, dimension: dimension)
-            .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+        StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: dimension > 120 ? .large : .card, dimension: dimension)
+            .shadow(color: .black.opacity(0.4), radius: dimension > 120 ? 24 : 10, y: dimension > 120 ? 12 : 5)
     }
 
-    private func runnersUp(_ entries: ArraySlice<StatsEntry>) -> some View {
-        VStack(alignment: .center, spacing: 6) {
+    /// The next four entries as small covers with their names under them (names only when a cover is missing).
+    private func runnersUp(_ kind: StatsRankingKind, _ entries: ArraySlice<StatsEntry>) -> some View {
+        HStack(alignment: .top, spacing: EnsembleDesign.Spacing.md) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
-                Text("\(offset + 2)  \(entry.title)")
-                    .font(.callout.weight(.semibold))
-                    .foregroundColor(.white.opacity(0.85))
-                    .lineLimit(1)
+                VStack(spacing: 4) {
+                    StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: .tiny, dimension: 52)
+                    Text("\(offset + 2)  \(entry.title)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                        .frame(width: 64)
+                }
             }
         }
     }

@@ -107,7 +107,8 @@ public struct StatsView: View {
         .task(id: itemsKey) {
             let key = itemsKey
             let candidates = viewModel.overviewCandidates
-            let resolved = await viewModel.libraryItems(for: candidates, key: key)
+            // The songs and artists insight pages feature are resolved too, so the reel can show their covers.
+            let resolved = await viewModel.libraryItems(for: candidates + viewModel.insights.compactMap(\.featuredEntry), key: key)
             if !Task.isCancelled {
                 items = resolved
                 shownCandidates = candidates

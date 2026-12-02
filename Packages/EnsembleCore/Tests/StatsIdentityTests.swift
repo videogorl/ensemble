@@ -68,6 +68,7 @@ extension StatsInsightsTests {
         let cards = Dictionary(uniqueKeysWithValues: try await stats.insights(for: snapshot, now: now, hiddenIDs: hide).map { ($0.kind, $0) })
         // Two plays of one song under two spellings are one song played twice that day.
         XCTAssertEqual(cards[.onRepeat]?.number, "2")
+        XCTAssertEqual(cards[.onRepeat]?.featuredEntry?.title, "Loop", "the reel shows the song's cover")
 
         let album = try await stats.breakdown(for: .topAlbum, snapshot: snapshot, now: now, hiddenIDs: hide)
         XCTAssertEqual(album.rows.map(\.title), ["Loop", "Other"])
