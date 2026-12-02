@@ -16,8 +16,8 @@
   smart targets, unresolved tracks, and duplicates according to the shared
   resolver. Never rebuild a partially available playlist solely from locally
   synced tracks.
-- Same-named regular playlists may merge for display across providers; smart or
-  editorial kinds stay separate. Rename and hide may target one or all eligible
+- Same-named regular source playlists may merge across providers; smart,
+  editorial, and Shared Playlist kinds stay separate. Rename and hide may target one or all eligible
   constituents. Rating a merged playlist changes every constituent that can be
   rated, and it shows a rating only when they all share it; with merging off, only
   the chosen playlist changes. Other mutations select one exact-source constituent. Merged playlist

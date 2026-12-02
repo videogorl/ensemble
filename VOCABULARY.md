@@ -459,7 +459,8 @@ Generic detail view used by Album, Playlist, merged playlist, and similar media-
 |--------------|------|-------------|---------------------|
 | Playlist list | list | Scrollable list of all playlists | `playlistListView` |
 | Playlist row | control | Playlist item with artwork, title, track count | `PlaylistRow` |
-| New playlist button | control | Toolbar button to create new playlist | `plus` |
+| New playlist button | control | Toolbar button to create new playlist; a menu (New Playlist…, New Shared Playlist…) when Shared Playlists can be created | `plus`, `PlaylistBrowseControls` |
+| Shared Playlist icon | indicator | `person.2.fill` badge on Shared Playlist rows, with the VoiceOver label "Shared Playlist" | `EnsembleDesign.Icon.sharedPlaylist` |
 | Sort menu | menu | Menu with sort options (title, date, track count) | `arrow.up.arrow.down` |
 | Create playlist dialog | menu | Alert with text field for new playlist name | `showCreatePlaylistPrompt` |
 | Server picker dialog | menu | Confirmation dialog to choose server for new playlist | `showCreateServerPicker` |
@@ -502,6 +503,32 @@ Generic detail view used by Album, Playlist, merged playlist, and similar media-
 | Delete action | action | Opens delete confirmation | `Delete Playlist` |
 | Play next action | action | Add all tracks to front of queue | `onPlayNext` |
 | Play last action | action | Add all tracks to end of queue | `onPlayLast` |
+
+---
+
+## CloudPlaylistDetailView
+
+- **View name:** `CloudPlaylistDetailView`, `TVSharedPlaylistDetail`
+- **Canonical name:** Shared Playlist detail
+- **Area:** Playlists
+- **Platform:** iOS, iPadOS, macOS, tvOS
+- **Definition status:** Draft
+
+A **Shared Playlist** is a private playlist in the user's own iCloud that mixes songs from any source. It is its own playlist type: it never merges with a source playlist, and code calls it `CloudPlaylist`. Each song plays from the copy chosen on this device when it is tapped.
+
+### Elements
+
+| Element name | Type | Description | Synonyms / code refs |
+|--------------|------|-------------|---------------------|
+| Shared Playlist | term | The playlist type above; capitalised, two words | `CloudPlaylist`, `cloudPlaylistID` |
+| Zone name | term | A Shared Playlist's ID: `CloudPlaylist-<UUID>`, its own CloudKit record zone | `CloudPlaylistRecord.zoneName(for:)` |
+| Record name | term | One song entry's ID within the playlist; duplicates of a song have different record names | `CloudPlaylistItem`, `PlaylistItem.id` |
+| Hint | term | Optional saved pointer to a Plex or Apple Music copy; used only if it names the same song | `plexRatingKey`, `appleCatalogID`, `appleLibraryID` |
+| Copy | term | A library or catalog track that matches a song; the best one plays | `CloudPlaylistResolver`, `TrackCopyQuery` |
+| Account generation | term | A counter that advances when the iCloud account changes; an edit carries the one captured when it began | `CloudPlaylistService.generation` |
+| Unavailable row | state | A song with no copy: dimmed, tapping shows "Not in your libraries", skipped when queued | `notInLibrariesReason` |
+| Read-only state | state | Edits off: iCloud signed out, or the playlist is from a newer Ensemble ("Update Ensemble to edit") | `editBlockedReason`, `isNewerSchema` |
+| Delete action | action | Confirms, then deletes the playlist from iCloud on all the user's devices | `Delete Playlist` |
 
 ---
 
@@ -901,6 +928,7 @@ A screen accessible from DownloadsView that displays pending and failed offline 
 | Playlist list | list | Scrollable list of available playlists | |
 | Playlist row | control | Selectable playlist with artwork and name | |
 | Create new playlist button | action | Button to create and add to new playlist | `Create New Playlist` |
+| Shared Playlist row | control | A Shared Playlist listed with the editable source playlists, for any song | `cloudPlaylistID` |
 | Cancel button | control | Dismiss without action | `Cancel` |
 | Incompatible indicator | indicator | Visual indication of cross-server incompatibility | (needs confirmation) |
 
