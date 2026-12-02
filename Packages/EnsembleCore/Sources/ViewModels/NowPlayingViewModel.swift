@@ -931,7 +931,7 @@ public final class NowPlayingViewModel {
         request: CloudPlaylistDetailViewModel.PlaybackRequest,
         action: SharedPlaylistPlaybackAction,
         revision: UInt64,
-        approvedQueueRevision: Int? = nil
+        approvedQueue: [String]? = nil
     ) -> Task<Void, Never>? {
         guard revision == playbackService.playbackRequestRevision else { return nil }
         return model.withFreshPlayback(request, onUnavailable: { [weak self] track, availability in
@@ -964,11 +964,14 @@ public final class NowPlayingViewModel {
                 default:
                     replacement = .play(tracks: visible, startingAt: startIndex ?? 0, context: .userInitiated)
                 }
-                let queueRevision = playbackService.queueStateRevision
-                if approvedQueueRevision != queueRevision, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
-                    guard let model else { return nil }
-                    return self?.performSharedPlaylistAction(
-                        model, request: request, action: action, revision: revision, approvedQueueRevision: queueRevision
+                // The approval covers the queue's songs, wherever the playhead is by now.
+                let queueIDs = playbackService.queue.map(\.id)
+                if approvedQueue != queueIDs, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
+                    guard let self, let model else { return nil }
+                    // Confirming is a new request: playback may have moved on while the question was up.
+                    return performSharedPlaylistAction(
+                        model, request: request, action: action,
+                        revision: playbackService.beginPlaybackRequest(), approvedQueue: queueIDs
                     )
                 }) { return }
                 let queuedRowIDs = action == .trackRadio ? [visibleRowIDs[startIndex ?? 0]] : visibleRowIDs

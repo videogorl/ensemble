@@ -82,6 +82,7 @@ public struct PlaylistsView: View {
     @State private var sourceCreate: SourceCreateRequest?
     @State private var sharedCreate: SharedCreateRequest?
     @State private var sharedCreateName = ""
+    @State private var isCreatingShared = false
     // Frozen during a server refresh so partial projections can't drop rows or clear the selection.
     @State private var cachedDisplayedPlaylists: [DisplayPlaylist]?
     private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
@@ -385,7 +386,8 @@ public struct PlaylistsView: View {
                 } label: {
                     Label("Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
                 }
-                .disabled(!options.canCreateShared || isOffline)
+                // Off while a create is in flight, and while a first fetch could still bring a playlist of this name.
+                .disabled(!options.canCreateShared || isOffline || isCreatingShared || isAwaitingFirstSharedPlaylists)
                 .accessibilityIdentifier("playlists.createFromFilter.shared")
             }
         }
@@ -400,8 +402,15 @@ public struct PlaylistsView: View {
         }
     }
 
+    private var isAwaitingFirstSharedPlaylists: Bool {
+        deps.cloudPlaylistService.isRefreshing && deps.cloudPlaylistService.playlists.isEmpty
+    }
+
     private func createSharedPlaylist(named title: String, generation: Int) {
+        guard !isCreatingShared else { return }
+        isCreatingShared = true
         Task {
+            defer { isCreatingShared = false }
             _ = await deps.mutationCoordinator.createCloudPlaylist(
                 title: title, tracks: [], service: deps.cloudPlaylistService, generation: generation
             )

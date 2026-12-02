@@ -45,24 +45,22 @@ struct PlaylistDetailTrackDerivation: Equatable {
         let copies = items.indices.filter { items[$0].track.sourceScopedID == track.sourceScopedID }
         guard let rowID else { return copies.count == 1 ? copies[0] : nil }
         let ids = rowIDs(of: items)
-        if let exact = copies.first(where: { ids[$0] == rowID }) { return exact }
-        // Copies without an entry ID are numbered by position. If that numbering shifted and one such copy is
-        // left, it is the same song with nothing else to tell it apart.
-        if rowID.hasPrefix(unkeyedPrefix), copies.count == 1, items[copies[0]].playlistItemID == nil { return copies[0] }
-        return nil
+        return copies.first { ids[$0] == rowID }
     }
 
-    private static let unkeyedPrefix = "track:"
-
-    /// One ID per entry: its playlist entry ID where the source gives one, otherwise the song and which copy it is.
+    /// One ID per entry: its playlist entry ID where the source gives one. Otherwise the song, which copy it is and
+    /// how many copies there are, so a row captured before a copy came or went matches nothing afterwards.
     private static func rowIDs(of items: [PlaylistItem]) -> [String] {
+        let unkeyedTotals = Dictionary(
+            items.lazy.filter { $0.playlistItemID == nil }.map { ($0.track.sourceScopedID, 1) }, uniquingKeysWith: +
+        )
         var unkeyedCopies: [String: Int] = [:]
         return items.map { item in
             let source = item.track.sourceScopedID
             if let membership = item.playlistItemID { return "item:\(source)|\(membership)" }
             let copy = unkeyedCopies[source, default: 0]
             unkeyedCopies[source] = copy + 1
-            return "\(unkeyedPrefix)\(source)#\(copy)"
+            return "track:\(source)#\(copy)/\(unkeyedTotals[source] ?? 1)"
         }
     }
 

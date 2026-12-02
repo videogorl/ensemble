@@ -2540,7 +2540,9 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
     #if DEBUG
     func testSharedPlaylistResolutionRespectsNewerPlaybackAndQueueConfirmation() async throws {
-        enum Race: CaseIterable { case playOvertaken, additionOvertaken, confirmedPlayOvertaken, confirmedQueueChanged }
+        enum Race: CaseIterable {
+            case playOvertaken, additionOvertaken, confirmedPlayOvertaken, confirmedQueueChanged, confirmedAfterPlayheadMoved
+        }
         for race in Race.allCases {
             try await withSharedPlaylist { model, _, repository, account, _, _ in
                 await model.appeared()
@@ -2564,15 +2566,26 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(repository: repository, queueStore: queueStore)
                 let initialTrack = makeTrack(id: "initial-track", sourceCompositeKey: sourceTrack.sourceCompositeKey ?? "")
                 playback.queue = [QueueItem(track: initialTrack, source: .upNext)]
+                if race == .confirmedAfterPlayheadMoved { playback.queue.append(QueueItem(track: sourceTrack, source: .upNext)) }
                 playback.currentQueueIndex = 0
                 playback.playbackState = .playing
                 playback.hasUserQueueEdits = true
 
-                let needsConfirmation = race == .confirmedPlayOvertaken || race == .confirmedQueueChanged
+                let needsConfirmation = race != .playOvertaken && race != .additionOvertaken
                 if needsConfirmation {
                     let initial = try XCTUnwrap(nowPlaying.playSharedPlaylist(model, action: .play))
                     await initial.value
                     XCTAssertTrue(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                }
+
+                if race == .confirmedAfterPlayheadMoved {
+                    // The question was up while the queue played on: the answer still stands.
+                    playback.next()
+                    let confirmed = try XCTUnwrap(nowPlaying.confirmQueueReplacement())
+                    await confirmed.value
+                    XCTAssertFalse(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                    XCTAssertFalse(playback.queue.contains { $0.track.id == initialTrack.id }, "\(race)")
+                    return
                 }
 
                 let gate = CandidateReadGate(fails: false)
@@ -2653,8 +2666,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: ids?[0], in: items), 0)
         XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: items), 2)
         XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: nil, in: items), "Two copies and no row: refuse")
-        // The first copy went away elsewhere: the one copy left is the same song.
-        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1), item(a, 2)]), 1)
+        // A copy went away after the row was captured: which one is unknown, so neither stale row removes the one left.
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: ids?[0], in: [item(b, 1), item(a, 2)]))
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1), item(a, 2)]))
+        // Other songs coming and going don't disturb the copies.
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(a, 0), item(a, 2)]), 1)
         // The song is gone: nothing is removed in its place.
         XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1)]))
         // An entry with its own ID is never matched by a copy number.
