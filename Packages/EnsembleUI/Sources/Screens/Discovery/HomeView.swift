@@ -239,12 +239,21 @@ public struct HomeView: View {
                 YourWeekCard()
                 #endif
                 ForEach(viewModel.hubs) { hub in
-                    HubSection(
-                        hub: hub,
-                        nowPlayingVM: nowPlayingVM,
-                        playlistActionRequest: $playlistActionRequest,
-                        libraryItemInfoRequest: $libraryItemInfoRequest
-                    )
+                    if hub.id == SharedWithYouStore.hubID {
+                        SharedWithYouSection(
+                            title: hub.title,
+                            nowPlayingVM: nowPlayingVM,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    } else {
+                        HubSection(
+                            hub: hub,
+                            nowPlayingVM: nowPlayingVM,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    }
                 }
             }
             .padding(.vertical)

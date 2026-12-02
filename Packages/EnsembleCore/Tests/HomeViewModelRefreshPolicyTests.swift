@@ -2028,4 +2028,29 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
 
         XCTAssertEqual(refreshReasons, [.contentChange])
     }
+
+    func testSharedWithYouIsThirdUnlessSavedOrderPlacesIt() {
+        let shared = SharedWithYouStore.hubID
+        func hub(_ id: String) -> Hub { Hub(id: id, title: id, type: "album", items: []) }
+        let cases: [(hubs: [String], savedOrder: [String]?, expected: [String])] = [
+            (["a", "b", "c", "d"], nil, ["a", "b", shared, "c", "d"]),
+            (["a"], nil, ["a", shared]),
+            (["a", "b", "c"], ["c", "a", "b"], ["a", "b", shared, "c"]),
+            (["c", "a", "b"], ["c", shared, "a", "b"], ["c", shared, "a", "b"]),
+            (["c", "a", "b"], ["c", "a", "b", shared], ["c", "a", "b", shared]),
+            ([shared, "a", "b", "c"], nil, ["a", "b", shared, "c"]),
+        ]
+        for testCase in cases {
+            let result = HomeViewModel.inserting(
+                hub(shared),
+                into: testCase.hubs.map(hub),
+                savedOrder: testCase.savedOrder
+            )
+            XCTAssertEqual(result.map(\.id), testCase.expected, "\(testCase)")
+        }
+        XCTAssertEqual(
+            HomeViewModel.inserting(nil, into: [shared, "a"].map(hub), savedOrder: nil).map(\.id),
+            ["a"]
+        )
+    }
 }

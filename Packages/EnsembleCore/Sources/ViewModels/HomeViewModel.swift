@@ -40,6 +40,7 @@ public final class HomeViewModel {
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let appReadinessCoordinator: AppReadinessCoordinator?
+    @ObservationIgnored private let sharedWithYou: SharedWithYouStore?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -102,9 +103,11 @@ public final class HomeViewModel {
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         appReadinessCoordinator: AppReadinessCoordinator? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        sharedWithYou: SharedWithYouStore? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.sharedWithYou = sharedWithYou
         self.accountManager = accountManager
         self.syncCoordinator = syncCoordinator
         self.hubLoader = hubLoader
@@ -183,6 +186,45 @@ public final class HomeViewModel {
         subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
             model.handleSourceCleanupCompleted()
         })
+
+        sharedWithYou?.refresh()
+        observeSharedWithYou()
+    }
+
+    private func observeSharedWithYou() {
+        guard let sharedWithYou else { return }
+        withObservationTracking {
+            _ = sharedWithYou.entries
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.hubs = self.withSharedWithYou(self.hubs)
+                self.observeSharedWithYou()
+            }
+        }
+    }
+
+    /// Places Shared with You third unless a saved Feed order already positions it.
+    private func withSharedWithYou(_ hubs: [Hub]) -> [Hub] {
+        Self.inserting(
+            sharedWithYou?.hub,
+            into: hubs,
+            savedOrder: hubOrderManager.loadOrder(for: HomeHubLoader.feedOrderKey)
+        )
+    }
+
+    static func inserting(_ sharedHub: Hub?, into hubs: [Hub], savedOrder: [String]?) -> [Hub] {
+        var result = hubs.filter { $0.id != SharedWithYouStore.hubID }
+        guard let sharedHub else { return result }
+        let index: Int
+        if let savedOrder, let position = savedOrder.firstIndex(of: sharedHub.id) {
+            let preceding = Set(savedOrder[..<position])
+            index = result.firstIndex { !preceding.contains($0.id) } ?? result.count
+        } else {
+            index = min(2, result.count)
+        }
+        result.insert(sharedHub, at: index)
+        return result
     }
     
     deinit {
@@ -305,6 +347,7 @@ public final class HomeViewModel {
             guard generation == contentGeneration, !Task.isCancelled else { return }
 
             isLoading = false
+            sharedWithYou?.refresh()
             lastNetworkHubFetchTime = snapshot.metadata.networkFetchCompletedAt
             lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
             isFeedCacheStale = false
@@ -370,7 +413,7 @@ public final class HomeViewModel {
                 guard generation == contentGeneration, !Task.isCancelled else { return }
                 unfilteredHubs = availableHubs
                 let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-                hubs = Self.filterHubsForVisibility(
+                hubs = withSharedWithYou(Self.filterHubsForVisibility(
                     availableHubs,
                     hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                         enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -378,7 +421,7 @@ public final class HomeViewModel {
                     sourceConfiguration: sourceConfiguration,
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
-                )
+                ))
                 EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
@@ -522,7 +565,7 @@ public final class HomeViewModel {
         )
 
         EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = visibleSnapshot
+        hubs = withSharedWithYou(visibleSnapshot)
         // Don't overwrite editableHubs — user may be actively reordering
     }
 
@@ -538,7 +581,7 @@ public final class HomeViewModel {
             hiddenMedia: hiddenMediaStore.snapshot
         )
 
-        hubs = visibleHubs
+        hubs = withSharedWithYou(visibleHubs)
         // Don't overwrite editableHubs — user may be actively reordering
     }
 

@@ -58,7 +58,8 @@ final class RootScreenModels: ObservableObject {
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             appReadinessCoordinator: dependencies.appReadinessCoordinator,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            sharedWithYou: dependencies.sharedWithYouStore
         )
         search = SearchViewModel(dependencies: dependencies)
         pinned = PinnedViewModel(
