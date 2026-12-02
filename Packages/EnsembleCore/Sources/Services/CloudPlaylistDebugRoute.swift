@@ -20,6 +20,7 @@ import Foundation
 /// (the main iCloud Sync switch must still be on, e.g. launch argument `-<defaults key> YES`):
 /// - `memoryseed&user=user-a|user-b&title=&songs=&count=` (add a playlist titled `title` with `count`
 ///   songs named "<songs> Song n" (default `title`), then fetch; any title, as nothing here is real data)
+/// - `memoryhold&on=1|0` (hold or release the fake's change feeds)
 /// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
@@ -29,7 +30,7 @@ public enum CloudPlaylistDebugRoute {
     private static let titlePrefix = "ZZ Test"
 
     private enum Action: String {
-        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser
+        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser, memoryhold
     }
 
     /// Returns true when the URL is this route.
@@ -87,6 +88,9 @@ public enum CloudPlaylistDebugRoute {
                 songPrefix: query["songs"] ?? title, count: Int(query["count"] ?? "") ?? 3
             )
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded")
+        case .memoryhold:
+            await service.memoryCloud?.setHeld(query["on"] != "0")
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory feeds held=\(query["on"] != "0")")
         case .memoryuser:
             await service.switchMemoryCloudUser(query["user"] ?? CloudPlaylistService.memoryUsers[0])
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory user switched")

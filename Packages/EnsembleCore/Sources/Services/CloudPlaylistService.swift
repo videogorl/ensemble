@@ -82,10 +82,12 @@ public final class CloudPlaylistService {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         if environment["ENSEMBLE_AUTOMATION_MODE"] == "1", environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY"] == "1" {
-            let cloud = CloudPlaylistMemoryCloud(user: Self.memoryUsers[0])
+            // `..._USER` picks the starting user and `..._FOLDER` a cache folder that outlives the launch.
+            let cloud = CloudPlaylistMemoryCloud(user: environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_USER"] ?? Self.memoryUsers[0])
             memoryCloud = cloud
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SharedPlaylists-" + UUID().uuidString)
-            store = cloud.makeStore(directory: folder, shouldProbeAccount: { await syncSettings.isMasterSyncEnabled })
+            let folder = environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_FOLDER"].map { URL(fileURLWithPath: $0) }
+                ?? FileManager.default.temporaryDirectory.appendingPathComponent("SharedPlaylists-" + UUID().uuidString)
+            store = cloud.makeStore(directory: folder, isSyncAllowed: { await syncSettings.isMasterSyncEnabled })
             return
         }
         #endif

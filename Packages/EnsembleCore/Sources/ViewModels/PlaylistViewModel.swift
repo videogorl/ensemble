@@ -104,6 +104,8 @@ public final class PlaylistViewModel {
     /// snapshot and optimistic state, and join only the input of the presentation snapshot.
     private var cloudPlaylists: [Playlist] = []
     private let cloudPlaylistService: CloudPlaylistService?
+    /// The account generation the Shared Playlist rows were read under; edits pass it back.
+    private(set) var cloudGeneration: Int?
     private var playlistPresentationGeneration: UInt64 = 0
     private var playlistPresentationTask: Task<Void, Never>?
     private var coalescedReloadTask: Task<Void, Never>?
@@ -660,6 +662,7 @@ public final class PlaylistViewModel {
         guard let cloudPlaylistService else { return }
         withObservationTracking {
             _ = cloudPlaylistService.playlists
+            _ = cloudPlaylistService.generation
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.updateCloudPlaylists()
@@ -670,6 +673,7 @@ public final class PlaylistViewModel {
 
     private func updateCloudPlaylists() {
         let next = (cloudPlaylistService?.playlists ?? []).compactMap(Playlist.init(cloudPlaylist:))
+        cloudGeneration = cloudPlaylistService?.generation
         guard next != cloudPlaylists else { return }
         cloudPlaylists = next
         publishPresentation()

@@ -319,14 +319,64 @@ final class SharedPlaylistsUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.sharedRowIDs() == ids && self.rows(titled: title).count == 2 }, "Cache reset changed the Shared Playlists")
         try assertOpens(prefixByID, title: title)
 
-        // Another account's list replaces them at once; the first account's return from iCloud.
+        // Another account's list replaces them at once, with a detail page open on the first account's playlist.
+        app.buttons[ids[0]].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20))
         link("memoryuser&user=user-b")
+        XCTAssertTrue(waitFor(timeout: 10) { !self.app.descendants(matching: .any)["cloudPlaylist.detail.title"].exists },
+                      "The first account's open page stayed")
         XCTAssertTrue(waitFor(timeout: 10) { self.sharedRowIDs().isEmpty }, "The first account's rows stayed")
         link("memoryseed&user=user-b&title=Second%20Account&songs=Gamma&count=1")
-        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 && !ids.contains(self.sharedRowIDs()[0]) })
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 })
+        let secondIDs = sharedRowIDs()
+        XCTAssertTrue(Set(secondIDs).isDisjoint(with: ids))
+        // The first account's rows come back, and are not shown while the second account is current.
         link("memoryuser&user=user-a")
         XCTAssertTrue(waitFor { self.sharedRowIDs() == ids }, "The first account's rows did not return")
         try assertOpens(prefixByID, title: title)
+
+        // With the feeds held, the switch shows the new account's saved rows and none of the old ones before any fetch.
+        link("memoryhold&on=1")
+        link("memoryuser&user=user-b")
+        XCTAssertTrue(waitFor(timeout: 10) { self.sharedRowIDs() == secondIDs },
+                      "Held fetch: expected only the second account's saved rows, got \(self.sharedRowIDs())")
+        for _ in 0..<10 {
+            XCTAssertTrue(Set(sharedRowIDs()).isDisjoint(with: ids), "An old row showed while the fetch was held")
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        link("memoryhold&on=0")
+        link("memoryuser&user=user-a")
+        XCTAssertTrue(waitFor { self.sharedRowIDs() == ids })
+    }
+
+    /// A cold launch under a different user never shows the previous user's saved rows.
+    func testColdLaunchUnderAnotherUserNeverShowsTheOldRows() throws {
+        let folder = "/tmp/shared-playlists-ui-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        func launch(user: String) {
+            app.launchArguments = ["-EnsembleAutomationMode", "YES", "-EnsembleAutomationStartSurface", "playlists",
+                                   "-EnsembleAutomationDisableAnimations", "YES"]
+            app.launchEnvironment = [
+                "ENSEMBLE_AUTOMATION_MODE": "1", "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY": "1",
+                "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_USER": user, "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_FOLDER": folder,
+            ]
+            app.launch()
+        }
+        launch(user: "user-a")
+        link("memoryseed&user=user-a&title=First%20Account&songs=Alpha&count=2")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 })
+        let ids = sharedRowIDs()
+        app.terminate()
+
+        launch(user: "user-b")
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 30))
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            XCTAssertTrue(sharedRowIDs().isEmpty, "The previous user's rows showed after a cold launch as another user")
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        link("memoryseed&user=user-b&title=Second%20Account&songs=Gamma&count=1")
+        XCTAssertTrue(waitFor { self.sharedRowIDs().count == 1 && Set(self.sharedRowIDs()).isDisjoint(with: ids) })
     }
 
     // MARK: - Helpers

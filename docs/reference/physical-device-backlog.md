@@ -1603,3 +1603,13 @@ Still owed:
 
 - iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
 - Apple TV: the search scopes disappear and return the same way.
+
+## Shared Playlists: compact to wide on an iPad, 2026-12-01
+
+No simulator tool can put an iPad in Split View or Slide Over, so the compact-to-wide step of the Shared Playlist rows
+is unrun. Unit tests cover the routes and the compact destination.
+
+Still owed:
+
+- iPad: open a Shared Playlist in Slide Over or Split View (compact), widen to full screen, and the same playlist stays
+  selected in the sidebar and in the detail.

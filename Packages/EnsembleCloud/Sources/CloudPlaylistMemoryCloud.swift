@@ -26,13 +26,15 @@ public actor CloudPlaylistMemoryCloud {
     private var users: [String: User] = [:]
     private var current: String
     /// Set once by `makeStore` before any use.
+    private var isHeld = false
+    private var held: [CheckedContinuation<Void, Never>] = []
     private nonisolated(unsafe) weak var store: CloudPlaylistStore?
 
     public init(user: String) { current = user }
 
     /// A store reading and writing this cloud, caching under `directory`.
-    public nonisolated func makeStore(directory: URL, shouldProbeAccount: @escaping @Sendable () async -> Bool) -> CloudPlaylistStore {
-        let store = CloudPlaylistStore(transport: transport, directory: directory, shouldProbeAccount: shouldProbeAccount)
+    public nonisolated func makeStore(directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool) -> CloudPlaylistStore {
+        let store = CloudPlaylistStore(transport: transport, directory: directory, isSyncAllowed: isSyncAllowed)
         self.store = store
         return store
     }
@@ -42,6 +44,19 @@ public actor CloudPlaylistMemoryCloud {
     public func switchUser(_ user: String) {
         current = user
         store?.accountDidChange()
+    }
+
+    /// While held, both change feeds wait, so a test can look at the app between an account change and its fetch.
+    public func setHeld(_ on: Bool) {
+        isHeld = on
+        if !on {
+            held.forEach { $0.resume() }
+            held = []
+        }
+    }
+
+    private func waitWhileHeld() async {
+        if isHeld { await withCheckedContinuation { held.append($0) } }
     }
 
     /// Adds a playlist for `user` without going through the store; the next fetch discovers it.
@@ -77,8 +92,8 @@ public actor CloudPlaylistMemoryCloud {
         CloudPlaylistTransport(
             accountStatus: { .available },
             userName: { await self.current },
-            databaseChanges: { await self.databaseChanges(since: $0) },
-            zoneChanges: { try await self.zoneChanges($0, since: $1) },
+            databaseChanges: { await self.waitWhileHeld(); return await self.databaseChanges(since: $0) },
+            zoneChanges: { await self.waitWhileHeld(); return try await self.zoneChanges($0, since: $1) },
             record: { try await self.record($0) },
             saveZone: { await self.saveZone($0) },
             deleteZone: { await self.deleteZone($0) },

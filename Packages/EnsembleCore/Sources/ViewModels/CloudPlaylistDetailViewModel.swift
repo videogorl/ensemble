@@ -24,6 +24,8 @@ public final class CloudPlaylistDetailViewModel {
     public private(set) var title = ""
     public private(set) var songs: [Song] = []
     public private(set) var state: State = .loading
+    /// The account generation these songs were read under; edits pass it back.
+    public private(set) var generation: Int?
     public let service: CloudPlaylistService
     private let zone: String
     private var hasRefreshed = false
@@ -37,14 +39,16 @@ public final class CloudPlaylistDetailViewModel {
     /// Reads the saved copy. Songs come in date-added order. A missing copy shows "couldn't load"
     /// once the opening fetch has finished, or at once if the page already showed songs.
     public func load() async {
-        guard let snapshot = await service.playlist(zone: zone) else {
+        guard let (snapshot, readGeneration) = await service.playlist(zone: zone) else {
             if hasRefreshed || state == .loaded {
                 title = ""
                 songs = []
+                generation = nil
                 state = .failed
             }
             return
         }
+        generation = readGeneration
         title = snapshot.summary.title ?? "Shared Playlist"
         songs = snapshot.items.map {
             Song(id: $0.recordName, title: $0.value.title, artist: $0.value.artist, album: $0.value.album)
