@@ -18,8 +18,7 @@ public struct PlaylistPickerSheet: View {
     @State private var pendingMissingPlaylist: DisplayPlaylist?
     /// The Shared Playlists and generation shown when the sheet opened. An add or create goes out under that
     /// generation, so it is refused if the account changed meanwhile.
-    @State private var sharedPlaylists: [Playlist] = []
-    @State private var sharedGeneration: Int?
+    @State private var sharedSnapshot: (generation: Int?, playlists: [Playlist])?
     private var settingsManager: SettingsManager { deps.settingsManager }
     @State private var playlistsContainingSelection = Set<String>()
 
@@ -38,9 +37,9 @@ public struct PlaylistPickerSheet: View {
     public var body: some View {
         platformBody
             .task {
-                if sharedGeneration == nil {
-                    sharedGeneration = deps.cloudPlaylistService.generation
-                    sharedPlaylists = deps.cloudPlaylistService.playlistRows
+                if sharedSnapshot == nil {
+                    let service = deps.cloudPlaylistService
+                    sharedSnapshot = (service.generation, service.playlistRows)
                 }
                 if inferredServerSourceKey == nil {
                     inferredServerSourceKey = await nowPlayingVM.resolveDefaultPlaylistServerSourceKey(for: tracks)
@@ -162,17 +161,15 @@ public struct PlaylistPickerSheet: View {
                 }
             }
 
-            if shouldShowCreateAction || canCreateShared && !newPlaylistName.isEmpty {
+            if canCreateShared && !newPlaylistName.isEmpty {
                 Section {
-                    if canCreateShared {
-                        Button {
-                            Task { await createSharedPlaylist(named: newPlaylistName) }
-                        } label: {
-                            Label("Add new Shared Playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
-                        }
-                        .disabled(isSubmitting)
-                        .accessibilityIdentifier("playlistPicker.createShared")
+                    Button {
+                        Task { await createSharedPlaylist(named: newPlaylistName) }
+                    } label: {
+                        Label("Add new Shared Playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
                     }
+                    .disabled(isSubmitting)
+                    .accessibilityIdentifier("playlistPicker.createShared")
                 }
             }
 
@@ -266,6 +263,16 @@ public struct PlaylistPickerSheet: View {
         return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
+    private var sharedGeneration: Int? {
+        guard let generation = sharedSnapshot?.generation,
+              generation == deps.cloudPlaylistService.generation else { return nil }
+        return generation
+    }
+
+    private var sharedPlaylists: [Playlist] {
+        sharedGeneration == nil ? [] : sharedSnapshot?.playlists ?? []
+    }
+
     private var canCreateShared: Bool {
         sharedGeneration != nil && deps.cloudPlaylistService.editBlockedReason() == nil
     }
@@ -282,7 +289,7 @@ public struct PlaylistPickerSheet: View {
     }
 
     private func createSharedPlaylist(named name: String) async {
-        guard let generation = sharedGeneration, !isSubmitting else { return }
+        guard let generation = sharedGeneration, canCreateShared, !isSubmitting else { return }
         isSubmitting = true
         defer { isSubmitting = false }
         let created = await deps.mutationCoordinator.createCloudPlaylist(

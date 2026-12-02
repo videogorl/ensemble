@@ -48,6 +48,10 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG invalidAction")
             return true
         }
+        guard !action.rawValue.hasPrefix("memory") || service.memoryCloud != nil else {
+            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action.rawValue) requires the memory transport")
+            return true
+        }
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted action=\(action.rawValue)")
         guard service.availability == .available else {
             EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG action=\(action.rawValue) skipped: iCloud Sync is off, CloudKit is disabled or set unreachable")

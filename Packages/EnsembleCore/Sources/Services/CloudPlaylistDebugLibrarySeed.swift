@@ -17,17 +17,21 @@ extension CloudPlaylistDebugRoute {
         guard url.scheme == "ensemble", url.host == "debug", url.path == "/cloud-playlists",
               let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               query.first(where: { $0.name == "action" })?.value == "memoryseedlibrary" else { return false }
+        let service = container.cloudPlaylistService
+        guard let memoryCloud = service.memoryCloud else {
+            EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG memoryseedlibrary requires the memory transport")
+            return true
+        }
         func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
         let user = value("user") ?? CloudPlaylistService.memoryUsers[0]
         let title = value("title") ?? "Zz Library Playlist"
         let count = min(max(Int(value("count") ?? "") ?? 3, 2), 500)
-        let service = container.cloudPlaylistService
         let plexKeys = Set(container.cloudPlaylistResolverContext.sources.keys.filter {
             MusicSourceIdentifier(compositeKey: $0)?.type == .plex
         })
         Task {
             let songs = await librarySongs(count: count, sourceKeys: plexKeys, repository: container.libraryRepository)
-            guard songs.count == count, let memoryCloud = service.memoryCloud else {
+            guard songs.count == count else {
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG memoryseedlibrary found \(songs.count) library songs")
                 return
             }

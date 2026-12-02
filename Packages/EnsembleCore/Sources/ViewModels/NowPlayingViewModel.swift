@@ -921,7 +921,9 @@ public final class NowPlayingViewModel {
         action: SharedPlaylistPlaybackAction,
         confirmed: Bool
     ) {
-        model.withFreshPlayback(request) { [weak self, weak model] tracks, rowIDs, index in
+        model.withFreshPlayback(request, onUnavailable: { [toastCenter] track, availability in
+            toastCenter.show(.unavailablePlayback(for: track, availability: availability))
+        }) { [weak self, weak model] tracks, rowIDs, index in
             guard let self, let model else { return }
             let selected = tracks[index]
             switch action {
@@ -929,9 +931,13 @@ public final class NowPlayingViewModel {
                 let additions = request.recordName == nil ? tracks : [selected]
                 if action == .playNext { playNext(additions) } else { playLast(additions) }
             case .play, .shuffle, .shuffleFromTrack, .trackRadio:
-                let visible = tracksWithDisplayRatings(tracksForNewQueue(tracks))
+                let hidden = hiddenMediaStore.snapshot
+                let includesHidden = hiddenPlaybackScopeDepth > 0
+                let entries = zip(tracks, rowIDs).filter { includesHidden || !hidden.isHidden($0.0) }
+                let visible = tracksWithDisplayRatings(entries.map(\.0))
                 guard !visible.isEmpty else { return }
-                let startIndex = Self.visibleIndex(of: index, in: tracks, visible: visible)
+                let visibleRowIDs = entries.map(\.1)
+                let startIndex = visibleRowIDs.firstIndex(of: rowIDs[index])
                 if request.recordName != nil, startIndex == nil { return }
                 let replacement: QueueReplacementAction
                 switch action {
@@ -948,8 +954,9 @@ public final class NowPlayingViewModel {
                     guard let model else { return }
                     self?.performSharedPlaylistAction(model, request: request, action: action, confirmed: true)
                 }) { return }
-                if action == .play, request.recordName != nil { model.playingRow.willStart(tracks: tracks, rowIDs: rowIDs) }
-                await performPlayback(replacement)
+                let queuedRowIDs = action == .trackRadio ? [visibleRowIDs[startIndex ?? 0]] : visibleRowIDs
+                let itemIDs = model.playingRow.willStart(rowIDs: queuedRowIDs)
+                await performPlayback(replacement, queueItemIDs: itemIDs)
             }
         }
     }
@@ -1080,18 +1087,24 @@ public final class NowPlayingViewModel {
         )
     }
 
-    private func performPlayback(_ action: QueueReplacementAction) async {
+    private func performPlayback(_ action: QueueReplacementAction, queueItemIDs: [String]? = nil) async {
+        func startContext(_ base: PlaybackStartContext) -> PlaybackStartContext {
+            var context = base
+            context.queueItemIDs = queueItemIDs
+            return context
+        }
+
         switch action {
         case let .track(track, context):
-            await playbackService.play(track: track, context: context)
+            await playbackService.play(track: track, context: startContext(context))
         case let .play(tracks, startingAt, context):
-            await playbackService.play(tracks: tracks, startingAt: startingAt, context: context)
+            await playbackService.play(tracks: tracks, startingAt: startingAt, context: startContext(context))
         case let .shuffle(tracks, context):
-            await playbackService.shufflePlay(tracks: tracks, context: context)
+            await playbackService.shufflePlay(tracks: tracks, context: startContext(context))
         case let .radio(tracks):
             await playbackService.enableRadio(tracks: tracks)
         case let .trackRadio(track):
-            await playbackService.play(track: track, context: .userInitiated)
+            await playbackService.play(track: track, context: startContext(.userInitiated))
             guard playbackService.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
             if !playbackService.isAutoplayEnabled {
                 playbackService.toggleAutoplay()
@@ -1100,7 +1113,7 @@ public final class NowPlayingViewModel {
             await playbackService.play(
                 tracks: tracks,
                 startingAt: startingAt,
-                context: PlaybackStartContext(playlistOrigins: playlistOrigins)
+                context: startContext(PlaybackStartContext(playlistOrigins: playlistOrigins))
             )
             guard playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
             if !playbackService.isShuffleEnabled {

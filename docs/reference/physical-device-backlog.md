@@ -1648,6 +1648,13 @@ library. Real iCloud timing and conflicts are not provable there:
   choice, the Add to Playlist picker's Shared rows and "Add new Shared Playlist", Rename and Delete in the page's cloud menu,
   and Remove from Playlist on the right copy of a repeated song in the Mac table.
 
+- Slice 5 review fixes `67f6246b`, `b207e0ea`, `b888e9c6`, and `9f0122d9`: the Mac window checks still need
+  the `mac-gui` lock. Switch iCloud accounts with New Playlist and the picker open, including Save Queue as Playlist.
+  Verify the picker hides the old rows, Shared creation stays off until reopening, and an open row menu removes its
+  original record after a list refresh. With a disposable playback source, confirm Play and Shuffle highlight one
+  repeated row and Stop clears it. Double-click a library song whose server is offline and confirm the toast gives
+  the availability reason when no copy can play.
+
 ## Shared Playlists: Apple Music lookups, 2026-12-02 (slice 6)
 
 Package tests cover the rules with fake clients. Apple Music does not work on the simulator, so none of this ran against

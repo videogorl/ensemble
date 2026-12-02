@@ -1451,6 +1451,7 @@ public struct SidebarView: View {
         }
 
         if let cloudID = playlist.cloudPlaylistID {
+            let sharedTarget = deps.cloudPlaylistService.editTarget(id: cloudID)
             Label {
                 Text(playlist.title)
             } icon: {
@@ -1461,10 +1462,13 @@ public struct SidebarView: View {
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(cloudID.uuidString)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
             .contextMenu {
-                SharedPlaylistEditButtons(playlistID: cloudID, renaming: $sharedRenaming, deleting: $sharedDeleting)
+                SharedPlaylistEditButtons(
+                    target: sharedTarget, reason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: cloudID),
+                    renaming: $sharedRenaming, deleting: $sharedDeleting
+                )
             }
-            .if(deps.cloudPlaylistService.editTarget(id: cloudID) != nil) { row in
-                row.standardDeleteSwipeAction { sharedDeleting = deps.cloudPlaylistService.editTarget(id: cloudID) }
+            .if(sharedTarget != nil) { row in
+                row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
             }
         } else if playlist.isMerged {
             sidebarPlaylistDropDestination(artworkLabel, playlist: playlist)

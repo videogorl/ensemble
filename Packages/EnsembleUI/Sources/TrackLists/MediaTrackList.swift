@@ -794,7 +794,7 @@ struct MediaTrackList: UIViewRepresentable {
                 with: track,
                 content: TrackRowContent(
                     track: track,
-                    rowID: indexedTrack(at: indexPath).flatMap { rows.rowID(atGlobalIndex: $0.index) },
+                    rowID: indexedTrack(at: indexPath)?.rowID,
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
@@ -808,7 +808,7 @@ struct MediaTrackList: UIViewRepresentable {
             )
         }
 
-        private func indexedTrack(at indexPath: IndexPath) -> (track: Track, index: Int)? {
+        private func indexedTrack(at indexPath: IndexPath) -> TrackListRows.IndexedTrack? {
             rows.track(section: indexPath.section - headerSectionCount, row: indexPath.row)
         }
 
@@ -951,12 +951,12 @@ struct MediaTrackList: UIViewRepresentable {
             let availability = trackAvailabilityResolver.availability(for: track)
             if !availability.canPlay && !(configuration.rechecksPlaybackOnTap && track.isLibraryAvailable) {
                 Task { @MainActor in
-                    toastCenter.show(TrackActionPresentation.unavailablePlaybackToast(for: track, availability: availability))
+                    toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: availability))
                 }
                 return
             }
 
-            onTrackTap(track, indexed.index, rows.rowID(atGlobalIndex: indexed.index))
+            onTrackTap(track, indexed.index, indexed.rowID)
         }
 
         public func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -993,7 +993,7 @@ struct MediaTrackList: UIViewRepresentable {
                 interaction: interaction,
                 onRemoveFromPlaylist: canRemove ? indexed.flatMap { indexed in
                     // The ID is read now, with the track, not when the action runs.
-                    let rowID = rows.rowID(atGlobalIndex: indexed.index)
+                    let rowID = indexed.rowID
                     return onRemoveFromPlaylist.map { callback in
                         { callback(indexed.track, indexed.index, rowID) }
                     }

@@ -403,8 +403,11 @@ extension PlaybackService {
     }
 
     /// Creates a QueueItem stamped with the current streaming quality
-    func makeQueueItem(track: Track, source: QueueItemSource, playlistOrigin: PlaylistQueueOrigin? = nil) -> QueueItem {
+    func makeQueueItem(
+        track: Track, source: QueueItemSource, playlistOrigin: PlaylistQueueOrigin? = nil, id: String? = nil
+    ) -> QueueItem {
         QueueItem(
+            id: id ?? UUID().uuidString,
             track: track,
             source: source,
             streamingQuality: currentQueueQuality(for: track),
@@ -416,9 +419,14 @@ extension PlaybackService {
     func makeQueueItems(
         tracks: [Track],
         source: QueueItemSource,
-        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
+        ids: [String]? = nil,
+        inputIndices: [Int]? = nil
     ) -> [QueueItem] {
-        tracks.map { makeQueueItem(track: $0, source: source, playlistOrigin: playlistOrigins.origin(for: $0)) }
+        tracks.enumerated().map { index, track in
+            let id = ids.map { $0[inputIndices?[index] ?? index] }
+            return makeQueueItem(track: track, source: source, playlistOrigin: playlistOrigins.origin(for: track), id: id)
+        }
     }
 
     @MainActor

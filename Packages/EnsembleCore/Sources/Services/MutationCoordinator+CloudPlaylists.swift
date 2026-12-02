@@ -70,7 +70,7 @@ extension MutationCoordinator {
         }
     }
 
-    /// Adds any song, from any source. True when the edit reached iCloud, even if every song was already there.
+    /// Adds any song, from any source. False when no add could be confirmed.
     @discardableResult
     public func addToCloudPlaylist(
         _ tracks: [Track], zone: String, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
@@ -84,6 +84,11 @@ extension MutationCoordinator {
         }
         do {
             let result = try await service.add(items, to: zone, generation: generation)
+            if Self.isUnconfirmedAdd(result) {
+                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)",
+                     Self.couldNotConfirmMessage, key: "cloud-add-unconfirmed-\(zone)")
+                return false
+            }
             let added = result.saved.count
             let notAdded = items.count - added
             let heading = created ? "Created \(title)" : "Added to \(title)"
@@ -99,6 +104,10 @@ extension MutationCoordinator {
             showCloudFailure("Could not add to \(title)", error, key: "cloud-add-error-\(zone)")
             return false
         }
+    }
+
+    static func isUnconfirmedAdd(_ result: CloudPlaylistAddResult) -> Bool {
+        result.saved.isEmpty && result.unknown > 0
     }
 
     /// Removes the one song `recordName` names, the ID its row carried when the menu was built.

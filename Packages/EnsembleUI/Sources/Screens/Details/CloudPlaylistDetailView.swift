@@ -8,7 +8,6 @@ struct CloudPlaylistDetailView: View {
     @State private var viewModel: CloudPlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(DependencyContainer.self) private var deps
     @State private var renaming: CloudPlaylistService.EditTarget?
     @State private var deleting: CloudPlaylistService.EditTarget?
 
@@ -50,6 +49,10 @@ struct CloudPlaylistDetailView: View {
             )
             .accessibilityIdentifier("cloudPlaylist.detail.failed")
         } else {
+            let service = viewModel.service
+            let target = service.editTarget(id: viewModel.playlistID).flatMap {
+                $0.generation == viewModel.generation ? $0 : nil
+            }
             MediaDetailView(
                 viewModel: viewModel,
                 nowPlayingVM: nowPlayingVM,
@@ -65,9 +68,10 @@ struct CloudPlaylistDetailView: View {
                     menu: .cloud(CloudDetailMenuActions(
                         onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
                         onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
-                        onRename: { renaming = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
-                        onDelete: { deleting = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
-                        editBlockedReason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: viewModel.playlistID)
+                        onRename: { renaming = target },
+                        onDelete: { deleting = target },
+                        editBlockedReason: service.editBlockedReason(forPlaylist: viewModel.playlistID)
+                            ?? (target == nil ? "This Shared Playlist is unavailable." : nil)
                     ))
                 )
             )

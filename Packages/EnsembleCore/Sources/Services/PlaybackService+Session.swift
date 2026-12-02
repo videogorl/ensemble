@@ -812,7 +812,7 @@ extension PlaybackService {
     }
 
     public func play(track: Track, context: PlaybackStartContext) async {
-        let resolvedContext = context.reference == nil
+        var resolvedContext = context.reference == nil
             ? PlaybackStartContext(
                 origin: context.origin,
                 source: .track,
@@ -820,6 +820,7 @@ extension PlaybackService {
                 playlistOrigins: context.playlistOrigins
             )
             : context
+        resolvedContext.queueItemIDs = context.queueItemIDs
         await play(tracks: [track], startingAt: 0, context: resolvedContext)
     }
 
@@ -867,7 +868,9 @@ extension PlaybackService {
         guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: index) else {
             // Stop any currently playing audio before showing error state
             await stop()
-            queue = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
+            queue = makeQueueItems(
+                tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins, ids: context.queueItemIDs
+            )
             originalQueue = queue
             currentQueueIndex = index
             currentTrack = tracks[index]
@@ -911,7 +914,10 @@ extension PlaybackService {
             )
         }
 
-        queue = makeQueueItems(tracks: queueTracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
+        queue = makeQueueItems(
+            tracks: queueTracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
+            ids: context.queueItemIDs, inputIndices: playableQueue.inputIndices
+        )
         originalQueue = queue
         hasPendingShuffleReorder = false
         currentQueueIndex = playableQueue.startIndex
@@ -1015,7 +1021,9 @@ extension PlaybackService {
 
         guard let playableQueue = await resolvePlayableQueue(tracks: tracks, preferredStartIndex: 0) else {
             await stop()
-            queue = makeQueueItems(tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins)
+            queue = makeQueueItems(
+                tracks: tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins, ids: context.queueItemIDs
+            )
             originalQueue = queue
             currentQueueIndex = 0
             currentTrack = tracks[0]
@@ -1059,9 +1067,8 @@ extension PlaybackService {
         }
 
         let items = makeQueueItems(
-            tracks: playableQueue.tracks,
-            source: .continuePlaying,
-            playlistOrigins: context.playlistOrigins
+            tracks: playableQueue.tracks, source: .continuePlaying, playlistOrigins: context.playlistOrigins,
+            ids: context.queueItemIDs, inputIndices: playableQueue.inputIndices
         )
         originalQueue = items
         hasPendingShuffleReorder = false
@@ -1107,7 +1114,7 @@ extension PlaybackService {
     func resolvePlayableQueue(
         tracks: [Track],
         preferredStartIndex: Int
-    ) async -> (tracks: [Track], startIndex: Int, skippedCount: Int)? {
+    ) async -> (tracks: [Track], startIndex: Int, skippedCount: Int, inputIndices: [Int]?)? {
         guard !tracks.isEmpty else { return nil }
         let clampedStartIndex = min(max(preferredStartIndex, 0), tracks.count - 1)
         let (isDeviceOffline, plexStreamingAllowed) = await MainActor.run {
@@ -1133,7 +1140,7 @@ extension PlaybackService {
 
         // When all servers are available and device is online, keep queue unchanged.
         guard requiresDownloadedPlexTrack || hasUnavailableTracks else {
-            return (tracks: tracks, startIndex: clampedStartIndex, skippedCount: 0)
+            return (tracks: tracks, startIndex: clampedStartIndex, skippedCount: 0, inputIndices: nil)
         }
 
         var playableTracks: [Track] = []
@@ -1182,7 +1189,8 @@ extension PlaybackService {
         return (
             tracks: playableTracks,
             startIndex: resolvedStartIndex,
-            skippedCount: tracks.count - playableTracks.count
+            skippedCount: tracks.count - playableTracks.count,
+            inputIndices: originalPlayableIndices
         )
     }
 

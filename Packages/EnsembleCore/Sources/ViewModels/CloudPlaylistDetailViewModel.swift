@@ -373,6 +373,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     @discardableResult
     func withFreshPlayback(
         _ request: PlaybackRequest,
+        onUnavailable: @escaping @MainActor (Track, TrackAvailability) -> Void,
         perform: @escaping @MainActor ([Track], [String], Int) async -> Void
     ) -> Task<Void, Never>? {
         guard pageID == request.pageID, service.generation == request.generation else { return nil }
@@ -393,12 +394,17 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 let playable = zip(filtered, Self.rowIDs(of: result.items, keeping: filtered)).filter { context.canPlay($0.0) }
                 let tracks = playable.map(\.0)
                 let rowIDs = playable.map(\.1)
-                guard !tracks.isEmpty else { return }
                 let index: Int
                 if let recordName = request.recordName {
-                    guard let selectedIndex = rowIDs.firstIndex(of: recordName) else { return }
+                    guard let selectedIndex = rowIDs.firstIndex(of: recordName) else {
+                        if let item = result.items.first(where: { $0.id == recordName }), !context.canPlay(item.track) {
+                            onUnavailable(item.track, availabilityResolver.availability(for: item.track))
+                        }
+                        return
+                    }
                     index = selectedIndex
                 } else {
+                    guard !tracks.isEmpty else { return }
                     index = 0
                 }
                 playbackTask = nil

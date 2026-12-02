@@ -5,6 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Shared Playlist adds can store unknown disc numbers as disc 1 (2026-12-02)
+
+- Evidence: Plex and Apple Music catalog mapping substitute `1` for a missing disc. `Track.discNumber` and the persisted library row carry only the number, so Shared Playlist conversion cannot tell a default from a real disc 1.
+- Impact: a record can acquire a disc-1 merge key or fail the hint check against a copy on another disc. Under design §3.2, an absent disc prevents a complete merge key. The current fallback hint check compares disc numbers only when both sides have one.
+- Next step: preserve disc presence through the mappers and library rows, then check merge and hint matching for an unknown disc and real discs 1 and 2.
+
 ## Suspected: deleting a playlist from a merged row's swipe action crashes the Playlists list (2026-12-02)
 
 - Evidence: iPhone 17 Pro simulator, iOS 27: swipe Delete on a playlist that two sources share, pick one source, confirm.
