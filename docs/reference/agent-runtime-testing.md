@@ -154,7 +154,7 @@ requests, switch users or sign out. Actions that name a playlist take `owner=` b
 another person shared. `share` puts the share link on the pasteboard and never in a log; `accept&url=`
 joins the playlist a `ZZ Test…` link names; `leave` leaves a joined one. In the memory cloud,
 `memoryshare&title=&with=user-b&permission=edit|view` and `memoryunshare&title=&with=` act as the current
-user (the owner), and `memoryadd&title=&user=` and `memoryremove&title=&user=` edit as another person; each
+user (the owner; `memoryunshare` also takes `user=` for an owner who is not signed in), and `memoryadd&title=&user=` and `memoryremove&title=&user=` edit as another person; each
 then fetches, standing in for a push. `memory*` actions need the memory transport.
 `CloudPlaylistDebugRoute` documents every parameter.
 On Apple TV, seed the in-memory Shared Playlist with the Debug launch argument

@@ -39,7 +39,8 @@ import AppKit
 ///   may be the owner or a participant, instead of as this account)
 /// - `memoryadd&title=&user=&songs=&count=` (add `count` songs to the playlist titled `title` as `user`)
 /// - `memoryshare&title=&with=user-b&permission=edit|view` (share this user's playlist; `with` joins at once)
-/// - `memoryunshare&title=&with=` (remove `with`, or every participant when omitted; also a stop-sharing)
+/// - `memoryunshare&title=&with=&user=` (remove `with`, or every participant when omitted; also a stop-sharing;
+///   `user=` is the owner acting while another account stays signed in, the current user by default)
 ///
 /// The memory actions that change what another person did (`memoryshare`, `memoryunshare`, `memoryadd`,
 /// `memoryremove&user=`) then fetch, standing in for the push a device would get.
@@ -156,7 +157,7 @@ public enum CloudPlaylistDebugRoute {
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory shared access=\(access.rawValue)")
         case .memoryunshare:
-            await service.memoryCloud?.unshare(title: try testTitle(query["title"]), with: query["with"])
+            await service.memoryCloud?.unshare(title: try testTitle(query["title"]), with: query["with"], as: query["user"])
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory unshared")
         case .memoryuser:
@@ -245,7 +246,9 @@ public enum CloudPlaylistDebugRoute {
     }
 
     private static func copyToPasteboard(_ text: String) {
-        #if canImport(UIKit)
+        #if os(tvOS)
+        EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG share link: there is no pasteboard on this platform")
+        #elseif canImport(UIKit)
         UIPasteboard.general.string = text
         #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()
