@@ -873,8 +873,9 @@ public final class DependencyContainer: @unchecked Sendable {
         }
         hasDeferredCloudBootstrap = false
         EnsembleLogger.info("Sync startup: iCloud/KVS bootstrap running")
-        await cloudSyncCoordinator.refreshSyncState(reason: "launch")
+        async let settings: Void = cloudSyncCoordinator.refreshSyncState(reason: "launch")
         await cloudPlaylistService.refresh(.launch)
+        await settings
     }
 
     /// Runs the iCloud/KVS bootstrap that a background launch skipped. A no-op when it already ran or is still waiting.
