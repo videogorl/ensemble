@@ -22,19 +22,10 @@ public struct CompactArtistRow: View {
                 cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.tiny.cgSize.width)
             )
 
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
-                Text(displayArtist.name)
-                    .font(EnsembleDesign.Typography.rowPrimary)
-                    .lineLimit(1)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                if displayArtist.isMerged {
-                    Text("\(displayArtist.artists.count) sources")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .lineLimit(1)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-            }
+            Text(displayArtist.name)
+                .font(EnsembleDesign.Typography.rowPrimary)
+                .lineLimit(1)
+                .foregroundColor(EnsembleDesign.Color.primaryText)
 
             Spacer()
 

@@ -765,6 +765,7 @@ extension MediaMenuActionDescriptor {
 }
 
 struct SwiftUIMediaMenuRenderer: View {
+    var info: MediaMenuInfoSections?
     var rating: MediaRatingControl?
     let sections: [MediaMenuSection]
     let state: MediaMenuState
@@ -793,6 +794,9 @@ struct SwiftUIMediaMenuRenderer: View {
                 }
             }
         }
+        if let info {
+            info
+        }
     }
 
     private var renderableSections: [MediaMenuSection] {
@@ -806,7 +810,8 @@ enum UIKitMediaMenuRenderer {
         ratingRow: UIMenu? = nil,
         sections: [MediaMenuSection],
         state: MediaMenuState,
-        handlers: MediaMenuHandlers
+        handlers: MediaMenuHandlers,
+        infoSections: [MediaMenuInfoSection] = []
     ) -> UIMenu? {
         let sectionMenus = MediaMenuCatalog.renderableSections(sections, state: state, handlers: handlers).map { section in
             UIMenu(
@@ -833,7 +838,22 @@ enum UIKitMediaMenuRenderer {
             )
         }
 
-        let children = [ratingRow].compactMap { $0 } + sectionMenus
+        let infoMenus = infoSections.map { section in
+            UIMenu(
+                title: section.title,
+                options: .displayInline,
+                children: section.rows.map { row in
+                    UIAction(
+                        title: row.title,
+                        subtitle: row.subtitle,
+                        image: UIImage(systemName: row.systemImage),
+                        attributes: .disabled
+                    ) { _ in }
+                }
+            )
+        }
+
+        let children = [ratingRow].compactMap { $0 } + sectionMenus + infoMenus
         return children.isEmpty ? nil : UIMenu(children: children)
     }
 }
@@ -844,7 +864,8 @@ enum AppKitMediaMenuRenderer {
     static func contextMenu(
         sections: [MediaMenuSection],
         state: MediaMenuState,
-        handlers: MediaMenuHandlers
+        handlers: MediaMenuHandlers,
+        infoSections: [MediaMenuInfoSection] = []
     ) -> NSMenu? {
         let menu = NSMenu()
 
@@ -858,6 +879,18 @@ enum AppKitMediaMenuRenderer {
                 item.isEnabled = descriptor.availability.isAvailable
                 item.toolTip = descriptor.availability.reason
                 item.setAccessibilityIdentifier(descriptor.accessibilityIdentifier)
+                menu.addItem(item)
+            }
+        }
+
+        for section in infoSections {
+            addSeparatorIfNeeded(to: menu)
+            menu.addItem(.sectionHeader(title: section.title))
+            for row in section.rows {
+                let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
+                item.subtitle = row.subtitle
+                item.image = NSImage(systemSymbolName: row.systemImage, accessibilityDescription: nil)
+                item.isEnabled = false
                 menu.addItem(item)
             }
         }

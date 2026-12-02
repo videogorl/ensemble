@@ -1786,3 +1786,18 @@ Still owed:
 
 - iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
 - Apple TV: the search scopes disappear and return the same way.
+
+## Context menu Stats and Sources, 2026-12-02
+
+On an iOS 27.0 simulator with one Plex library, the menus showed Stats and a Source section for an album card, an
+artist card, a playlist row (first open, after the row's prefetch), a Search album row and a track row in album
+detail. The album, artist and merged-playlist headers no longer list sources. The Mac app was only built. The
+commit is the one that adds `MediaItemStats`.
+
+Still owed:
+
+- iPhone: a merged album, artist and playlist with two or more sources, checking that Sources is numbered in your
+  merging order and that plays add up across copies.
+- iPhone: an album with only some songs downloaded shows "N of M downloaded".
+- iPad and Mac: sidebar pin menus show Stats on first open.
+- Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.

@@ -51,6 +51,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let hubOrderManager: HubOrderManager
     public let pinManager: PinManager
     public let hiddenMediaStore: HiddenMediaStore
+    public let mediaItemStatsStore = MediaItemStatsStore()
     public let toastCenter: ToastCenter
     public let libraryChanges: LibraryChanges
     public let libraryVisibilityStore: LibraryVisibilityStore

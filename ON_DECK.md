@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: a playlist's Download item flips between opens with no change (2026-12-02)
+
+- Evidence: on the iPhone 17 Pro simulator (iOS 27), "hearty test playlist" (106 songs) showed "Remove Download"
+  in its context menu right after launch, then "Download" when reopened seconds later, with nothing tapped in
+  between. The menu's Stats row (from each song's local file) said "Downloaded" both times.
+- Impact: the menu may offer to download a playlist that is already offline, or the reverse.
+- Next step: log `OfflineDownloadService.isPlaylistDownloadEnabled` for that playlist at launch and on each menu
+  open to see whether the download target's state changes, or only the menu's reading of it.
+
 ## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
 
 `ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so

@@ -690,13 +690,7 @@ public struct ArtistDetailView: View {
                 Text(" ")
                     .hidden()
             }
-            if displayArtist.isMerged {
-                Text("\(displayArtist.artists.count) sources")
-            }
             if !detailAlbums.isEmpty {
-                if displayArtist.isMerged {
-                    Text("•")
-                }
                 Text(artistStatsAlbumText)
             }
             if !detailAlbums.isEmpty && !detailTracks.isEmpty {
@@ -711,7 +705,7 @@ public struct ArtistDetailView: View {
     }
 
     private var hasArtistStatsContent: Bool {
-        displayArtist.isMerged || !detailAlbums.isEmpty || !detailTracks.isEmpty
+        !detailAlbums.isEmpty || !detailTracks.isEmpty
     }
 
     private var artistHeaderFacts: some View {
@@ -809,13 +803,7 @@ public struct ArtistDetailView: View {
 
                     if !detailAlbums.isEmpty || !detailTracks.isEmpty {
                         HStack(spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
-                            if displayArtist.isMerged {
-                                Text("\(displayArtist.artists.count) sources")
-                            }
                             if !detailAlbums.isEmpty {
-                                if displayArtist.isMerged {
-                                    Text("•")
-                                }
                                 Text(artistStatsAlbumText)
                             }
                             if !detailAlbums.isEmpty && !detailTracks.isEmpty {
