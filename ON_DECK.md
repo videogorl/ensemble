@@ -1451,3 +1451,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `CDArtist` rows, one per source: "Panic! At The Disco", "Panic! At the Disco" and "Panic! at the Disco".
   Impact: cosmetic; the same artist has two spellings depending on the screen. Next step: find where each screen
   picks the display name for a merged artist and make them share one rule (for example the primary source's name).
+
+## Not started: Stats widget and Apple Watch view (2026-12-02)
+
+- The last part of Stats step 7 in `docs/reference/stats-plan.md`. Felicity deferred it out of the first Stats
+  release on 2026-12-02. Open question before any build: how the widget reads Stats data (a small snapshot
+  written to the app group on each Stats load is the likely answer; the widget cannot open the Core Data store's
+  writer). The watch has no listening log of its own, so its view depends on what the phone sends it.
+  Next step: ask Felicity what the widget and the watch view should show, then design the shared snapshot.
