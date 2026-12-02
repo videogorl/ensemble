@@ -342,7 +342,7 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertEqual(shares.map(\.label), ["Alpha", "Beta", "Gamma", "Delta"])
         XCTAssertEqual(shares[0].fraction, 900.0 / 1860, accuracy: 0.001)
         XCTAssertEqual(shares[0].entryID, "artist:alpha")
-        XCTAssertTrue(card.headline.hasPrefix("Alpha is at the centre"), card.headline)
+        XCTAssertTrue(card.headline.hasPrefix("Alpha is at the center"), card.headline)
         XCTAssertEqual(card.rows.count, 4)
 
         let withoutTop = try await cards(rows, hidden: ["Alpha"])
