@@ -152,6 +152,7 @@ final class CloudPlaylistLookups {
             } catch {
                 guard !Task.isCancelled else { return false }
                 EnsembleLogger.info("[CloudPlaylistLookups] library lookup failed: \(error.localizedDescription)")
+                return false
             }
         }
         if target.searchesCatalog, supportsCatalogSearch {

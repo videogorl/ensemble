@@ -263,7 +263,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             updateDerivedTrackState()
         }
         didFail = false
-        if startingLookups { startLookups(result.lookups, inputs: inputs) }
+        if startingLookups, result.candidates != nil { startLookups(result.lookups, inputs: inputs) }
     }
 
     /// Looks up the songs `resolve` found still missing a copy, one at a time. A match is saved by the lookups and

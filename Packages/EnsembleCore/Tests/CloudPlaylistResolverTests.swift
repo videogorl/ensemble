@@ -390,7 +390,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         XCTAssertEqual(saved(epoch), .init())
         found = await lookups.lookUp(target, zone: "z", epoch: epoch)
         XCTAssertEqual(client.libraryCalls, 2)
-        XCTAssertEqual(client.catalogCalls, 2)
+        XCTAssertEqual(client.catalogCalls, 0)
 
         // A nil disc is a miss, and a miss is remembered.
         client.library = .success([apple("nil-disc", disc: nil)])
