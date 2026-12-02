@@ -142,7 +142,7 @@ Errors and timeouts aren't misses. Play from a list row uses only saved results.
 | Cached on this device | Cleared when |
 |---|---|
 | Copies and the winner, in the open detail model | Preferred Libraries order changes; a source is enabled, disabled, hidden, shown or removed (including by Focus); the library changes (`.catalogChanged`, `.libraryDataCleared`); or items change. Availability and eligibility changes only choose again |
-| Catalog matches (IDs), in the resolver's local cache | The item is removed or Apple Music is turned off. Steps 1 to 4 always run first, so a saved match can't beat another copy |
+| Catalog matches (IDs and merge identities), in the resolver's local cache | Apple Music is turned off, or a read finds that the zone is absent from the current account's playlist list, the item is gone, or its merge identity changed. Steps 1 to 4 always run first |
 | Library matches and all misses, in memory | Relaunch, or any library, source, visibility or authorization change |
 
 The winner is never saved. Matching misses other albums, different track or disc

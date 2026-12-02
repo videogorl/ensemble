@@ -323,6 +323,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
         let saved = context.lookups.saved(
             zone: zone,
+            knownZones: Set(service.playlists.map(\.zoneName)),
             items: zip(snapshot.items, queries).map { ($0.recordName, $1) },
             epoch: Self.lookupEpoch(inputs)
         )

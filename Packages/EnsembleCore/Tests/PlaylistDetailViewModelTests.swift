@@ -1118,7 +1118,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
         let context = CloudPlaylistResolverContext(
             accountManager: account, visibilityStore: visibility,
-            libraryRepository: repository, availabilityResolver: availability
+            libraryRepository: repository, availabilityResolver: availability,
+            lookups: CloudPlaylistLookups(store: .init(defaults: defaults))
         )
         let model = CloudPlaylistDetailViewModel(
             playlistID: try XCTUnwrap(CloudPlaylistRecord.playlistID(ofZone: zone)), service: service,

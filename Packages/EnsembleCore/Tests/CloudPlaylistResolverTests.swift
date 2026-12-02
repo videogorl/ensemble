@@ -376,7 +376,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let song = query()
         let target = CloudPlaylistLookups.Target(recordName: "a", query: song, searchesLibrary: true, searchesCatalog: true)
         func saved(_ epoch: CloudPlaylistLookups.Epoch, names: [String] = ["a"]) -> CloudPlaylistLookups.Saved {
-            lookups.saved(zone: "z", items: names.map { ($0, song) }, epoch: epoch)[0]
+            lookups.saved(zone: "z", knownZones: ["z"], items: names.map { ($0, song) }, epoch: epoch)[0]
         }
         func apple(_ id: String, disc: Int? = 1) -> AppleMusicLookupSong {
             AppleMusicLookupSong(id: id, title: "Gimme Sympathy", artist: "Metric", album: "Fantasies", trackNumber: 3, discNumber: disc, duration: 248)
@@ -417,7 +417,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         XCTAssertTrue(found)
         XCTAssertEqual(saved(epoch).catalogID, "777")
         let relaunched = CloudPlaylistLookups(client: client, store: .init(defaults: defaults), supportsLibraryLookup: true, supportsCatalogSearch: true)
-        let afterRelaunch = relaunched.saved(zone: "z", items: [("a", song)], epoch: epoch)[0]
+        let afterRelaunch = relaunched.saved(zone: "z", knownZones: ["z"], items: [("a", song)], epoch: epoch)[0]
         XCTAssertEqual(afterRelaunch, .init(catalogID: "777"), "memory results are gone, the saved catalog ID stays")
 
         // Removing the item, or turning Apple Music off, drops the saved ID.
@@ -429,6 +429,23 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let off = CloudPlaylistLookups.Epoch(sourceKeys: [plexKey], isAppleMusicEnabled: false, isAppleMusicAuthorized: false, libraryRevision: 1)
         XCTAssertNil(saved(off).catalogID)
         XCTAssertNil(saved(epoch).catalogID)
+    }
+
+    @MainActor
+    func testSavedCatalogMatchRequiresTheItemsMergeIdentity() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = CloudPlaylistCatalogMatchStore(defaults: defaults)
+        let identity = try XCTUnwrap(query().identity)
+        let match = CloudPlaylistCatalogMatchStore.Match(identity: identity, catalogID: "777")
+        store.save(["z": ["a": match], "other-account": ["a": match]])
+        let lookups = CloudPlaylistLookups(store: store)
+        let epoch = CloudPlaylistLookups.Epoch(sourceKeys: [appleKey], isAppleMusicEnabled: true, isAppleMusicAuthorized: true, libraryRevision: 0)
+        let items = [("a", query(title: "Stadium Love"))]
+
+        XCTAssertNil(lookups.saved(zone: "z", knownZones: ["z"], items: items, epoch: epoch)[0].catalogID)
+        XCTAssertTrue(store.load().isEmpty)
     }
 
     @MainActor
@@ -444,7 +461,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let target = CloudPlaylistLookups.Target(recordName: "a", query: query(), searchesLibrary: true, searchesCatalog: true)
         let found = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
         // Reading saved results, which tap-time playback does, never reaches the client either.
-        _ = lookups.saved(zone: "z", items: [("a", query())], epoch: epoch)
+        _ = lookups.saved(zone: "z", knownZones: ["z"], items: [("a", query())], epoch: epoch)
         XCTAssertFalse(found)
         XCTAssertEqual(client.libraryCalls + client.catalogCalls, 0)
     }
@@ -474,7 +491,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let found = await lookup.value
 
         XCTAssertFalse(found)
-        XCTAssertEqual(lookups.saved(zone: "z", items: [("a", song)], epoch: epoch), [.init()])
+        XCTAssertEqual(lookups.saved(zone: "z", knownZones: ["z"], items: [("a", song)], epoch: epoch), [.init()])
         XCTAssertEqual(client.catalogCalls, 0)
     }
 

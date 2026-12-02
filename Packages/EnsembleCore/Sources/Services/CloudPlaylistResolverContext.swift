@@ -1,6 +1,7 @@
 import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
+import EnsembleSupport
 import Foundation
 #if os(iOS) || os(tvOS)
 import MusicKit
@@ -35,6 +36,9 @@ public final class CloudPlaylistResolverContext {
     private let availabilityResolver: TrackAvailabilityResolver
     /// Apple Music library and catalog lookups, and what they have saved.
     let lookups: CloudPlaylistLookups
+    #if os(iOS) || os(tvOS)
+    private var sourceChanges: StreamSubscription?
+    #endif
 
     init(
         accountManager: AccountManager,
@@ -48,6 +52,11 @@ public final class CloudPlaylistResolverContext {
         self.visibilityStore = visibilityStore
         self.libraryRepository = libraryRepository
         self.availabilityResolver = availabilityResolver
+        #if os(iOS) || os(tvOS)
+        sourceChanges = accountManager.snapshots().observe(self.lookups) { lookups, snapshot in
+            if !snapshot.isAppleMusicEnabled { lookups.clearCatalogMatches() }
+        }
+        #endif
     }
 
     struct Sources: Equatable {

@@ -24,18 +24,38 @@ protocol CloudPlaylistLookupClient: Sendable {
     func catalogSongs(title: String, artist: String?) async throws -> [AppleMusicLookupSong]
 }
 
-/// Saved catalog matches for Shared Playlist items, as IDs only, keyed by zone and record name.
+/// A catalog ID is saved with the exact recording it was matched to, by zone and record name.
 struct CloudPlaylistCatalogMatchStore {
+    struct Match: Codable, Equatable {
+        let identity: String
+        let catalogID: String
+    }
+
+    typealias Matches = [String: [String: Match]]
+
     private let defaults: UserDefaults
     private let key = "CloudPlaylistCatalogMatches"
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
-    var matches: [String: String] { defaults.dictionary(forKey: key) as? [String: String] ?? [:] }
-
-    func save(_ matches: [String: String]) {
-        if matches.isEmpty { defaults.removeObject(forKey: key) } else { defaults.set(matches, forKey: key) }
+    func load() -> Matches {
+        guard let stored = defaults.object(forKey: key) else { return [:] }
+        if let data = stored as? Data, let matches = try? PropertyListDecoder().decode(Matches.self, from: data) {
+            return matches
+        }
+        clear()
+        return [:]
     }
+
+    func save(_ matches: Matches) {
+        if matches.isEmpty {
+            clear()
+        } else if let data = try? PropertyListEncoder().encode(matches) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    func clear() { defaults.removeObject(forKey: key) }
 }
 
 /// The lookups behind a Shared Playlist page: the user's Apple Music library, then the catalog (design 3.2
@@ -43,8 +63,8 @@ struct CloudPlaylistCatalogMatchStore {
 /// starts a lookup, so tap-time playback uses only `saved`.
 ///
 /// Library matches and misses live in memory and are dropped when the library, a source, visibility or
-/// authorization changes (`Epoch`). Catalog matches are saved as IDs until the item is removed or Apple Music
-/// is turned off. Errors, timeouts and cancellation are never saved as misses.
+/// authorization changes (`Epoch`). Catalog matches belong to the current account's playlists and the
+/// recording in each item. Errors, timeouts and cancellation are never saved as misses.
 @MainActor
 final class CloudPlaylistLookups {
     /// What invalidates memory results. Preferred Libraries order is deliberately absent: ranking runs again
@@ -112,23 +132,33 @@ final class CloudPlaylistLookups {
         return false
     }
 
-    /// Saved results for a page's items, in order. Drops what the epoch or the item list invalidates. Never
-    /// starts a lookup.
-    func saved(zone: String, items: [(recordName: String, query: TrackCopyQuery)], epoch: Epoch) -> [Saved] {
+    func clearCatalogMatches() { store.clear() }
+
+    /// Saved results for a page's items, in order. Discards matches the account's zones or the page's items
+    /// no longer own.
+    func saved(
+        zone: String, knownZones: Set<String>, items: [(recordName: String, query: TrackCopyQuery)], epoch: Epoch
+    ) -> [Saved] {
         prepare(epoch)
-        let prefix = Self.keyPrefix(zone)
-        var matches = store.matches
-        let names = Set(items.map(\.recordName))
-        let kept = matches.filter { entry in !entry.key.hasPrefix(prefix) || names.contains(String(entry.key.dropFirst(prefix.count))) }
-        if kept.count != matches.count || !epoch.isAppleMusicEnabled {
-            matches = epoch.isAppleMusicEnabled ? kept : [:]
-            store.save(matches)
+        let matches = store.load()
+        var kept: CloudPlaylistCatalogMatchStore.Matches = [:]
+        if epoch.isAppleMusicEnabled {
+            kept = matches.filter { knownZones.contains($0.key) }
+            if let stored = kept[zone] {
+                let owned = items.compactMap { item -> (String, CloudPlaylistCatalogMatchStore.Match)? in
+                    guard let match = stored[item.recordName], match.identity == item.query.identity else { return nil }
+                    return (item.recordName, match)
+                }
+                kept[zone] = owned.isEmpty ? nil : Dictionary(owned, uniquingKeysWith: { first, _ in first })
+            }
         }
+        if kept != matches { store.save(kept) }
+
         return items.map { item in
             let identity = item.query.identity
             return Saved(
                 libraryCopy: identity.flatMap { libraryMatches[$0] },
-                catalogID: matches[prefix + item.recordName],
+                catalogID: kept[zone]?[item.recordName]?.catalogID,
                 libraryMissed: identity.map(libraryMisses.contains) ?? false,
                 catalogMissed: identity.map(catalogMisses.contains) ?? false
             )
@@ -166,8 +196,8 @@ final class CloudPlaylistLookups {
                 let songs = try await client.catalogSongs(title: query.title, artist: query.artist)
                 guard canContinue() else { return false }
                 if let song = CloudPlaylistResolver.exactMatch(in: songs, for: query) {
-                    var matches = store.matches
-                    matches[Self.keyPrefix(zone) + target.recordName] = song.id
+                    var matches = store.load()
+                    matches[zone, default: [:]][target.recordName] = .init(identity: identity, catalogID: song.id)
                     store.save(matches)
                     return true
                 }
@@ -192,8 +222,6 @@ final class CloudPlaylistLookups {
         if libraryMatches.count >= Self.memoryLimit { libraryMatches.removeAll() }
         libraryMatches[identity] = track
     }
-
-    private static func keyPrefix(_ zone: String) -> String { "\(zone)/" }
 }
 
 struct LiveCloudPlaylistLookupClient: CloudPlaylistLookupClient {
