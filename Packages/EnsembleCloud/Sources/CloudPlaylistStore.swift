@@ -554,6 +554,8 @@ public actor CloudPlaylistStore {
                 let record = CKRecord(recordType: CloudPlaylistRecord.itemType,
                                       recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: id.zoneID))
                 Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+                // Each song hangs off the playlist record, so sharing that record shares its songs.
+                record.setParent(CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: Self.zoneID(zone)))
                 return record
             }
             let responses: CloudPlaylistTransport.Records
