@@ -68,7 +68,8 @@ extension StatsService {
         guard period.range.isSteppable, let earliest = try await reader.earliestListen(sources: sources),
               let interval = interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest),
               interval.end > earliest else { return nil }
-        let totals = try await reader.trackTotals(in: interval, sources: sources)
+        let fetched = try await reader.trackTotals(in: interval, sources: sources)
+        let totals = ArtistNameResolver(names: fetched.map(\.artistName)).resolving(fetched)
         let songs = Self.songs(from: totals)
         let previous = StatsSnapshot(
             period: period, interval: interval, totalSeconds: totals.reduce(0) { $0 + $1.seconds }, previousSeconds: nil,

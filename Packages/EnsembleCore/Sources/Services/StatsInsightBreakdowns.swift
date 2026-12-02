@@ -179,6 +179,17 @@ extension StatsService {
 
     // MARK: - Shares
 
+    /// Grouped listening with damaged artist spellings folded into their clean ones.
+    private func resolvedGroups(
+        by keys: [String],
+        matching filter: ListenFilter,
+        in interval: DateInterval,
+        sources: Set<String>?
+    ) async throws -> [ListenGroup] {
+        let groups = try await reader.groups(by: keys, matching: filter, in: interval, sources: sources)
+        return ArtistNameResolver(names: groups.map { $0.values["artistName"] }).resolving(groups)
+    }
+
     private func shareRow(_ title: String, tally: BreakdownTally, total: TimeInterval, showsPlays: Bool) -> InsightRow {
         let top = tally.topArtists(showsPlays ? 1 : 3)
         let measures = [Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
@@ -191,7 +202,7 @@ extension StatsService {
     }
 
     private func devicesBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
-        let groups = try await reader.groups(by: ["devicePlatform", "deviceName", "artistName"], matching: .all, in: interval, sources: sources)
+        let groups = try await resolvedGroups(by: ["devicePlatform", "deviceName", "artistName"], matching: .all, in: interval, sources: sources)
         var byDevice: [String: BreakdownTally] = [:]
         for group in groups {
             guard let label = group.values["deviceName"] ?? group.values["devicePlatform"], !label.isEmpty else { continue }
@@ -203,7 +214,7 @@ extension StatsService {
     }
 
     private func genresBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
-        let groups = try await reader.groups(by: ["genreNames", "artistName"], matching: .all, in: interval, sources: sources)
+        let groups = try await resolvedGroups(by: ["genreNames", "artistName"], matching: .all, in: interval, sources: sources)
         var byGenre: [String: BreakdownTally] = [:]
         for group in groups {
             let names = (group.values["genreNames"] ?? "").components(separatedBy: ", ").filter { !$0.isEmpty }
@@ -216,7 +227,7 @@ extension StatsService {
     }
 
     private func decadesBreakdown(interval: DateInterval, sources: Set<String>?) async throws -> InsightBreakdown {
-        let groups = try await reader.groups(by: ["year", "artistName"], matching: .withYear, in: interval, sources: sources)
+        let groups = try await resolvedGroups(by: ["year", "artistName"], matching: .withYear, in: interval, sources: sources)
         var byDecade: [Int: BreakdownTally] = [:]
         for group in groups {
             guard let year = group.values["year"].flatMap(Int.init), year > 0 else { continue }
@@ -233,7 +244,7 @@ extension StatsService {
         sources: Set<String>?,
         labels: [String: String]
     ) async throws -> InsightBreakdown {
-        let groups = try await reader.groups(by: ["sourceCompositeKey", "artistName"], matching: .all, in: interval, sources: sources)
+        let groups = try await resolvedGroups(by: ["sourceCompositeKey", "artistName"], matching: .all, in: interval, sources: sources)
         var bySource: [String: BreakdownTally] = [:]
         for group in groups {
             guard let key = group.values["sourceCompositeKey"] else { continue }
@@ -258,13 +269,15 @@ extension StatsService {
         sources: Set<String>?,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> InsightBreakdown {
-        // One paged pass; only the best few hundred song-days are kept while it runs.
+        // One paged pass; only the best few hundred song-days are kept while it runs. A damaged artist
+        // spelling in the log is read as the clean one the period's artists hold.
+        let resolver = ArtistNameResolver(names: snapshot.artists.map { Optional($0.title) })
         let pairs = try await reader.reduceCompletedDays(
             in: interval, sources: sources, calendar: calendar, initial: [RepeatPair]()
         ) { pairs, day, counts in
             var plays: [String: Int] = [:]
             for count in counts {
-                let key = Self.songKey(title: count.key.title, artist: count.key.artistName, album: count.key.albumName)
+                let key = Self.songKey(title: count.key.title, artist: resolver.resolve(count.key.artistName), album: count.key.albumName)
                     ?? "unknown|\(count.key.sourceCompositeKey)|\(count.key.trackKey)"
                 plays[key, default: 0] += count.plays
             }

@@ -169,7 +169,8 @@ public struct StatsService: Sendable {
             return .empty(period)
         }
         try Task.checkCancellation()
-        let totals = try await reader.trackTotals(in: interval, sources: sources)
+        let fetched = try await reader.trackTotals(in: interval, sources: sources)
+        let totals = ArtistNameResolver(names: fetched.map(\.artistName)).resolving(fetched)
         try Task.checkCancellation()
         let bars = buckets(for: period.range, in: interval)
         let barSeconds = try await reader.secondsTotals(in: bars, sources: sources)

@@ -77,6 +77,23 @@ extension StatsInsightsTests {
         XCTAssertEqual(found.rows.first?.subtitle, "Mon\u{FFFD}e, Beyoncé")
     }
 
+    func testADamagedArtistSpellingIsTheCleanArtistItMatches() async throws {
+        let rows = [
+            listen("a", artist: "Janelle Monáe", genres: ["R&B"], at: "2026-11-30T09:00", seconds: 240),
+            listen("b", track: "t2", artist: "Janelle Mon\u{FFFD}e", genres: ["R&B"], at: "2026-11-30T10:00", seconds: 120),
+            // No clean "Zo\u{FFFD}" exists, so this stays as stored.
+            listen("c", track: "t3", artist: "Zo\u{FFFD}", genres: ["R&B"], at: "2026-11-30T11:00", seconds: 60),
+        ]
+        let found = try await breakdown(.genres, rows)
+        XCTAssertEqual(found.rows.first?.subtitle, "Janelle Monáe, Zo\u{FFFD}")
+
+        let stats = try await makeService(rows)
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        XCTAssertEqual(snapshot.artistCount, 2)
+        XCTAssertEqual(snapshot.topArtists(by: .minutes).first?.title, "Janelle Monáe")
+        XCTAssertEqual(snapshot.topArtists(by: .minutes).first?.seconds, 360)
+    }
+
     func testSourcesListMinutesPlaysAndTopArtist() async throws {
         let found = try await breakdown(.sources, [
             listen("a", artist: "A", at: "2026-11-30T09:00", seconds: 240),

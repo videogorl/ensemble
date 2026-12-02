@@ -201,9 +201,11 @@ extension StatsService {
     ) async throws -> (newArtists: [StatsEntry], firstByEntry: [String: Date])? {
         let firsts = try await reader.firstListens(before: interval.end, sources: sources)
         guard let earliest = firsts.values.min(), earliest < interval.start else { return nil }
+        // A damaged spelling in the history is read as the clean one the period's artists hold.
+        let resolver = ArtistNameResolver(names: firsts.keys.map { Optional($0) } + snapshot.artists.map { Optional($0.title) })
         var firstByArtist: [String: Date] = [:]
         for (name, date) in firsts {
-            let key = EnsembleMergeIdentity.normalizedArtist(name) ?? ""
+            let key = EnsembleMergeIdentity.normalizedArtist(resolver.resolve(name)) ?? ""
             firstByArtist[key] = min(firstByArtist[key] ?? date, date)
         }
         let prefix = "\(StatsEntry.Kind.artist.rawValue):"
@@ -407,10 +409,11 @@ extension StatsService {
         limit: Int,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> [(entry: StatsEntry, skips: Int)] {
-        let groups = try await reader.groups(
+        let fetched = try await reader.groups(
             by: ["sourceCompositeKey", "trackKey", "title", "artistName", "albumName"], matching: .skippedOnly,
             in: interval, sources: sources
         )
+        let groups = ArtistNameResolver(names: fetched.map { $0.values["artistName"] }).resolving(fetched)
         var bySong: [String: (entry: StatsEntry, skips: Int)] = [:]
         for group in groups {
             guard let sourceKey = group.values["sourceCompositeKey"], let trackKey = group.values["trackKey"],
