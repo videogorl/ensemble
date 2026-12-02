@@ -8,6 +8,9 @@ struct CloudPlaylistDetailView: View {
     @State private var viewModel: CloudPlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(DependencyContainer.self) private var deps
+    @State private var renaming: CloudPlaylistService.EditTarget?
+    @State private var deleting: CloudPlaylistService.EditTarget?
 
     init(playlistID: UUID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
@@ -33,6 +36,9 @@ struct CloudPlaylistDetailView: View {
                 if phase == .active { Task { await viewModel.loadTracks() } }
             }
             .onDisappear { viewModel.disappeared() }
+            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting)
+            .onChange(of: nowPlayingVM.queueProjection.queue, initial: true) { _, _ in updatePlayingRow() }
+            .onChange(of: nowPlayingVM.queueProjection.currentQueueIndex) { _, _ in updatePlayingRow() }
     }
 
     @ViewBuilder
@@ -58,11 +64,19 @@ struct CloudPlaylistDetailView: View {
                 configuration: DetailConfiguration(
                     menu: .cloud(CloudDetailMenuActions(
                         onPlayNext: { nowPlayingVM.playNext(viewModel.playableTracks) },
-                        onPlayLast: { nowPlayingVM.playLast(viewModel.playableTracks) }
+                        onPlayLast: { nowPlayingVM.playLast(viewModel.playableTracks) },
+                        onRename: { renaming = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
+                        onDelete: { deleting = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
+                        editBlockedReason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: viewModel.playlistID)
                     ))
                 )
             )
         }
+    }
+
+    private func updatePlayingRow() {
+        let queue = nowPlayingVM.queueProjection
+        viewModel.playingRow.queueChanged(queue.queue, currentIndex: queue.currentQueueIndex)
     }
 
     private var metadataLine: String {

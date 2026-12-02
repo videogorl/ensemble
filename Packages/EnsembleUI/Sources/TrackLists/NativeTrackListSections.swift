@@ -9,11 +9,15 @@ public struct NativeTrackListSection: Identifiable, Equatable {
     public let id: String
     public let title: String
     public let tracks: [Track]
+    /// A stable ID for each track (a Shared Playlist's record name), in the same order. A row's action saves its own
+    /// ID when the action is built, so a refresh or filter can't change which song it acts on. Nil for other lists.
+    public let rowIDs: [String]?
 
-    public init(id: String, title: String, tracks: [Track]) {
+    public init(id: String, title: String, tracks: [Track], rowIDs: [String]? = nil) {
         self.id = id
         self.title = title
         self.tracks = tracks
+        self.rowIDs = rowIDs
     }
 
     /// One section per disc in disc order, keeping track order within a disc.
@@ -89,6 +93,15 @@ struct TrackListRows {
 
     /// Every track in order. One section keeps the caller's array storage.
     var tracks: [Track] { sections.allTracks }
+
+    /// The `rowIDs` entry of the track at global `index`.
+    func rowID(atGlobalIndex index: Int) -> String? {
+        for (section, first) in zip(sections, firstTrackIndexes) where (first ..< first + section.tracks.count).contains(index) {
+            guard let ids = section.rowIDs, ids.indices.contains(index - first) else { return nil }
+            return ids[index - first]
+        }
+        return nil
+    }
 
     func position(ofTrackID id: String) -> (section: Int, row: Int)? {
         for (section, content) in sections.enumerated() {
@@ -166,6 +179,7 @@ enum TrackListChange: Equatable {
         let trackSourceLabels: [String: String]
         let rowAnnotations: [String: TrackRowAnnotation]
         let currentTrackId: String?
+        let currentRowID: String?
         let availabilityGeneration: UInt64
         let activeDownloadTrackIdentities: Set<String>
         let isOffline: Bool
@@ -181,6 +195,7 @@ enum TrackListChange: Equatable {
             trackSourceLabels = configuration.trackSourceLabels
             rowAnnotations = configuration.rowAnnotations
             currentTrackId = configuration.currentTrackId
+            currentRowID = configuration.currentRowID
             availabilityGeneration = configuration.availabilityGeneration
             activeDownloadTrackIdentities = configuration.activeDownloadTrackIdentities
             self.isOffline = isOffline

@@ -1,0 +1,360 @@
+import XCTest
+
+/// Editing Shared Playlists on a phone, against the Debug in-memory cloud (two users, account switch, sign-out).
+/// Songs come from the simulator's synced Plex library through `memoryseedlibrary`; nothing here edits the library,
+/// a source playlist, favourites, downloads or settings. Every playlist lives only in the in-memory cloud.
+///
+/// Needs a signed-in, synced Plex library (`TEST_RUNNER_ENSEMBLE_AUTOMATION_PLEX_TOKEN` injects a token when the
+/// app has none). Playback state comes from the `automation.playback.probe` element.
+final class SharedPlaylistEditingUITests: XCTestCase {
+    private static let tokenKey = "ENSEMBLE_AUTOMATION_PLEX_TOKEN"
+    private let app = XCUIApplication()
+    private let cacheFolder = "/tmp/shared-playlist-editing-ui-\(UUID().uuidString)"
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone layout only")
+    }
+
+    override func tearDownWithError() throws {
+        if app.state == .runningForeground { link("debug/transport?action=pause") }
+        app.terminate()
+        try? FileManager.default.removeItem(atPath: cacheFolder)
+    }
+
+    // MARK: - Create, add from two places, rename, delete
+
+    func testCreateAddRenameAndDelete() throws {
+        launch(user: "user-a")
+        try seedLibrary(title: "ZZ Test Library", count: 3)
+
+        // Create from the New Playlist sheet, as a Shared Playlist.
+        app.buttons["New Playlist"].tap()
+        let name = app.textFields["Playlist name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10), "No create sheet: \(excerpt())")
+        name.tap()
+        name.typeText("ZZ Test Edit One")
+        let shared = app.switches["createPlaylist.shared"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 5), "No Shared Playlist choice: \(excerpt())")
+        XCTAssertTrue(shared.isEnabled)
+        if shared.value as? String != "1" { shared.tap() }
+        app.buttons["Create"].tap()
+        XCTAssertTrue(reveal("ZZ Test Edit One"), "The created playlist didn't appear")
+
+        // Add a song from one place: a row of the library-seeded Shared Playlist.
+        openPlaylist("ZZ Test Library")
+        let first = try songRow(index: 0)
+        let firstTitle = try rowTitle(first)
+        addToPlaylist(row: first, choosing: "ZZ Test Edit One")
+        XCTAssertTrue(app.staticTexts["Added to ZZ Test Edit One"].waitForExistence(timeout: 20), "No added toast: \(excerpt())")
+        // The same song again is skipped.
+        addToPlaylist(row: try songRow(index: 0), choosing: "ZZ Test Edit One")
+        XCTAssertTrue(app.staticTexts["Already in ZZ Test Edit One"].waitForExistence(timeout: 20), "A repeat wasn't skipped")
+        goBack()
+
+        // Another place: the Songs list. Create a second Shared Playlist from the picker with that song.
+        link("debug/open?surface=songs")
+        let songCell = app.cells.element(boundBy: 1)
+        XCTAssertTrue(songCell.waitForExistence(timeout: 60), "No songs list: \(excerpt())")
+        let secondTitle = try rowTitle(songCell)
+        openAddToPlaylist(on: songCell)
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "No picker: \(excerpt())")
+        search.tap()
+        search.typeText("ZZ Test Edit Two")
+        app.buttons["playlistPicker.createShared"].tap()
+        XCTAssertTrue(app.staticTexts["Created ZZ Test Edit Two"].waitForExistence(timeout: 20), "No created toast for the picker: \(excerpt())")
+
+        link("debug/open?surface=playlists")
+        openPlaylist("ZZ Test Edit One")
+        XCTAssertTrue(app.staticTexts[firstTitle].waitForExistence(timeout: 20), "The first song is missing from Edit One")
+        goBack()
+        openPlaylist("ZZ Test Edit Two")
+        XCTAssertTrue(app.staticTexts[secondTitle].waitForExistence(timeout: 20), "The second song is missing from Edit Two")
+
+        // Rename from the page's menu.
+        app.buttons["cloudPlaylist.detail.menu"].tap()
+        app.buttons["cloudPlaylist.detail.menu.rename"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No rename alert")
+        field.tap()
+        field.press(forDuration: 1.2)
+        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
+        field.typeText("ZZ Test Edit Renamed")
+        app.alerts.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Renamed playlist"].waitForExistence(timeout: 20), "No renamed toast")
+        let title = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
+        XCTAssertTrue(waitFor { title.label == "ZZ Test Edit Renamed" }, "The page kept the old title: \(title.label)")
+
+        // Delete asks first, and says where it deletes from.
+        app.buttons["cloudPlaylist.detail.menu"].tap()
+        app.buttons["cloudPlaylist.detail.menu.delete"].tap()
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format: "label CONTAINS 'from iCloud on all your devices'")).firstMatch
+            .waitForExistence(timeout: 10), "The confirmation doesn't say where it deletes from: \(excerpt())")
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(app.staticTexts["Deleted ZZ Test Edit Renamed"].waitForExistence(timeout: 20), "No deleted toast")
+        XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20), "The page stayed after its playlist was deleted")
+        XCTAssertTrue(waitFor { !self.app.staticTexts["ZZ Test Edit Renamed"].exists }, "The deleted playlist is still listed")
+
+        // Clean up the one this run left.
+        openPlaylist("ZZ Test Edit One")
+        app.buttons["cloudPlaylist.detail.menu"].tap()
+        app.buttons["cloudPlaylist.detail.menu.delete"].tap()
+        app.alerts.buttons["Delete"].tap()
+        XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 20))
+    }
+
+    // MARK: - Remove the right copy, play the tapped copy
+
+    /// `ZZ Test Library` rows: a song nobody has, A, B, C, D, then A again (hinting B, which the matcher rejects).
+    func testRemoveTheRightCopyAndPlayTheTappedOne() throws {
+        launch(user: "user-a")
+        try seedLibrary(title: "ZZ Test Library", count: 4)
+        openPlaylist("ZZ Test Library")
+        let rows = app.cells
+        XCTAssertTrue(waitFor { self.songRows().count >= 6 }, "The seeded rows did not resolve: \(excerpt())")
+        let songA = try rowTitle(try songRow(index: 1))
+        XCTAssertEqual(try rowTitle(try songRow(index: 5)), songA, "The last row should repeat the first song")
+
+        // Tap the second copy: it starts, not the first, and only that row shows it is playing.
+        try songRow(index: 5).tap()
+        let probe = waitForProbe(timeout: 90) { $0.state == "playing" || $0.state == "loading" }
+        XCTAssertNotNil(probe, "Nothing started: \(probeText())")
+        XCTAssertEqual(probe?.idx, 4, "The second copy should be queue index 4 of A B C D A: \(probeText())")
+        XCTAssertTrue(waitFor { self.playingRows().count == 1 }, "Expected one playing row, got \(self.playingRows().count)")
+        XCTAssertEqual(playingRows().first?.frame.minY, try songRow(index: 5).frame.minY, "The wrong copy shows as playing")
+        link("debug/transport?action=pause")
+
+        // Filter to the song, sort aside, and remove the second copy while a refresh arrives with its menu open.
+        filterDetail(songA)
+        let copies = songRows()
+        XCTAssertEqual(copies.count, 2, "Expected both copies after filtering by \(songA): \(excerpt())")
+        link("debug/cloud-playlists?action=memoryremove&title=ZZ%20Test%20Library&delay=6")
+        let second = copies[1]
+        second.press(forDuration: 1.2)
+        let remove = app.buttons["menu.removeFromPlaylist"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "The row menu has no removal: \(excerpt())")
+        // The first song is removed elsewhere while the menu is open.
+        Thread.sleep(forTimeInterval: 8)
+        remove.tap()
+        XCTAssertTrue(app.staticTexts["Removed from Playlist"].waitForExistence(timeout: 20), "No removed toast: \(excerpt())")
+
+        // The song nobody has went away elsewhere, the second A went here: A, B, C, D remain, in that order.
+        filterDetail("")
+        XCTAssertTrue(waitFor { self.songRows().count == 4 }, "Expected 4 rows, got \(self.songRows().count)")
+        let titles = try songRows().map(rowTitle)
+        XCTAssertEqual(titles.first, songA)
+        XCTAssertNotEqual(titles.last, songA, "The first copy was removed instead of the second: \(titles)")
+
+        // Clean up.
+        app.buttons["cloudPlaylist.detail.menu"].tap()
+        app.buttons["cloudPlaylist.detail.menu.delete"].tap()
+        app.alerts.buttons["Delete"].tap()
+        _ = rows
+    }
+
+    // MARK: - Account change and sign-out
+
+    func testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff() throws {
+        launch(user: "user-a")
+        link("debug/cloud-playlists?action=memoryseed&user=user-a&title=ZZ%20Test%20Mine&songs=Mine&count=2")
+        XCTAssertTrue(reveal("ZZ Test Mine"))
+
+        // A create sheet left open across the switch.
+        app.buttons["New Playlist"].tap()
+        let name = app.textFields["Playlist name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("ZZ Test Orphan")
+        let shared = app.switches["createPlaylist.shared"]
+        if shared.value as? String != "1" { shared.tap() }
+        link("debug/cloud-playlists?action=memoryuser&user=user-b")
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["Create"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'confirm' OR label CONTAINS 'Could not create'")).firstMatch
+            .waitForExistence(timeout: 20), "The refused create wasn't reported: \(excerpt())")
+
+        // A rename alert left open across the switch.
+        link("debug/cloud-playlists?action=memoryuser&user=user-a")
+        XCTAssertTrue(reveal("ZZ Test Mine"))
+        app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
+        app.buttons["Rename…"].tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No rename alert: \(excerpt())")
+        field.tap()
+        field.typeText(" Edited")
+        link("debug/cloud-playlists?action=memoryuser&user=user-b")
+        Thread.sleep(forTimeInterval: 2)
+        app.alerts.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'confirm' OR label CONTAINS 'Could not rename'")).firstMatch
+            .waitForExistence(timeout: 20), "The refused rename wasn't reported: \(excerpt())")
+
+        // Nothing landed in either list: user-b has no playlists, and user-a's is unchanged.
+        XCTAssertFalse(app.staticTexts["ZZ Test Orphan"].exists)
+        XCTAssertFalse(app.staticTexts["ZZ Test Mine Edited"].exists)
+        link("debug/cloud-playlists?action=memoryuser&user=user-a")
+        XCTAssertTrue(reveal("ZZ Test Mine"), "The playlist changed")
+        XCTAssertFalse(app.staticTexts["ZZ Test Orphan"].exists)
+        XCTAssertFalse(app.staticTexts["ZZ Test Mine Edited"].exists)
+
+        // Signed out: editing is off, but the saved playlist stays readable.
+        link("debug/cloud-playlists?action=memoryuser&signedout=1")
+        XCTAssertTrue(waitFor { !self.app.switches["createPlaylist.shared"].exists })
+        app.buttons["New Playlist"].tap()
+        let toggle = app.switches["createPlaylist.shared"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        XCTAssertFalse(toggle.isEnabled, "The Shared Playlist choice stayed on while signed out")
+        app.buttons["Cancel"].tap()
+        app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
+        let rename = app.buttons["Rename…"]
+        XCTAssertTrue(rename.waitForExistence(timeout: 10))
+        XCTAssertFalse(rename.isEnabled, "Rename stayed on while signed out")
+        XCTAssertFalse(app.buttons["Delete Playlist"].isEnabled)
+    }
+
+    // MARK: - Helpers
+
+    private func launch(user: String) {
+        app.launchArguments = [
+            "-EnsembleAutomationMode", "YES", "-EnsembleAutomationStartSurface", "playlists",
+            "-EnsembleAutomationDisableAnimations", "YES",
+            "-isShuffleEnabled", "NO", "-isSmartMixEnabled", "NO", "-isAutoplayEnabled", "NO",
+            "-sync.masterEnabled", "YES",
+        ]
+        app.launchEnvironment = [
+            "ENSEMBLE_AUTOMATION_MODE": "1", "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY": "1",
+            "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_USER": user,
+            "ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_FOLDER": cacheFolder,
+        ]
+        if let token = ProcessInfo.processInfo.environment[Self.tokenKey] { app.launchEnvironment[Self.tokenKey] = token }
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Playlists"].waitForExistence(timeout: 60))
+        clearListFilter()
+    }
+
+    /// An earlier run's filter text persists and hides the toolbar's buttons.
+    private func clearListFilter() {
+        let field = app.searchFields.firstMatch
+        for _ in 0 ..< 3 where !field.exists { app.swipeDown() }
+        guard field.waitForExistence(timeout: 10) else { return }
+        let text = field.value as? String ?? ""
+        guard !text.isEmpty, text != field.placeholderValue else { return }
+        field.tap()
+        let clear = app.buttons["Clear text"].firstMatch
+        if clear.exists { clear.tap() }
+        app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch.tap()
+    }
+
+    /// Seeds the playlist from library songs. A syncing library has none yet, so ask again.
+    private func seedLibrary(title: String, count: Int) throws {
+        for _ in 0 ..< 6 {
+            link("debug/cloud-playlists?action=memoryseedlibrary&user=user-a&title=\(escaped(title))&count=\(count)")
+            if reveal(title, timeout: 15) { return }
+        }
+        XCTFail("No Shared Playlist appeared: the Plex library has no songs yet")
+    }
+
+    /// Scrolls the playlist list until the row for `title` shows; a real library makes a long list.
+    @discardableResult
+    private func reveal(_ title: String, timeout: TimeInterval = 30) -> Bool {
+        let row = app.staticTexts[title].firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while !(row.exists && row.isHittable) {
+            if Date() > deadline { return false }
+            if app.collectionViews.firstMatch.exists { app.collectionViews.firstMatch.swipeUp() }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return true
+    }
+
+    private func openPlaylist(_ title: String) {
+        let row = app.staticTexts[title].firstMatch
+        XCTAssertTrue(reveal(title), "No row for \(title): \(excerpt())")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cloudPlaylist.detail.title"].waitForExistence(timeout: 20), "\(title) didn't open")
+    }
+
+    private func goBack() { app.navigationBars.buttons.element(boundBy: 0).tap() }
+
+    /// Rows of the open playlist that are songs: not the header, and with a title and subtitle.
+    private func songRows() -> [XCUIElement] {
+        app.cells.allElementsBoundByIndex.filter { $0.staticTexts.count >= 2 && $0.identifier.isEmpty && $0.frame.height < 100 }
+    }
+
+    /// The `index`th song row of the open playlist (the first is the song nobody has).
+    private func songRow(index: Int) throws -> XCUIElement {
+        XCTAssertTrue(waitFor { self.songRows().count > index }, "No row \(index): \(excerpt())")
+        return songRows()[index]
+    }
+
+    private func rowTitle(_ row: XCUIElement) throws -> String {
+        try XCTUnwrap(row.staticTexts.allElementsBoundByIndex.first?.label)
+    }
+
+    private func playingRows() -> [XCUIElement] {
+        songRows().filter { ($0.value as? String) == "Playing" }
+    }
+
+    private func openAddToPlaylist(on row: XCUIElement) {
+        row.press(forDuration: 1.2)
+        let add = app.buttons.matching(NSPredicate(format: "identifier == 'menu.addToPlaylist' OR label BEGINSWITH 'Add to Playlist'")).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "No Add to Playlist in the row menu: \(excerpt())")
+        add.tap()
+    }
+
+    private func addToPlaylist(row: XCUIElement, choosing title: String) {
+        openAddToPlaylist(on: row)
+        let target = app.buttons["playlistPicker.shared.\(title)"]
+        XCTAssertTrue(target.waitForExistence(timeout: 15), "The picker doesn't list \(title): \(excerpt())")
+        target.tap()
+    }
+
+    /// Sets the open playlist's own filter text ("" clears it).
+    private func filterDetail(_ text: String) {
+        let field = app.searchFields.firstMatch
+        for _ in 0 ..< 3 where !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No filter field on the page: \(excerpt())")
+        field.tap()
+        let clear = app.buttons["Clear text"].firstMatch
+        if clear.exists { clear.tap() }
+        if !text.isEmpty { field.typeText(text + "\n") } else {
+            app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch.tap()
+        }
+    }
+
+    private func link(_ route: String) {
+        XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+    }
+
+    private func escaped(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? text }
+
+    private func excerpt() -> String {
+        app.debugDescription.split(separator: "\n").filter { $0.contains("laylist") || $0.contains("Cell") || $0.contains("Alert") }
+            .prefix(14).joined(separator: " / ")
+    }
+
+    private func probeText() -> String {
+        app.descendants(matching: .any).matching(identifier: "automation.playback.probe").firstMatch.value as? String ?? "no probe"
+    }
+
+    private func waitFor(timeout: TimeInterval = 30, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() > deadline { return false }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        return true
+    }
+
+    private func waitForProbe(timeout: TimeInterval, _ condition: (PhonePlaybackAcceptanceUITests.Probe) -> Bool) -> PhonePlaybackAcceptanceUITests.Probe? {
+        let probe = app.descendants(matching: .any).matching(identifier: "automation.playback.probe").firstMatch
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if probe.exists, let value = PhonePlaybackAcceptanceUITests.Probe(probe.value as? String), condition(value) { return value }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return nil
+    }
+}

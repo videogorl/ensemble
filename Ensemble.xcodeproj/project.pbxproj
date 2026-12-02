@@ -51,6 +51,7 @@
 		E0001083 /* PlaybackDeviceAcceptanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001082 /* PlaybackDeviceAcceptanceUITests.swift */; };
 		E0001091 /* PhonePlaybackAcceptanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001090 /* PhonePlaybackAcceptanceUITests.swift */; };
 		E00010A1 /* SharedPlaylistPlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00010A0 /* SharedPlaylistPlaybackUITests.swift */; };
+		E00010B1 /* SharedPlaylistEditingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00010B0 /* SharedPlaylistEditingUITests.swift */; };
 		E0001093 /* ListeningLogUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001092 /* ListeningLogUITests.swift */; };
 		E0001095 /* StatsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001094 /* StatsUITests.swift */; };
 		E0002001 /* EnsembleWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0002000 /* EnsembleWatchApp.swift */; };
@@ -207,6 +208,7 @@
 		E0001082 /* PlaybackDeviceAcceptanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackDeviceAcceptanceUITests.swift; sourceTree = "<group>"; };
 		E0001090 /* PhonePlaybackAcceptanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePlaybackAcceptanceUITests.swift; sourceTree = "<group>"; };
 		E00010A0 /* SharedPlaylistPlaybackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPlaylistPlaybackUITests.swift; sourceTree = "<group>"; };
+		E00010B0 /* SharedPlaylistEditingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPlaylistEditingUITests.swift; sourceTree = "<group>"; };
 		E0001092 /* ListeningLogUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningLogUITests.swift; sourceTree = "<group>"; };
 		E0001094 /* StatsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsUITests.swift; sourceTree = "<group>"; };
 		E0002000 /* EnsembleWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnsembleWatchApp.swift; sourceTree = "<group>"; };
@@ -407,6 +409,7 @@
 				E0001082 /* PlaybackDeviceAcceptanceUITests.swift */,
 				E0001090 /* PhonePlaybackAcceptanceUITests.swift */,
 				E00010A0 /* SharedPlaylistPlaybackUITests.swift */,
+				E00010B0 /* SharedPlaylistEditingUITests.swift */,
 				E0001092 /* ListeningLogUITests.swift */,
 				E0001094 /* StatsUITests.swift */,
 			);
@@ -947,6 +950,7 @@
 				E0001083 /* PlaybackDeviceAcceptanceUITests.swift in Sources */,
 				E0001091 /* PhonePlaybackAcceptanceUITests.swift in Sources */,
 				E00010A1 /* SharedPlaylistPlaybackUITests.swift in Sources */,
+				E00010B1 /* SharedPlaylistEditingUITests.swift in Sources */,
 				E0001093 /* ListeningLogUITests.swift in Sources */,
 				E0001095 /* StatsUITests.swift in Sources */,
 			);

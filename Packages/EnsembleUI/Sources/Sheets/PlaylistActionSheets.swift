@@ -16,6 +16,10 @@ public struct PlaylistPickerSheet: View {
     @State private var isSubmitting = false
     @State private var searchText = ""
     @State private var pendingMissingPlaylist: DisplayPlaylist?
+    /// The Shared Playlists and generation shown when the sheet opened. An add or create goes out under that
+    /// generation, so it is refused if the account changed meanwhile.
+    @State private var sharedPlaylists: [Playlist] = []
+    @State private var sharedGeneration: Int?
     private var settingsManager: SettingsManager { deps.settingsManager }
     @State private var playlistsContainingSelection = Set<String>()
 
@@ -34,6 +38,10 @@ public struct PlaylistPickerSheet: View {
     public var body: some View {
         platformBody
             .task {
+                if sharedGeneration == nil {
+                    sharedGeneration = deps.cloudPlaylistService.generation
+                    sharedPlaylists = deps.cloudPlaylistService.playlistRows
+                }
                 if inferredServerSourceKey == nil {
                     inferredServerSourceKey = await nowPlayingVM.resolveDefaultPlaylistServerSourceKey(for: tracks)
                 }
@@ -141,7 +149,7 @@ public struct PlaylistPickerSheet: View {
             Section("Playlists") {
                 if isLoading {
                     ProgressView("Loading playlists...")
-                } else if compatibleTrackCountForSelectedServer == 0 {
+                } else if compatibleTrackCountForSelectedServer == 0 && sharedPlaylists.isEmpty {
                     Text("No compatible tracks are available for playlist updates.")
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 } else if filteredPlaylists.isEmpty {
@@ -150,6 +158,20 @@ public struct PlaylistPickerSheet: View {
                 } else {
                     ForEach(filteredPlaylists) { playlist in
                         playlistRow(for: playlist)
+                    }
+                }
+            }
+
+            if shouldShowCreateAction || canCreateShared && !newPlaylistName.isEmpty {
+                Section {
+                    if canCreateShared {
+                        Button {
+                            Task { await createSharedPlaylist(named: newPlaylistName) }
+                        } label: {
+                            Label("Add new Shared Playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+                        }
+                        .disabled(isSubmitting)
+                        .accessibilityIdentifier("playlistPicker.createShared")
                     }
                 }
             }
@@ -170,7 +192,40 @@ public struct PlaylistPickerSheet: View {
         }
     }
 
+    @ViewBuilder
     private func playlistRow(for playlist: DisplayPlaylist) -> some View {
+        if let cloudID = playlist.cloudPlaylistID {
+            sharedPlaylistRow(playlist, id: cloudID)
+        } else {
+            sourcePlaylistRow(for: playlist)
+        }
+    }
+
+    /// A Shared Playlist takes any song from any source, so none of the source checks apply.
+    private func sharedPlaylistRow(_ playlist: DisplayPlaylist, id: UUID) -> some View {
+        let reason = deps.cloudPlaylistService.editBlockedReason(forPlaylist: id)
+        return Button {
+            Task { await addToSharedPlaylist(playlist.primaryPlaylist, id: id) }
+        } label: {
+            HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                    .accessibilityLabel("Shared Playlist")
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
+                    Text(playlist.title)
+                    Text(reason ?? "\(playlist.trackCount) songs")
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                }
+                Spacer()
+            }
+        }
+        .disabled(isSubmitting || reason != nil || sharedGeneration == nil)
+        .accessibilityHint(reason ?? "")
+        .accessibilityIdentifier("playlistPicker.shared.\(playlist.title)")
+    }
+
+    private func sourcePlaylistRow(for playlist: DisplayPlaylist) -> some View {
         let target = targetPlaylist(for: playlist)
         let availability = target?.actionAvailability(for: .addItems)
         let alreadyAdded = target.map(playlistContainsSelection) == true && !createsPlaylistAcrossSources
@@ -209,6 +264,31 @@ public struct PlaylistPickerSheet: View {
             merge: preferences.isEnabled && preferences.mergePlaylists, preferences: preferences)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var canCreateShared: Bool {
+        sharedGeneration != nil && deps.cloudPlaylistService.editBlockedReason() == nil
+    }
+
+    private func addToSharedPlaylist(_ playlist: Playlist, id: UUID) async {
+        guard let generation = sharedGeneration, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let added = await deps.mutationCoordinator.addToCloudPlaylist(
+            tracks, zone: CloudPlaylistService.zoneName(for: id), title: playlist.title,
+            service: deps.cloudPlaylistService, generation: generation
+        )
+        if added { dismiss() }
+    }
+
+    private func createSharedPlaylist(named name: String) async {
+        guard let generation = sharedGeneration, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let created = await deps.mutationCoordinator.createCloudPlaylist(
+            title: name, tracks: tracks, service: deps.cloudPlaylistService, generation: generation
+        )
+        if created { dismiss() }
     }
 
     private var compatibleServerOptions: [PlaylistServerOption] {

@@ -23,6 +23,8 @@ import Foundation
 /// - `memoryhold&on=1|0` (hold or release the account probe and feeds; use `probe=0` for feeds only)
 /// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
 /// - `memoryuser&signedout=1` (report sign-out while keeping the last confirmed local copy)
+/// - `memoryremove&title=&delay=3` (after `delay` seconds, remove the first song of the playlist titled `title`,
+///   as another device would, so an open page's rows shift under it)
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
@@ -31,7 +33,7 @@ public enum CloudPlaylistDebugRoute {
     private static let titlePrefix = "ZZ Test"
 
     private enum Action: String {
-        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser, memoryhold
+        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser, memoryhold, memoryremove
     }
 
     /// Returns true when the URL is this route.
@@ -101,6 +103,15 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory seeded")
         case .memoryhold:
             break
+        case .memoryremove:
+            let title = try testTitle(query["title"])
+            if let delay = Double(query["delay"] ?? ""), delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            guard let summary = service.playlists.first(where: { $0.title == title }),
+                  let detail = await service.playlist(zone: summary.zoneName),
+                  let first = detail.snapshot.items.first else { throw DebugRouteError.notATestPlaylist }
+            zone = summary.zoneName
+            let result = try await service.remove([first.recordName], from: zone, generation: detail.generation)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory removed count=\(result.removed.count)")
         case .memoryuser:
             let user = query["signedout"] == "1" ? nil : query["user"] ?? CloudPlaylistService.memoryUsers[0]
             await service.switchMemoryCloudUser(user)

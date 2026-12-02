@@ -36,6 +36,9 @@ public struct NativeTrackListConfiguration {
     /// Per `playbackIdentity`; a ranked row shows its rank in place of the track number.
     public var rowAnnotations: [String: TrackRowAnnotation]
     public var currentTrackId: String?
+    /// The row that is playing, when the list's rows have IDs (a Shared Playlist can hold a song twice). Rows with
+    /// an ID highlight by it; without one, every row of `currentTrackId` highlights.
+    public var currentRowID: String?
     public var selectedTrackId: String?
     public var contentRevision: UInt64?
     public var availabilityGeneration: UInt64
@@ -56,6 +59,7 @@ public struct NativeTrackListConfiguration {
         trackSourceLabels: [String: String] = [:],
         rowAnnotations: [String: TrackRowAnnotation] = [:],
         currentTrackId: String? = nil,
+        currentRowID: String? = nil,
         selectedTrackId: String? = nil,
         contentRevision: UInt64? = nil,
         availabilityGeneration: UInt64 = 0,
@@ -75,6 +79,7 @@ public struct NativeTrackListConfiguration {
         self.trackSourceLabels = trackSourceLabels
         self.rowAnnotations = rowAnnotations
         self.currentTrackId = currentTrackId
+        self.currentRowID = currentRowID
         self.selectedTrackId = selectedTrackId
         self.contentRevision = contentRevision
         self.availabilityGeneration = availabilityGeneration

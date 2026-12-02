@@ -58,6 +58,8 @@ public struct SidebarView: View {
     @State private var playlistsPendingRename: [Playlist] = []
     @State private var playlistPendingRenameTitle = ""
     @State private var playlistPendingDelete: Playlist?
+    @State private var sharedRenaming: CloudPlaylistService.EditTarget?
+    @State private var sharedDeleting: CloudPlaylistService.EditTarget?
     #if os(macOS)
     @State private var pendingSidebarSelection: (from: SidebarSelection?, to: SidebarSelection?)?
     #endif
@@ -356,6 +358,7 @@ public struct SidebarView: View {
             )
             .nativeSheetNavigationContainer()
         }
+        .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting)
         .alert("Rename Playlist", isPresented: Binding(
             get: { !playlistsPendingRename.isEmpty },
             set: { if !$0 { playlistsPendingRename = [] } }
@@ -1457,6 +1460,12 @@ public struct SidebarView: View {
             .tag(SidebarSelection.cloudPlaylist(id: cloudID))
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(cloudID.uuidString)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
+            .contextMenu {
+                SharedPlaylistEditButtons(playlistID: cloudID, renaming: $sharedRenaming, deleting: $sharedDeleting)
+            }
+            .if(deps.cloudPlaylistService.editTarget(id: cloudID) != nil) { row in
+                row.standardDeleteSwipeAction { sharedDeleting = deps.cloudPlaylistService.editTarget(id: cloudID) }
+            }
         } else if playlist.isMerged {
             sidebarPlaylistDropDestination(artworkLabel, playlist: playlist)
                 .tag(SidebarSelection.mergedPlaylist(title: playlist.title, isSmart: playlist.isSmart))

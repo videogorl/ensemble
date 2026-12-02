@@ -346,6 +346,7 @@ public class TrackTableViewCell: UITableViewCell {
         durationLabel.text = content.duration
         durationLabel.isHidden = content.isPlaying
         playingIndicator.isHidden = !content.isPlaying
+        accessibilityValue = content.isPlaying ? "Playing" : nil
 
         // Show spinner while downloading, download icon when complete, hide both otherwise
         downloadIcon.isHidden = content.downloadState != .downloaded
@@ -460,8 +461,8 @@ struct MediaTrackList: UIViewRepresentable {
     let tableFooterContent: AnyView?
     let onRefresh: (() async -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
-    let onRemoveFromPlaylist: ((Track, Int) -> Void)?
-    let onTrackTap: (Track, Int) -> Void
+    let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
+    let onTrackTap: (Track, Int, String?) -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
 
@@ -473,8 +474,8 @@ struct MediaTrackList: UIViewRepresentable {
         tableFooterContent: AnyView?,
         onRefresh: (() async -> Void)?,
         sectionScrollRequest: TrackSectionScrollRequest?,
-        onRemoveFromPlaylist: ((Track, Int) -> Void)?,
-        onTrackTap: @escaping (Track, Int) -> Void
+        onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
+        onTrackTap: @escaping (Track, Int, String?) -> Void
     ) {
         self.sections = sections
         self.configuration = configuration
@@ -690,8 +691,8 @@ struct MediaTrackList: UIViewRepresentable {
     public class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSource, UITableViewDragDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
-        var onTrackTap: (Track, Int) -> Void
-        var onRemoveFromPlaylist: ((Track, Int) -> Void)?
+        var onTrackTap: (Track, Int, String?) -> Void
+        var onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?
         var artworkLoader: ArtworkLoaderProtocol
@@ -709,8 +710,8 @@ struct MediaTrackList: UIViewRepresentable {
         fileprivate init(
             state: TrackListChange.State,
             configuration: NativeTrackListConfiguration,
-            onTrackTap: @escaping (Track, Int) -> Void,
-            onRemoveFromPlaylist: ((Track, Int) -> Void)?,
+            onTrackTap: @escaping (Track, Int, String?) -> Void,
+            onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService,
             toastCenter: ToastCenter,
@@ -778,6 +779,7 @@ struct MediaTrackList: UIViewRepresentable {
                 with: track,
                 content: TrackRowContent(
                     track: track,
+                    rowID: indexedTrack(at: indexPath).flatMap { rows.rowID(atGlobalIndex: $0.index) },
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
@@ -947,7 +949,7 @@ struct MediaTrackList: UIViewRepresentable {
                 return
             }
 
-            onTrackTap(track, indexed.index)
+            onTrackTap(track, indexed.index, rows.rowID(atGlobalIndex: indexed.index))
         }
 
         public func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -983,8 +985,10 @@ struct MediaTrackList: UIViewRepresentable {
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
                 interaction: interaction,
                 onRemoveFromPlaylist: canRemove ? indexed.flatMap { indexed in
-                    onRemoveFromPlaylist.map { callback in
-                        { callback(indexed.track, indexed.index) }
+                    // The ID is read now, with the track, not when the action runs.
+                    let rowID = rows.rowID(atGlobalIndex: indexed.index)
+                    return onRemoveFromPlaylist.map { callback in
+                        { callback(indexed.track, indexed.index, rowID) }
                     }
                 } : nil
             )

@@ -11,9 +11,9 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     let configuration: NativeTrackListConfiguration
     let tableHeaderContent: AnyView?
     let tableFooterContent: AnyView?
-    let onRemoveFromPlaylist: ((Track, Int) -> Void)?
+    let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
-    let onTrackTap: (Track, Int) -> Void
+    let onTrackTap: (Track, Int, String?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
@@ -173,8 +173,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         var toastCenter: ToastCenter
         var trackAvailabilityResolver: TrackAvailabilityResolver
         var settingsManager: SettingsManager
-        var onRemoveFromPlaylist: ((Track, Int) -> Void)?
-        var onTrackTap: (Track, Int) -> Void
+        var onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
+        var onTrackTap: (Track, Int, String?) -> Void
         weak var tableView: NSTableView?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?
@@ -195,8 +195,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             toastCenter: ToastCenter,
             trackAvailabilityResolver: TrackAvailabilityResolver,
             settingsManager: SettingsManager,
-            onRemoveFromPlaylist: ((Track, Int) -> Void)?,
-            onTrackTap: @escaping (Track, Int) -> Void
+            onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
+            onTrackTap: @escaping (Track, Int, String?) -> Void
         ) {
             self.state = state
             self.configuration = configuration
@@ -408,6 +408,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                 track: track,
                 content: TrackRowContent(
                     track: track,
+                    rowID: state.rows.rowID(atGlobalIndex: globalIndex),
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
@@ -441,7 +442,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
         @objc func tableDoubleClicked(_ sender: NSTableView) {
             guard case let (track, globalIndex)? = indexedTrack(atRow: sender.clickedRow) else { return }
-            onTrackTap(track, globalIndex)
+            onTrackTap(track, globalIndex, state.rows.rowID(atGlobalIndex: globalIndex))
         }
 
         func tableView(
@@ -496,12 +497,14 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             resolvedActions: TrackRowInteractionModel.ResolvedActions
         ) -> NSMenu? {
             let canRemove = configuration.interactionModel.allowsRemovalFromPlaylist(track)
+            // The ID is read now, with the track, not when the action runs.
+            let rowID = state.rows.rowID(atGlobalIndex: globalIndex)
             return NativeMediaTableActionBuilder.contextMenu(
                 for: track,
                 resolvedActions: resolvedActions,
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
                 onRemoveFromPlaylist: canRemove ? onRemoveFromPlaylist.map { handler in
-                    { handler(track, globalIndex) }
+                    { handler(track, globalIndex, rowID) }
                 } : nil
             )
         }

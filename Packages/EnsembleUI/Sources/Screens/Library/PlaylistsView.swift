@@ -36,7 +36,8 @@ struct PlaylistBrowseControls: View {
                 CreatePlaylistView(
                     serverOptions: playlistServerOptionsForDisplay(),
                     isMergeEnabled: viewModel.isMergeEnabled,
-                    onCreate: createPlaylistOnServers
+                    onCreate: createPlaylistOnServers,
+                    onCreateShared: createSharedPlaylist
                 )
             }
         EnsembleBrowseSortMenu(
@@ -53,6 +54,14 @@ struct PlaylistBrowseControls: View {
             PlaylistServerOption(
                 id: option.id,
                 name: DemoModeRedaction.serverName(option.name, isEnabled: deps.settingsManager.demoModeEnabled)
+            )
+        }
+    }
+
+    private func createSharedPlaylist(named title: String, generation: Int) {
+        Task {
+            _ = await deps.mutationCoordinator.createCloudPlaylist(
+                title: title, tracks: [], service: deps.cloudPlaylistService, generation: generation
             )
         }
     }
@@ -95,6 +104,8 @@ public struct PlaylistsView: View {
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var renamePushPlaylists: [Playlist] = []
     @State private var renamePushPlaylistTitle = ""
+    @State private var sharedRenaming: CloudPlaylistService.EditTarget?
+    @State private var sharedDeleting: CloudPlaylistService.EditTarget?
     // Frozen during a server refresh so partial projections can't drop rows or clear the selection.
     @State private var cachedDisplayedPlaylists: [DisplayPlaylist]?
     private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
@@ -253,6 +264,7 @@ public struct PlaylistsView: View {
                 .nativeSheetNavigationContainer()
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
+            .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting)
             .task {
                 viewModel.start()
                 await viewModel.loadPlaylistsIfNeeded()
@@ -392,7 +404,9 @@ public struct PlaylistsView: View {
                     statusText: isPendingCreation ? "Creating..." : nil
                 )
                     .contextMenu {
-                        if !isPendingCreation && dp.cloudPlaylistID == nil {
+                        if let cloudID = dp.cloudPlaylistID {
+                            SharedPlaylistEditButtons(playlistID: cloudID, renaming: $sharedRenaming, deleting: $sharedDeleting)
+                        } else if !isPendingCreation {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents
                                 MergedPlaylistActionsContextMenu(
@@ -418,6 +432,11 @@ public struct PlaylistsView: View {
                                     onDelete: { playlistPendingSwipeDelete = $0 }
                                 )
                             }
+                        }
+                    }
+                    .if(dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) } != nil) { row in
+                        row.standardDeleteSwipeAction {
+                            sharedDeleting = dp.cloudPlaylistID.flatMap { deps.cloudPlaylistService.editTarget(id: $0) }
                         }
                     }
                     .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
@@ -1100,17 +1119,39 @@ private struct CreatePlaylistView: View {
     let serverOptions: [PlaylistServerOption]
     let isMergeEnabled: Bool
     let onCreate: (String, [String]) -> Void
+    let onCreateShared: (String, Int) -> Void
 
     @State private var playlistName = ""
+    @State private var isShared = false
+    @Environment(DependencyContainer.self) private var deps
+    /// The generation the list showed when this sheet opened; a Shared Playlist is created under it, not a newer one.
+    @State private var sharedGeneration: Int?
+    /// Why a Shared Playlist can't be created now; nil when it can.
+    private var sharedBlockedReason: String? { deps.cloudPlaylistService.editBlockedReason() }
     @State private var selectedServerIDs: Set<String> = []
     @FocusState private var isFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
+    private var canCreateShared: Bool { sharedGeneration != nil && sharedBlockedReason == nil }
+
     private var isCreateDisabled: Bool {
         let trimmed = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
+        if isShared { return !canCreateShared }
+        if serverOptions.isEmpty { return true }
         if serverOptions.count > 1 && selectedServerIDs.isEmpty { return true }
         return false
+    }
+
+    /// Shared Playlists are their own choice, never combined with sources. With no sources it is the only one.
+    private var sharedChoice: some View {
+        Toggle("Shared Playlist", isOn: $isShared)
+            .disabled(!canCreateShared)
+            .accessibilityIdentifier("createPlaylist.shared")
+    }
+
+    private var sharedChoiceFooter: String {
+        sharedBlockedReason ?? "Kept in iCloud on all your devices, with songs from any source."
     }
 
     var body: some View {
@@ -1118,6 +1159,8 @@ private struct CreatePlaylistView: View {
             .nativeSheetNavigationContainer()
             .onAppear {
                 initializeSelection()
+                sharedGeneration = deps.cloudPlaylistService.generation
+                if serverOptions.isEmpty && canCreateShared { isShared = true }
             }
     }
 
@@ -1160,7 +1203,13 @@ private struct CreatePlaylistView: View {
             playlistNameField
         }
 
-        if serverOptions.count > 1 {
+        Section {
+            sharedChoice
+        } footer: {
+            Text(sharedChoiceFooter)
+        }
+
+        if serverOptions.count > 1 && !isShared {
             Section {
                 compactServerSelectionRows
             } header: {
@@ -1179,7 +1228,13 @@ private struct CreatePlaylistView: View {
             }
         }
 
-        if serverOptions.count > 1 {
+        EnsembleUtilityCardSection(footer: sharedChoiceFooter) {
+            EnsembleUtilityCardRow {
+                sharedChoice
+            }
+        }
+
+        if serverOptions.count > 1 && !isShared {
             EnsembleUtilityCardSection(
                 "Sources",
                 footer: serverSelectionFooter
@@ -1196,9 +1251,9 @@ private struct CreatePlaylistView: View {
     private var playlistNameField: some View {
         TextField("Playlist name", text: $playlistName)
             .focused($isFocused)
-            .submitLabel(serverOptions.count <= 1 ? .done : .next)
+            .submitLabel(serverOptions.count <= 1 || isShared ? .done : .next)
             .onSubmit {
-                if serverOptions.count <= 1 { submit() }
+                if (serverOptions.count <= 1 || isShared) && !isCreateDisabled { submit() }
             }
             #if os(macOS)
             .textFieldStyle(.roundedBorder)
@@ -1257,6 +1312,12 @@ private struct CreatePlaylistView: View {
     private func submit() {
         let trimmed = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if isShared {
+            guard let sharedGeneration, canCreateShared else { return }
+            dismiss()
+            onCreateShared(trimmed, sharedGeneration)
+            return
+        }
         // Single server: auto-select it; multi-server: use selection
         let keys = serverOptions.count == 1
             ? [serverOptions[0].id]
