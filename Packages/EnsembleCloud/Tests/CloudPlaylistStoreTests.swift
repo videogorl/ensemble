@@ -884,7 +884,7 @@ extension CloudPlaylistStoreTests {
         let shareName = "Share-\(UUID().uuidString)"
         enum Case: CaseIterable {
             case accepted, alreadyAccepted, removedParticipant, zoneReadFailsAfterAccept, ownerOpensOwnLink, notAPlaylistZone, notTheRoot
-            case rejected, zoneNeverListed, accountChangesWhileAccepting
+            case rejected, zoneNeverListed, listingFailsAfterAccept, accountChangesWhileAccepting
             case left, alreadyLeft, leftZoneGone, leaveUnclear, leaveOwned, leaveAccountChanges, deleteJoined
         }
         let leaving: Set<Case> = [.left, .alreadyLeft, .leftZoneGone, .leaveUnclear, .leaveOwned, .leaveAccountChanges, .deleteJoined]
@@ -901,6 +901,7 @@ extension CloudPlaylistStoreTests {
             }
             sharedTransport.databaseChanges = { _ in
                 await calls.count("listing")
+                if scenario == .listingFailsAfterAccept { throw CKError(.networkFailure) }
                 return (scenario == .zoneNeverListed ? [] : [a.zoneID], [], Data([2]), false)
             }
             sharedTransport.zoneChanges = { _, _ in
@@ -930,13 +931,15 @@ extension CloudPlaylistStoreTests {
             do {
                 switch scenario {
                 case .accepted, .alreadyAccepted, .removedParticipant, .zoneReadFailsAfterAccept, .rejected, .zoneNeverListed,
-                     .accountChangesWhileAccepting:
+                     .listingFailsAfterAccept, .accountChangesWhileAccepting:
                     let status: CKShare.ParticipantAcceptanceStatus = scenario == .alreadyAccepted ? .accepted
                         : scenario == .removedParticipant ? .removed : .pending
                     let id = try await store.accept(root: joined, role: .privateUser, status: status, generation: generation, accepting: accepting)
                     XCTAssertEqual(id, a)
                     let summary = await store.playlist(id: a).value?.summary
-                    if scenario == .zoneReadFailsAfterAccept {
+                    if scenario == .listingFailsAfterAccept {
+                        XCTAssertNil(summary, "Joined and still loading")
+                    } else if scenario == .zoneReadFailsAfterAccept {
                         XCTAssertNil(summary, "Joined and still loading")
                         XCTAssertEqual(fixture.sharedIndex.work[a.key], .fetch)
                     } else {
@@ -965,8 +968,8 @@ extension CloudPlaylistStoreTests {
             let accepts = await calls.total("accept")
             let requests = await [accepts, calls.total("listing"), calls.total("modify")]
             switch scenario {
-            case .accepted, .zoneReadFailsAfterAccept:
-                XCTAssertNil(failure)
+            case .accepted, .zoneReadFailsAfterAccept, .listingFailsAfterAccept:
+                XCTAssertNil(failure, "The ID comes back even when the first read failed")
                 XCTAssertEqual(requests, [1, 1, 0])
             case .alreadyAccepted:
                 XCTAssertNil(failure)

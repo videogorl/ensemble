@@ -16,6 +16,39 @@ public enum CloudPlaylistServiceError: Error, Equatable {
     case couldNotConfirm
 }
 
+/// What joining a share link came to. One case per row of the design's Accept table (section 7.2), so the
+/// app can show each row's message. Nothing here carries the link, names or emails.
+public enum CloudPlaylistJoinOutcome: Equatable, Sendable {
+    /// Joined: open this playlist. Also when the first read after joining failed and it is still loading.
+    case joined(CloudPlaylistID)
+    /// The user opened their own link: open their playlist, nothing was accepted.
+    case alreadyOwner(CloudPlaylistID)
+    case notASharedPlaylist
+    case syncOff
+    case cloudUnavailable
+    case signedOut
+    /// Offline, throttled or a service error: opening the link again can work.
+    case retryable
+    /// A definite rejection, such as a share since removed.
+    case noLongerShared
+    /// The account changed during the join. The outcome is unclear and a refresh was requested.
+    case accountChanged
+
+    var logName: String {
+        switch self {
+        case .joined: "joined"
+        case .alreadyOwner: "alreadyOwner"
+        case .notASharedPlaylist: "notASharedPlaylist"
+        case .syncOff: "syncOff"
+        case .cloudUnavailable: "cloudUnavailable"
+        case .signedOut: "signedOut"
+        case .retryable: "retryable"
+        case .noLongerShared: "noLongerShared"
+        case .accountChanged: "accountChanged"
+        }
+    }
+}
+
 /// Shared Playlists' list state and commands. Owns the one `CloudPlaylistStore` and
 /// fetches at the moments design section 4.1 names. iCloud is the truth and the device
 /// files are a cache: the saved copy stays visible whatever the sync switch or the
@@ -389,9 +422,61 @@ public final class CloudPlaylistService {
         try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.prepareShare(id, generation: generation) }
     }
 
-    /// Joins the playlist a share link names and returns its ID. Pass the generation read after the launch account check.
-    public func accept(_ metadata: CKShare.Metadata, generation: Int) async throws -> CloudPlaylistID {
-        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.accept(metadata, generation: generation) }
+    /// Joins the playlist an accepted share link names. The app delegates call this with the metadata
+    /// they receive, on a cold launch too: it waits for this service's own account check to settle, then
+    /// joins under that generation. It logs nothing from the metadata.
+    public func join(_ metadata: CKShare.Metadata) async -> CloudPlaylistJoinOutcome {
+        await join { store, generation in try await store.accept(metadata, generation: generation) }
+    }
+
+    /// `CKShare.Metadata` can't be built offline, so tests supply the store call.
+    func join(_ accepting: (CloudPlaylistStore, Int) async throws -> CloudPlaylistID) async -> CloudPlaylistJoinOutcome {
+        let outcome = await joinOutcome(accepting)
+        EnsembleLogger.info("Shared playlists: join outcome=\(outcome.logName)")
+        return outcome
+    }
+
+    private func joinOutcome(_ accepting: (CloudPlaylistStore, Int) async throws -> CloudPlaylistID) async -> CloudPlaylistJoinOutcome {
+        switch availability {
+        case .syncOff: return .syncOff
+        case .unavailable: return .cloudUnavailable
+        case .available: break
+        }
+        guard let store else { return .cloudUnavailable }
+        start()
+        // A link can arrive while launch is still checking the account: wait for that, never drop it.
+        if generation == nil { await refresh(.launch) }
+        guard let generation else { return .retryable }
+        if isSignedOut { return .signedOut }
+        do {
+            let id = try await accepting(store, generation)
+            await reload()
+            return id.isOwned ? .alreadyOwner(id) : .joined(id)
+        } catch {
+            recordRetryDelay(error)
+            await reload()
+            if !store.isCurrent(generation: generation) || error as? CloudPlaylistStoreError == .accountChanged {
+                await refresh(.unconfirmedEdit)
+                return .accountChanged
+            }
+            return Self.joinOutcome(for: error, signedOut: isSignedOut)
+        }
+    }
+
+    private static func joinOutcome(for error: Error, signedOut: Bool) -> CloudPlaylistJoinOutcome {
+        switch error {
+        case CloudPlaylistStoreError.notAPlaylistZone: return .notASharedPlaylist
+        case CloudPlaylistStoreError.syncUnavailable: return .syncOff
+        case CloudPlaylistStoreError.accountNotSettled: return signedOut ? .signedOut : .retryable
+        case CloudPlaylistStoreError.playlistMissing: return .noLongerShared
+        case let error as CKError:
+            switch error.code {
+            case .unknownItem, .permissionFailure, .invalidArguments: return .noLongerShared
+            case .missingEntitlement, .badContainer: return .cloudUnavailable
+            default: return .retryable
+            }
+        default: return .retryable
+        }
     }
 
     /// Participant only. Call only after the user confirmed.

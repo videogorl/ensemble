@@ -858,7 +858,19 @@ public actor CloudPlaylistStore {
             }
             if status != .accepted { try await store.cloud(generation) { try await accepting() } }
             var summary = CloudPlaylistFetchSummary()
-            try await store.fetchDatabase(.shared, folder: folder, ticket: ticket, summary: &summary)
+            do {
+                try await store.fetchDatabase(.shared, folder: folder, ticket: ticket, summary: &summary)
+            } catch {
+                // Joined, but the first read failed: the caller still gets the ID. The listing token did not
+                // advance, so the next fetch finds the zone.
+                try store.requireCurrent(generation)
+                switch error as? CloudPlaylistStoreError {
+                case .accountChanged?, .accountNotSettled?, .syncUnavailable?: throw error
+                default:
+                    EnsembleCloudLogger.error("Shared playlists: first read after joining failed; will retry: \(Self.describe(error))")
+                    return id
+                }
+            }
             // Joined and cached, or joined and still loading (its read failed and is queued). Only a
             // complete listing that omits the zone means it is not there.
             let index = store.loadIndex(folder, .shared)

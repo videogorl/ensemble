@@ -202,11 +202,16 @@ public enum CloudPlaylistDebugRoute {
             copyToPasteboard(link.absoluteString)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG share link copied to the pasteboard")
         case .accept:
-            guard let url = query["url"].flatMap(URL.init(string:)), let generation = service.generation else {
+            guard let url = query["url"].flatMap(URL.init(string:)) else {
                 throw CloudPlaylistStoreError.notAPlaylistZone
             }
-            id = try await service.acceptForDebug(url: url, generation: generation, titlePrefix: titlePrefix)
-            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted a share")
+            switch try await service.acceptForDebug(url: url, titlePrefix: titlePrefix) {
+            case let .joined(joined), let .alreadyOwner(joined):
+                id = joined
+                EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted a share")
+            case let outcome:
+                EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG accept outcome=\(outcome.logName)")
+            }
         case .leave:
             let generation = try await requireTestPlaylist(id, service: service)
             try await service.leave(id!, generation: generation)
@@ -310,13 +315,13 @@ extension CloudPlaylistService {
 
     /// Joins the playlist a share link names, as the spike did: fetch the metadata, then accept. Only a
     /// share whose title starts with `titlePrefix` is joined, so a real person's playlist never is.
-    func acceptForDebug(url: URL, generation: Int, titlePrefix: String) async throws -> CloudPlaylistID {
+    func acceptForDebug(url: URL, titlePrefix: String) async throws -> CloudPlaylistJoinOutcome {
         let container = CKContainer(identifier: Self.containerIdentifier)
         let metadata = try await container.shareMetadata(for: url)
         guard metadata.share[CKShare.SystemFieldKey.title].flatMap({ $0 as? String })?.hasPrefix(titlePrefix) == true else {
             throw CloudPlaylistStoreError.notEditable
         }
-        return try await accept(metadata, generation: generation)
+        return await join(metadata)
     }
 
     /// Switches or signs out the memory account and sends an account-change event.

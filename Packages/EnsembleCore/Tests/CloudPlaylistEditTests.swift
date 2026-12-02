@@ -1,3 +1,4 @@
+import CloudKit
 @testable import EnsembleCore
 @testable import EnsembleCloud
 import XCTest
@@ -61,6 +62,69 @@ final class CloudPlaylistEditTests: XCTestCase {
     }
 
     #if DEBUG
+    /// Each way a join can end, on a cold launch (no refresh before it), with the memory cloud.
+    func testJoinReportsOneOutcomePerAcceptRow() async throws {
+        enum Case: CaseIterable {
+            case joined, ownerOpensOwnLink, notAPlaylistZone, syncOff, cloudUnavailable, signedOut
+            case offline, removedShare, accountChangesMidJoin
+        }
+        for scenario in Case.allCases {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let syncSettings = SyncSettingsManager()
+            let previous = syncSettings.isMasterSyncEnabled
+            syncSettings.isMasterSyncEnabled = scenario != .syncOff
+            defer {
+                syncSettings.isMasterSyncEnabled = previous
+                try? FileManager.default.removeItem(at: folder)
+            }
+            let cloud = CloudPlaylistMemoryCloud(user: "user-a")
+            let item = CloudPlaylistItem(addedAt: Date(), title: "Song", artist: "Artist", album: "Album", trackNumber: 1, discNumber: 1, durationMs: 1)
+            let own = await cloud.seed(user: "user-a", title: "Mine", items: [item])
+            let theirs = await cloud.seed(user: "user-b", title: "Theirs", items: [item])
+            await cloud.switchUser("user-b")
+            await cloud.share(title: "Theirs", with: "user-a", access: .edit)
+            await cloud.switchUser(scenario == .signedOut ? nil : "user-a")
+            let service = scenario == .cloudUnavailable
+                ? CloudPlaylistService(store: nil, syncSettings: syncSettings)
+                : CloudPlaylistService(store: cloud.makeStore(directory: folder, isSyncAllowed: { true }), syncSettings: syncSettings)
+
+            func root(_ id: CloudPlaylistID, owner: String) -> CKRecord.ID {
+                CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: CKRecordZone.ID(zoneName: id.zoneName, ownerName: owner))
+            }
+            let outcome = await service.join { store, generation in
+                switch scenario {
+                case .ownerOpensOwnLink:
+                    return try await store.accept(root: root(own, owner: "user-a"), role: .owner, status: .accepted, generation: generation) {}
+                case .notAPlaylistZone:
+                    let settings = CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: CKRecordZone.ID(zoneName: "EnsembleSettings", ownerName: "user-b"))
+                    return try await store.accept(root: settings, role: .privateUser, status: .pending, generation: generation) {}
+                default:
+                    return try await store.accept(root: root(theirs, owner: "user-b"), role: .privateUser, status: .pending, generation: generation) {
+                        switch scenario {
+                        case .offline: throw CKError(.networkFailure)
+                        case .removedShare: throw CKError(.unknownItem)
+                        case .accountChangesMidJoin: await cloud.switchUser("user-c")
+                        default: break
+                        }
+                    }
+                }
+            }
+            let expected: CloudPlaylistJoinOutcome = switch scenario {
+            case .joined: .joined(CloudPlaylistID(uuid: theirs.uuid, owner: "user-b"))
+            case .ownerOpensOwnLink: .alreadyOwner(CloudPlaylistID(uuid: own.uuid))
+            case .notAPlaylistZone: .notASharedPlaylist
+            case .syncOff: .syncOff
+            case .cloudUnavailable: .cloudUnavailable
+            case .signedOut: .signedOut
+            case .offline: .retryable
+            case .removedShare: .noLongerShared
+            case .accountChangesMidJoin: .accountChanged
+            }
+            XCTAssertEqual(outcome, expected, "\(scenario)")
+            if scenario == .joined { XCTAssertEqual(service.playlists.count, 2, "The joined playlist is listed with the owned one") }
+        }
+    }
+
     /// A joined playlist that its owner stops sharing is announced once, by its title. Leaving it on this device
     /// and switching accounts announce nothing.
     func testNoLongerSharedIsAnnouncedOnlyForAnAuthoritativeLoss() async throws {
