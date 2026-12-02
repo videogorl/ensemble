@@ -1126,8 +1126,15 @@ private struct CreatePlaylistView: View {
     @Environment(DependencyContainer.self) private var deps
     /// The generation the list showed when this sheet opened; a Shared Playlist is created under it, not a newer one.
     @State private var sharedGeneration: Int?
+    @State private var didCaptureSharedGeneration = false
     /// Why a Shared Playlist can't be created now; nil when it can.
-    private var sharedBlockedReason: String? { deps.cloudPlaylistService.editBlockedReason() }
+    private var sharedBlockedReason: String? {
+        let service = deps.cloudPlaylistService
+        if didCaptureSharedGeneration && sharedGeneration != service.generation {
+            return "Reopen New Playlist to use the current iCloud account."
+        }
+        return service.editBlockedReason()
+    }
     @State private var selectedServerIDs: Set<String> = []
     @FocusState private var isFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -1146,7 +1153,7 @@ private struct CreatePlaylistView: View {
     /// Shared Playlists are their own choice, never combined with sources. With no sources it is the only one.
     private var sharedChoice: some View {
         Toggle("Shared Playlist", isOn: $isShared)
-            .disabled(!canCreateShared)
+            .disabled(!canCreateShared && !isShared)
             .accessibilityIdentifier("createPlaylist.shared")
     }
 
@@ -1159,7 +1166,9 @@ private struct CreatePlaylistView: View {
             .nativeSheetNavigationContainer()
             .onAppear {
                 initializeSelection()
+                guard !didCaptureSharedGeneration else { return }
                 sharedGeneration = deps.cloudPlaylistService.generation
+                didCaptureSharedGeneration = true
                 if serverOptions.isEmpty && canCreateShared { isShared = true }
             }
     }
