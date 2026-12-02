@@ -55,6 +55,18 @@ public struct ToastPayload: Identifiable {
         self.showsActivityIndicator = showsActivityIndicator
     }
 
+    public static let sharedPlaylistPlaybackUnavailableKey = "shared-playlist-playback-unavailable"
+
+    static var unavailableSharedPlaylistPlayback: ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "exclamationmark.triangle",
+            title: "Shared Playlist unavailable",
+            message: "This playlist or its songs are no longer available to play.",
+            dedupeKey: sharedPlaylistPlaybackUnavailableKey
+        )
+    }
+
     public static func unavailablePlayback(for track: Track, availability: TrackAvailability) -> ToastPayload {
         ToastPayload(
             style: .warning,

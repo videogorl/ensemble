@@ -55,6 +55,6 @@ from any source. It has no server, source, or Core Data entity. Code calls it
 - Cached playlist data is deleted only on authoritative evidence: a zone deletion
   from the database feed or a complete listing that omits it. A failed read,
   missing zone on one read, or malformed answer keeps the cache and retries.
-- A playlist whose root is missing from a complete read is removed. Newer-schema
-  playlists are read-only; unreadable items are skipped, not deleted.
-- A failed create removes the fresh zone when the root save is definitely rejected.
+- A complete read with a missing or invalid root removes the cached playlist.
+  Newer-schema playlists are read-only, including Delete. Unreadable items are skipped.
+- A definite root save rejection triggers best-effort cleanup of the fresh zone.

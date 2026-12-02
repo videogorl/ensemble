@@ -50,8 +50,8 @@ they interleave.
 
 **Schema version 1.** Optional fields don't change it; new meanings do. Readers ignore
 unknown fields, and edits start from the saved server record to keep them. A newer root
-with the correct record type and name makes the playlist read-only ("Update Ensemble to edit").
-The user can still delete the zone. Skip newer and malformed items. A build that adds
+with the correct record type and name makes the playlist read-only, including Delete
+("Update Ensemble to edit"). Skip newer and malformed items. A build that adds
 schema 2 support must reread zones whose newer items were skipped, for example by
 tracking the reader's schema version in the index.
 
@@ -296,7 +296,7 @@ Siri or watch use must include the type in its key.
 |---|---|
 | Icon | Smart playlists show an inline `Image(systemName: EnsembleDesign.Icon.smartPlaylist)` in `PlaylistRow` (`EnsembleUI/Sources/Cards/PlaylistCard.swift`). Show a new `EnsembleDesign.Icon.sharedPlaylist` (`person.2.fill`) the same way, with the VoiceOver label "Shared Playlist". Also use it in sidebar and picker rows, which show no cog today, and as the `TVLibraryView` overlay |
 | List, sidebar | Cloud-specific menu and swipe actions. Styling belongs to Reformatting Playlists |
-| Create | The New Playlist button becomes a menu: New Playlist… (the existing `CreatePlaylistView`, sources only) and New Shared Playlist… (a name prompt). A filter with no match offers `Create Playlist "text"` and `Create Shared Playlist "text"` rows. Each Shared Playlist create carries the generation captured when its prompt or row was shown. The Shared Playlist options are hidden when iCloud is signed out or iCloud Sync is off (one item left: the button acts directly), disabled until the account check finishes, and New Playlist is hidden when there are no sources |
+| Create | The New Playlist button becomes a menu: New Playlist… (the existing `CreatePlaylistView`, sources only) and New Shared Playlist… (a name prompt). A filter with no match offers `Create Playlist "text"` and `Create Shared Playlist "text"` rows. Each Shared Playlist create carries the generation captured when its menu item or row was shown. The Shared Playlist options are hidden when iCloud is signed out or iCloud Sync is off (one item left: the button acts directly), disabled until the account check finishes, and New Playlist is hidden when there are no sources |
 | Detail, play | `MediaDetailView` with a new view and `MediaDetailViewModelProtocol` model. `DetailConfiguration.Menu` gets a cloud case: Play Next, Play Last, Rename, Delete. `playlistOrigins` stays empty |
 | Rename, delete | Existing alerts and toasts. Delete says "from iCloud on all your devices" |
 | Add | `PlaylistPickerSheet` lists Shared Playlists with every other editable playlist, **for any song**. They skip the source checks, including the one that hides the list when no track is compatible. The picker can create one, including from Save Queue as Playlist |

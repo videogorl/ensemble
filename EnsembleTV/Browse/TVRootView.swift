@@ -213,6 +213,12 @@ struct TVRootView: View {
         }
         .tint(container.settingsManager.accentColor.color)
         .environment(shell)
+        .overlay(alignment: .bottom) {
+            if container.toastCenter.currentToast?.dedupeKey == ToastPayload.sharedPlaylistPlaybackUnavailableKey {
+                ToastHostView(toastCenter: container.toastCenter)
+                    .allowsHitTesting(false)
+            }
+        }
         .playlistActionPresentation(request: $shell.playlistRequest, nowPlayingVM: shell.nowPlaying)
         // "Go to Album" and "Go to Artist" in the Now Playing menu ask the coordinator to navigate.
         .onChange(of: coordinator.pendingNavigation?.destination) { _, destination in

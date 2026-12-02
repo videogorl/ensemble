@@ -78,6 +78,7 @@ struct PlaylistDetailTrackDerivation: Equatable {
 }
 
 private struct PlaylistPresentationSnapshot: Equatable {
+    let searchText: String
     let displayPlaylists: [DisplayPlaylist]
     let sortedDisplayPlaylists: [DisplayPlaylist]
     let nameCollisionTitles: Set<String>
@@ -118,6 +119,13 @@ public final class PlaylistViewModel {
     }
     /// Merge-aware playlist list for the UI — groups same-named playlists when merge is on
     public private(set) var displayPlaylists: [DisplayPlaylist] = []
+    /// Whether the displayed list has caught up to the typed filter and the latest Shared Playlist read.
+    public var hasCurrentSearchProjection: Bool {
+        presentedSearchText == filterOptions.searchText &&
+            cloudPlaylistService?.isRefreshing != true &&
+            cloudPlaylistService?.revision == cloudPresentationRevision &&
+            cloudPlaylistService?.generation == cloudGeneration
+    }
     /// Merge-aware sorted list for the macOS sidebar
     public private(set) var sortedDisplayPlaylists: [DisplayPlaylist] = []
     /// Titles that appear on 2+ servers (used for showing server name chips when merge is off)
@@ -142,6 +150,8 @@ public final class PlaylistViewModel {
     private let cloudPlaylistService: CloudPlaylistService?
     /// The account generation the Shared Playlist rows were read under; edits pass it back.
     private(set) var cloudGeneration: Int?
+    private var cloudPresentationRevision: Int?
+    private var presentedSearchText: String
     private var playlistPresentationGeneration: UInt64 = 0
     private var playlistPresentationTask: Task<Void, Never>?
     private var coalescedReloadTask: Task<Void, Never>?
@@ -193,6 +203,7 @@ public final class PlaylistViewModel {
         self.isMergeEnabled = mergingPreferences.isEnabled && mergingPreferences.mergePlaylists
         let savedFilters = FilterPersistence.load(for: "Playlists")
         self.filterOptions = savedFilters
+        self.presentedSearchText = savedFilters.searchText
 
         // Load sort option from filters
         if let savedSort = PlaylistSortOption(rawValue: savedFilters.sortBy) {
@@ -518,6 +529,7 @@ public final class PlaylistViewModel {
             displayPlaylists = sortDisplayPlaylists(matchingGroups, by: sortOption, ascending: ascending)
         }
         return PlaylistPresentationSnapshot(
+            searchText: filterOptions.searchText,
             displayPlaylists: displayPlaylists,
             sortedDisplayPlaylists: sortedDisplayPlaylists,
             nameCollisionTitles: DisplayPlaylist.detectNameCollisions(playlists)
@@ -525,6 +537,7 @@ public final class PlaylistViewModel {
     }
 
     private func publishPlaylistPresentationSnapshot(_ snapshot: PlaylistPresentationSnapshot) {
+        if presentedSearchText != snapshot.searchText { presentedSearchText = snapshot.searchText }
         if displayPlaylists != snapshot.displayPlaylists { displayPlaylists = snapshot.displayPlaylists }
         if sortedDisplayPlaylists != snapshot.sortedDisplayPlaylists {
             sortedDisplayPlaylists = snapshot.sortedDisplayPlaylists
@@ -689,6 +702,7 @@ public final class PlaylistViewModel {
     private func observeCloudPlaylists() {
         guard let cloudPlaylistService else { return }
         withObservationTracking {
+            _ = cloudPlaylistService.revision
             _ = cloudPlaylistService.playlists
             _ = cloudPlaylistService.generation
         } onChange: { [weak self] in
@@ -702,6 +716,7 @@ public final class PlaylistViewModel {
     private func updateCloudPlaylists() {
         let next = (cloudPlaylistService?.playlists ?? []).compactMap(Playlist.init(cloudPlaylist:))
         cloudGeneration = cloudPlaylistService?.generation
+        cloudPresentationRevision = cloudPlaylistService?.revision
         guard next != cloudPlaylists else { return }
         cloudPlaylists = next
         publishPresentation()

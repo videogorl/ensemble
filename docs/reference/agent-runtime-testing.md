@@ -144,13 +144,15 @@ and expires in the background. The app logs
 failed step, `Background refresh step failed step=… type=… domain=… code=…`.
 macOS and release builds ignore or reject it.
 
-Drive Shared Playlists (Debug only): `ensemble://debug/cloud-playlists?action=state|fetch|create|seed|rename|add|remove|delete|account|watch`
+On iOS and Mac, the Debug route `ensemble://debug/cloud-playlists?action=state|fetch|create|seed|rename|add|remove|delete|account|watch`
 runs the app's `CloudPlaylistService` against the Development CloudKit environment and logs counts
 with the `CLOUD_PLAYLIST_DEBUG` prefix. Only playlists titled `ZZ Test…` can be edited or deleted, and
 nothing runs while iCloud Sync is off. `ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION=<uuid>` gives the run a
 disposable cache. With `ENSEMBLE_AUTOMATION_MODE=1` and `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1`,
 an in-memory iCloud with two users replaces CloudKit, and the `memory*` actions seed it, hold its
 requests, switch users or sign out. `CloudPlaylistDebugRoute` documents every parameter.
+On Apple TV, seed the in-memory Shared Playlist with the Debug launch argument
+`-EnsembleTVSeedSharedPlaylist YES` and the seeded account and library.
 
 Sign a fresh simulator in to Plex without the PIN screen (Debug builds only, compiled
 out of Release): launch an automation run with `ENSEMBLE_AUTOMATION_PLEX_TOKEN` set to a

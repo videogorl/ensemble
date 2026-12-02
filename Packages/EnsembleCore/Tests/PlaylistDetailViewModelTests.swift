@@ -996,7 +996,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     func testSharedPlaylistDropsLateResolutionAcrossRevisionAccountAndDisappearance() async throws {
         enum Change: CaseIterable { case revision, account, disappearance }
         for change in Change.allCases {
-            try await withSharedPlaylist { model, cloud, repository, _, _, _ in
+            try await withSharedPlaylist { model, cloud, repository, _, _, _, _ in
                 let gate = CandidateReadGate(fails: change == .account)
                 repository.candidateRead = gate
                 let appearance = Task { await model.appeared() }
@@ -1028,7 +1028,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
 
     func testSharedPlaylistPlaybackRechoosesWithCurrentSourcesAndRows() async throws {
-        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes in
+        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes, _ in
             await model.appeared()
             let preferred = "plex:account-1:server-1:lib-1"
             let fallback = "plex:account-1:server-1:lib-2"
@@ -1070,7 +1070,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     private func withSharedPlaylist(
         _ body: (
             CloudPlaylistDetailViewModel, CloudPlaylistMemoryCloud, MockLibraryRepository,
-            AccountManager, LibraryVisibilityStore, LibraryChanges
+            AccountManager, LibraryVisibilityStore, LibraryChanges, CloudPlaylistStore
         ) async throws -> Void
     ) async throws {
         let name = UUID().uuidString
@@ -1085,10 +1085,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             try? FileManager.default.removeItem(at: folder)
         }
         let cloud = CloudPlaylistMemoryCloud(user: "test")
-        let service = CloudPlaylistService(
-            store: cloud.makeStore(directory: folder, isSyncAllowed: { true }),
-            syncSettings: syncSettings
-        )
+        let store = cloud.makeStore(directory: folder, isSyncAllowed: { true })
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
         let zone = await cloud.seed(user: "test", title: "Shared", items: [
             CloudPlaylistItem(
                 addedAt: Date(), title: "Song", artist: "Artist", album: "Album",
@@ -1127,7 +1125,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             settingsManager: settings, availabilityResolver: availability, libraryChanges: changes
         )
         defer { model.disappeared() }
-        try await body(model, cloud, repository, account, visibility, changes)
+        try await body(model, cloud, repository, account, visibility, changes, store)
     }
 
     func testPlaylistViewModelKeepsSharedPlaylistsAfterLibraryDataClearNotification() async throws {
@@ -2542,9 +2540,10 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     func testSharedPlaylistResolutionRespectsNewerPlaybackAndQueueConfirmation() async throws {
         enum Race: CaseIterable {
             case playOvertaken, additionOvertaken, confirmedPlayOvertaken, confirmedQueueChanged, confirmedAfterPlayheadMoved
+            case confirmedAccountChangedDuringQueuePreparation
         }
         for race in Race.allCases {
-            try await withSharedPlaylist { model, _, repository, account, _, _ in
+            try await withSharedPlaylist { model, _, repository, account, _, _, store in
                 await model.appeared()
                 let sourceTrack = makeTrack(
                     id: "source-track", sourceCompositeKey: try XCTUnwrap(account.enabledSources().first?.compositeKey)
@@ -2563,7 +2562,10 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                     defaults.removePersistentDomain(forName: suite)
                     try? FileManager.default.removeItem(at: queueFolder)
                 }
-                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(repository: repository, queueStore: queueStore)
+                let accountChangesDuringPreparation = race == .confirmedAccountChangedDuringQueuePreparation
+                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(
+                    repository: repository, queueStore: queueStore, isOffline: !accountChangesDuringPreparation
+                )
                 let initialTrack = makeTrack(id: "initial-track", sourceCompositeKey: sourceTrack.sourceCompositeKey ?? "")
                 playback.queue = [QueueItem(track: initialTrack, source: .upNext)]
                 if race == .confirmedAfterPlayheadMoved { playback.queue.append(QueueItem(track: sourceTrack, source: .upNext)) }
@@ -2585,6 +2587,23 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                     await confirmed.value
                     XCTAssertFalse(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
                     XCTAssertFalse(playback.queue.contains { $0.track.id == initialTrack.id }, "\(race)")
+                    return
+                }
+
+                if accountChangesDuringPreparation {
+                    let generation = try XCTUnwrap(model.generation)
+                    let expectedQueue = playback.queue.map(\.id)
+                    playback.setTrackPlayability { _ in
+                        // Queue preparation has received the resolved tracks. Advance the account
+                        // before the UI receives the account event and before the queue is installed.
+                        store.accountDidChange()
+                        return true
+                    }
+                    let confirmed = try XCTUnwrap(nowPlaying.confirmQueueReplacement())
+                    await confirmed.value
+                    XCTAssertFalse(store.isCurrent(generation: generation), "Reached playback queue preparation")
+                    XCTAssertEqual(playback.queue.map(\.id), expectedQueue, "\(race)")
+                    XCTAssertFalse(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
                     return
                 }
 
@@ -2615,13 +2634,13 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
 
     private func makeSharedPlaylistPlaybackHarness(
-        repository: MockLibraryRepository, queueStore: PlaybackQueueStore
+        repository: MockLibraryRepository, queueStore: PlaybackQueueStore, isOffline: Bool
     ) -> (NowPlayingViewModel, PlaybackService) {
         let stack = CoreDataStack.inMemory()
         let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
         let sync = makeSyncCoordinator(providers: [])
         let network = NetworkMonitor()
-        network.injectNetworkStateForTesting(.offline, debounced: false)
+        network.injectNetworkStateForTesting(isOffline ? .offline : .online(.wifi), debounced: false)
         let artwork = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: EmptyArtworkDownloadManager())
         let playback = PlaybackService(
             syncCoordinator: sync,
