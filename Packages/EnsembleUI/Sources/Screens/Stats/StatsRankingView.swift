@@ -112,28 +112,13 @@ private struct StatsEntryList: View {
 
     @ViewBuilder
     private func row(rank: Int, entry: StatsEntry) -> some View {
-        let label = HStack(spacing: EnsembleDesign.Spacing.md) {
-            HStack(spacing: 0) {
-                Text("\(rank)")
-                    .font(.title3.weight(.bold).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.accent)
-                    .frame(minWidth: 28)
-                RankMovementMarker(movement: viewModel.movement(of: entry, rank: rank, by: metric), period: viewModel.period)
-            }
-            StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.title)
-                    .font(EnsembleDesign.Typography.rowPrimary)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-                    .lineLimit(1)
-                Text(detail(entry))
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
+        let label = StatsRankedRowLabel(
+            kind: kind, rank: rank, entry: entry, items: items,
+            movement: viewModel.movement(of: entry, rank: rank, by: metric), period: viewModel.period,
+            subtitle: kind == .albums ? entry.subtitle ?? StatsService.unknownArtistName : nil,
+            // For an artist or album the count is plays of its songs.
+            trailing: metric == .plays ? StatsFormat.songPlays(entry.plays) : StatsFormat.minutes(entry.seconds)
+        )
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(kind, rank: rank))
 
@@ -143,14 +128,6 @@ private struct StatsEntryList: View {
         } else {
             label.opacity(0.5)
         }
-    }
-
-    private func detail(_ entry: StatsEntry) -> String {
-        let plays = StatsFormat.songPlays(entry.plays)
-        let measure = metric == .plays ? plays : StatsFormat.minutes(entry.seconds)
-        let other = metric == .plays ? StatsFormat.minutes(entry.seconds) : plays
-        let lead = kind == .albums ? entry.subtitle.map { "\($0) · " } ?? "" : ""
-        return "\(lead)\(measure) · \(other)"
     }
 
     private func destination(for entry: StatsEntry) -> NavigationCoordinator.Destination? {
@@ -229,7 +206,7 @@ private struct StatsSongsList: View {
     private func row(rank: Int, entry: StatsEntry) -> some View {
         let plays = StatsFormat.plays(entry.plays)
         let minutes = StatsFormat.minutes(entry.seconds)
-        let label = StatsSongRowLabel(
+        let label = StatsRankedRowLabel(
             rank: rank, entry: entry, items: items,
             movement: viewModel.movement(of: entry, rank: rank, by: metric), period: viewModel.period,
             subtitle: entry.subtitle ?? StatsService.unknownArtistName,

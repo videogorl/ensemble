@@ -210,18 +210,18 @@ public struct StatsView: View {
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
         let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
+            // Rank and movement mark above the artwork, the same size and style as on the album tiles.
             HStack(spacing: EnsembleDesign.Spacing.xs) {
                 Text("\(rank)")
-                    .font(.system(size: 44, weight: .heavy, design: .rounded))
+                    .font(.title3.weight(.heavy).monospacedDigit())
                     .foregroundColor(EnsembleDesign.Color.accent)
-                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 18)
+                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
             }
             StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading)
+                .lineLimit(1)
             Text(StatsFormat.minutes(entry.seconds))
                 .font(EnsembleDesign.Typography.cardSubtitle)
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -261,7 +261,7 @@ public struct StatsView: View {
             guard let track else { return }
             nowPlayingVM.play(tracks: [track])
         } label: {
-            StatsSongRowLabel(
+            StatsRankedRowLabel(
                 rank: rank, entry: entry, items: currentItems, movement: movement(entry, rank), period: viewModel.period,
                 subtitle: "\(entry.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.minutes(entry.seconds))"
             )

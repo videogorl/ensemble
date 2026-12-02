@@ -210,13 +210,15 @@ final class StatsUITests: XCTestCase {
             let rows = (1...3).filter { el("stats.\(kind).row.\($0)").exists }.map { label("stats.\(kind).row.\($0)") }
             log("\(kind) page rows (Minutes): \(rows)")
             let firstLabel = label(first)
-            check(firstLabel.contains("min"), "\(kind) row 1 shows a measure: \(firstLabel)")
+            check(firstLabel.range(of: #"\d+ min"#, options: .regularExpression) != nil && !firstLabel.contains("song play"), "\(kind) row 1 carries a minutes figure under Minutes: \(firstLabel)")
             check(firstLabel.hasPrefix("1"), "\(kind) row 1 shows its rank: \(firstLabel)")
             let metric = el("stats.ranking.metric")
             if metric.exists {
                 metric.buttons.element(boundBy: 1).tap()
                 check(waitUntil(15) { self.label(first) != firstLabel }, "\(kind): the Plays switch changes the measure")
-                log("\(kind) row 1 (Plays): \(label(first))")
+                let playsLabel = label(first)
+                log("\(kind) row 1 (Plays): \(playsLabel)")
+                check(playsLabel.range(of: #"\d+ song plays?"#, options: .regularExpression) != nil && !playsLabel.contains(" min"), "\(kind) row 1 carries a song-plays figure under Plays: \(playsLabel)")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             check(el("stats.screen").waitForExistence(timeout: 15), "back on Stats from the \(kind) page")

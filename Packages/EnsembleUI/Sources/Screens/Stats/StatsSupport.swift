@@ -253,15 +253,17 @@ struct RankMovementMarker: View {
     }
 }
 
-/// One ranked song's row, shared by the Stats overview and the Top Songs page: rank and movement
-/// marker (a column of its own), artwork, title and artist, and optionally the figure it is ranked by.
-struct StatsSongRowLabel: View {
+/// One ranked row, shared by the Stats overview and the three See All pages so they cannot drift apart: rank
+/// and movement marker (a column of its own), artwork, name and an optional subtitle, and optionally the
+/// figure it is ranked by.
+struct StatsRankedRowLabel: View {
+    var kind: StatsRankingKind = .songs
     let rank: Int
     let entry: StatsEntry
     let items: StatsLibraryItems
     let movement: RankMovement
     let period: StatsPeriod
-    let subtitle: String
+    var subtitle: String?
     var trailing: String?
 
     var body: some View {
@@ -273,16 +275,18 @@ struct StatsSongRowLabel: View {
                     .frame(width: 28)
                 RankMovementMarker(movement: movement, period: period)
             }
-            StatsEntryArtwork(kind: .songs, entry: entry, items: items, size: .tiny, dimension: 48)
+            StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)
                     .font(EnsembleDesign.Typography.rowPrimary)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
                     .lineLimit(1)
-                Text(subtitle)
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: EnsembleDesign.Spacing.sm)
             if let trailing {
