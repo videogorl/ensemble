@@ -502,7 +502,10 @@ struct InsightCalendarView: View {
                                 .id(week)
                             }
                         }
+                        // Room for a month label that starts in the last column.
+                        .padding(.trailing, Self.cell * 2)
                     }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .onAppear { if let last = weeks.last { proxy.scrollTo(last, anchor: .trailing) } }
                 }
             }
@@ -512,6 +515,7 @@ struct InsightCalendarView: View {
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(StatsIdentifiers.insightCalendar)
         .accessibilityLabel("Listening calendar. \(streakLine). Listened on \(calendar.minutes.count) days.")
