@@ -3704,10 +3704,14 @@ private extension SyncCoordinator {
         return .success
     }
 
-    /// Reads the source's own play history after its library synced, so Stats sees plays made elsewhere.
+    /// After the library synced: reads the source's own play history, then brings imported plays up to the
+    /// library's names, so Stats sees plays made elsewhere under today's names.
     private func requestListeningHistoryImport(for source: MusicSourceIdentifier) {
         guard let importer = listeningHistoryImporter, let provider = syncProviders[source.compositeKey] else { return }
-        Task(priority: .utility) { await importer.importHistory(source: source, provider: provider) }
+        Task(priority: .utility) {
+            await importer.importHistory(source: source, provider: provider)
+            await importer.refreshNames(source: source)
+        }
     }
 
     private func failSourceSync(

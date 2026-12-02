@@ -1596,6 +1596,16 @@ simulator or device.
 - Hide an Apple Music artist whose song is in Replay: the shelf and the list drop it (ranks renumber) and Play and
   Shuffle skip it.
 
+## Stats: imported plays follow Plex renames (feat/stats-replay-view)
+
+Unit-tested on an in-memory store only; not run against a real library.
+
+- After a Plex library sync, rename an artist in Plex (or merge two): once the sync finishes, Stats shows the new
+  name for the old plays of that artist's tracks (Top Artists, Insights). Plays of a deleted track keep the old name.
+- Unknown until the merge is done: whether Plex keeps each track's rating key when two artists merge. If keys change,
+  old plays keep their old artist name (they only follow while the track's key still exists).
+- Cost: one pass over the imported rows per sync in pages of 500; a normal sync writes nothing.
+
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 
 Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.

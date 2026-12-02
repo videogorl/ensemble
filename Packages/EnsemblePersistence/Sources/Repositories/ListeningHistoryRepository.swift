@@ -175,6 +175,12 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     func deleteAll() async throws
     /// Removes the listens that started at or before `cutoff`, leaving ones a new listen began meanwhile.
     func deleteListens(startedThrough cutoff: Date) async throws
+    /// Brings the title, artist and album of the source's imported plays up to the library's current
+    /// values for tracks the library still has, so a rename or merge made at the source reaches past
+    /// plays. The artist is the album artist, as the source's history reports it. Rows whose track is
+    /// absent keep their snapshot, rows that already match are not written, and nothing is inserted.
+    /// Returns how many rows changed.
+    func refreshImportedNames(sourceCompositeKey: String) async throws -> Int
 }
 
 /// A running play count's gain for one track over one window, in plays.
@@ -207,6 +213,8 @@ public struct CountDelta: Sendable, Equatable {
 }
 
 extension ListeningHistoryRepositoryProtocol {
+    public func refreshImportedNames(sourceCompositeKey: String) async throws -> Int { 0 }
+
     public func deleteListens(startedThrough cutoff: Date) async throws { try await deleteAll() }
 
     /// Stores imported listens with no Clear cutoff.
@@ -374,6 +382,48 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                 Self.didChange()
                 context.reset()
             }
+        }
+    }
+
+    public func refreshImportedNames(sourceCompositeKey: String) async throws -> Int {
+        try await write { context in
+            let pageSize = 500
+            var offset = 0
+            var changed = 0
+            while true {
+                let request = CDListen.fetchRequest()
+                request.predicate = NSPredicate(
+                    format: "origin == %@ AND sourceCompositeKey == %@", ListenOrigin.plexHistory.rawValue, sourceCompositeKey
+                )
+                request.sortDescriptors = [NSSortDescriptor(key: "id", ascending: true)]
+                request.fetchOffset = offset
+                request.fetchLimit = pageSize
+                let page = try context.fetch(request)
+                if page.isEmpty { break }
+                offset += page.count
+
+                let tracks = CDTrack.fetchRequest()
+                tracks.predicate = NSPredicate(
+                    format: "sourceCompositeKey == %@ AND ratingKey IN %@", sourceCompositeKey, Set(page.map(\.trackKey))
+                )
+                tracks.relationshipKeyPathsForPrefetching = ["album"]
+                let library = Dictionary(try context.fetch(tracks).map { ($0.ratingKey, $0) }) { first, _ in first }
+                for row in page {
+                    guard let track = library[row.trackKey] else { continue }
+                    let artist = track.album?.albumArtist ?? track.album?.artistName
+                    var differs = false
+                    if row.title != track.title { row.title = track.title; differs = true }
+                    if let artist, row.artistName != artist { row.artistName = artist; differs = true }
+                    if let album = track.albumName ?? track.album?.title, row.albumName != album { row.albumName = album; differs = true }
+                    if differs { changed += 1 }
+                }
+                if context.hasChanges {
+                    try context.save()
+                    Self.didChange()
+                }
+                context.reset()
+            }
+            return changed
         }
     }
 
