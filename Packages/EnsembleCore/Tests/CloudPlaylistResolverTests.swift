@@ -376,7 +376,7 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let song = query()
         let target = CloudPlaylistLookups.Target(recordName: "a", query: song, searchesLibrary: true, searchesCatalog: true)
         func saved(_ epoch: CloudPlaylistLookups.Epoch, names: [String] = ["a"]) -> CloudPlaylistLookups.Saved {
-            lookups.saved(zone: "z", items: names.map { ($0, song) }, epoch: epoch)[0]
+            lookups.saved(zone: "z", knownZones: ["z"], items: names.map { ($0, song) }, epoch: epoch)[0]
         }
         func apple(_ id: String, disc: Int? = 1) -> AppleMusicLookupSong {
             AppleMusicLookupSong(id: id, title: "Gimme Sympathy", artist: "Metric", album: "Fantasies", trackNumber: 3, discNumber: disc, duration: 248)
@@ -385,18 +385,19 @@ final class CloudPlaylistResolverTests: XCTestCase {
         // An error or timeout is not a miss: the next pass asks again.
         client.library = .failure(URLError(.timedOut))
         client.catalog = .failure(URLError(.timedOut))
-        var found = await lookups.lookUp(target, zone: "z", epoch: epoch)
-        XCTAssertFalse(found)
+        var outcome = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .failed)
         XCTAssertEqual(saved(epoch), .init())
-        found = await lookups.lookUp(target, zone: "z", epoch: epoch)
+        outcome = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .failed)
         XCTAssertEqual(client.libraryCalls, 2)
-        XCTAssertEqual(client.catalogCalls, 2)
+        XCTAssertEqual(client.catalogCalls, 0)
 
         // A nil disc is a miss, and a miss is remembered.
         client.library = .success([apple("nil-disc", disc: nil)])
         client.catalog = .success([apple("nil-disc", disc: nil)])
-        found = await lookups.lookUp(target, zone: "z", epoch: epoch)
-        XCTAssertFalse(found)
+        outcome = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .missed)
         XCTAssertEqual(saved(epoch), .init(libraryMissed: true, catalogMissed: true))
 
         // Any library, source, visibility or authorization change forgets misses.
@@ -405,19 +406,27 @@ final class CloudPlaylistResolverTests: XCTestCase {
 
         // The library match is memory only; the catalog match is saved as an ID.
         client.library = .success([apple("i.ABC")])
-        found = await lookups.lookUp(target, zone: "z", epoch: epoch)
-        XCTAssertTrue(found)
+        outcome = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .matched)
         XCTAssertEqual(saved(epoch).libraryCopy?.id, "i.ABC")
         XCTAssertEqual(saved(epoch).libraryCopy?.key, "apple-library:i.ABC")
         XCTAssertNil(saved(epoch).catalogID, "a library match ends the lookup before the catalog")
+        _ = saved(changed)
         client.catalog = .success([apple("777")])
-        found = await lookups.lookUp(
+        outcome = await lookups.lookUp(
             CloudPlaylistLookups.Target(recordName: "a", query: song, searchesLibrary: false, searchesCatalog: true), zone: "z", epoch: epoch
-        )
-        XCTAssertTrue(found)
+        ) { true }
+        XCTAssertEqual(outcome, .matched)
         XCTAssertEqual(saved(epoch).catalogID, "777")
+        let repeated = CloudPlaylistLookups.Target(recordName: "b", query: song, searchesLibrary: false, searchesCatalog: true)
+        let catalogCalls = client.catalogCalls
+        outcome = await lookups.lookUp(repeated, zone: "z", epoch: epoch) { true }
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertEqual(client.catalogCalls, catalogCalls)
+        let repeatedItems = lookups.saved(zone: "z", knownZones: ["z"], items: [("a", song), ("b", song)], epoch: epoch)
+        XCTAssertEqual(repeatedItems.map(\.catalogID), ["777", "777"])
         let relaunched = CloudPlaylistLookups(client: client, store: .init(defaults: defaults), supportsLibraryLookup: true, supportsCatalogSearch: true)
-        let afterRelaunch = relaunched.saved(zone: "z", items: [("a", song)], epoch: epoch)[0]
+        let afterRelaunch = relaunched.saved(zone: "z", knownZones: ["z"], items: [("a", song)], epoch: epoch)[0]
         XCTAssertEqual(afterRelaunch, .init(catalogID: "777"), "memory results are gone, the saved catalog ID stays")
 
         // Removing the item, or turning Apple Music off, drops the saved ID.
@@ -425,10 +434,27 @@ final class CloudPlaylistResolverTests: XCTestCase {
         XCTAssertNil(saved(epoch).catalogID)
         _ = await lookups.lookUp(
             CloudPlaylistLookups.Target(recordName: "a", query: song, searchesLibrary: false, searchesCatalog: true), zone: "z", epoch: epoch
-        )
+        ) { true }
         let off = CloudPlaylistLookups.Epoch(sourceKeys: [plexKey], isAppleMusicEnabled: false, isAppleMusicAuthorized: false, libraryRevision: 1)
         XCTAssertNil(saved(off).catalogID)
         XCTAssertNil(saved(epoch).catalogID)
+    }
+
+    @MainActor
+    func testSavedCatalogMatchRequiresTheItemsMergeIdentity() throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = CloudPlaylistCatalogMatchStore(defaults: defaults)
+        let identity = try XCTUnwrap(query().identity)
+        let match = CloudPlaylistCatalogMatchStore.Match(identity: identity, catalogID: "777")
+        store.save(["z": ["a": match], "other-account": ["a": match]])
+        let lookups = CloudPlaylistLookups(store: store)
+        let epoch = CloudPlaylistLookups.Epoch(sourceKeys: [appleKey], isAppleMusicEnabled: true, isAppleMusicAuthorized: true, libraryRevision: 0)
+        let items = [("a", query(title: "Stadium Love"))]
+
+        XCTAssertNil(lookups.saved(zone: "z", knownZones: ["z"], items: items, epoch: epoch)[0].catalogID)
+        XCTAssertEqual(store.load(), [:])
     }
 
     @MainActor
@@ -442,11 +468,40 @@ final class CloudPlaylistResolverTests: XCTestCase {
         let lookups = CloudPlaylistLookups(client: client, store: .init(defaults: defaults), supportsLibraryLookup: false, supportsCatalogSearch: false)
         let epoch = CloudPlaylistLookups.Epoch(sourceKeys: [appleKey], isAppleMusicEnabled: true, isAppleMusicAuthorized: true, libraryRevision: 0)
         let target = CloudPlaylistLookups.Target(recordName: "a", query: query(), searchesLibrary: true, searchesCatalog: true)
-        let found = await lookups.lookUp(target, zone: "z", epoch: epoch)
+        let outcome = await lookups.lookUp(target, zone: "z", epoch: epoch) { true }
         // Reading saved results, which tap-time playback does, never reaches the client either.
-        _ = lookups.saved(zone: "z", items: [("a", query())], epoch: epoch)
-        XCTAssertFalse(found)
+        _ = lookups.saved(zone: "z", knownZones: ["z"], items: [("a", query())], epoch: epoch)
+        XCTAssertEqual(outcome, .skipped)
         XCTAssertEqual(client.libraryCalls + client.catalogCalls, 0)
+    }
+
+    @MainActor
+    func testLookupDropsLateResultsWhenItsInputsChange() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let client = FakeLookupClient()
+        let started = AsyncStream<Void>.makeStream()
+        let response = AsyncStream<[AppleMusicLookupSong]>.makeStream()
+        client.libraryResponse = {
+            started.continuation.yield()
+            return await response.stream.first { _ in true } ?? []
+        }
+        let lookups = CloudPlaylistLookups(client: client, store: .init(defaults: defaults), supportsLibraryLookup: true, supportsCatalogSearch: true)
+        let epoch = CloudPlaylistLookups.Epoch(sourceKeys: [appleKey], isAppleMusicEnabled: true, isAppleMusicAuthorized: true, libraryRevision: 0)
+        let song = query()
+        let target = CloudPlaylistLookups.Target(recordName: "a", query: song, searchesLibrary: true, searchesCatalog: true)
+        var isCurrent = true
+        let lookup = Task { await lookups.lookUp(target, zone: "z", epoch: epoch) { isCurrent } }
+
+        _ = await started.stream.first { _ in true }
+        isCurrent = false
+        response.continuation.yield([])
+        let outcome = await lookup.value
+
+        XCTAssertEqual(outcome, .skipped)
+        XCTAssertEqual(lookups.saved(zone: "z", knownZones: ["z"], items: [("a", song)], epoch: epoch), [.init()])
+        XCTAssertEqual(client.catalogCalls, 0)
     }
 
     private func query(
@@ -490,12 +545,14 @@ final class CloudPlaylistResolverTests: XCTestCase {
 
 private final class FakeLookupClient: CloudPlaylistLookupClient, @unchecked Sendable {
     var library: Result<[AppleMusicLookupSong], Error> = .success([])
+    var libraryResponse: (@Sendable () async -> [AppleMusicLookupSong])?
     var catalog: Result<[AppleMusicLookupSong], Error> = .success([])
     private(set) var libraryCalls = 0
     private(set) var catalogCalls = 0
 
     func librarySongs(titled title: String) async throws -> [AppleMusicLookupSong] {
         libraryCalls += 1
+        if let libraryResponse { return await libraryResponse() }
         return try library.get()
     }
 

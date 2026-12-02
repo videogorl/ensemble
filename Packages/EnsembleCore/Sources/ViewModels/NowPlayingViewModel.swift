@@ -209,7 +209,7 @@ public final class NowPlayingViewModel {
     // Track if we're currently updating the rating to prevent overwriting
     @ObservationIgnored private let trackRatingChanges = LatestChangeQueue<Int>()
     @ObservationIgnored private var lastPlaybackTrack: Track?
-    private var pendingQueueReplacement: (action: QueueReplacementAction, onConfirmed: (() -> Void)?)?
+    private var pendingQueueReplacement: (action: QueueReplacementAction, onConfirmed: (() -> Task<Void, Never>?)?)?
     var isArtworkLoadingEnabledForTesting = true
     var trackRatingMutationHandlerForTesting: ((Track, Int?) async throws -> Void)?
     var trackRatingStoreHandlerForTesting: ((Track, Int) async throws -> Void)?
@@ -888,9 +888,15 @@ public final class NowPlayingViewModel {
     /// at the tapped copy: hiding drops every copy or none, so it is the same-numbered copy among those that remain.
     static func visibleIndex(of index: Int, in tracks: [Track], visible: [Track]) -> Int? {
         guard tracks.indices.contains(index) else { return nil }
+        if visible.count == tracks.count { return index }
         let selected = tracks[index].sourceScopedID
-        let occurrence = tracks[..<index].filter { $0.sourceScopedID == selected }.count
-        return visible.indices.filter { visible[$0].sourceScopedID == selected }.dropFirst(occurrence).first
+        var remainingMatches = tracks[..<index].lazy.filter { $0.sourceScopedID == selected }.count
+        return visible.firstIndex { track in
+            guard track.sourceScopedID == selected else { return false }
+            if remainingMatches == 0 { return true }
+            remainingMatches -= 1
+            return false
+        }
     }
 
     public func shufflePlay(tracks: [Track]) {
@@ -908,23 +914,31 @@ public final class NowPlayingViewModel {
     }
 
     /// `rowID` is the tapped row of a list that can hold a song twice.
+    @discardableResult
     public func playSharedPlaylist(
         _ model: CloudPlaylistDetailViewModel, action: SharedPlaylistPlaybackAction, track: Track? = nil, rowID: String? = nil
-    ) {
-        guard let request = model.playbackRequest(for: track, rowID: rowID) else { return }
-        performSharedPlaylistAction(model, request: request, action: action, confirmed: false)
+    ) -> Task<Void, Never>? {
+        guard let request = model.playbackRequest(for: track, rowID: rowID) else { return nil }
+        let revision = switch action {
+        case .playNext, .playLast: playbackService.playbackRequestRevision
+        default: playbackService.beginPlaybackRequest()
+        }
+        return performSharedPlaylistAction(model, request: request, action: action, revision: revision)
     }
 
     private func performSharedPlaylistAction(
         _ model: CloudPlaylistDetailViewModel,
         request: CloudPlaylistDetailViewModel.PlaybackRequest,
         action: SharedPlaylistPlaybackAction,
-        confirmed: Bool
-    ) {
-        model.withFreshPlayback(request, onUnavailable: { [toastCenter] track, availability in
+        revision: UInt64,
+        approvedQueueRevision: Int? = nil
+    ) -> Task<Void, Never>? {
+        guard revision == playbackService.playbackRequestRevision else { return nil }
+        return model.withFreshPlayback(request, onUnavailable: { [weak self] track, availability in
+            guard let self, revision == playbackService.playbackRequestRevision else { return }
             toastCenter.show(.unavailablePlayback(for: track, availability: availability))
         }) { [weak self, weak model] tracks, rowIDs, index in
-            guard let self, let model else { return }
+            guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
             let selected = tracks[index]
             switch action {
             case .playNext, .playLast:
@@ -950,13 +964,16 @@ public final class NowPlayingViewModel {
                 default:
                     replacement = .play(tracks: visible, startingAt: startIndex ?? 0, context: .userInitiated)
                 }
-                if !confirmed, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
-                    guard let model else { return }
-                    self?.performSharedPlaylistAction(model, request: request, action: action, confirmed: true)
+                let queueRevision = playbackService.queueStateRevision
+                if approvedQueueRevision != queueRevision, offerQueueReplacement(replacement, onConfirmed: { [weak self, weak model] in
+                    guard let model else { return nil }
+                    return self?.performSharedPlaylistAction(
+                        model, request: request, action: action, revision: revision, approvedQueueRevision: queueRevision
+                    )
                 }) { return }
                 let queuedRowIDs = action == .trackRadio ? [visibleRowIDs[startIndex ?? 0]] : visibleRowIDs
                 let itemIDs = model.playingRow.willStart(rowIDs: queuedRowIDs)
-                await performPlayback(replacement, queueItemIDs: itemIDs)
+                await performPlayback(replacement, request: .sharedPlaylist(revision), queueItemIDs: itemIDs)
             }
         }
     }
@@ -977,20 +994,21 @@ public final class NowPlayingViewModel {
     }
 
     /// Starts the queued action after the user accepts replacing manual queue edits.
-    public func confirmQueueReplacement() {
+    @discardableResult
+    public func confirmQueueReplacement() -> Task<Void, Never>? {
         guard let pendingQueueReplacement else {
             isQueueReplacementConfirmationPresented = false
-            return
+            return nil
         }
 
         logQueueReplacement("queueReplacementConfirmed", action: pendingQueueReplacement.action)
         self.pendingQueueReplacement = nil
         isQueueReplacementConfirmationPresented = false
         if let onConfirmed = pendingQueueReplacement.onConfirmed {
-            onConfirmed()
-        } else {
-            Task { await performPlayback(pendingQueueReplacement.action) }
+            return onConfirmed()
         }
+        playbackService.beginPlaybackRequest()
+        return Task { await performPlayback(pendingQueueReplacement.action) }
     }
 
     /// Discards the replacement request and leaves the current queue intact.
@@ -1032,11 +1050,12 @@ public final class NowPlayingViewModel {
     }
 
     private func requestPlayback(_ action: QueueReplacementAction) {
+        playbackService.beginPlaybackRequest()
         guard !offerQueueReplacement(action) else { return }
         Task { await performPlayback(action) }
     }
 
-    private func offerQueueReplacement(_ action: QueueReplacementAction, onConfirmed: (() -> Void)? = nil) -> Bool {
+    private func offerQueueReplacement(_ action: QueueReplacementAction, onConfirmed: (() -> Task<Void, Never>?)? = nil) -> Bool {
         let queueProtected = playbackService.shouldConfirmQueueReplacement()
         let requiresConfirmation = shouldConfirmQueueReplacement(
             for: action,
@@ -1087,11 +1106,21 @@ public final class NowPlayingViewModel {
         )
     }
 
-    private func performPlayback(_ action: QueueReplacementAction, queueItemIDs: [String]? = nil) async {
+    private func performPlayback(
+        _ action: QueueReplacementAction,
+        request: PlaybackStartContext.Request = .recorded,
+        queueItemIDs: [String]? = nil
+    ) async {
         func startContext(_ base: PlaybackStartContext) -> PlaybackStartContext {
             var context = base
+            context.request = request
             context.queueItemIDs = queueItemIDs
             return context
+        }
+
+        func isCurrentRequest() -> Bool {
+            guard case let .sharedPlaylist(revision) = request else { return true }
+            return revision == playbackService.playbackRequestRevision
         }
 
         switch action {
@@ -1102,10 +1131,10 @@ public final class NowPlayingViewModel {
         case let .shuffle(tracks, context):
             await playbackService.shufflePlay(tracks: tracks, context: startContext(context))
         case let .radio(tracks):
-            await playbackService.enableRadio(tracks: tracks)
+            await playbackService.enableRadio(tracks: tracks, context: startContext(.userInitiated))
         case let .trackRadio(track):
             await playbackService.play(track: track, context: startContext(.userInitiated))
-            guard playbackService.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
+            guard isCurrentRequest(), playbackService.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
             if !playbackService.isAutoplayEnabled {
                 playbackService.toggleAutoplay()
             }
@@ -1115,7 +1144,7 @@ public final class NowPlayingViewModel {
                 startingAt: startingAt,
                 context: startContext(PlaybackStartContext(playlistOrigins: playlistOrigins))
             )
-            guard playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
+            guard isCurrentRequest(), playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
             if !playbackService.isShuffleEnabled {
                 playbackService.toggleShuffle()
             }

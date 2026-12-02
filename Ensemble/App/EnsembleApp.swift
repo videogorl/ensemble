@@ -393,7 +393,7 @@ struct EnsembleApp: App {
                 await AppRoot.container.offlineDownloadService.resumeDerivedArtifacts()
                 WatchCompanionBridge.shared.refresh()
                 if !isInitialActivation {
-                    await AppRoot.container.cloudPlaylistService.refresh(.foreground)
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                     if AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh {
                         await AppRoot.container.syncCoordinator.resumePendingBackgroundRefresh()
                     }
@@ -455,7 +455,7 @@ struct EnsembleApp: App {
                 } else {
                     await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
                     await AppRoot.container.reconcileSyncOnForeground()
-                    await AppRoot.container.cloudPlaylistService.refresh(.foreground)
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                 }
 
                 // Start periodic sync timer

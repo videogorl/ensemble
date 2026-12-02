@@ -234,6 +234,11 @@ public final class CloudPlaylistService {
         await requestRefresh(reason)?.value
     }
 
+    /// Starts or joins a service-owned refresh without holding up the caller.
+    public func scheduleRefresh(_ reason: RefreshReason) {
+        requestRefresh(reason)
+    }
+
     @discardableResult
     private func requestRefresh(_ reason: RefreshReason, afterAccountChange generation: Int? = nil) -> Task<Void, Never>? {
         guard let store else { return nil }

@@ -1702,3 +1702,20 @@ The iPhone run drove the menu, the name prompt and the filter rows on the simula
 - iPad sidebar (selection column): the same filter rows under the Playlists filter, and the toolbar menu.
 - A real iCloud account: a Shared Playlist made from the menu and from the filter row appears after iCloud confirms, and
   signing out of iCloud with the prompt open closes it with the "Reopen New Shared Playlist…" notice.
+
+## Shared Playlists: whole-branch regression fixes, 2026-12-02
+
+- Mac: start resolving a large Shared Playlist in one window and start a source
+  playlist in another. Repeat after confirming a protected queue replacement.
+  Verify the newer queue stays in place and no stale prompt appears.
+- iPhone and Mac: open Remove on a Plex playlist row, then refresh so another
+  server's track with the same rating key occupies its place. Confirm the menu
+  removes only the original membership if it still exists.
+- iPhone and Mac: delay iCloud during foreground activation and pull-to-refresh.
+  Verify Plex refresh, Spotlight on iPhone, and the Mac sync timer proceed while
+  the Shared Playlist pass is still pending.
+- iPhone: while a large Shared Playlist resolves, start another queue from Siri
+  or a Watch request. Verify the later choice stays in place.
+- iPhone with a large library: tap the first song in Songs and resolve a Shared
+  Playlist with common track numbers and durations. Check start responsiveness
+  and peak memory during candidate lookup.
