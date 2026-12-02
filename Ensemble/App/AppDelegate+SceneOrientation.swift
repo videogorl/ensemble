@@ -36,7 +36,11 @@ extension AppDelegate {
             }
         }
 
-        return UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        let config = UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .windowApplication {
+            config.delegateClass = CloudPlaylistSceneDelegate.self
+        }
+        return config
     }
 
     func application(
