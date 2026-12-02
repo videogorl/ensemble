@@ -11,14 +11,19 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: a record can acquire a disc-1 merge key or fail the hint check against a copy on another disc. Under design §3.2, an absent disc prevents a complete merge key. The current fallback hint check compares disc numbers only when both sides have one.
 - Next step: preserve disc presence through the mappers and library rows, then check merge and hint matching for an unknown disc and real discs 1 and 2.
 
-## Suspected: deleting a playlist from a merged row's swipe action crashes the Playlists list (2026-12-02)
+## Confirmed, pre-existing: swipe-deleting a merged playlist crashes the Playlists list (2026-12-02)
 
-- Evidence: iPhone 17 Pro simulator, iOS 27: swipe Delete on a playlist that two sources share, pick one source, confirm.
-  The app aborted with `NSInternalInconsistencyException`, "Invalid update: invalid number of items in section 0",
-  from SwiftUI's `UICollectionViewListCoordinatorBase.performUpdates` (report `Ensemble-2026-12-02-015757.ips`). The
-  same delete from the playlist's own page menu worked. Not checked against `develop`, so it may predate Shared Playlists.
-- Impact: a crash when removing one copy of a merged playlist from the list.
-- Next step: reproduce on `develop`; look at how the list's rows change when one source's copy goes but the merged row stays.
+- Evidence: iPhone 17 Pro simulator, iOS 27, build `202612020449.9012`. A disposable playlist on two Plex servers
+  reproduced SwiftUI's section item-count exception with and without a Shared Playlist visible. With none, the crash
+  happened after confirming deletion of one source (`Ensemble-2026-12-02-045516.ips`). With one visible, the swipe's
+  Delete button crashed before the chooser opened (`Ensemble-2026-12-02-045624.ips`).
+- Cause: the destructive swipe leaves SwiftUI tracking one fewer row than the data source. Selecting a source still
+  leaves the merged row in the list. Confirming removal of one constituent replaces it with the surviving row,
+  so UIKit's batch still cannot account for the extra row. The source swipe and optimistic-delete code match
+  `develop`. Shared rows are unnecessary to trigger it. One run per condition shows different timing, with the same
+  one-row discrepancy.
+- Next step: keep the swipe row present until a source deletion is confirmed, then verify the merged-to-single
+  transition and the final deletion. Temporarily turning off playlist merging allowed both disposable copies to be deleted.
 
 ## Suspected: a deleted playlist's page stays open (2026-12-02)
 
