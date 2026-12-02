@@ -1334,12 +1334,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
             bottomPadding: EnsembleDesign.Spacing.lg,
             isDisabled: playableTracks.isEmpty,
-            play: {
-                nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
-            },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
-            }
+            play: { playDetail(shuffle: false) },
+            shuffle: { playDetail(shuffle: true) }
         ) {
             // Radio button (for Artist or Album views)
             radioButton
@@ -1352,14 +1348,20 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             availableWidth: availableWidth,
             isDisabled: playableTracks.isEmpty,
             includesExtraActions: hasRadioButton,
-            play: {
-                nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
-            },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
-            }
+            play: { playDetail(shuffle: false) },
+            shuffle: { playDetail(shuffle: true) }
         ) {
             radioButton
+        }
+    }
+
+    private func playDetail(shuffle: Bool) {
+        if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+            nowPlayingVM.playSharedPlaylist(cloud, action: shuffle ? .shuffle : .play)
+        } else if shuffle {
+            nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
+        } else {
+            nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
         }
     }
 
@@ -1430,15 +1432,33 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     /// Keeps track-row actions aligned between UIKit and SwiftUI list paths.
     private var trackInteractionModel: TrackRowInteractionModel {
         TrackRowInteractionModel(
-            onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
-            onShuffleFromTrack: {
-                nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: viewModel.playlistOrigins)
+            onStartTrackRadio: { track in
+                if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .trackRadio, track: track)
+                } else {
+                    nowPlayingVM.startTrackRadio(track)
+                }
+            },
+            onShuffleFromTrack: { track, tracks in
+                if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .shuffleFromTrack, track: track)
+                } else {
+                    nowPlayingVM.shuffleFromTrack(track, in: tracks, playlistOrigins: viewModel.playlistOrigins)
+                }
             },
             onPlayNext: { track in
-                nowPlayingVM.playNext(track)
+                if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .playNext, track: track)
+                } else {
+                    nowPlayingVM.playNext(track)
+                }
             },
             onPlayLast: { track in
-                nowPlayingVM.playLast(track)
+                if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .playLast, track: track)
+                } else {
+                    nowPlayingVM.playLast(track)
+                }
             },
             onAddToLibrary: { track in
                 Task { await nowPlayingVM.addTrackToLibrary(track) }
@@ -1554,7 +1574,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 selectedTrackId: selectedTrackId,
                 availabilityGeneration: availabilityGeneration,
                 activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                interactionModel: trackInteractionModel
+                interactionModel: trackInteractionModel,
+                rechecksPlaybackOnTap: viewModel is CloudPlaylistDetailViewModel
             ),
             tableHeaderContent: AnyView(tableHeaderForTrackList),
             tableHeaderRevision: tableHeaderRevision,
@@ -1569,6 +1590,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private func playTrack(_ track: Track) {
+        if let cloud = viewModel as? CloudPlaylistDetailViewModel {
+            nowPlayingVM.playSharedPlaylist(cloud, action: .play, track: track)
+            return
+        }
         guard let selection = viewModel.playbackSelection(for: track) else { return }
         nowPlayingVM.play(
             tracks: selection.tracks,

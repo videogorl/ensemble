@@ -49,23 +49,38 @@ public final class CloudPlaylistResolverContext {
         self.availabilityResolver = availabilityResolver
     }
 
-    /// This device's enabled, unhidden sources, Apple Music authorization and a current subscription (design 3.2).
-    /// Authorization and the subscription are read only when Apple Music could contribute a copy.
-    public func eligibility() async -> CloudPlaylistResolver.Eligibility {
+    struct Sources: Equatable {
+        let keys: [String]
+        let isAppleMusicAuthorized: Bool
+    }
+
+    /// Synchronous inputs that can be checked again after a suspended lookup.
+    var sources: Sources {
         let appleKey = MusicSourceIdentifier.appleMusic.compositeKey
         let isAppleVisible = accountManager.isAppleMusicVisible(in: visibilityStore)
         let enabled = accountManager.enabledSources().map(\.compositeKey)
         let hidden = visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: Set(enabled))
         let sourceKeys = enabled.filter { $0 == appleKey ? isAppleVisible : !hidden.contains($0) }
         var isAuthorized = false
+        #if os(iOS) || os(tvOS)
+        isAuthorized = sourceKeys.contains(appleKey) && MusicAuthorization.currentStatus == .authorized
+        #endif
+        return Sources(keys: sourceKeys, isAppleMusicAuthorized: isAuthorized)
+    }
+
+    /// A current subscription is needed only when Apple Music could contribute a copy.
+    func eligibility(for sources: Sources) async -> CloudPlaylistResolver.Eligibility {
         var canPlayCatalog = false
         #if os(iOS) || os(tvOS)
-        if sourceKeys.contains(appleKey), MusicAuthorization.currentStatus == .authorized {
-            isAuthorized = true
+        if sources.isAppleMusicAuthorized {
             canPlayCatalog = (try? await MusicSubscription.current.canPlayCatalogContent) ?? false
         }
         #endif
-        return .init(sourceKeys: sourceKeys, isAppleMusicAuthorized: isAuthorized, canPlayAppleMusicCatalog: canPlayCatalog)
+        return .init(
+            sourceKeys: sources.keys,
+            isAppleMusicAuthorized: sources.isAppleMusicAuthorized,
+            canPlayAppleMusicCatalog: canPlayCatalog
+        )
     }
 
     /// Candidate library rows for each query, without loading the library.
@@ -77,10 +92,13 @@ public final class CloudPlaylistResolverContext {
         _ query: TrackCopyQuery, rows: [Track], eligibility: CloudPlaylistResolver.Eligibility
     ) -> CloudPlaylistResolver.Resolution {
         CloudPlaylistResolver.resolve(
-            query, rows: rows, eligibility: eligibility, preferences: settingsManager.mergingPreferences
-        ) { [availabilityResolver] track in
-            track.isPlayable && availabilityResolver.availability(for: track).canPlay
-        }
+            query, rows: rows, eligibility: eligibility,
+            preferences: settingsManager.mergingPreferences, canPlay: canPlay
+        )
+    }
+
+    func canPlay(_ track: Track) -> Bool {
+        track.isPlayable && availabilityResolver.availability(for: track).canPlay
     }
 
     /// Fires when the Apple Music subscription changes. Never fires where Apple Music has no copies.

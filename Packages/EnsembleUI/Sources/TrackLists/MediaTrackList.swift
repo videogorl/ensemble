@@ -932,7 +932,7 @@ struct MediaTrackList: UIViewRepresentable {
             let track = indexed.track
 
             let availability = trackAvailabilityResolver.availability(for: track)
-            if !availability.canPlay {
+            if !availability.canPlay && !(configuration.rechecksPlaybackOnTap && track.isLibraryAvailable) {
                 Task { @MainActor in
                     toastCenter.show(
                         ToastPayload(

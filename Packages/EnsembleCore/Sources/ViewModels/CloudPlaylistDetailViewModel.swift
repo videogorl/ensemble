@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import EnsembleCloud
+import EnsembleDomain
 import EnsembleSupport
 import Foundation
 import Observation
@@ -21,26 +22,46 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     static let notInLibrariesReason = "Not in your libraries"
 
     public let playlistID: UUID
-    public private(set) var title = ""
-    public private(set) var state: State = .loading
+    public var title: String { currentPresentation?.title ?? "" }
     /// The account generation these rows were read under; edits pass it back.
-    public private(set) var generation: Int?
+    public var generation: Int? { currentPresentation?.generation }
     /// One snapshot: a `PlaylistItem` per song, its ID the record name.
-    public private(set) var items: [PlaylistItem] = []
-    public private(set) var tracks: [Track] = [] {
-        didSet { updateDerivedTrackState() }
-    }
-    public private(set) var filteredTracks: [Track] = []
-    public private(set) var totalDuration = "0 min"
-    public private(set) var isLoading = true
-    public private(set) var hasLoadedTracks = false
-    public private(set) var error: String?
+    public var items: [PlaylistItem] { currentPresentation?.items ?? [] }
+    public var tracks: [Track] { currentPresentation?.tracks ?? [] }
+    public var filteredTracks: [Track] { currentPresentation == nil ? [] : derivedTracks.filteredTracks }
+    public var totalDuration: String { currentPresentation == nil ? "0 min" : derivedTracks.totalDuration }
+    public var state: State { currentPresentation != nil ? .loaded : didFail ? .failed : .loading }
+    public var isLoading: Bool { state == .loading }
+    public var hasLoadedTracks: Bool { state != .loading }
+    public var error: String? { nil }
     public var filterOptions: FilterOptions {
         didSet {
             updateDerivedTrackState()
             FilterPersistence.save(filterOptions, for: "CloudPlaylistDetail")
         }
     }
+
+    private struct Presentation: Equatable {
+        let generation: Int
+        let title: String
+        let items: [PlaylistItem]
+        let tracks: [Track]
+
+        init(generation: Int, title: String, items: [PlaylistItem]) {
+            self.generation = generation
+            self.title = title
+            self.items = items
+            tracks = items.map(\.track)
+        }
+    }
+
+    private var presentation: Presentation?
+    private var currentPresentation: Presentation? {
+        guard let presentation, presentation.generation == service.generation else { return nil }
+        return presentation
+    }
+    private var derivedTracks = PlaylistDetailTrackDerivation(filteredTracks: [], totalDuration: "0 min")
+    private var didFail = false
 
     public let service: CloudPlaylistService
     private let context: CloudPlaylistResolverContext
@@ -49,28 +70,52 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     /// This page instance, so another visible Shared Playlist screen can't hide it from the Mac's periodic fetch.
     private let surfaceID = UUID()
 
-    // What the rows were chosen from.
-    private var snapshotItems: [CloudPlaylistSnapshot.Item] = []
-    private var queries: [TrackCopyQuery] = []
-    private var rows: [[Track]] = []
-    private var eligibility: CloudPlaylistResolver.Eligibility?
-
-    /// Work waiting for the current pass. Passes run one at a time and loop until nothing is waiting.
-    private struct Work: OptionSet {
-        let rawValue: Int
-        /// Read the saved copy again.
-        static let snapshot = Work(rawValue: 1)
-        /// Check eligibility again; the candidate rows are read again only if the usable sources changed.
-        static let eligibility = Work(rawValue: 2)
-        /// The library changed: read the candidate rows again.
-        static let rows = Work(rawValue: 4)
-        /// Choose again from the rows already read.
-        static let choose = Work(rawValue: 8)
+    private struct CandidateInputs: Equatable {
+        let sources: CloudPlaylistResolverContext.Sources
+        let preferences: EnsembleMergingPreferences
+        let libraryRevision: UInt64
     }
-    private var pending: Work = []
-    private var isWorking = false
+
+    private struct Inputs: Equatable {
+        let pageID: UUID?
+        let generation: Int?
+        let revision: Int
+        let candidates: CandidateInputs
+    }
+
+    private struct Candidates {
+        let generation: Int
+        let inputs: CandidateInputs
+        let items: [CloudPlaylistSnapshot.Item]
+        let rows: [[Track]]
+
+        func matches(_ items: [CloudPlaylistSnapshot.Item], generation: Int, inputs: CandidateInputs) -> Bool {
+            self.generation == generation && self.inputs == inputs && self.items == items
+        }
+    }
+
+    @ObservationIgnored private var candidates: Candidates?
+    @ObservationIgnored private var pageID: UUID?
+    @ObservationIgnored private var resolutionTask: Task<Void, Never>?
+    @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
-    @ObservationIgnored private var isStarted = false
+
+    private var inputs: Inputs {
+        Inputs(
+            pageID: pageID,
+            generation: service.generation,
+            revision: service.revision,
+            candidates: CandidateInputs(
+                sources: context.sources,
+                preferences: settingsManager.mergingPreferences,
+                libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0
+            )
+        )
+    }
+
+    private func isCurrent(_ inputs: Inputs) -> Bool {
+        !Task.isCancelled && inputs.pageID != nil && inputs == self.inputs
+    }
 
     private let accountManager: AccountManager
     private let visibilityStore: LibraryVisibilityStore
@@ -102,152 +147,191 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     // MARK: - Lifecycle
 
-    /// Starts watching what changes the choice. Safe to call on every appearance.
+    /// Starts watching what changes the choice while the page is visible.
     public func start() {
-        guard !isStarted else { return }
-        isStarted = true
+        guard pageID != nil, subscriptions.isEmpty else { return }
         // The first value of each stream is the current state, which `loadTracks` already reads.
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
-            await model.run(.eligibility)
+            model.requestResolution()
         })
         subscriptions.append(visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
-            await model.run(.eligibility)
+            model.requestResolution()
         })
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
-            await model.run(.choose)
+            model.requestResolution()
         })
         subscriptions.append(availabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
-            await model.run(.choose)
+            model.requestResolution()
         })
         subscriptions.append(context.subscriptionChanges().observe(self) { model, _ in
-            await model.run(.eligibility)
+            model.requestResolution()
         })
         if let libraryChanges {
-            subscriptions.append(libraryChanges.events([.catalogChanged, .libraryDataCleared]).debounce(for: .milliseconds(300)).observe(self) { model, _ in
-                await model.run(.rows)
+            subscriptions.append(libraryChanges.events([.catalogChanged, .libraryDataCleared]).observe(self) { model, _ in
+                model.requestResolution()
             })
         }
     }
 
     /// The page is visible: fetch once and keep the Mac's periodic fetch running.
     public func appeared() async {
+        guard pageID == nil, !Task.isCancelled else { return }
+        let appearance = UUID()
+        pageID = appearance
+        start()
         service.setSurface(.detail, visible: true, id: surfaceID)
         await loadTracks()
+        guard pageID == appearance, !Task.isCancelled else { return }
         await service.refresh(.playlistOpened)
+        guard pageID == appearance, !Task.isCancelled else { return }
         hasRefreshed = true
         await loadTracks()
     }
 
     public func disappeared() {
+        pageID = nil
+        subscriptions.removeAll()
+        resolutionTask?.cancel()
+        resolutionTask = nil
+        playbackTask?.cancel()
+        playbackTask = nil
+        candidates = nil
         service.setSurface(.detail, visible: false, id: surfaceID)
     }
 
-    /// Reads the saved copy and checks eligibility, which authorization changes while the app is away.
     public func loadTracks() async {
-        await run([.snapshot, .eligibility])
+        await requestResolution()?.value
     }
 
-    /// The service reread its saved copy. Copies are chosen again only if the songs changed.
-    public func savedCopyChanged() async {
-        await run(.snapshot)
+    public func savedCopyChanged() {
+        requestResolution()
     }
 
-    // MARK: - Passes
-
-    private func run(_ work: Work) async {
-        pending.formUnion(work)
-        guard !isWorking else { return }
-        isWorking = true
-        defer { isWorking = false }
-        while !pending.isEmpty {
-            let current = pending
-            pending = []
-            await perform(current)
+    @discardableResult
+    private func requestResolution() -> Task<Void, Never>? {
+        guard pageID != nil, !Task.isCancelled else { return nil }
+        resolutionTask?.cancel()
+        let inputs = inputs
+        let task = Task<Void, Never> { [weak self] in
+            await self?.publishResolution(inputs)
         }
+        resolutionTask = task
+        return task
     }
 
-    private func perform(_ work: Work) async {
-        var work = work
-        if work.contains(.snapshot) {
-            guard let changed = await readSnapshot() else { return }
-            // The songs are the same: the choice stands, and nothing is read or chosen again.
-            if !changed && work == .snapshot { return }
-        }
-        guard let generation else { return }
-
-        if work.contains(.snapshot) && rows.count != queries.count { work.insert(.rows) }
-        if work.isDisjoint(with: [.snapshot, .eligibility, .rows]), eligibility != nil {
-            publishChoice()
+    private func publishResolution(_ inputs: Inputs) async {
+        let read = await service.playlist(zone: zone)
+        guard isCurrent(inputs) else { return }
+        guard let (snapshot, generation) = read, generation == inputs.generation else {
+            if hasRefreshed || presentation != nil {
+                candidates = nil
+                presentation = nil
+                didFail = true
+            }
             return
         }
-        let next = await context.eligibility()
-        guard service.generation == generation else { return }
-        if work.contains(.rows) || next.sourceKeys != eligibility?.sourceKeys {
+        guard let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: candidates),
+              isCurrent(inputs) else { return }
+        candidates = result.candidates
+        let next = Presentation(generation: generation, title: snapshot.summary.title ?? "Shared Playlist", items: result.items)
+        if presentation != next {
+            presentation = next
+            updateDerivedTrackState()
+        }
+        didFail = false
+    }
+
+    /// Reads one snapshot's candidates and chooses from live eligibility and availability.
+    private func resolve(
+        _ snapshot: CloudPlaylistSnapshot, generation: Int, inputs: Inputs, cached: Candidates?
+    ) async -> (candidates: Candidates?, items: [PlaylistItem])? {
+        let eligibility = await context.eligibility(for: inputs.candidates.sources)
+        guard isCurrent(inputs) else { return nil }
+
+        let queries = snapshot.items.map { TrackCopyQuery($0.value) }
+        let rows: [[Track]]
+        let nextCandidates: Candidates?
+        if let cached, cached.matches(snapshot.items, generation: generation, inputs: inputs.candidates) {
+            rows = cached.rows
+            nextCandidates = cached
+        } else {
             do {
-                let read = try await context.rows(for: queries, sourceKeys: next.sourceKeys)
-                guard service.generation == generation, read.count == queries.count else { return }
+                let read = try await context.rows(for: queries, sourceKeys: eligibility.sourceKeys)
+                guard isCurrent(inputs), read.count == queries.count else { return nil }
                 rows = read
+                nextCandidates = Candidates(generation: generation, inputs: inputs.candidates, items: snapshot.items, rows: rows)
             } catch is CancellationError {
-                return
+                return nil
             } catch {
+                guard isCurrent(inputs) else { return nil }
                 EnsembleLogger.error("[CloudPlaylist] reading library rows failed: \(error)")
                 rows = queries.map { _ in [] }
+                nextCandidates = nil
             }
         }
-        eligibility = next
-        publishChoice()
-    }
 
-    /// Reads the saved copy. Returns nil when there is nothing to publish: the copy is missing or the account
-    /// moved on while reading. Otherwise whether the songs (or the account) changed; only then do the queries
-    /// rebuild and the rows reset.
-    private func readSnapshot() async -> Bool? {
-        guard let (snapshot, readGeneration) = await service.playlist(zone: zone),
-              service.generation == readGeneration else {
-            // The account may have changed, or the copy isn't here (yet): never keep showing old rows.
-            if hasRefreshed || state == .loaded { markFailed() }
-            return nil
-        }
-        title = snapshot.summary.title ?? "Shared Playlist"
-        let changed = readGeneration != generation || snapshot.items != snapshotItems
-        generation = readGeneration
-        if changed {
-            snapshotItems = snapshot.items
-            queries = snapshot.items.map { TrackCopyQuery($0.value) }
-            rows = []
-        }
-        state = .loaded
-        return changed
-    }
-
-    private func markFailed() {
-        title = ""
-        generation = nil
-        snapshotItems = []
-        queries = []
-        rows = []
-        items = []
-        tracks = []
-        state = .failed
-        isLoading = false
-        hasLoadedTracks = true
-    }
-
-    /// Steps 1, 2 and 4 of design 3.2 for every song. A song with no copy gets the step 5 placeholder.
-    private func publishChoice() {
-        guard let eligibility, rows.count == queries.count else { return }
-        let chosen = zip(snapshotItems, queries).enumerated().map { index, pair -> PlaylistItem in
+        let items = zip(snapshot.items, queries).enumerated().map { index, pair in
             let (item, query) = pair
             let track = context.resolve(query, rows: rows[index], eligibility: eligibility).track
                 ?? Self.placeholder(recordName: item.recordName, query: query)
             return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
         }
-        if items != chosen {
-            items = chosen
-            tracks = chosen.map(\.track)
+        return (nextCandidates, items)
+    }
+
+    /// Captures the intended song and account from the displayed rows. A subsequent choice
+    /// may use a different copy of the song, or omit it if it was removed or can't play.
+    struct PlaybackRequest {
+        let generation: Int
+        let pageID: UUID
+        let recordName: String?
+    }
+
+    func playbackRequest(for track: Track?) -> PlaybackRequest? {
+        guard let pageID, let presentation = currentPresentation else { return nil }
+        let recordName = track.flatMap { selected in
+            presentation.items.first { $0.track.playbackIdentity == selected.playbackIdentity }?.id
         }
-        isLoading = false
-        hasLoadedTracks = true
+        guard track == nil || recordName != nil else { return nil }
+        return PlaybackRequest(generation: presentation.generation, pageID: pageID, recordName: recordName)
+    }
+
+    @discardableResult
+    func withFreshPlayback(
+        _ request: PlaybackRequest,
+        perform: @escaping @MainActor ([Track], Int) async -> Void
+    ) -> Task<Void, Never> {
+        playbackTask?.cancel()
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, pageID == request.pageID, service.generation == request.generation {
+                let inputs = inputs
+                let read = await service.playlist(zone: zone)
+                guard isCurrent(inputs) else { continue }
+                guard let (snapshot, generation) = read, generation == request.generation else { return }
+                // Bypass the display cache. A source clear can delete rows before its completion event.
+                let result = await resolve(snapshot, generation: generation, inputs: inputs, cached: nil)
+                guard isCurrent(inputs) else { continue }
+                guard let result else { return }
+                let tracks = PlaylistDetailTrackDerivation.filter(result.items.map(\.track), with: filterOptions)
+                    .filter(context.canPlay)
+                guard !tracks.isEmpty else { return }
+                let index: Int
+                if let recordName = request.recordName {
+                    guard let selected = result.items.first(where: { $0.id == recordName }),
+                          let selectedIndex = tracks.firstIndex(where: { $0.playbackIdentity == selected.track.playbackIdentity })
+                    else { return }
+                    index = selectedIndex
+                } else {
+                    index = 0
+                }
+                playbackTask = nil
+                await perform(tracks, index)
+                return
+            }
+        }
+        playbackTask = task
+        return task
     }
 
     /// The row for a song no source has: the record name as its ID and no source key.
@@ -266,8 +350,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState() {
-        PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
-            .publishChanges(filteredTracks: &filteredTracks, totalDuration: &totalDuration)
+        let next = PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
+        if derivedTracks != next { derivedTracks = next }
     }
 }
 
