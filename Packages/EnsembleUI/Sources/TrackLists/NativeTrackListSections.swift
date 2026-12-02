@@ -76,6 +76,8 @@ struct TrackListRows {
         case bottomSpacer(CGFloat)
     }
 
+    typealias IndexedTrack = (track: Track, index: Int, rowID: String?)
+
     let sections: [NativeTrackListSection]
     /// Global index of each section's first track.
     private let firstTrackIndexes: [Int]
@@ -91,23 +93,16 @@ struct TrackListRows {
 
     /// The track at `row` of `section` with its global index, or nil for a
     /// position the table still holds from before an update.
-    func track(section: Int, row: Int) -> (track: Track, index: Int)? {
-        guard sections.indices.contains(section),
-              sections[section].tracks.indices.contains(row) else { return nil }
-        return (sections[section].tracks[row], firstTrackIndexes[section] + row)
+    func track(section: Int, row: Int) -> IndexedTrack? {
+        guard sections.indices.contains(section) else { return nil }
+        let content = sections[section]
+        guard content.tracks.indices.contains(row) else { return nil }
+        let rowID = content.rowIDs.flatMap { $0.indices.contains(row) ? $0[row] : nil }
+        return (content.tracks[row], firstTrackIndexes[section] + row, rowID)
     }
 
     /// Every track in order. One section keeps the caller's array storage.
     var tracks: [Track] { sections.allTracks }
-
-    /// The `rowIDs` entry of the track at global `index`.
-    func rowID(atGlobalIndex index: Int) -> String? {
-        for (section, first) in zip(sections, firstTrackIndexes) where (first ..< first + section.tracks.count).contains(index) {
-            guard let ids = section.rowIDs, ids.indices.contains(index - first) else { return nil }
-            return ids[index - first]
-        }
-        return nil
-    }
 
     func position(ofTrackID id: String) -> (section: Int, row: Int)? {
         for (section, content) in sections.enumerated() {
@@ -232,6 +227,7 @@ enum TrackListChange: Equatable {
             }
             if detailsChanged { return .reconfigureVisibleRows }
         }
-        return old.rowState == new.rowState ? .none : .reconfigureVisibleRows
+        let rowIDsUnchanged = zip(old.rows.sections, new.rows.sections).allSatisfy { $0.rowIDs == $1.rowIDs }
+        return rowIDsUnchanged && old.rowState == new.rowState ? .none : .reconfigureVisibleRows
     }
 }

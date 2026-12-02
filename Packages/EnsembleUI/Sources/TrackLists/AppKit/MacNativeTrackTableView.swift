@@ -238,7 +238,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         /// The track shown in a flat row and its global index.
-        private func indexedTrack(atRow row: Int) -> (track: Track, index: Int)? {
+        private func indexedTrack(atRow row: Int) -> TrackListRows.IndexedTrack? {
             guard rows.indices.contains(row),
                   case let .track(section, sectionRow) = rows[row] else { return nil }
             return state.rows.track(section: section, row: sectionRow)
@@ -355,7 +355,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard case let (track, _)? = indexedTrack(atRow: row) else { return nil }
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return nil }
             return MediaDragPayload.trackPasteboardWriter(for: track, shareService: shareService)
         }
 
@@ -402,13 +402,13 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
         func configure(view: NSView?, row: Int) {
             guard let view = view as? MacNativeTrackTableCell,
-                  case let (track, globalIndex)? = indexedTrack(atRow: row) else { return }
+                  case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return }
 
             view.configure(
                 track: track,
                 content: TrackRowContent(
                     track: track,
-                    rowID: state.rows.rowID(atGlobalIndex: globalIndex),
+                    rowID: rowID,
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
@@ -418,6 +418,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                     return self.makeMenu(
                         for: track,
                         globalIndex: globalIndex,
+                        rowID: rowID,
                         resolvedActions: self.configuration.interactionModel.resolve(for: track, in: self.state.rows.tracks)
                     )
                 }
@@ -441,12 +442,12 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         @objc func tableDoubleClicked(_ sender: NSTableView) {
-            guard case let (track, globalIndex)? = indexedTrack(atRow: sender.clickedRow) else { return }
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: sender.clickedRow) else { return }
             if configuration.rechecksPlaybackOnTap, !track.isLibraryAvailable {
                 toastCenter.show(TrackActionPresentation.unavailablePlaybackToast(for: track, availability: .unavailableLibraryNotSynced))
                 return
             }
-            onTrackTap(track, globalIndex, state.rows.rowID(atGlobalIndex: globalIndex))
+            onTrackTap(track, globalIndex, rowID)
         }
 
         func tableView(
@@ -454,7 +455,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             rowActionsForRow row: Int,
             edge: NSTableView.RowActionEdge
         ) -> [NSTableViewRowAction] {
-            guard case let (track, _)? = indexedTrack(atRow: row) else { return [] }
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return [] }
             let layout = settingsManager.trackSwipeLayout
             let configured = edge == .leading ? layout.leading : layout.trailing
             let slots = MacNativeTrackTableView.appKitRowActionSlots(for: configured, edge: edge)
@@ -498,11 +499,10 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         private func makeMenu(
             for track: Track,
             globalIndex: Int,
+            rowID: String?,
             resolvedActions: TrackRowInteractionModel.ResolvedActions
         ) -> NSMenu? {
             let canRemove = configuration.interactionModel.allowsRemovalFromPlaylist(track)
-            // The ID is read now, with the track, not when the action runs.
-            let rowID = state.rows.rowID(atGlobalIndex: globalIndex)
             return NativeMediaTableActionBuilder.contextMenu(
                 for: track,
                 resolvedActions: resolvedActions,
@@ -514,10 +514,11 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func contextMenu(forRow row: Int) -> NSMenu? {
-            guard case let (track, globalIndex)? = indexedTrack(atRow: row) else { return nil }
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return nil }
             return makeMenu(
                 for: track,
                 globalIndex: globalIndex,
+                rowID: rowID,
                 resolvedActions: configuration.interactionModel.resolve(for: track, in: state.rows.tracks)
             )
         }
