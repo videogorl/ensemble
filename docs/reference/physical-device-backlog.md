@@ -1688,3 +1688,8 @@ MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of
 - iPhone and Mac: delay iCloud during foreground activation and pull-to-refresh.
   Verify Plex refresh, Spotlight on iPhone, and the Mac sync timer proceed while
   the Shared Playlist pass is still pending.
+- iPhone: while a large Shared Playlist resolves, start another queue from Siri
+  or a Watch request. Verify the later choice stays in place.
+- iPhone with a large library: tap the first song in Songs and resolve a Shared
+  Playlist with common track numbers and durations. Check start responsiveness
+  and peak memory during candidate lookup.
