@@ -1,9 +1,15 @@
 @testable import EnsembleCore
-import EnsembleCloud
+@testable import EnsembleCloud
 import XCTest
 
 @MainActor
 final class CloudPlaylistEditTests: XCTestCase {
+    func testAddWithNoConfirmedSavesAndAnUnknownResultIsUnconfirmed() {
+        XCTAssertTrue(MutationCoordinator.isUnconfirmedAdd(CloudPlaylistAddResult(unknown: 1)))
+        XCTAssertFalse(MutationCoordinator.isUnconfirmedAdd(CloudPlaylistAddResult(saved: ["saved"], unknown: 1)))
+        XCTAssertFalse(MutationCoordinator.isUnconfirmedAdd(CloudPlaylistAddResult(failed: 1)))
+    }
+
     private func plex(_ id: String, title: String = "Song", album: String = "Album", server: String = "srv") -> Track {
         Track(id: id, key: "/library/metadata/\(id)", title: title, artistName: "Artist", albumName: album,
               trackNumber: 2, duration: 200.9, sourceCompositeKey: "plex:acct:\(server):lib")
