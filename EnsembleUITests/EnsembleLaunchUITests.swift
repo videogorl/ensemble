@@ -259,7 +259,7 @@ final class SharedPlaylistsUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone layout only")
     }
 
-    override func tearDownWithError() { app.terminate() }
+    override func tearDownWithError() throws { app.terminate() }
 
     func testSharedPlaylistsStaySeparateAndOpenTheirOwnSongs() throws {
         let token = ProcessInfo.processInfo.environment[Self.tokenKey]

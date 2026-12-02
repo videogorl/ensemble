@@ -1342,3 +1342,12 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   running `skipCount` per track with no dates (stats-plan section 3); it is not synced.
 - Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
 - Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.
+
+## Suspected: the compact-to-wide shell switch can't be reached on an iPhone or iPad simulator (2026-12-01)
+
+- Evidence: `PhoneBrowseNavigation.usesSidebar` needs a window of at least 768 x 500 pt. No iPhone in landscape reaches that
+  height, and an iPad uses the native-browse shell, never the compact tabs; only an iPad Split View or Slide Over window
+  narrows its split view. The Device MCP tools offer no window resize.
+- Impact: `promoteCompactBrowseSelection` and the compact `SidebarSelection` path can't be exercised by a scripted run.
+- Next step: confirm which device class this switch targets (a foldable, per Device MCP's `fold`), and add a debug window-size
+  override or test it on that device.
