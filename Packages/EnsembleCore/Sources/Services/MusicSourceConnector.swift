@@ -12,6 +12,8 @@ public struct LibrarySyncResult: Sendable, Equatable {
     public let removedTracks: Int
     public let removedTrackRatingKeys: Set<String>
     public let removedGenres: Int
+    /// The writer ignored the whole batch because a newer pass had already committed: nothing changed.
+    public let rejectedAsStale: Bool
 
     public init(
         changedArtists: Int = 0,
@@ -22,7 +24,8 @@ public struct LibrarySyncResult: Sendable, Equatable {
         removedAlbums: Int = 0,
         removedTracks: Int = 0,
         removedTrackRatingKeys: Set<String> = [],
-        removedGenres: Int = 0
+        removedGenres: Int = 0,
+        rejectedAsStale: Bool = false
     ) {
         self.changedArtists = changedArtists
         self.changedAlbums = changedAlbums
@@ -33,7 +36,12 @@ public struct LibrarySyncResult: Sendable, Equatable {
         self.removedTracks = removedTracks
         self.removedTrackRatingKeys = removedTrackRatingKeys
         self.removedGenres = removedGenres
+        self.rejectedAsStale = rejectedAsStale
     }
+
+    /// Whether rows that name things (artists, albums, tracks) were written, which is what past plays'
+    /// names follow. Genres are left out: they are reported on every full read.
+    public var changedNames: Bool { changedArtists > 0 || changedAlbums > 0 || changedTracks > 0 }
 
     public var hasMaterialChanges: Bool {
         changedArtists > 0 || changedAlbums > 0 || changedTracks > 0 || changedGenres > 0 ||

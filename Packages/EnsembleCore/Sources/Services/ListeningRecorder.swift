@@ -110,12 +110,12 @@ final class ListeningRecorder {
     /// are never imported again.
     @MainActor
     func clearHistory() async throws {
-        active = nil
-        await lastWrite?.value
-        // Before the delete, so an import page arriving meanwhile is already filtered. Only listens that
-        // began at or before it go, so one that starts while the delete runs is kept.
+        // The cutoff and the dropped listen change together, before the first suspension, so no play
+        // that began before the cutoff can be recorded after it: the writer refuses those too.
         let cutoff = now()
         SettingsManager.setListeningHistoryClearedAt(cutoff, in: defaults)
+        active = nil
+        await lastWrite?.value
         try await repository.deleteListens(startedThrough: cutoff)
         await sync?.cleared()
     }
@@ -153,11 +153,12 @@ final class ListeningRecorder {
         )
         let repository = self.repository
         let sync = self.sync
+        let defaults = self.defaults
         let previous = lastWrite
         lastWrite = Task {
             await previous?.value
             do {
-                try await repository.record(record)
+                try await repository.record(record, clearedAt: { SettingsManager.listeningHistoryClearedAt(in: defaults) })
                 sync?.recorded(record)
             } catch {
                 EnsembleLogger.error("Listening history write failed: \(error.localizedDescription)")

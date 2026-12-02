@@ -29,7 +29,8 @@ public actor CloudSyncService {
     public nonisolated let settingsStore: SettingsCloudStore
     /// False when the build lacks the CloudKit container entitlement.
     public nonisolated let isCloudKitEnabled: Bool
-    /// The `EnsembleListening` zone's sync; nil without the entitlement or a listening log.
+    /// The `EnsembleListening` zone's sync; nil while `ListeningSyncService.isAvailable` is off, without
+    /// the entitlement, or without a listening log. Nil means nothing touches that zone.
     public nonisolated let listeningSync: ListeningSyncService?
 
     private var profileTransportState: ProfileTransportState = .unknown
@@ -48,7 +49,8 @@ public actor CloudSyncService {
         containerIdentifier: String = "iCloud.com.videogorl.ensemble",
         isCloudKitAvailable: Bool? = nil,
         directory: URL = SettingsCloudStore.defaultDirectory,
-        listeningHistory: ListeningHistoryRepositoryProtocol? = nil
+        listeningHistory: ListeningHistoryRepositoryProtocol? = nil,
+        listeningSyncAvailable: Bool = ListeningSyncService.isAvailable
     ) {
         let isAvailable = isCloudKitAvailable ?? Self.hasContainerEntitlement(containerIdentifier)
         isCloudKitEnabled = isAvailable
@@ -61,7 +63,7 @@ public actor CloudSyncService {
         // Without a readable author id (Keychain locked before first unlock) listening sync stays
         // off for this launch rather than making a second id.
         listeningSync = listeningHistory.flatMap { history in
-            guard isAvailable, let deviceID = ListeningSyncService.deviceID() else { return nil }
+            guard listeningSyncAvailable, isAvailable, let deviceID = ListeningSyncService.deviceID() else { return nil }
             return ListeningSyncService(
                 store: ListeningCloudStore(deviceID: deviceID, host: settings, directory: directory),
                 repository: history,

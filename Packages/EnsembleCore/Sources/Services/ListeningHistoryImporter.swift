@@ -40,8 +40,7 @@ public actor ListeningHistoryImporter {
     func refreshNames(source: MusicSourceIdentifier, libraryChanged: Bool) async {
         // The scan reads the whole source's log, so it runs when the library changed, and once per launch.
         guard SettingsManager.isListeningHistoryEnabled(in: defaults),
-              libraryChanged || refreshedThisLaunch.insert(source.compositeKey).inserted else { return }
-        refreshedThisLaunch.insert(source.compositeKey)
+              libraryChanged || !refreshedThisLaunch.contains(source.compositeKey) else { return }
         let clearedAt = SettingsManager.listeningHistoryClearedAt(in: defaults)
         do {
             let refresh = try await history.refreshNamesFromLibrary(
@@ -50,7 +49,12 @@ public actor ListeningHistoryImporter {
                 // Apple Music's library API does not say who the album artist is, so its plays keep theirs.
                 refreshesArtist: source.type != .appleMusic
             )
-            if !refresh.completed { EnsembleLogger.error("Listening history names were only partly refreshed") }
+            // A partial refresh is not counted as the launch's scan, so the next sync tries again.
+            if refresh.completed {
+                refreshedThisLaunch.insert(source.compositeKey)
+            } else {
+                EnsembleLogger.error("Listening history names were only partly refreshed")
+            }
             // A Clear since the refresh began leaves its days to the Clear; a stale mark is dropped.
             if !refresh.ownDays.isEmpty, SettingsManager.listeningHistoryClearedAt(in: defaults) == clearedAt {
                 await sync?.reupload(days: refresh.ownDays)

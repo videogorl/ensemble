@@ -140,6 +140,9 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     /// is heard. When the row first becomes completed, the one imported play it duplicates (same
     /// source and track, nearest in time within the track's length) is removed.
     func record(_ listen: ListenRecord) async throws
+    /// As `record(_:)`, but a listen that started at or before `clearedAt` (read inside the write) is
+    /// not stored, so a play still in flight when a Clear lands never reappears in the cleared log.
+    func record(_ listen: ListenRecord, clearedAt: @escaping @Sendable () -> Date?) async throws
     /// Stores imported listens in one save. A listen without a duration takes its duration, genres
     /// and year from the library row with the same source and track key, when there is one. Skips
     /// ids already stored and any play an `ensemble` row already covers (same source and track,
@@ -231,6 +234,10 @@ public struct CountDelta: Sendable, Equatable {
 }
 
 extension ListeningHistoryRepositoryProtocol {
+    public func record(_ listen: ListenRecord, clearedAt: @escaping @Sendable () -> Date?) async throws {
+        try await record(listen)
+    }
+
     public func refreshNamesFromLibrary(
         sourceCompositeKey: String, ownDeviceID: String?, calendar: Calendar, refreshesArtist: Bool
     ) async throws -> ListenNameRefresh { ListenNameRefresh() }
@@ -264,9 +271,12 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         self.writer = coreDataStack.newBackgroundContext()
     }
 
-    public func record(_ listen: ListenRecord) async throws {
+    public func record(_ listen: ListenRecord) async throws { try await record(listen, clearedAt: { nil }) }
+
+    public func record(_ listen: ListenRecord, clearedAt: @escaping @Sendable () -> Date?) async throws {
         try await write { context in
-            try Self.upsert(listen, in: context)
+            if let cutoff = clearedAt(), listen.startedAt <= cutoff { return }
+            try Self.upsert(listen, in: context, keepsNames: true)
             if context.hasChanges {
                 try context.save()
                 Self.didChange()
@@ -299,7 +309,7 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
 
     /// Inserts or updates the row with this id. Returns whether anything differed.
     @discardableResult
-    private static func upsert(_ listen: ListenRecord, in context: NSManagedObjectContext, neverGoesBackwards: Bool = false) throws -> Bool {
+    private static func upsert(_ listen: ListenRecord, in context: NSManagedObjectContext, neverGoesBackwards: Bool = false, keepsNames: Bool = false) throws -> Bool {
         let request = CDListen.fetchRequest()
         // A synced row's id is `<author>:<uuid>`; this device's rows from before ids named an author
         // are stored under the bare `<uuid>`, and are the same row.
@@ -314,9 +324,9 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         }
         let wasCompleted = stored?.completed ?? false
         let row = stored ?? CDListen(context: context)
-        // Names are set when a play is first stored and corrected from the library afterwards;
-        // updating its progress or completion must not write the snapshot's names back over them.
-        let names = stored.map { ($0.title, $0.artistName, $0.albumName) }
+        // A local progress update must not write the recorder's snapshot names back over a library
+        // correction; a row from another device may carry newer names and replaces them.
+        let names = keepsNames ? stored.map { ($0.title, $0.artistName, $0.albumName) } : nil
         fill(row, from: listen)
         if let names { (row.title, row.artistName, row.albumName) = names }
         if listen.completed, !wasCompleted, listen.origin == .ensemble {
@@ -427,6 +437,11 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                     )
                     if page.rows == 0 { break }
                     offset += page.rows
+                    if context.hasChanges {
+                        try context.save()
+                        Self.didChange()
+                    }
+                    // Counted only once the page is saved, so a failed save leaves nothing claimed.
                     for row in page.changedRows {
                         result.changed += 1
                         // Only a row this device wrote goes back up; each device corrects and uploads its own.
@@ -435,10 +450,6 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
                             || ownDeviceID.map({ row.id.hasPrefix($0 + ListenRecord.authorSeparator) }) == true {
                             result.ownDays.insert(calendar.startOfDay(for: row.startedAt))
                         }
-                    }
-                    if context.hasChanges {
-                        try context.save()
-                        Self.didChange()
                     }
                 } catch {
                     // What earlier pages committed still counts; the rest is tried again next time.
@@ -475,17 +486,20 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         for row in page {
             guard let track = library[row.trackKey], let libraryTitle = usable(track.title),
                   looselyEqual(row.title, libraryTitle) else { continue }
+            // The current related objects first: the album's artist row is what playback reads.
+            let artists = [track.album?.artist?.name, track.album?.albumArtist, track.album?.artistName].compactMap(usable)
+            let albums = [track.album?.title, track.albumName].compactMap(usable)
+            // A reused track key can name another song with the same title: the play must also keep
+            // its album (an artist rename or merge) or its artist (an album rename). Neither: keep the snapshot.
+            guard albums.contains(where: { looselyEqual(row.albumName ?? "", $0) })
+                || artists.contains(where: { looselyEqual(row.artistName ?? "", $0) }) else { continue }
             var differs = false
             if row.title != libraryTitle { row.title = libraryTitle; differs = true }
-            // The current related objects first: the album's artist row is what playback reads.
-            if refreshesArtist,
-               let artist = [track.album?.artist?.name, track.album?.albumArtist, track.album?.artistName]
-                   .lazy.compactMap(usable).first,
-               row.artistName != artist {
+            if refreshesArtist, let artist = artists.first, row.artistName != artist {
                 row.artistName = artist
                 differs = true
             }
-            if let album = [track.album?.title, track.albumName].lazy.compactMap(usable).first, row.albumName != album {
+            if let album = albums.first, row.albumName != album {
                 row.albumName = album
                 differs = true
             }
@@ -494,9 +508,11 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         return (page.count, changedRows)
     }
 
-    /// The text when it has anything but whitespace; an empty name never replaces a stored one.
+    /// The text when it is a real name: an empty one, or one of the app's placeholders, is missing and
+    /// never replaces a stored name.
     private static func usable(_ text: String?) -> String? {
-        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !["Unknown Album", "Unknown Artist"].contains(text) else { return nil }
         return text
     }
 

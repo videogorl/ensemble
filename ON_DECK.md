@@ -5,6 +5,24 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
+
+`ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so
+nothing touches the `EnsembleListening` zone. An existing zone, its records, the persisted `listening-cloud.json` and
+any pending `EnsembleListening` changes in the settings engine state are left as they are. Redesign Clear around a
+per-device cleared-at marker before switching it on, and decide what to do with that file. Open review findings
+(from the re-review, not fixed):
+
+- A stale pre-Clear payload can be handed to CloudKit when a Clear lands while a batch is being built (the batch's
+  rows are read before the Clear and sent after it).
+- A queued delete can be consumed by, or applied to, another iCloud account after an account change.
+- A restored app-data snapshot can delete the original phone's records: `listening-cloud.json` and the author id
+  are not scoped to the account or the install.
+- Same-day delete then save ordering in the engine state is not proven.
+- A direct zone read (`fetchChanges`) can commit rows across an account or zone reset.
+- A synced upsert keeps old names on another device: another device's later correction is applied, but its older
+  copy can restore an old name until the next library sync.
+
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
 - Evidence: `build-for-testing` with the package's `EnsembleCore` scheme for iOS Simulator fails at

@@ -1,8 +1,21 @@
 import CloudKit
+import EnsemblePersistence
 import XCTest
 @testable import EnsembleCore
 
 final class CloudSyncServiceTests: XCTestCase {
+    func testListeningSyncIsOffSoNothingTouchesTheListeningZone() {
+        XCTAssertFalse(ListeningSyncService.isAvailable)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let service = CloudSyncService(
+            isCloudKitAvailable: false, directory: directory, listeningHistory: ListeningHistoryRepository(coreDataStack: .inMemory())
+        )
+        // An enabled store cannot be made without the container entitlement, so this checks the constant
+        // that gates creation and the nil that follows; the gate itself is one `guard` in `init`.
+        XCTAssertNil(service.listeningSync, "no listening sync means no zone handler, zone save, fetch or delete")
+    }
+
     func testUnavailableCloudKitTransportDoesNotAttemptCloudOperations() async {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

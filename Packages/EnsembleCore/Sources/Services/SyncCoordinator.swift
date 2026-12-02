@@ -3693,7 +3693,10 @@ private extension SyncCoordinator {
         if libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true {
             libraryChanges?.send(.catalogChanged)
         }
-        requestListeningHistoryImport(for: source, libraryChanged: libraryResult?.hasMaterialChanges == true)
+        // A rejected (stale) library apply wrote nothing, so there is nothing for plays to follow.
+        if libraryResult?.rejectedAsStale != true {
+            requestListeningHistoryImport(for: source, libraryChanged: libraryResult?.changedNames == true)
+        }
         if playlistResult?.rejectedAsStale == true {
             return .partial(message: "A newer playlist read superseded this one; playlists will be read again.")
         }
