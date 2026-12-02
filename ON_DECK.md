@@ -5,16 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: a merged artist's page header counts every source's copy (2026-12-02)
-
-- Evidence: on the iPhone 16 Pro, the merged Panic! At The Disco page header said "16 albums • 128 songs" while its
-  context menu said "14 albums, 116 songs". `ArtistDetailView.artistStatsLine` counts
-  `ArtistDetailDisplaySnapshot.studioAlbums` and `trackCount`, both built from every source's unmerged copies,
-  while the album grid groups with `DisplayAlbum.group` and Play uses `MergingProjection.tracks`.
-- Impact: merged artists show inflated album and song counts on their page; single-source artists are unaffected.
-- Next step: count `DisplayAlbum.group(...)` for the album figures and `detailTracks.count` for songs in the header,
-  then check a merged and a single-source artist.
-
 ## Suspected: a playlist's Download item flips between opens with no change (2026-12-02)
 
 - Evidence: on the iPhone 17 Pro simulator (iOS 27), "hearty test playlist" (106 songs) showed "Remove Download"

@@ -846,7 +846,6 @@ enum UIKitMediaMenuRenderer {
                     UIAction(
                         title: row.title,
                         subtitle: row.subtitle,
-                        image: UIImage(systemName: row.systemImage),
                         attributes: .disabled
                     ) { _ in }
                 }
@@ -889,7 +888,6 @@ enum AppKitMediaMenuRenderer {
             for row in section.rows {
                 let item = NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
                 item.subtitle = row.subtitle
-                item.image = NSImage(systemSymbolName: row.systemImage, accessibilityDescription: nil)
                 item.isEnabled = false
                 menu.addItem(item)
             }

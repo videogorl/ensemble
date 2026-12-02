@@ -34,7 +34,9 @@ public struct MediaItemStats: Equatable, Sendable {
         MediaItemStats(
             trackCount: songs.count,
             albumCount: albumCount,
-            duration: songs.reduce(0) { $0 + $1.duration },
+            // Whole seconds: a sum of fractional lengths changes with the songs' order, and a reload that only
+            // reorders them must compare equal, or an open menu rebuilds and jumps back to its top.
+            duration: songs.reduce(0) { $0 + $1.duration }.rounded(),
             playCount: countsPlays ? allCopies.reduce(0) { $0 + $1.playCount } : nil,
             downloadedCount: songs.filter { $0.localFilePath != nil }.count
         )

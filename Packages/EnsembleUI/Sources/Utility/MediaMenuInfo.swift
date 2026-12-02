@@ -1,5 +1,4 @@
 import EnsembleCore
-import EnsembleDesignTokens
 import EnsembleDomain
 import SwiftUI
 
@@ -7,7 +6,6 @@ import SwiftUI
 struct MediaMenuInfoRow: Hashable {
     let title: String
     var subtitle: String?
-    let systemImage: String
 }
 
 /// A titled group of read-only rows, rendered after an item's actions.
@@ -39,29 +37,24 @@ enum MediaMenuInfo {
             let songs = count(trackCount, "song")
             rows.append(MediaMenuInfoRow(
                 title: stats.albumCount.map { "\(count($0, "album")), \(songs)" } ?? songs,
-                subtitle: trackCount > 0 ? MediaFormatters.collectionDuration(stats.duration) : nil,
-                systemImage: stats.albumCount == nil ? EnsembleDesign.Icon.playlist : EnsembleDesign.Icon.album
+                subtitle: trackCount > 0 ? MediaFormatters.collectionDuration(stats.duration) : nil
             ))
         } else {
-            rows.append(MediaMenuInfoRow(
-                title: MediaFormatters.trackClock(stats.duration),
-                systemImage: EnsembleDesign.Icon.clock
-            ))
+            rows.append(MediaMenuInfoRow(title: MediaFormatters.trackClock(stats.duration)))
         }
         if let playCount = stats.playCount {
-            rows.append(MediaMenuInfoRow(title: StatsFormat.plays(playCount), systemImage: EnsembleDesign.Icon.play))
+            rows.append(MediaMenuInfoRow(title: StatsFormat.plays(playCount)))
         }
         if stats.downloadedCount > 0 {
             let total = stats.trackCount ?? 1
             rows.append(MediaMenuInfoRow(
-                title: stats.downloadedCount >= total ? "Downloaded" : "\(stats.downloadedCount) of \(total) downloaded",
-                systemImage: EnsembleDesign.Icon.downloaded
+                title: stats.downloadedCount >= total ? "Downloaded" : "\(stats.downloadedCount) of \(total) downloaded"
             ))
         }
         return rows
     }
 
-    /// One row per source, ordered by merging priority; numbered when there is more than one.
+    /// One row per source, ordered by merging priority.
     @MainActor
     static func sourceRows(_ sourceKeys: [String?], deps: DependencyContainer) -> [MediaMenuInfoRow] {
         var seen = Set<String>()
@@ -69,20 +62,14 @@ enum MediaMenuInfo {
             sourceKeys.compactMap { $0 }.filter { seen.insert($0).inserted },
             sourceKey: { $0 }
         )
-        let labels = keys.compactMap { key -> String? in
+        return keys.compactMap { key -> MediaMenuInfoRow? in
             guard let sourceType = MediaSourceIdentity.sourceType(from: key),
                   let presentation = deps.accountManager.sourcePresentation(for: key) else { return nil }
-            return mediaDetailSourceLabel(
+            return MediaMenuInfoRow(title: mediaDetailSourceLabel(
                 sourceType: sourceType,
                 presentation: presentation,
                 demoModeEnabled: deps.settingsManager.demoModeEnabled
-            )
-        }
-        return labels.enumerated().map { index, label in
-            MediaMenuInfoRow(
-                title: label,
-                systemImage: labels.count > 1 ? "\(index + 1).circle" : EnsembleDesign.Icon.server
-            )
+            ))
         }
     }
 
@@ -114,7 +101,6 @@ struct MediaMenuInfoSections: View {
                             if let subtitle = row.subtitle {
                                 Text(subtitle)
                             }
-                            Image(systemName: row.systemImage)
                         }
                         .disabled(true)
                     }

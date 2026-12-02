@@ -1554,6 +1554,15 @@ final class EnsembleUITests: XCTestCase {
             let rows = MediaMenuInfo.rows(for: stats).map { [$0.title, $0.subtitle].compactMap { $0 }.joined(separator: " · ") }
             XCTAssertEqual(rows, expected, name)
         }
+
+        // A reload that only reorders the songs must compare equal, or an open menu rebuilds and jumps to its top.
+        let lengths: [TimeInterval] = [0.1, 0.2, 0.3, 100.7, 233.456, 61.03]
+        let songs = lengths.enumerated().map { Track(id: "\($0)", key: "\($0)", title: "\($0)", duration: $1) }
+        XCTAssertNotEqual(lengths.reduce(0, +), lengths.reversed().reduce(0, +))
+        XCTAssertEqual(
+            MediaItemStats.collection(songs: songs, allCopies: songs),
+            MediaItemStats.collection(songs: songs.reversed(), allCopies: songs.reversed())
+        )
     }
 
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {

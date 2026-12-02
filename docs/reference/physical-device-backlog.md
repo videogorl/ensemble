@@ -1798,11 +1798,15 @@ Still owed:
 
 - iPhone: a merged album and playlist with two or more sources, checking that Sources is numbered in your merging
   order and that plays add up across copies.
-- iPhone: whether the three-source Sources order above matches your merging order (the menu was read, the order
-  in Settings was not).
+- iPhone: whether the three-source Sources order matches your merging order (the menu was read, the order in
+  Settings was not).
 
 On the iPhone 16 Pro (build 202612021147.9801), the merged Panic! At The Disco artist card's menu showed
 "14 albums, 116 songs, 6 hr 30 min", "408 plays", "7 of 116 downloaded", and Sources "Music · Minibar",
-"Music · Hiigel-Server", "Apple Music". The artist page header said "16 albums • 128 songs"; see ON_DECK for why.
+"Music · Hiigel-Server", "Apple Music". The artist page header said "16 albums • 128 songs" because it counted every source's copy.
+
+On build 202612021309.1728 the same page's header said "14 albums • 116 songs", its ⋯ menu showed the same Stats and
+Sources, menu rows had no icons, and a Viva Las Vengeance album menu stayed where it was scrolled (it had jumped
+back to the top before, from a song-length total that changed with the songs' order).
 - iPad and Mac: sidebar pin menus show Stats on first open.
 - Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.

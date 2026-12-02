@@ -337,6 +337,8 @@ public struct ArtistDetailView: View {
                 candidates: displayArtist.artists.compactMap { $0.hiddenCandidate(deps: dependencies) },
                 identity: displayArtist.isMerged ? nil : HiddenMediaIdentity(viewModel.artist)
             )
+
+            MediaMenuInfoSections.artists(displayArtist.artists, deps: dependencies)
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
@@ -599,8 +601,9 @@ public struct ArtistDetailView: View {
         )
     }
 
+    /// Counts songs once across merged sources, matching what Play queues.
     private var detailTrackCount: Int {
-        detailSnapshot.trackCount
+        detailTracks.count
     }
 
     private var detailFavoritedTracks: [Track] {
@@ -1004,8 +1007,13 @@ public struct ArtistDetailView: View {
         }
     }
 
+    /// Counts albums as the grids show them, one per merged group.
     private var artistStatsAlbumText: String {
-        artistStatsAlbumText(albumCount: detailStudioAlbums.count, singlesAndEPCount: detailSinglesAndEPs.count)
+        let preferences = settingsManager.mergingPreferences
+        return artistStatsAlbumText(
+            albumCount: DisplayAlbum.group(detailStudioAlbums, preferences: preferences).count,
+            singlesAndEPCount: DisplayAlbum.group(detailSinglesAndEPs, preferences: preferences).count
+        )
     }
 
     private func artistStatsAlbumText(albumCount: Int, singlesAndEPCount: Int) -> String {
