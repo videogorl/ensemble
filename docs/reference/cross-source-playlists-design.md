@@ -360,12 +360,19 @@ Section 8's decisions stand; the choices still open are at the end of this secti
 (`CKShare(rootRecord:)` on the playlist record), not a zone-wide share: with a zone-wide
 share any editor could delete the playlist record, and Apple lets only the owner delete a
 hierarchy's root (decision 5). Every song record is saved with the playlist record as its
-parent, from stage 1 on, because only records under the root are shared. The spike tested
-zone-wide shares, so "spike N" below is evidence for the store and conflict behaviour but
-not for this share type: **a second two-account spike must confirm** that a participant
-cannot delete the root, how leaving, removal and stop-sharing look in the shared database,
-and how a root with thousands of children shares and is joined. Until it has run, treat
-those points below as assumptions.
+parent, from stage 1 on, because only records under the root are shared. The first spike tested
+zone-wide shares. A [second two-account spike](../investigations/2026-12-02-cloudkit-hierarchy-sharing-spike.md)
+(2026-12-02) confirmed this share type:
+
+- A participant cannot delete the root: `referenceViolation` (31) while it has songs,
+  `permissionFailure` (10) when it has none. Treat both as "not allowed", never as "gone".
+- Saving a song under the root advances the root's change tag. Any root save (share,
+  rename) fetches the root immediately beforehand and retries once on `serverRecordChanged`.
+- A participant's song without a parent is refused (`permissionFailure`).
+- Leaving, being removed and the owner stopping sharing all reach the participant as a
+  shared-database deletion plus `zoneNotFound`. Rejoining by the same link works.
+- In the shared database the zone's `share` is nil; the share is reached through the root.
+- Not tested: a playlist with thousands of songs, and a link share with edit access.
 
 #### Store: one store, two databases
 
@@ -494,7 +501,7 @@ crafted zone name stand in for another playlist.
   authoritative deletion in the same account generation and this device didn't just leave it.
   A failed edit on such a playlist says "No longer shared with you". The owner removes one
   person only from an invited-only share; link access is revoked by turning the link off.
-  The spike didn't remove a single participant; **assumed the same, checked in slice B.**
+  Removing one participant looks the same to them as stopping sharing (second spike).
 - **4.2's evidence, per database.** Only a deletion in the shared database's feed or a
   complete nil-token shared listing that omits a zone removes a joined playlist's cache.
   A missing zone on one read keeps the cache and clears the tokens until the listing
@@ -588,7 +595,7 @@ account change. Add, Debug only:
 - A shared database per user, listing the other users' zones they have joined, with a feed
   and deletions like the private one.
 - Members and their permission per zone. A view-only member's writes fail with
-  `permissionFailure`, and so does any member deleting the playlist record. Removing a member, stopping sharing or deleting the zone gives each
+  `permissionFailure`. Any member deleting the playlist record gets `referenceViolation` while it has songs and `permissionFailure` when it has none. Saving a song under the root advances the root's change tag. Removing a member, stopping sharing or deleting the zone gives each
   member a shared-feed deletion and `zoneNotFound` on reads, as in spike 7.
 - Share info supplied directly, because `CKShare.Participant` can't be built offline.
 - Actions: `memoryshare&title=&with=user-b&permission=edit|view`, `memoryunshare&title=&with=`
