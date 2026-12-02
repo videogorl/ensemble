@@ -447,7 +447,7 @@ final class StatsUITests: XCTestCase {
             // The breakdown's top edge under the pinned bar. If that did not move the page, swipe.
             let breakdown = el("insights.detail.breakdown")
             let startY = breakdown.exists ? breakdown.frame.minY : 0
-            let barBottom = (el("stats.period.bar").exists ? el("stats.period.bar").frame.maxY : app.navigationBars.firstMatch.frame.maxY) + 8
+            let barBottom = (el("stats.period.title").exists ? el("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY) + 8
             _ = scrollTo("insights.detail.breakdown")
             for _ in 0..<6 where breakdown.exists && abs(breakdown.frame.minY - barBottom) > 30 { scrollContent(by: breakdown.frame.minY - barBottom) }
             if breakdown.exists, abs(breakdown.frame.minY - startY) < 5 { app.swipeUp() }
@@ -518,9 +518,11 @@ final class StatsUITests: XCTestCase {
             if png == previous { break }
             previous = png
         }
-        let pinned = el("stats.period.bar")
+        // The bar's container is not always an element of its own; its date label always is.
+        let pinned = el("stats.period.title")
         let navBottom = app.navigationBars.firstMatch.frame.maxY
-        check(pinned.exists && abs(pinned.frame.minY - navBottom) < 24, "the period bar stays pinned under the navigation bar while the page is scrolled (bar minY \(Int(pinned.frame.minY)), nav bottom \(Int(navBottom)))")
+        let pinnedTop = pinned.exists ? pinned.frame.minY : -1
+        check(pinned.exists && pinnedTop >= navBottom - 4 && pinnedTop < navBottom + 40, "the period bar stays pinned under the navigation bar while the page is scrolled (label minY \(Int(pinnedTop)), nav bottom \(Int(navBottom)))")
         if let last = insightIdentifiers().last {
             check(el(last).frame.maxY <= visibleBottom + 1, "the Insights teaser's last card ends above the mini player (\(Int(el(last).frame.maxY)) vs \(Int(visibleBottom)))")
         }
@@ -537,7 +539,7 @@ final class StatsUITests: XCTestCase {
             guard scrollTo(id) else { log("FAIL could not scroll \(id) into view"); XCTFail("could not scroll \(id) into view"); continue }
             // The section's heading just under the pinned bar, so the whole section is above the mini player.
             let title = app.staticTexts[heading].firstMatch
-            let top = (el("stats.period.bar").exists ? el("stats.period.bar").frame.maxY : app.navigationBars.firstMatch.frame.maxY) + 8
+            let top = (el("stats.period.title").exists ? el("stats.period.title").frame.maxY + 8 : app.navigationBars.firstMatch.frame.maxY) + 8
             for _ in 0..<6 where title.exists && abs(title.frame.minY - top) > 24 { scrollContent(by: title.frame.minY - top) }
             Thread.sleep(forTimeInterval: 1)
             shot("10-stats-month-top-\(name)")
@@ -591,7 +593,7 @@ final class StatsUITests: XCTestCase {
     private func scrollFullyVisible(_ identifier: String) -> Bool {
         guard scrollTo(identifier) else { return false }
         var top = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
-        if el("stats.period.bar").exists { top = max(top, el("stats.period.bar").frame.maxY) }
+        if el("stats.period.title").exists { top = max(top, el("stats.period.title").frame.maxY + 8) }
         top += 8
         let bottom = visibleBottom
         func isPlaced(_ frame: CGRect) -> Bool {
