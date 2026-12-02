@@ -1432,3 +1432,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   step 1, so Stats did not introduce it. `swift test --filter SyncCoordinatorExecutionTests` passes all 12 tests
   alone, so an earlier test in the full run leaves state behind. Impact: no agent can run the whole Core suite;
   filtered runs hide it. Next step: bisect by test class to find the test that leaves the state.
+
+## Suspected: a renamed Plex artist keeps its old name in the mini-player and a Recently Played tile (2026-12-02)
+
+- Evidence: after "Panic At The Disco" was renamed "Panic! At The Disco" on the Plex server and the iPhone 16 Pro
+  synced (build 8ada82c8), the Artists list, search, the artist page and Stats showed the new name, but the
+  mini-player (a track queued before the rename) and one Feed Recently Played tile still read "Panic At The Disco".
+  Impact: cosmetic and probably self-healing once the queue or hub is rebuilt. Next step: check whether the saved
+  queue and the hub tile ever refresh their names from the library rows.
+- Also seen in the same database: three `CDTrack.artistName` values with a stray trailing character
+  ("Panic! at the Disco愀", "…琀", "…t"), one track each. Next step: read those tracks' tags on their server to
+  tell a server tagging fault from a decoding fault in the Plex mapper.
