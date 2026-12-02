@@ -9,8 +9,8 @@ protocol ListeningSyncing: AnyObject, Sendable {
     var deviceID: String { get }
     /// A row was written or updated.
     func recorded(_ listen: ListenRecord)
-    /// The log was cleared on this device.
-    func cleared() async
+    /// The log was cleared on this device, with every play started at or before `cutoff`.
+    func cleared(at cutoff: Date) async
 }
 
 /// The cloud side of the listening sync, so the service is tested without CloudKit.
@@ -18,10 +18,12 @@ protocol ListeningCloudStoring: Sendable {
     func configure(
         payload: @escaping ListeningCloudStore.PayloadProvider,
         incoming: @escaping ListeningCloudStore.IncomingHandler,
+        marker: @escaping ListeningCloudStore.MarkerHandler,
+        emptyPayload: Data,
         reset: @escaping @Sendable () async -> Void
     ) async
     func markDirty(days: [String]) async
-    func deleteOwnRecords() async
+    func saveMarker(_ date: Date) async
     func sendPending() async
     func start() async
     func fetchChanges() async throws
@@ -118,12 +120,6 @@ struct KeychainAuthorID: ListeningAuthorIDStoring {
 /// id; a row that arrived from elsewhere is never uploaded again because its id names another
 /// author. History imported from Plex is not synced; each device reads it from the server.
 public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
-    /// Listening history does not sync through iCloud yet: while false, `CloudSyncService` never makes
-    /// this service or its zone store, so nothing is uploaded to, read from or deleted in the
-    /// `EnsembleListening` zone (an existing zone and `listening-cloud.json` are left as they are).
-    /// Clear over iCloud is to be redesigned; see docs/reference/stats-plan.md.
-    public static let isAvailable = false
-
     private static let deviceIDKey = "listeningSyncDeviceID"
     private static let backfilledKey = "listeningSyncBackfilled"
 
@@ -186,6 +182,8 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         await store.configure(
             payload: { [weak self] day in try await self?.payload(forDay: day) },
             incoming: { [weak self] days in await self?.apply(days) ?? false },
+            marker: { [weak self] date in await self?.clearLocally(through: date) ?? false },
+            emptyPayload: (try? ListeningDayCodec.encode([])) ?? Data(),
             reset: { [weak self] in await self?.markAllDays() }
         )
         if !defaults.bool(forKey: Self.backfilledKey), await markAllDays() {
@@ -234,10 +232,26 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
         await store.markDirty(days: starts.map { ListeningDay.key(for: $0, calendar: calendar) })
     }
 
-    /// Clear deletes this device's day records from iCloud and nothing else; other devices' records
-    /// stay, and `apply` refuses their rows from before the Clear.
-    func cleared() async {
-        await store.deleteOwnRecords()
+    /// Clear tells every device through one shared marker; nothing is deleted from iCloud. This
+    /// device's days upload again without the cleared plays, and `apply` refuses other devices'
+    /// rows from before the Clear.
+    func cleared(at cutoff: Date) async {
+        await store.saveMarker(cutoff)
+    }
+
+    /// Another device cleared the log at `date`: the same Clear here. The cutoff moves first, so
+    /// nothing from before it is written meanwhile; a date in the future counts as now.
+    func clearLocally(through date: Date) async -> Bool {
+        let cutoff = min(date, Date())
+        let known = SettingsManager.listeningHistoryClearedAt(in: defaults)
+        SettingsManager.setListeningHistoryClearedAt(max(known ?? cutoff, cutoff), in: defaults)
+        do {
+            try await repository.deleteListens(startedThrough: cutoff)
+            return true
+        } catch {
+            EnsembleLogger.error("Listening sync: could not apply a Clear from another device: \(error.localizedDescription)")
+            return false
+        }
     }
 
     // MARK: - Store callbacks

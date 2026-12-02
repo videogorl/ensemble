@@ -4,10 +4,13 @@ import XCTest
 final class ListeningCloudStateTests: XCTestCase {
     private let fields = Data("system".utf8)
 
+    private func date(_ seconds: TimeInterval) -> Date { Date(timeIntervalSince1970: seconds) }
+
     func testRecordNamesRoundTripOnlyForTheOwningDevice() {
         let name = ListeningCloudRecord.recordName(deviceID: "dev-1", day: "2026-12-01")
         XCTAssertEqual(ListeningCloudRecord.day(ofRecordNamed: name, deviceID: "dev-1"), "2026-12-01")
         XCTAssertNil(ListeningCloudRecord.day(ofRecordNamed: name, deviceID: "dev-2"))
+        XCTAssertNil(ListeningCloudRecord.day(ofRecordNamed: ListeningCloudRecord.markerName, deviceID: "dev-1"))
     }
 
     func testAnEditDuringASaveKeepsTheDayPending() {
@@ -23,71 +26,93 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertEqual(state.systemFields["d.1"], fields)
     }
 
-    func testClearDeletesEveryRecordOfThisDeviceAndCancelsUnsentDays() {
+    func testTheMarkerOnlyMovesForwardWhateverTheSource() {
+        // Each step is a marker seen from the server or made by a Clear; the later date wins.
         var state = ListeningCloudState()
-        state.markDirty("d.1")
-        state.confirmSaved("d.1", systemFields: fields, sentVersion: state.pendingSaves["d.1"])
-        state.markDirty("d.2") // never reached the server
-
-        state.deleteAllOwn()
-        XCTAssertEqual(state.pendingDeletes, ["d.1", "d.2"], "a day whose first save is queued is deleted too")
-        XCTAssertTrue(state.pendingSaves.isEmpty)
-
-        // A mark for a day never cancels the delete on its own; the store drops it only when a
-        // save with post-Clear rows is built.
-        state.markDirty("d.1")
-        XCTAssertEqual(state.pendingDeletes, ["d.1", "d.2"])
-        XCTAssertNotNil(state.pendingSaves["d.1"])
-
-        state.deleteAllOwn()
-        state.confirmDeleted("d.1")
-        state.confirmDeleted("d.2")
-        XCTAssertTrue(state.pendingDeletes.isEmpty)
-        XCTAssertNil(state.systemFields["d.1"])
+        XCTAssertNil(state.marker)
+        let steps: [(seen: TimeInterval, fromServer: Bool, expected: TimeInterval, pending: Bool)] = [
+            (100, true, 100, false),   // learned from the server: nothing to send
+            (50, true, 100, true),     // an older server copy: ours is later, so it is sent again
+            (200, false, 200, true),   // a Clear here
+            (150, false, 200, true),   // an older Clear never lowers it
+            (200, true, 200, false),   // the server took ours
+            (300, true, 300, false),   // a later one from another device
+        ]
+        for step in steps {
+            if step.fromServer {
+                state.receiveMarker(date(step.seen), systemFields: fields)
+            } else {
+                state.clear(at: date(step.seen))
+            }
+            XCTAssertEqual(state.marker, date(step.expected), "after \(step)")
+            XCTAssertEqual(state.markerPending, step.pending, "after \(step)")
+        }
     }
 
-    func testAccountOrZoneLossForgetsServerStateButKeepsUnsentDays() {
+    func testAMarkerSavedWhileALaterClearWasQueuedStaysPending() {
+        var state = ListeningCloudState()
+        state.clear(at: date(100))
+        state.clear(at: date(200)) // another Clear while the first save was in flight
+        state.confirmMarker(date(100), systemFields: fields)
+        XCTAssertTrue(state.markerPending)
+        state.confirmMarker(date(200), systemFields: fields)
+        XCTAssertFalse(state.markerPending)
+    }
+
+    func testLosingTheZoneForgetsServerStateButKeepsUnsentDaysAndTheMarker() {
         var state = ListeningCloudState()
         state.markDirty("d.1")
         state.confirmSaved("d.1", systemFields: fields, sentVersion: state.pendingSaves["d.1"])
         state.markDirty("d.2")
         state.unapplied = ["other.1"]
-
-        state.pendingDeletes = ["d.0"]
         state.changeToken = Data("token".utf8)
+        state.receiveMarker(date(100), systemFields: fields)
 
-        state.forgetServerState(keepingDeletes: true)
+        state.forgetServerState()
         XCTAssertTrue(state.systemFields.isEmpty)
         XCTAssertTrue(state.unapplied.isEmpty)
         XCTAssertNil(state.changeToken)
         XCTAssertNotNil(state.pendingSaves["d.2"])
-        XCTAssertEqual(state.pendingDeletes, ["d.0"], "queued deletes survive a sign-out")
-
-        state.forgetServerState(keepingDeletes: false)
-        XCTAssertTrue(state.pendingDeletes.isEmpty, "a deleted zone has nothing left to delete")
+        XCTAssertEqual(state.marker, date(100))
+        XCTAssertTrue(state.markerPending, "a deleted zone holds no marker; ours is sent again")
     }
 
-    func testAStateFileFromTheBuildWithItsOwnEngineStillLoads() throws {
-        // That build stored its own engine's state here; the shared engine ignores it, and the
-        // unsent days and record bookkeeping survive.
-        let old = #"{"engineState":"AAAA","systemFields":{"d.1":"AAAA"},"pendingSaves":{"d.2":3},"pendingDeletes":[],"unapplied":["x.1"]}"#
+    func testAnotherAccountTrustsNothingFromTheOldOne() {
+        var state = ListeningCloudState()
+        state.accountID = "old"
+        state.markDirty("d.1")
+        state.changeToken = Data("token".utf8)
+        state.confirmSaved("d.1", systemFields: fields, sentVersion: nil)
+        state.clear(at: date(100))
+
+        state.resetForAccount("new")
+        XCTAssertEqual(state.accountID, "new")
+        XCTAssertNil(state.marker, "the old account's marker is neither believed nor sent")
+        XCTAssertFalse(state.markerPending)
+        XCTAssertNil(state.changeToken)
+        XCTAssertTrue(state.systemFields.isEmpty)
+        XCTAssertNotNil(state.pendingSaves["d.1"], "this device's own days still upload")
+    }
+
+    func testAnUnknownAccountKeepsAClearMadeHere() {
+        var state = ListeningCloudState()
+        state.clear(at: date(100)) // no account was known yet
+        state.resetForAccount("first")
+        XCTAssertEqual(state.marker, date(100))
+        XCTAssertTrue(state.markerPending)
+    }
+
+    func testAStateFileFromAnOlderBuildStillLoadsWithoutQueuedDeletes() throws {
+        // Older builds stored their own engine state and queued deletes here: both are ignored, and
+        // the unsent days and record bookkeeping survive.
+        let old = #"{"engineState":"AAAA","systemFields":{"d.1":"AAAA"},"pendingSaves":{"d.2":3},"pendingDeletes":["d.0"],"unapplied":["x.1"]}"#
         let state = try JSONDecoder().decode(ListeningCloudState.self, from: Data(old.utf8))
         XCTAssertEqual(state.pendingSaves, ["d.2": 3])
         XCTAssertEqual(state.systemFields.keys.sorted(), ["d.1"])
         XCTAssertEqual(state.unapplied, ["x.1"])
+        XCTAssertNil(state.accountID, "an unknown account is adopted on the first start")
+        XCTAssertNil(state.marker)
         XCTAssertFalse(state.zoneSaved, "the zone is requested once on the shared engine")
-    }
-
-    func testASaveInFlightAcrossAClearIsNotTakenForAPostClearEdit() {
-        var state = ListeningCloudState()
-        state.markDirty("d.1")
-        let sent = state.pendingSaves["d.1"] // the pre-Clear payload is being built for this edit
-
-        state.deleteAllOwn()
-        state.markDirty("d.1") // the user plays again the same day
-        XCTAssertNotEqual(state.pendingSaves["d.1"], sent, "edit numbers never restart")
-
-        XCTAssertTrue(state.confirmSaved("d.1", systemFields: fields, sentVersion: sent), "the post-Clear edit is still unsent")
-        XCTAssertNotNil(state.pendingSaves["d.1"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(state), as: UTF8.self).contains("pendingDeletes"))
     }
 }

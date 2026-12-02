@@ -1637,9 +1637,6 @@ Unit-tested on an in-memory store only; not run against a real library.
 
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 
-**Waiting on the sync redesign.** Listening sync is switched off in code (`ListeningSyncService.isAvailable`), so none
-of the iCloud two-device items here, and the two-device Apple Music item under step 6, can be run until it is back.
-
 Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
 Needs two devices on one Apple ID, with the Listening History switch on.
 
@@ -1651,8 +1648,15 @@ Needs two devices on one Apple ID, with the Listening History switch on.
   (import before or after A's row arrives).
 - A device that already had a log (from step 1) uploads it once on first launch with this build; the other device
   then sees the older days.
-- Clear Listening History on A: A's own day records vanish from the zone; B's records stay; B keeps showing A's
-  old plays until B is cleared; A does not show B's plays from before the Clear but does show later ones.
+- Clear Listening History on A (iPhone and Mac, same iCloud account): B loses all plays up to the Clear after its
+  next refresh (the Mac's 60 s refresh, or a foreground), including plays B itself recorded and Plex imports. Plays
+  after the Clear on either device stay and sync. No record is deleted in the CloudKit dashboard; the zone holds one
+  `cleared-at` record and each device's day records, emptied where nothing remains.
+- Clear on A while B is offline or closed: B clears on its next launch or foreground. Clear on B right after,
+  then on A again: the later date wins, both end empty. Play on B after A's Clear before B has synced: that play
+  is kept if it started after the Clear.
+- Account change on B (sign out, sign in as another account, then back): the local log stays; nothing is cleared;
+  `Listening cloud: new iCloud account` is logged; days upload to the account that is signed in.
 - Switch the history off on A and play: nothing new on B. Switch it on: plays sync again.
 - Account change: sign A out of iCloud and into another account (and back): the local log stays; days upload to
   the new account's zone. Sign out with no network and back in: queued days send.
@@ -1664,8 +1668,8 @@ Needs two devices on one Apple ID, with the Listening History switch on.
 - Restore: restore a backup of the phone onto a second device (or an old install that kept its author id in
   `UserDefaults`), play on both, and confirm neither device's history disappears from the other; the new install's
   author id is in the Keychain only.
-- Clear while a day is still uploading (play, then Clear within a few seconds): after Clear, no record of that day
-  remains in the CloudKit dashboard, and the other device does not get the day back.
+- Clear while a day is still uploading (play, then Clear within a few seconds): the other device does not get the
+  day back, and the day's record is empty or holds only plays after the Clear.
 - Sign out of iCloud right after Clear and sign back in: the deletes still go out.
 - Switch Listening History off, play (nothing is recorded), turn it on: queued days upload without a relaunch.
 - Time zone: change the phone's time zone and play across local midnight; a day's plays stay in one UTC-day record.

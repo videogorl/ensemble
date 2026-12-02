@@ -126,7 +126,7 @@ public struct ProfileView: View {
                     clearListeningHistory()
                 }
             } message: {
-                Text("This deletes the plays Ensemble has recorded on this device. Other devices keep their own history until you clear it there. Your library, playlists, and Plex play counts are not changed.")
+                Text("This deletes your listening history on this device and, through iCloud, on all your other devices. Your library, playlists, and Plex play counts are not changed.")
             }
             .alert("Clear All Library Data", isPresented: $showingClearDataAlert) {
                 Button("Cancel", role: .cancel) {}
@@ -494,7 +494,7 @@ public struct ProfileView: View {
 
     // MARK: - Storage
 
-    private static let listeningHistoryFooter = "Keeps your listening history on this device to power Stats."
+    private static let listeningHistoryFooter = "Keeps your listening history to power Stats. Plays you hear in Ensemble sync through your iCloud, and Clear removes the history from all your devices."
 
     private var listeningHistorySection: some View {
         Section {

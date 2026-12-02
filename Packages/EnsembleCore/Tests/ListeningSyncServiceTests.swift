@@ -120,7 +120,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertEqual(added, 0)
     }
 
-    func testClearDeletesOwnRecordsAndKeepsOldForeignRowsOut() async throws {
+    func testClearSavesTheMarkerDeletesNothingAndKeepsOldForeignRowsOut() async throws {
         let defaults = makeDefaults()
         let (service, store, repository, _) = makeService(defaults: defaults)
         try await repository.record(listen("me:1", at: 100))
@@ -131,7 +131,7 @@ final class ListeningSyncServiceTests: XCTestCase {
         )
         try await recorder.clearHistory()
 
-        XCTAssertEqual(store.deleteCount, 1)
+        XCTAssertEqual(store.savedMarkers, [Date(timeIntervalSince1970: 1_000)])
         let afterClear = try await repository.count()
         XCTAssertEqual(afterClear, 0)
         XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), Date(timeIntervalSince1970: 1_000))
@@ -143,6 +143,44 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertTrue(applied)
         let ids = try await repository.fetchListens(limit: 10).map(\.id)
         XCTAssertEqual(ids, ["other:new"])
+    }
+
+    /// A Clear another device made, as the zone store hands it over.
+    func testAMarkerFromAnotherDeviceClearsLocalRowsAndRaisesTheCutoff() async throws {
+        let (service, store, repository, defaults) = makeService()
+        try await repository.record(listen("me:old", at: 100))
+        try await repository.record(listen("other:synced", track: "t2", at: 200, origin: .ensemble))
+        try await repository.record(listen("plex:imported", track: "t3", at: 300, origin: .plexHistory))
+        try await repository.record(listen("me:new", track: "t4", at: 5_000))
+        await service.start()
+
+        let done = await store.marker?(Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(done, true)
+        let ids = try await repository.fetchListens(limit: 10).map(\.id)
+        XCTAssertEqual(ids, ["me:new"], "imported and synced copies go too; later plays stay")
+        XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), Date(timeIntervalSince1970: 1_000))
+
+        // The cutoff only moves forward, and a day from before it is refused whatever the order.
+        _ = await store.marker?(Date(timeIntervalSince1970: 500))
+        XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), Date(timeIntervalSince1970: 1_000))
+        let applied = await service.apply([try incoming(from: "other", rows: [
+            listen("other:before", track: "t5", at: 900), listen("other:after", track: "t6", at: 2_000),
+        ])])
+        XCTAssertTrue(applied)
+        let after = try await repository.fetchListens(limit: 10).map(\.id)
+        XCTAssertEqual(Set(after), ["me:new", "other:after"])
+    }
+
+    func testAMarkerInTheFutureCountsAsNow() async throws {
+        let (service, store, repository, defaults) = makeService()
+        try await repository.record(listen("me:old", at: 100))
+        await service.start()
+        let before = Date()
+        _ = await store.marker?(before.addingTimeInterval(86_400 * 365))
+        let cutoff = try XCTUnwrap(SettingsManager.listeningHistoryClearedAt(in: defaults))
+        XCTAssertLessThan(cutoff, before.addingTimeInterval(60), "clamped to now, not a year ahead")
+        let count = try await repository.count()
+        XCTAssertEqual(count, 0)
     }
 
     func testRecordedRowsNameTheDeviceAndQueueTheirDay() async throws {
@@ -358,29 +396,33 @@ final class ListeningSyncServiceTests: XCTestCase {
 private final class FakeCloudStore: ListeningCloudStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var _marked: [String] = []
-    private var _deletes = 0
+    private var _markers: [Date] = []
     private var _starts = 0
     private var _sends = 0
     private(set) var reset: (@Sendable () async -> Void)?
+    private(set) var marker: ListeningCloudStore.MarkerHandler?
 
     var markedDays: [String] {
         get { lock.withLock { _marked } }
         set { lock.withLock { _marked = newValue } }
     }
-    var deleteCount: Int { lock.withLock { _deletes } }
+    var savedMarkers: [Date] { lock.withLock { _markers } }
     var startCount: Int { lock.withLock { _starts } }
     var sendCount: Int { lock.withLock { _sends } }
 
     func configure(
         payload: @escaping ListeningCloudStore.PayloadProvider,
         incoming: @escaping ListeningCloudStore.IncomingHandler,
+        marker: @escaping ListeningCloudStore.MarkerHandler,
+        emptyPayload: Data,
         reset: @escaping @Sendable () async -> Void
     ) async {
         self.reset = reset
+        self.marker = marker
     }
 
     func markDirty(days: [String]) async { lock.withLock { _marked += days } }
-    func deleteOwnRecords() async { lock.withLock { _deletes += 1 } }
+    func saveMarker(_ date: Date) async { lock.withLock { _markers.append(date) } }
     func sendPending() async { lock.withLock { _sends += 1 } }
     func start() async { lock.withLock { _starts += 1 } }
     func fetchChanges() async throws {}

@@ -1,11 +1,14 @@
 import Foundation
 
 /// Record names and the schema version of the `EnsembleListening` zone. Each device writes one
-/// `ListeningDay` record per local day, named `<deviceID>.<day>`, so a device only ever
-/// writes its own records and no two devices conflict.
+/// `ListeningDay` record per day, named `<deviceID>.<day>`, so a device only ever writes its own
+/// day records and no two devices conflict. One shared `ListeningCleared` record, named
+/// `cleared-at`, holds the time of the latest Clear on any device; the later date always wins.
 public enum ListeningCloudRecord {
     public static let zoneName = "EnsembleListening"
     public static let recordType = "ListeningDay"
+    public static let markerType = "ListeningCleared"
+    public static let markerName = "cleared-at"
     /// The record layout this build writes. Readers skip a newer one.
     public static let schemaVersion: Int64 = 1
     /// The largest payload one record may carry; CloudKit caps a record at 1 MB.
@@ -40,34 +43,40 @@ public struct IncomingListeningDay: Equatable, Sendable {
 /// What this device knows about the listening zone, plus work it has not finished. Pure value
 /// logic, persisted by `ListeningCloudStore` and tested directly.
 ///
-/// Deletion safety: nothing here ever removes a local row. A deleted record, a deleted zone or
-/// an account change only forgets server bookkeeping; the device's own days are then uploaded
-/// again.
+/// Nothing here ever removes a local row, and nothing is ever deleted from the server. A deleted
+/// record, a deleted zone or an account change only forgets server bookkeeping; the device's own
+/// days are then uploaded again.
 struct ListeningCloudState: Codable, Equatable {
+    /// The iCloud account this state belongs to (a hash of its user record name); nil until known.
+    var accountID: String?
     /// The zone has been created on the server by the shared engine.
     var zoneSaved = false
     /// Where the direct zone read (`ListeningCloudStore.fetchChanges`) stopped: an archived
     /// `CKServerChangeToken`, moved only after the days it covered were applied.
     var changeToken: Data?
-    /// This device's records the server holds, with their system fields.
+    /// This device's records the server holds, with their system fields (the marker's too).
     var systemFields: [String: Data] = [:]
     /// This device's days with an edit the server has not confirmed. The number grows with each
     /// edit, so a save that was in flight when the day changed again does not clear it.
     var pendingSaves: [String: Int] = [:]
-    /// The last edit number handed out. It never goes back, not even on Clear, so a save that was
-    /// in flight across a Clear can never be mistaken for one of the edits made after it.
+    /// The last edit number handed out. It never goes back, so a save in flight can never be
+    /// mistaken for a later edit of the same day.
     var editCounter = 0
-    /// This device's records to delete from the server.
-    var pendingDeletes: Set<String> = []
     /// Other devices' records that were downloaded but not yet applied to the log.
     var unapplied: Set<String> = []
+    /// The latest Clear time known, as the server stores it (before any clamping to now). It only
+    /// moves forward.
+    var marker: Date?
+    /// The marker holds a value the server may not have.
+    var markerPending = false
 
     init() {}
 
-    /// Tolerant of older files: a build that ran its own engine also stored that engine's state
-    /// here, which is ignored, and lacks `zoneSaved`.
+    /// Tolerant of older files: unknown keys (a build that ran its own engine, or queued deletes,
+    /// which no longer exist) are ignored and missing ones take their defaults.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        accountID = try container.decodeIfPresent(String.self, forKey: .accountID)
         zoneSaved = try container.decodeIfPresent(Bool.self, forKey: .zoneSaved) ?? false
         changeToken = try container.decodeIfPresent(Data.self, forKey: .changeToken)
         systemFields = try container.decodeIfPresent([String: Data].self, forKey: .systemFields) ?? [:]
@@ -76,24 +85,14 @@ struct ListeningCloudState: Codable, Equatable {
             try container.decodeIfPresent(Int.self, forKey: .editCounter) ?? 0,
             pendingSaves.values.max() ?? 0
         )
-        pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
         unapplied = try container.decodeIfPresent(Set<String>.self, forKey: .unapplied) ?? []
+        marker = try container.decodeIfPresent(Date.self, forKey: .marker)
+        markerPending = try container.decodeIfPresent(Bool.self, forKey: .markerPending) ?? false
     }
 
-    /// Queues the day's save. It never cancels a delete a Clear queued for the record: the delete is
-    /// dropped only when a save with rows is actually built for it (`ListeningCloudStore.nextBatch`),
-    /// so a stale mark cannot bring back a day that was cleared.
     mutating func markDirty(_ name: String) {
         editCounter += 1
         pendingSaves[name] = editCounter
-    }
-
-    /// Clear: no day uploads any more, and every record this device has on the server goes. A
-    /// day whose first save is still queued or in flight is deleted too, so it cannot land after.
-    mutating func deleteAllOwn() {
-        pendingDeletes.formUnion(systemFields.keys)
-        pendingDeletes.formUnion(pendingSaves.keys)
-        pendingSaves = [:]
     }
 
     /// Returns true when the day changed again while the save was in flight, so it is still unsent.
@@ -105,25 +104,65 @@ struct ListeningCloudState: Codable, Equatable {
         return false
     }
 
-    mutating func confirmDeleted(_ name: String) {
-        pendingDeletes.remove(name)
-        systemFields[name] = nil
-    }
-
-    /// A record of this device's that the server sent back; keep it so it can be updated or deleted.
+    /// A record of this device's that the server sent back; keep it so it can be updated.
     mutating func receiveOwn(_ name: String, systemFields fields: Data) {
-        guard !pendingDeletes.contains(name) else { return }
         systemFields[name] = fields
     }
 
-    /// The server lost or replaced this device's records (account change, zone deleted). Queued
-    /// deletes survive an account change, so signing back in to the account they were meant for
-    /// still removes the records; a deleted zone has nothing left to delete.
-    mutating func forgetServerState(keepingDeletes: Bool) {
+    // MARK: Marker
+
+    /// Merges a marker date seen on the server or made by a Clear. The later date wins, so it only
+    /// moves forward. Returns true when the known marker moved.
+    @discardableResult
+    mutating func raiseMarker(_ date: Date) -> Bool {
+        guard marker.map({ date > $0 }) ?? true else { return false }
+        marker = date
+        return true
+    }
+
+    /// A Clear on this device: raise the marker and queue it for the server.
+    mutating func clear(at date: Date) {
+        if raiseMarker(date) { markerPending = true }
+    }
+
+    /// The server's copy of the marker, from a fetch or a save conflict: raise ours to it, and keep
+    /// the marker pending only if ours is still later. Returns true when the known marker moved.
+    @discardableResult
+    mutating func receiveMarker(_ serverDate: Date, systemFields fields: Data?) -> Bool {
+        if let fields { systemFields[ListeningCloudRecord.markerName] = fields }
+        let moved = raiseMarker(serverDate)
+        markerPending = marker.map { $0 > serverDate } ?? false
+        return moved
+    }
+
+    /// The server took our marker. It is settled unless a later Clear raised it meanwhile.
+    mutating func confirmMarker(_ saved: Date, systemFields fields: Data) {
+        systemFields[ListeningCloudRecord.markerName] = fields
+        if marker == saved { markerPending = false }
+    }
+
+    // MARK: Resets
+
+    /// The zone was lost on the server. Local rows are untouched; the known marker is sent again.
+    mutating func forgetServerState() {
         zoneSaved = false
         changeToken = nil
         systemFields = [:]
-        if !keepingDeletes { pendingDeletes = [] }
         unapplied = []
+        markerPending = marker != nil
+    }
+
+    /// This state belongs to another iCloud account, or to none that is known: nothing derived from
+    /// it (tokens, record tags, the marker, an unsent marker) is trusted or sent. Local rows and the
+    /// local cutoff are untouched, and the device's own days still wait to upload. A state that
+    /// belonged to no known account only ever holds a Clear made here, so that one is kept and sent.
+    mutating func resetForAccount(_ id: String?) {
+        let keepsMarker = accountID == nil
+        forgetServerState()
+        if !keepsMarker {
+            marker = nil
+            markerPending = false
+        }
+        accountID = id
     }
 }

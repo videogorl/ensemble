@@ -117,7 +117,7 @@ final class ListeningRecorder {
         active = nil
         await lastWrite?.value
         try await repository.deleteListens(startedThrough: cutoff)
-        await sync?.cleared()
+        await sync?.cleared(at: cutoff)
     }
 
     /// The listen ended: the track stopped, finished, or was replaced.
