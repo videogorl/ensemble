@@ -1001,14 +1001,13 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                 repository.candidateRead = gate
                 let appearance = Task { await model.appeared() }
                 await gate.waitForRead()
-                let zone = CloudPlaylistRecord.zoneName(for: model.playlistID)
-                let read = await model.service.playlist(zone: zone)
+                let read = await model.service.playlist(id: model.playlistID)
                 let saved = try XCTUnwrap(read)
 
                 switch change {
                 case .revision:
                     let item = try XCTUnwrap(saved.snapshot.items.first)
-                    _ = try await model.service.remove([item.recordName], from: zone, generation: saved.generation)
+                    _ = try await model.service.remove([item.recordName], from: model.playlistID, generation: saved.generation)
                 case .account:
                     await cloud.switchUser("other")
                     await model.service.refresh(.account)
@@ -1089,7 +1088,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             store: cloud.makeStore(directory: folder, isSyncAllowed: { true }),
             syncSettings: syncSettings
         )
-        let zone = await cloud.seed(user: "test", title: "Shared", items: [
+        let id = await cloud.seed(user: "test", title: "Shared", items: [
             CloudPlaylistItem(
                 addedAt: Date(), title: "Song", artist: "Artist", album: "Album",
                 trackNumber: 1, discNumber: 1, durationMs: 100_000
@@ -1122,7 +1121,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             lookups: CloudPlaylistLookups(store: .init(defaults: defaults))
         )
         let model = CloudPlaylistDetailViewModel(
-            playlistID: try XCTUnwrap(CloudPlaylistRecord.playlistID(ofZone: zone)), service: service,
+            playlistID: id, service: service,
             context: context, accountManager: account, visibilityStore: visibility,
             settingsManager: settings, availabilityResolver: availability, libraryChanges: changes
         )

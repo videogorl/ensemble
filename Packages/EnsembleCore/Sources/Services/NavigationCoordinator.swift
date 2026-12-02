@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleSiriShared
 import SwiftUI
 import Combine
@@ -49,8 +50,8 @@ public final class NavigationCoordinator {
         case playlistDetail(Playlist, includesHidden: Bool = false)
         case hidden
         case mergedPlaylist(title: String, isSmart: Bool)
-        /// A Shared Playlist, by its UUID.
-        case cloudPlaylist(id: UUID)
+        /// A Shared Playlist, owned or joined.
+        case cloudPlaylist(id: CloudPlaylistID)
         case moodTracks(mood: Mood)
         case searchResults(section: SearchSection)
         case view(TabItem) // For pushing library views from the More menu
@@ -334,7 +335,7 @@ public final class NavigationCoordinator {
     }
     
     /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
-    public func removeCloudPlaylistRoutes(except available: Set<UUID>) {
+    public func removeCloudPlaylistRoutes(except available: Set<CloudPlaylistID>) {
         for tab in TabItem.allCases {
             let path = path(for: tab)
             let kept = path.filter {

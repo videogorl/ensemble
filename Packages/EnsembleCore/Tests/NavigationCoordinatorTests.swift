@@ -1,3 +1,4 @@
+import EnsembleCloud
 import XCTest
 import Observation
 @testable import EnsembleCore
@@ -31,9 +32,9 @@ final class NavigationCoordinatorTests: XCTestCase {
 
     @MainActor
     func testSharedPlaylistRoutesOpenOnPlaylistsAndCloseWhenTheirPlaylistIsGone() {
-        let kept = UUID(), gone = UUID()
+        let kept = CloudPlaylistID(uuid: UUID()), gone = CloudPlaylistID(uuid: UUID())
         XCTAssertEqual(NavigationCoordinator.targetTab(for: .cloudPlaylist(id: kept)), .playlists)
-        let shared = Playlist(id: kept.uuidString, key: Playlist.cloudPlaylistKey, title: "Mix")
+        let shared = Playlist(id: kept.uuid.uuidString, key: Playlist.cloudPlaylistKey, title: "Mix")
         XCTAssertEqual(NavigationCoordinator.Destination.playlist(for: .single(shared)), .cloudPlaylist(id: kept))
         let coordinator = NavigationCoordinator()
         coordinator.setPath([.cloudPlaylist(id: gone), .album(id: "album"), .cloudPlaylist(id: kept)], for: .playlists)

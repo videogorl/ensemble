@@ -21,7 +21,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     /// Shown for a song none of this device's sources has.
     static let notInLibrariesReason = "Not in your libraries"
 
-    public let playlistID: UUID
+    public let playlistID: CloudPlaylistID
     public var title: String { currentPresentation?.title ?? "" }
     /// The account generation these rows were read under; edits pass it back.
     public var generation: Int? { currentPresentation?.generation }
@@ -70,7 +70,8 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     public let service: CloudPlaylistService
     private let context: CloudPlaylistResolverContext
-    private let zone: String
+    /// The saved Apple Music lookups' key for this playlist: the zone name, plus the owner for a joined one.
+    private let scopedZoneName: String
     private var hasRefreshed = false
     /// This page instance, so another visible Shared Playlist screen can't hide it from the Mac's periodic fetch.
     private let surfaceID = UUID()
@@ -135,7 +136,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let libraryChanges: LibraryChanges?
 
     public init(
-        playlistID: UUID,
+        playlistID: CloudPlaylistID,
         service: CloudPlaylistService,
         context: CloudPlaylistResolverContext,
         accountManager: AccountManager,
@@ -152,7 +153,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.settingsManager = settingsManager
         self.availabilityResolver = availabilityResolver
         self.libraryChanges = libraryChanges
-        zone = CloudPlaylistRecord.zoneName(for: playlistID)
+        scopedZoneName = playlistID.scopedZoneName
         filterOptions = FilterPersistence.load(for: "CloudPlaylistDetail")
     }
 
@@ -242,7 +243,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func publishResolution(_ inputs: Inputs, startingLookups: Bool = true) async {
-        let read = await service.playlist(zone: zone)
+        let read = await service.playlist(id: playlistID)
         guard isCurrent(inputs) else { return }
         guard let (snapshot, generation) = read, generation == inputs.generation else {
             if hasRefreshed || presentation != nil {
@@ -277,7 +278,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             var consecutiveErrors = 0
             for target in targets {
                 guard let self, isCurrent(inputs) else { return }
-                let outcome = await context.lookups.lookUp(target, zone: zone, epoch: epoch) {
+                let outcome = await context.lookups.lookUp(target, zone: scopedZoneName, epoch: epoch) {
                     self.isCurrent(inputs)
                 }
                 switch outcome {
@@ -332,12 +333,12 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
 
         let eligibility = context.eligibility(for: inputs.sources)
-        let knownZones = Set(service.playlists.map(\.zoneName))
+        let knownZones = Set(service.playlists.map(\.id.scopedZoneName))
         let itemQueries = zip(snapshot.items, queries).map { ($0.recordName, $1) }
         guard isCurrent(inputs) else { return nil }
         // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
         let saved = context.lookups.saved(
-            zone: zone,
+            zone: scopedZoneName,
             knownZones: knownZones,
             items: itemQueries,
             epoch: Self.lookupEpoch(inputs)
@@ -402,7 +403,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             guard let self else { return }
             while !Task.isCancelled, pageID == request.pageID, service.generation == request.generation {
                 let inputs = inputs
-                let read = await service.playlist(zone: zone)
+                let read = await service.playlist(id: playlistID)
                 guard isCurrent(inputs) else { continue }
                 guard let (snapshot, generation) = read, generation == request.generation else { return }
                 // Bypass the display cache. A source clear can delete rows before its completion event.
@@ -473,7 +474,11 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
 extension CloudPlaylistService {
     /// The IDs of the playlists the list shows now.
-    public var playlistIDs: Set<UUID> {
-        Set(playlists.compactMap { CloudPlaylistRecord.playlistID(ofZone: $0.zoneName) })
-    }
+    public var playlistIDs: Set<CloudPlaylistID> { Set(playlists.map(\.id)) }
+}
+
+extension CloudPlaylistID {
+    /// The key `CloudPlaylistLookups` saves a playlist's results under. Owned playlists keep their
+    /// stage 1 key, the zone name, so saved lookups stay valid.
+    var scopedZoneName: String { owner.map { "\($0)/\(zoneName)" } ?? zoneName }
 }

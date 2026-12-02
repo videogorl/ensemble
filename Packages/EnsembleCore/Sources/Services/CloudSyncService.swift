@@ -42,6 +42,8 @@ public actor CloudSyncService {
     public var onRemoteProfileChanged: (@Sendable (UserProfile, Data?) async -> Void)?
     public var onRemoteHiddenMediaChanged: (@Sendable ([HiddenMediaMutation]) async -> Void)?
     public var onRemoteSettingChanged: (@Sendable (String, String) async -> Void)?
+    /// Called for a CloudKit push on the private or shared database, for Shared Playlists.
+    public var onDatabaseNotification: (@Sendable () async -> Void)?
 
     // MARK: - Initialization
 
@@ -90,6 +92,10 @@ public actor CloudSyncService {
 
     public func setSettingChangeHandler(_ handler: @escaping @Sendable (String, String) async -> Void) {
         onRemoteSettingChanged = handler
+    }
+
+    public func setDatabaseNotificationHandler(_ handler: @escaping @Sendable () async -> Void) {
+        onDatabaseNotification = handler
     }
 
     private enum Startup { case idle, wiring, started }
@@ -188,8 +194,11 @@ public actor CloudSyncService {
 
     /// Handles an iOS remote notification payload; true when it was a CloudKit one.
     public func handleRemoteNotification(userInfo: [AnyHashable: Any]) async -> Bool {
-        guard CKNotification(fromRemoteNotificationDictionary: userInfo) != nil else {
+        guard let notification = CKNotification(fromRemoteNotificationDictionary: userInfo) else {
             return false
+        }
+        if let database = notification as? CKDatabaseNotification, database.databaseScope != .public {
+            await onDatabaseNotification?()
         }
         return await refresh(force: true)
     }

@@ -10,6 +10,56 @@ final class CloudPlaylistEditTests: XCTestCase {
         XCTAssertFalse(MutationCoordinator.isUnconfirmedAdd(CloudPlaylistAddResult(failed: 1)))
     }
 
+    /// What each failure says, and who may edit: a joined playlist that is gone means the owner stopped sharing it,
+    /// and a view-only one refuses every edit with the same words.
+    func testSharedPlaylistFailureMessagesAndViewOnlyRefusal() async throws {
+        let owned = CloudPlaylistID(uuid: UUID()), joined = CloudPlaylistID(uuid: UUID(), owner: "alex")
+        let cases: [(error: Error, playlist: CloudPlaylistID?, message: String)] = [
+            (CloudPlaylistStoreError.playlistMissing, joined, "No longer shared with you"),
+            (CloudPlaylistStoreError.playlistMissing, owned, "Try again later."),
+            (CloudPlaylistStoreError.viewOnly, joined, CloudPlaylistService.viewOnlyMessage),
+            (CloudPlaylistServiceError.couldNotConfirm, joined, MutationCoordinator.couldNotConfirmMessage),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(MutationCoordinator.cloudFailureMessage(testCase.error, playlist: testCase.playlist), testCase.message)
+        }
+
+        #if DEBUG
+        let name = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let syncSettings = SyncSettingsManager()
+        let previous = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previous
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cloud = CloudPlaylistMemoryCloud(user: "user-a")
+        let service = CloudPlaylistService(store: cloud.makeStore(directory: folder, isSyncAllowed: { true }), syncSettings: syncSettings)
+        let item = CloudPlaylistItem(addedAt: Date(), title: "Song", artist: "Artist", album: "Album", trackNumber: 1, discNumber: 1, durationMs: 1)
+        for title in ["Viewing", "Editing"] { await cloud.seed(user: "user-a", title: title, items: [item]) }
+        await cloud.share(title: "Viewing", with: "user-b", access: .view)
+        await cloud.share(title: "Editing", with: "user-b", access: .edit)
+        await cloud.switchUser("user-b")
+        await service.refresh(.launch)
+
+        let rows = Dictionary(uniqueKeysWithValues: service.playlists.map { ($0.title ?? "", $0) })
+        let viewing = try XCTUnwrap(rows["Viewing"]), editing = try XCTUnwrap(rows["Editing"])
+        XCTAssertEqual([viewing.access, editing.access], [.view, .edit])
+        XCTAssertEqual(service.editBlockedReason(forPlaylist: viewing.id), CloudPlaylistService.viewOnlyMessage)
+        XCTAssertNil(service.editBlockedReason(forPlaylist: editing.id))
+        XCTAssertNil(service.editTarget(id: viewing.id))
+        XCTAssertNotNil(service.editTarget(id: editing.id))
+        let generation = try XCTUnwrap(service.generation)
+        do {
+            _ = try await service.add([item], to: viewing.id, generation: generation)
+            XCTFail("A view-only playlist accepted an add")
+        } catch {
+            XCTAssertEqual(error as? CloudPlaylistStoreError, .viewOnly)
+        }
+        #endif
+    }
+
     private func plex(_ id: String, title: String = "Song", album: String = "Album", server: String = "srv") -> Track {
         Track(id: id, key: "/library/metadata/\(id)", title: title, artistName: "Artist", albumName: album,
               trackNumber: 2, duration: 200.9, sourceCompositeKey: "plex:acct:\(server):lib")

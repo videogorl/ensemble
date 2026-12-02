@@ -2,6 +2,11 @@
 import CloudKit
 import EnsembleCloud
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// `ensemble://debug/cloud-playlists?action=…` drives the app's `CloudPlaylistService` against the
 /// Development CloudKit environment before any UI exists. Commands run one at a time
@@ -13,7 +18,13 @@ import Foundation
 /// - `watch&on=1|0` (a list screen is visible; the Mac then fetches every 60 s while active)
 /// - `create&title=`, `seed&title=&count=` (create, then add `count` sample songs)
 /// - `rename&zone=&title=`, `add&zone=&count=`, `remove&zone=&item=<record name>`
-/// - `delete&zone=`
+/// - `delete&zone=` (owner only)
+/// - `share&zone=` (owner only: saves the playlist's share and puts its link on the pasteboard, never in a log)
+/// - `accept&url=<share link>` (joins the playlist the link names, programmatically, without the system UI)
+/// - `leave&zone=&owner=` (participant only)
+///
+/// Every action that names a playlist takes `owner=<owner's user record name>` beside `zone=` for one
+/// another person shared with this account; without it the playlist is this account's own.
 ///
 /// With `ENSEMBLE_AUTOMATION_MODE=1` and `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1`, an in-memory
 /// cloud with two users (`user-a` first, then `user-b`) replaces CloudKit and these actions seed it
@@ -23,8 +34,15 @@ import Foundation
 /// - `memoryhold&on=1|0` (hold or release the account probe and feeds; use `probe=0` for feeds only)
 /// - `memoryuser&user=user-a|user-b` (switch the signed-in user like an iCloud account change)
 /// - `memoryuser&signedout=1` (report sign-out while keeping the last confirmed local copy)
-/// - `memoryremove&title=&delay=3` (after `delay` seconds, remove the first song of the playlist titled `title`,
-///   as another device would, so an open page's rows shift under it)
+/// - `memoryremove&title=&delay=3&user=` (after `delay` seconds, remove the first song of the playlist titled `title`,
+///   as another device would, so an open page's rows shift under it; `user=` removes it as that person, who
+///   may be the owner or a participant, instead of as this account)
+/// - `memoryadd&title=&user=&songs=&count=` (add `count` songs to the playlist titled `title` as `user`)
+/// - `memoryshare&title=&with=user-b&permission=edit|view` (share this user's playlist; `with` joins at once)
+/// - `memoryunshare&title=&with=` (remove `with`, or every participant when omitted; also a stop-sharing)
+///
+/// The memory actions that change what another person did (`memoryshare`, `memoryunshare`, `memoryadd`,
+/// `memoryremove&user=`) then fetch, standing in for the push a device would get.
 ///
 /// Titles must start with "ZZ Test", and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
@@ -33,7 +51,8 @@ public enum CloudPlaylistDebugRoute {
     private static let titlePrefix = "ZZ Test"
 
     private enum Action: String {
-        case state, account, fetch, watch, create, seed, rename, add, remove, delete, memoryseed, memoryuser, memoryhold, memoryremove
+        case state, account, fetch, watch, create, seed, rename, add, remove, delete, share, accept, leave
+        case memoryseed, memoryuser, memoryhold, memoryremove, memoryshare, memoryunshare, memoryadd
     }
 
     /// Returns true when the URL is this route.
@@ -81,9 +100,9 @@ public enum CloudPlaylistDebugRoute {
 
     @MainActor
     private static func run(_ action: Action, query: [String: String], service: CloudPlaylistService) async throws {
-        var zone = query["zone"] ?? ""
-        if [.rename, .add, .remove, .delete].contains(action) { try CloudPlaylistStore.requirePlaylistZone(zone) }
-        if [.create, .seed, .rename, .add, .remove, .delete].contains(action), service.generation == nil {
+        var id = try playlistID(query)
+        if [.rename, .add, .remove, .delete, .share, .leave].contains(action), id == nil { throw CloudPlaylistStoreError.notAPlaylistZone }
+        if [.create, .seed, .rename, .add, .remove, .delete, .share, .accept, .leave].contains(action), service.generation == nil {
             await service.refresh(.debug)
         }
         switch action {
@@ -110,12 +129,36 @@ public enum CloudPlaylistDebugRoute {
         case .memoryremove:
             let title = try testTitle(query["title"])
             if let delay = Double(query["delay"] ?? ""), delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            if let user = query["user"] {
+                try await service.memoryCloud?.removeFirstSong(user: user, from: title)
+                await service.refresh(.debug)
+                EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory removed as another user")
+                break
+            }
             guard let summary = service.playlists.first(where: { $0.title == title }),
-                  let detail = await service.playlist(zone: summary.zoneName),
+                  let detail = await service.playlist(id: summary.id),
                   let first = detail.snapshot.items.first else { throw DebugRouteError.notATestPlaylist }
-            zone = summary.zoneName
-            let result = try await service.remove([first.recordName], from: zone, generation: detail.generation)
+            id = summary.id
+            let result = try await service.remove([first.recordName], from: summary.id, generation: detail.generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory removed count=\(result.removed.count)")
+        case .memoryadd:
+            let title = try testTitle(query["title"])
+            try await service.memoryCloud?.add(
+                user: query["user"] ?? CloudPlaylistService.memoryUsers[0], to: title,
+                items: sampleItems(prefix: query["songs"] ?? title, count: Int(query["count"] ?? "") ?? 1)
+            )
+            await service.refresh(.debug)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory added")
+        case .memoryshare:
+            let title = try testTitle(query["title"])
+            let access: CloudPlaylistAccess = query["permission"] == "view" ? .view : .edit
+            await service.memoryCloud?.share(title: title, with: query["with"] ?? "", access: access)
+            await service.refresh(.debug)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory shared access=\(access.rawValue)")
+        case .memoryunshare:
+            await service.memoryCloud?.unshare(title: try testTitle(query["title"]), with: query["with"])
+            await service.refresh(.debug)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory unshared")
         case .memoryuser:
             let user = query["signedout"] == "1" ? nil : query["user"] ?? CloudPlaylistService.memoryUsers[0]
             await service.switchMemoryCloudUser(user)
@@ -125,10 +168,10 @@ public enum CloudPlaylistDebugRoute {
             guard let generation = service.generation else { throw CloudPlaylistStoreError.accountNotSettled }
             switch try await service.create(title: title, generation: generation) {
             case let .saved(created):
-                zone = created
+                id = created
                 EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG created a playlist")
                 if action == .seed {
-                    try await add(count: Int(query["count"] ?? "") ?? 3, zone: zone, generation: generation, service: service)
+                    try await add(count: Int(query["count"] ?? "") ?? 3, id: created, generation: generation, service: service)
                 }
             case .rejected:
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create rejected")
@@ -136,44 +179,78 @@ public enum CloudPlaylistDebugRoute {
                 EnsembleLogger.error("CLOUD_PLAYLIST_DEBUG create unknown")
             }
         case .rename:
-            let generation = try await requireTestPlaylist(zone, service: service)
-            try await service.rename(zone: zone, title: testTitle(query["title"]), generation: generation)
+            let generation = try await requireTestPlaylist(id, service: service)
+            try await service.rename(id: id!, title: testTitle(query["title"]), generation: generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG renamed a playlist")
         case .add:
-            let generation = try await requireTestPlaylist(zone, service: service)
-            try await add(count: Int(query["count"] ?? "") ?? 1, zone: zone, generation: generation, service: service)
+            let generation = try await requireTestPlaylist(id, service: service)
+            try await add(count: Int(query["count"] ?? "") ?? 1, id: id!, generation: generation, service: service)
         case .remove:
-            let generation = try await requireTestPlaylist(zone, service: service)
-            let result = try await service.remove([query["item"] ?? ""], from: zone, generation: generation)
+            let generation = try await requireTestPlaylist(id, service: service)
+            let result = try await service.remove([query["item"] ?? ""], from: id!, generation: generation)
             EnsembleLogger.info(
                 "CLOUD_PLAYLIST_DEBUG removed count=\(result.removed.count) failed=\(result.failed) unknown=\(result.unknown)"
             )
         case .delete:
-            let generation = try await requireTestPlaylist(zone, service: service)
-            try await service.delete(zone: zone, generation: generation)
+            let generation = try await requireTestPlaylist(id, service: service)
+            try await service.delete(id: id!, generation: generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG deleted a playlist")
+        case .share:
+            let generation = try await requireTestPlaylist(id, service: service)
+            let share = try await service.prepareShare(id!, generation: generation)
+            guard let link = share.url else { throw CloudPlaylistStoreError.unexpectedResponse }
+            copyToPasteboard(link.absoluteString)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG share link copied to the pasteboard")
+        case .accept:
+            guard let url = query["url"].flatMap(URL.init(string:)), let generation = service.generation else {
+                throw CloudPlaylistStoreError.notAPlaylistZone
+            }
+            id = try await service.acceptForDebug(url: url, generation: generation, titlePrefix: titlePrefix)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted a share")
+        case .leave:
+            let generation = try await requireTestPlaylist(id, service: service)
+            try await service.leave(id!, generation: generation)
+            EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG left a playlist")
         }
-        await logState(zone: zone, service: service)
+        await logState(id: id, service: service)
     }
 
     @MainActor
-    private static func add(count: Int, zone: String, generation: Int, service: CloudPlaylistService) async throws {
-        let items = (1...max(1, min(count, 500))).map { number in
-            CloudPlaylistItem(
-                addedAt: Date(), title: "\(titlePrefix) Song \(number)", artist: "\(titlePrefix) Artist",
-                album: "\(titlePrefix) Album", trackNumber: number, discNumber: 1, durationMs: Int64(180_000 + number)
-            )
-        }
-        let result = try await service.add(items, to: zone, generation: generation)
+    private static func add(count: Int, id: CloudPlaylistID, generation: Int, service: CloudPlaylistService) async throws {
+        let result = try await service.add(sampleItems(prefix: titlePrefix, count: count), to: id, generation: generation)
         EnsembleLogger.info(
             "CLOUD_PLAYLIST_DEBUG added saved=\(result.saved.count) failed=\(result.failed) "
                 + "deletedElsewhere=\(result.deletedElsewhere) unknown=\(result.unknown)"
         )
     }
 
+    /// `count` songs named "<prefix> Song n".
+    static func sampleItems(prefix: String, count: Int) -> [CloudPlaylistItem] {
+        (1...max(1, min(count, 500))).map {
+            CloudPlaylistItem(addedAt: Date(), title: "\(prefix) Song \($0)", artist: "\(prefix) Artist", album: "\(prefix) Album",
+                              trackNumber: $0, discNumber: 1, durationMs: Int64(180_000 + $0))
+        }
+    }
+
+    /// The playlist `zone=` and `owner=` name; nil when neither is given.
+    private static func playlistID(_ query: [String: String]) throws -> CloudPlaylistID? {
+        guard let zone = query["zone"], !zone.isEmpty else { return nil }
+        guard let uuid = CloudPlaylistRecord.playlistID(ofZone: zone) else { throw CloudPlaylistStoreError.notAPlaylistZone }
+        return CloudPlaylistID(uuid: uuid, owner: query["owner"].flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    private static func copyToPasteboard(_ text: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+
     @MainActor
-    private static func logState(zone: String, service: CloudPlaylistService) async {
-        if !zone.isEmpty, let detail = await service.playlist(zone: zone) {
+    private static func logState(id: CloudPlaylistID?, service: CloudPlaylistService) async {
+        if let id, let detail = await service.playlist(id: id) {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.snapshot.items.count)")
         }
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(service.playlists.count)")
@@ -186,8 +263,8 @@ public enum CloudPlaylistDebugRoute {
 
     /// Edits only touch playlists this route created.
     @MainActor
-    private static func requireTestPlaylist(_ zone: String, service: CloudPlaylistService) async throws -> Int {
-        guard let detail = await service.playlist(zone: zone),
+    private static func requireTestPlaylist(_ id: CloudPlaylistID?, service: CloudPlaylistService) async throws -> Int {
+        guard let id, let detail = await service.playlist(id: id),
               detail.snapshot.summary.title?.hasPrefix(titlePrefix) == true else {
             throw DebugRouteError.notATestPlaylist
         }
@@ -206,6 +283,7 @@ public enum CloudPlaylistDebugRoute {
         case CloudPlaylistStoreError.accountChanged: return "accountChanged"
         case CloudPlaylistStoreError.accountNotSettled: return "accountNotSettled"
         case CloudPlaylistStoreError.notEditable: return "notEditable"
+        case CloudPlaylistStoreError.viewOnly: return "viewOnly"
         case CloudPlaylistStoreError.playlistMissing: return "playlistMissing"
         case CloudPlaylistStoreError.unexpectedResponse: return "unexpectedResponse"
         case CloudPlaylistServiceError.syncUnavailable: return "syncUnavailable"
@@ -224,12 +302,19 @@ extension CloudPlaylistService {
     /// Adds a playlist of `count` songs named "<songPrefix> Song n" to a memory-cloud user, then fetches.
     func seedMemoryCloud(user: String, title: String, songPrefix: String, count: Int) async {
         guard let memoryCloud else { return }
-        let items = (1...max(1, min(count, 500))).map {
-            CloudPlaylistItem(addedAt: Date(), title: "\(songPrefix) Song \($0)", artist: "\(songPrefix) Artist", album: "\(songPrefix) Album",
-                              trackNumber: $0, discNumber: 1, durationMs: Int64(180_000 + $0))
-        }
-        await memoryCloud.seed(user: user, title: title, items: items)
+        await memoryCloud.seed(user: user, title: title, items: CloudPlaylistDebugRoute.sampleItems(prefix: songPrefix, count: count))
         await refresh(.debug)
+    }
+
+    /// Joins the playlist a share link names, as the spike did: fetch the metadata, then accept. Only a
+    /// share whose title starts with `titlePrefix` is joined, so a real person's playlist never is.
+    func acceptForDebug(url: URL, generation: Int, titlePrefix: String) async throws -> CloudPlaylistID {
+        let container = CKContainer(identifier: Self.containerIdentifier)
+        let metadata = try await container.shareMetadata(for: url)
+        guard metadata.share[CKShare.SystemFieldKey.title].flatMap({ $0 as? String })?.hasPrefix(titlePrefix) == true else {
+            throw CloudPlaylistStoreError.notEditable
+        }
+        return try await accept(metadata, generation: generation)
     }
 
     /// Switches or signs out the memory account and sends an account-change event.

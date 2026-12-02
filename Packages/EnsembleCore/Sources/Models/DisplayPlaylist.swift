@@ -1,4 +1,5 @@
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import Foundation
@@ -19,7 +20,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     public var deletablePlaylists: [Playlist] { playlists.filter(\.supportsPlaylistDeletion) }
 
     /// The Shared Playlist this row stands for, if it is one.
-    public var cloudPlaylistID: UUID? { primaryPlaylist.cloudPlaylistID }
+    public var cloudPlaylistID: CloudPlaylistID? { primaryPlaylist.cloudPlaylistID }
 
     /// The first constituent playlist (used for artwork, primary source key, etc.)
     public var primaryPlaylist: Playlist { playlists[0] }
@@ -71,7 +72,8 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Wraps a single playlist as a non-merged DisplayPlaylist
     public static func single(_ playlist: Playlist) -> DisplayPlaylist {
         DisplayPlaylist(
-            id: playlist.cloudPlaylistID.map { "cloud:\($0.uuidString)" } ?? "single:\(playlist.id):\(playlist.sourceCompositeKey ?? "")",
+            id: playlist.cloudPlaylistID != nil
+                ? "cloud:\(playlist.id)" : "single:\(playlist.id):\(playlist.sourceCompositeKey ?? "")",
             title: playlist.title,
             isSmart: playlist.isSmart,
             playlists: [playlist]

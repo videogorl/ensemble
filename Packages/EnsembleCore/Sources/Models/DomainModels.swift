@@ -891,18 +891,22 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     /// The reserved key of a display-only Shared Playlist row. It has no source key.
     public static let cloudPlaylistKey = "cloud-playlist"
 
-    /// A display-only row for a Shared Playlist: its UUID is the `id`.
+    /// A display-only row for a Shared Playlist. The `id` is the UUID for one this account owns
+    /// and `<UUID>/<owner>` for one another person shared, so the two never share an ID.
     public init?(cloudPlaylist summary: CloudPlaylistSummary) {
-        guard let uuid = CloudPlaylistRecord.playlistID(ofZone: summary.zoneName) else { return nil }
+        let id = summary.id
         self.init(
-            id: uuid.uuidString, key: Self.cloudPlaylistKey,
+            id: id.owner.map { "\(id.uuid.uuidString)/\($0)" } ?? id.uuid.uuidString, key: Self.cloudPlaylistKey,
             title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount
         )
     }
 
     /// The Shared Playlist this row stands for, computed from the reserved key.
-    public var cloudPlaylistID: UUID? {
-        key == Self.cloudPlaylistKey && sourceCompositeKey == nil ? UUID(uuidString: id) : nil
+    public var cloudPlaylistID: CloudPlaylistID? {
+        guard key == Self.cloudPlaylistKey, sourceCompositeKey == nil else { return nil }
+        let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let uuid = parts.first.flatMap(UUID.init(uuidString:)), parts.count <= 2 else { return nil }
+        return CloudPlaylistID(uuid: uuid, owner: parts.count == 2 ? parts[1] : nil)
     }
 
     /// Returns a copy with updated track-derived metadata while preserving source metadata.

@@ -877,6 +877,8 @@ public final class DependencyContainer: @unchecked Sendable {
         hasScheduledDeferredSyncStartup = true
         cloudSyncCoordinator.wireCallbacks()
         cloudPlaylistService.start()
+        let playlists = cloudPlaylistService
+        Task { await cloudSyncService.setDatabaseNotificationHandler { await playlists.scheduleRefresh(.push) } }
         Task { @MainActor [weak self] in
             await self?.bootstrapCloudSyncWhenIdle()
         }

@@ -29,6 +29,10 @@ public final class CloudPlaylistService {
 
     public enum RefreshReason: String, Sendable {
         case launch, foreground, listOpened, playlistOpened, pullToRefresh, timer, account, unconfirmedEdit, debug
+        /// A CloudKit push for the private or shared database.
+        case push
+        /// A share was created, changed, stopped or left, or a save was refused for access.
+        case shareChanged
     }
 
     /// Screens whose visibility keeps the Mac's periodic fetch running.
@@ -59,9 +63,8 @@ public final class CloudPlaylistService {
 
     /// Why edits are off right now, for the explanation next to a disabled control; nil when they are on.
     /// Pass a playlist's ID to include its own read-only state.
-    public func editBlockedReason(forPlaylist id: UUID? = nil) -> String? {
-        let zone = id.map(CloudPlaylistRecord.zoneName(for:))
-        let playlist = playlists.first { $0.zoneName == zone }
+    public func editBlockedReason(forPlaylist id: CloudPlaylistID? = nil) -> String? {
+        let playlist = id.flatMap { id in playlists.first { $0.id == id } }
         switch availability {
         case .syncOff: return "Turn on iCloud Sync to edit Shared Playlists."
         case .unavailable: return "Shared Playlists can’t be edited without iCloud."
@@ -69,28 +72,27 @@ public final class CloudPlaylistService {
         }
         if isSignedOut { return "Sign in to iCloud to edit Shared Playlists." }
         if playlist?.isNewerSchema == true { return "Update Ensemble to edit this Shared Playlist." }
+        if playlist?.access == .view { return Self.viewOnlyMessage }
         return nil
     }
 
     /// The Shared Playlists shown now as display rows. Take them together with `generation`.
     public var playlistRows: [Playlist] { playlists.compactMap(Playlist.init(cloudPlaylist:)) }
 
-    /// The zone a Shared Playlist's edits name.
-    public static func zoneName(for playlistID: UUID) -> String { CloudPlaylistRecord.zoneName(for: playlistID) }
+    static let viewOnlyMessage = "You can view this Shared Playlist but not change it."
 
     /// The playlist and generation an edit action was built for.
     public struct EditTarget: Equatable, Sendable {
-        public let zone: String
+        public let id: CloudPlaylistID
         public let title: String
         public let generation: Int
     }
 
     /// Nil when the playlist isn't in the list shown now or its edits are off.
-    public func editTarget(id: UUID) -> EditTarget? {
-        let zone = CloudPlaylistRecord.zoneName(for: id)
-        guard let generation, let summary = playlists.first(where: { $0.zoneName == zone }),
+    public func editTarget(id: CloudPlaylistID) -> EditTarget? {
+        guard let generation, let summary = playlists.first(where: { $0.id == id }),
               editBlockedReason(forPlaylist: id) == nil else { return nil }
-        return EditTarget(zone: zone, title: summary.title ?? "Shared Playlist", generation: generation)
+        return EditTarget(id: id, title: summary.title ?? "Shared Playlist", generation: generation)
     }
 
     /// Nil when the build lacks the CloudKit entitlement.
@@ -122,6 +124,8 @@ public final class CloudPlaylistService {
     public internal(set) var automationSeededTrackIDs: [String] = []
     #endif
 
+    static let containerIdentifier = "iCloud.com.videogorl.ensemble"
+
     public convenience init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
@@ -142,7 +146,7 @@ public final class CloudPlaylistService {
             self.init(store: nil, syncSettings: syncSettings)
             return
         }
-        let container = CKContainer(identifier: "iCloud.com.videogorl.ensemble")
+        let container = CKContainer(identifier: Self.containerIdentifier)
         let isSyncAllowed: @Sendable () async -> Bool = {
             guard !CloudSyncService.simulatesUnreachableCloudKit else { return false }
             return await syncSettings.isMasterSyncEnabled
@@ -320,9 +324,9 @@ public final class CloudPlaylistService {
     }
 
     /// One playlist's songs and the generation to pass back with actions on this detail.
-    public func playlist(zone: String) async -> (snapshot: CloudPlaylistSnapshot, generation: Int)? {
+    public func playlist(id: CloudPlaylistID) async -> (snapshot: CloudPlaylistSnapshot, generation: Int)? {
         guard let store, let generation else { return nil }
-        let read = await store.playlist(zone: zone)
+        let read = await store.playlist(id: id)
         guard read.generation == generation, store.isCurrent(generation: generation), let snapshot = read.value else { return nil }
         return (snapshot, generation)
     }
@@ -336,23 +340,40 @@ public final class CloudPlaylistService {
         return result
     }
 
-    public func rename(zone: String, title: String, generation: Int) async throws {
+    public func rename(id: CloudPlaylistID, title: String, generation: Int) async throws {
         try await edit(generation: generation, unclearIsUnconfirmed: true) {
-            try await $0.rename(zone: zone, title: title, generation: generation)
+            try await $0.rename(id: id, title: title, generation: generation)
         }
     }
 
-    public func add(_ items: [CloudPlaylistItem], to zone: String, generation: Int) async throws -> CloudPlaylistAddResult {
-        try await edit(generation: generation) { try await $0.add(items, to: zone, generation: generation) }
+    public func add(_ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistAddResult {
+        try await edit(generation: generation) { try await $0.add(items, to: id, generation: generation) }
     }
 
-    public func remove(_ recordNames: [String], from zone: String, generation: Int) async throws -> CloudPlaylistRemoveResult {
-        try await edit(generation: generation) { try await $0.remove(recordNames, from: zone, generation: generation) }
+    public func remove(_ recordNames: [String], from id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistRemoveResult {
+        try await edit(generation: generation) { try await $0.remove(recordNames, from: id, generation: generation) }
     }
 
-    /// Call only after the user confirmed.
-    public func delete(zone: String, generation: Int) async throws {
-        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.delete(zone: zone, generation: generation) }
+    /// Owner only. Call only after the user confirmed.
+    public func delete(id: CloudPlaylistID, generation: Int) async throws {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.delete(id: id, generation: generation) }
+    }
+
+    // MARK: - Sharing
+
+    /// Owner only: the zone's share, created if there is none, for the system sharing UI.
+    public func prepareShare(_ id: CloudPlaylistID, generation: Int) async throws -> CKShare {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.prepareShare(id, generation: generation) }
+    }
+
+    /// Joins the playlist a share link names and returns its ID. Pass the generation read after the launch account check.
+    public func accept(_ metadata: CKShare.Metadata, generation: Int) async throws -> CloudPlaylistID {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.accept(metadata, generation: generation) }
+    }
+
+    /// Participant only. Call only after the user confirmed.
+    public func leave(_ id: CloudPlaylistID, generation: Int) async throws {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.leave(id, generation: generation) }
     }
 
     private func edit<T>(
@@ -366,6 +387,8 @@ public final class CloudPlaylistService {
             outcome = .success(try await work(store))
         } catch {
             recordRetryDelay(error)
+            // The share may have changed under this edit; the next pass reads the access again.
+            if (error as? CKError)?.code == .permissionFailure { scheduleRefresh(.shareChanged) }
             outcome = .failure(error)
         }
         await reload()
@@ -387,7 +410,7 @@ public final class CloudPlaylistService {
         if error as? CloudPlaylistStoreError == .accountChanged { return true }
         guard unclearIsUnconfirmed else { return false }
         switch error {
-        case CloudPlaylistStoreError.notAPlaylistZone, CloudPlaylistStoreError.notEditable,
+        case CloudPlaylistStoreError.notAPlaylistZone, CloudPlaylistStoreError.notEditable, CloudPlaylistStoreError.viewOnly,
              CloudPlaylistStoreError.playlistMissing, CloudPlaylistStoreError.accountNotSettled:
             return false
         case let error as CKError:

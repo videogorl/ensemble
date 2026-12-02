@@ -183,26 +183,40 @@ final class DisplayPlaylistGroupingTests: XCTestCase {
     }
 
     /// A Shared Playlist is its own type: it never merges with a source playlist or another Shared Playlist,
-    /// merging on or off, and its row ID is stable.
+    /// merging on or off, and its row ID is stable. Owned and joined ones with one title, and one UUID under
+    /// two owners, stay separate rows with their own IDs and routes.
     func testSharedPlaylistsNeverMergeAndKeepTheirRowIDs() throws {
         let firstID = UUID(), secondID = UUID()
-        func shared(_ id: UUID, _ title: String) throws -> Playlist {
-            let json = #"{"zoneName":"\#(CloudPlaylistRecord.zoneName(for: id))","title":"\#(title)","itemCount":2,"isNewerSchema":false}"#
+        func shared(_ id: UUID, owner: String? = nil, _ title: String) throws -> Playlist {
+            let ownerJSON = owner.map { #","owner":"\#($0)""# } ?? ""
+            let json = #"{"zoneName":"\#(CloudPlaylistRecord.zoneName(for: id))"\#(ownerJSON),"title":"\#(title)","itemCount":2,"isNewerSchema":false}"#
             return try XCTUnwrap(Playlist(cloudPlaylist: JSONDecoder().decode(CloudPlaylistSummary.self, from: Data(json.utf8))))
         }
         let source = [
             Playlist(id: "a", key: "/a", title: "Mix", sourceCompositeKey: "plex:a:s:l"),
             Playlist(id: "b", key: "/b", title: "Mix", sourceCompositeKey: "plex:b:s:l"),
         ]
-        let cloud = [try shared(firstID, "Mix"), try shared(secondID, "Mix")]
+        let cloud = [
+            try shared(firstID, "Mix"), try shared(secondID, "Mix"),
+            try shared(firstID, owner: "alex", "Mix"), try shared(firstID, owner: "sam", "Mix"),
+        ]
+        let rowIDs = [
+            "cloud:\(firstID.uuidString)", "cloud:\(secondID.uuidString)",
+            "cloud:\(firstID.uuidString)/alex", "cloud:\(firstID.uuidString)/sam",
+        ]
+        XCTAssertEqual(cloud.map(\.cloudPlaylistID), [
+            CloudPlaylistID(uuid: firstID), CloudPlaylistID(uuid: secondID),
+            CloudPlaylistID(uuid: firstID, owner: "alex"), CloudPlaylistID(uuid: firstID, owner: "sam"),
+        ])
 
         for merge in [true, false] {
             let rows = DisplayPlaylist.group(cloud + source, merge: merge)
-            XCTAssertEqual(rows.filter { $0.cloudPlaylistID != nil }.map(\.id), ["cloud:\(firstID.uuidString)", "cloud:\(secondID.uuidString)"])
+            XCTAssertEqual(rows.filter { $0.cloudPlaylistID != nil }.map(\.id), rowIDs)
             XCTAssertTrue(rows.filter { $0.cloudPlaylistID != nil }.allSatisfy { $0.playlists.count == 1 })
             XCTAssertEqual(rows.filter { $0.cloudPlaylistID == nil }.map { $0.playlists.count }, merge ? [2] : [1, 1])
             XCTAssertTrue(DisplayPlaylist.detectNameCollisions(cloud).isEmpty)
-            XCTAssertEqual(DisplayPlaylist.single(cloud[0]).id, "cloud:\(firstID.uuidString)")
+            XCTAssertEqual(DisplayPlaylist.single(cloud[0]).id, rowIDs[0])
+            XCTAssertEqual(DisplayPlaylist.single(cloud[2]).id, rowIDs[2])
             XCTAssertNil(DisplayPlaylist.displayedGroup(for: cloud[0], among: cloud + source, preferences: .default))
         }
         XCTAssertEqual(DisplayPlaylist.detectNameCollisions(cloud + source), ["Mix"])

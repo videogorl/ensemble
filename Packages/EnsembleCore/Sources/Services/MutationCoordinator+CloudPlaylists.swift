@@ -21,12 +21,12 @@ extension MutationCoordinator {
         guard !title.isEmpty else { return false }
         do {
             switch try await service.create(title: title, generation: generation) {
-            case let .saved(zone):
+            case let .saved(id):
                 if tracks.isEmpty {
-                    show(.success, CloudIcon.success, "Created \(title)", key: "cloud-create-\(zone)")
+                    show(.success, CloudIcon.success, "Created \(title)", key: "cloud-create-\(id.scopedZoneName)")
                 } else {
                     await addToCloudPlaylist(
-                        tracks, zone: zone, title: title, service: service, generation: generation, created: true
+                        tracks, id: id, title: title, service: service, generation: generation, created: true
                     )
                 }
                 return true
@@ -42,30 +42,44 @@ extension MutationCoordinator {
     }
 
     public func renameCloudPlaylist(
-        zone: String, to title: String, service: CloudPlaylistService, generation: Int
+        id: CloudPlaylistID, to title: String, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
         do {
-            try await service.rename(zone: zone, title: title, generation: generation)
-            show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(zone)")
+            try await service.rename(id: id, title: title, generation: generation)
+            show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(id.scopedZoneName)")
             return true
         } catch {
-            showCloudFailure("Could not rename playlist", error, key: "cloud-rename-error-\(zone)")
+            showCloudFailure("Could not rename playlist", error, playlist: id, key: "cloud-rename-error-\(id.scopedZoneName)")
             return false
         }
     }
 
-    /// Call only after the user confirmed.
+    /// Owner only. Call only after the user confirmed.
     public func deleteCloudPlaylist(
-        zone: String, title: String, service: CloudPlaylistService, generation: Int
+        id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
         do {
-            try await service.delete(zone: zone, generation: generation)
-            show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
+            try await service.delete(id: id, generation: generation)
+            show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(id.scopedZoneName)")
             return true
         } catch {
-            showCloudFailure("Could not delete \(title)", error, key: "cloud-delete-error-\(zone)")
+            showCloudFailure("Could not delete \(title)", error, playlist: id, key: "cloud-delete-error-\(id.scopedZoneName)")
+            return false
+        }
+    }
+
+    /// Participant only. Call only after the user confirmed.
+    public func leaveCloudPlaylist(
+        id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        do {
+            try await service.leave(id, generation: generation)
+            show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(id.scopedZoneName)")
+            return true
+        } catch {
+            showCloudFailure("Could not leave \(title)", error, playlist: id, key: "cloud-leave-error-\(id.scopedZoneName)")
             return false
         }
     }
@@ -73,9 +87,10 @@ extension MutationCoordinator {
     /// Adds any song, from any source. False when no add could be confirmed.
     @discardableResult
     public func addToCloudPlaylist(
-        _ tracks: [Track], zone: String, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
+        _ tracks: [Track], id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
     ) async -> Bool {
-        let existing = await service.playlist(zone: zone)
+        let zone = id.scopedZoneName
+        let existing = await service.playlist(id: id)
             .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
         let items = CloudPlaylistItem.itemsToAdd(from: tracks, existing: existing)
         guard !items.isEmpty else {
@@ -83,7 +98,7 @@ extension MutationCoordinator {
             return true
         }
         do {
-            let result = try await service.add(items, to: zone, generation: generation)
+            let result = try await service.add(items, to: id, generation: generation)
             if Self.isUnconfirmedAdd(result) {
                 show(.warning, CloudIcon.warning, "Could not confirm add to \(title)",
                      Self.couldNotConfirmMessage, key: "cloud-add-unconfirmed-\(zone)")
@@ -101,7 +116,7 @@ extension MutationCoordinator {
             }
             return true
         } catch {
-            showCloudFailure("Could not add to \(title)", error, key: "cloud-add-error-\(zone)")
+            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
             return false
         }
     }
@@ -113,15 +128,15 @@ extension MutationCoordinator {
     /// Removes the one song `recordName` names, the ID its row carried when the menu was built.
     @discardableResult
     public func removeFromCloudPlaylist(
-        recordName: String, trackTitle: String, zone: String, service: CloudPlaylistService, generation: Int
+        recordName: String, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
         await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)") {
             do {
-                let result = try await service.remove([recordName], from: zone, generation: generation)
+                let result = try await service.remove([recordName], from: id, generation: generation)
                 if result.removed.contains(recordName) { return nil }
                 return result.unknown > 0 ? Self.couldNotConfirmMessage : "iCloud didn’t remove it."
             } catch {
-                return Self.cloudFailureMessage(error)
+                return Self.cloudFailureMessage(error, playlist: id)
             }
         }
     }
@@ -132,17 +147,20 @@ extension MutationCoordinator {
         toastCenter.show(ToastPayload(style: style, iconSystemName: icon, title: title, message: message, dedupeKey: key))
     }
 
-    private func showCloudFailure(_ title: String, _ error: Error, key: String) {
+    private func showCloudFailure(_ title: String, _ error: Error, playlist: CloudPlaylistID? = nil, key: String) {
         let unconfirmed = (error as? CloudPlaylistServiceError) == .couldNotConfirm
         show(unconfirmed ? .warning : .error, unconfirmed ? CloudIcon.warning : CloudIcon.failure,
-             title, Self.cloudFailureMessage(error), key: key)
+             title, Self.cloudFailureMessage(error, playlist: playlist), key: key)
     }
 
-    private static func cloudFailureMessage(_ error: Error) -> String {
-        switch error as? CloudPlaylistServiceError {
-        case .couldNotConfirm: couldNotConfirmMessage
-        case .syncUnavailable: "Shared Playlists need iCloud Sync and a connection."
-        case nil: "Try again later."
+    /// `playlist` is the one the edit named, if any: a missing joined playlist means the owner stopped sharing it.
+    static func cloudFailureMessage(_ error: Error, playlist: CloudPlaylistID? = nil) -> String {
+        switch error {
+        case CloudPlaylistServiceError.couldNotConfirm: couldNotConfirmMessage
+        case CloudPlaylistServiceError.syncUnavailable: "Shared Playlists need iCloud Sync and a connection."
+        case CloudPlaylistStoreError.viewOnly: CloudPlaylistService.viewOnlyMessage
+        case CloudPlaylistStoreError.playlistMissing where playlist?.isOwned == false: "No longer shared with you"
+        default: "Try again later."
         }
     }
 }
