@@ -87,4 +87,27 @@ extension StatsInsightsTests {
         XCTAssertNil(card?.trend)
         XCTAssertEqual(card?.facts.first, "Current streak 2 days · longest 2 days")
     }
+
+    func testASubtitleNeverFallsThroughToAnUncheckedArtist() async throws {
+        // Nine artists on one device; the eight most heard are hidden. The ninth was never checked, so no name shows.
+        let rows = (1...9).map { index in
+            listen("r\(index)", track: "t\(index)", artist: "Artist \(index)", device: "Mac", platform: "macOS",
+                   at: "2026-11-30T09:\(String(format: "%02d", index))", seconds: TimeInterval(1_000 - index * 10))
+        }
+        let (stats, snapshot, hide) = try await load(rows, hidden: Set((1...8).map { "Artist \($0)" }))
+        let found = try await stats.breakdown(for: .devices, snapshot: snapshot, now: now, hiddenIDs: hide)
+        XCTAssertNil(found.rows.first?.subtitle)
+    }
+
+    func testOnRepeatNeverPicksAWinnerBeyondTheSongsChecked() async throws {
+        // 101 songs repeat; all are hidden. Only the top 100 are checked, so the 101st must not win.
+        let rows = (0...100).flatMap { index in
+            (0..<2).map { play in
+                listen("s\(index)-\(play)", track: "t\(index)", title: "Song \(index)", at: "2026-11-30T\(String(format: "%02d", play + 1 + index / 60)):\(String(format: "%02d", index % 60))")
+            }
+        }
+        let (stats, snapshot, hide) = try await load(rows, hidden: Set((0...100).map { "Song \($0)" }))
+        let cards = try await stats.insights(for: snapshot, now: now, hiddenIDs: hide)
+        XCTAssertNil(cards.first { $0.kind == .onRepeat })
+    }
 }

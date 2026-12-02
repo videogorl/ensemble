@@ -22,13 +22,14 @@ private struct BreakdownTally {
         artists[key] = entry
     }
 
-    /// The `count` most-heard artists not in `hidden` (by entry id), each under its most-heard spelling.
+    /// The `count` most-heard artists not in `hidden` (by entry id), each under its most-heard spelling. Only
+    /// the first `StatsService.artistCandidates` are ever considered, the ones `hiddenArtists` checks.
     func topArtists(_ count: Int, excluding hidden: Set<String> = []) -> [(id: String, name: String)] {
         let named = artists.compactMap { key, entry -> (id: String, name: String, seconds: TimeInterval)? in
-            let id = "\(StatsEntry.Kind.artist.rawValue):\(key)"
-            return hidden.contains(id) ? nil : StatsService.topSpelling(entry.spellings).map { (id, $0, entry.seconds) }
+            StatsService.topSpelling(entry.spellings).map { ("\(StatsEntry.Kind.artist.rawValue):\(key)", $0, entry.seconds) }
         }
-        return named.sorted { ($0.seconds, $1.name) > ($1.seconds, $0.name) }.prefix(count).map { ($0.id, $0.name) }
+        let ranked = named.sorted { ($0.seconds, $1.name) > ($1.seconds, $0.name) }
+        return ranked.prefix(StatsService.artistCandidates).filter { !hidden.contains($0.id) }.prefix(count).map { ($0.id, $0.name) }
     }
 }
 
@@ -197,7 +198,7 @@ extension StatsService {
     }
 
     /// Artists considered per row, enough to find three that are not hidden.
-    private static let artistCandidates = 8
+    fileprivate static let artistCandidates = 8
     /// Rows a breakdown lists at most (genres can number in the hundreds).
     private static let breakdownRowLimit = 50
 

@@ -24,9 +24,10 @@ public struct StatsPreviousRanking: Equatable, Sendable {
         self.heard = heard
     }
 
-    /// Nil when the previous period holds no listening.
-    init?(_ previous: StatsSnapshot) {
-        guard !previous.isEmpty else { return nil }
+    /// Nil when the previous period holds no listening (of either measure). Entries in `hidden` are left out,
+    /// so previous places count the same visible entries the current lists show.
+    init?(_ previous: StatsSnapshot, hidden: Set<String> = []) {
+        guard !previous.songs.isEmpty else { return nil }
         var ranks: [String: [String: Int]] = [:]
         var heard = Set<String>()
         for metric in StatsMetric.allCases {
@@ -35,7 +36,8 @@ public struct StatsPreviousRanking: Equatable, Sendable {
                 (.artist, previous.topArtists(by: metric, limit: .max)),
                 (.album, previous.topAlbums(by: metric, limit: .max)),
             ]
-            for (kind, entries) in lists {
+            for (kind, all) in lists {
+                let entries = all.filter { !hidden.contains($0.id) }
                 ranks["\(kind.rawValue)|\(metric.rawValue)"] = Dictionary(
                     uniqueKeysWithValues: entries.enumerated().map { ($1.id, $0 + 1) }
                 )
@@ -57,10 +59,16 @@ public struct StatsPreviousRanking: Equatable, Sendable {
 }
 
 extension StatsService {
+    /// How far down each previous list is checked for hidden entries.
+    static let previousCheckedRanks = 200
+
     /// The ranking of the period before `snapshot`'s, from one grouped fetch over the span and sources the
     /// snapshot was built for, with its artist identities. Nil for all time, and when the previous period
     /// has no listening (the first period of history), so nothing is flagged new.
-    public func previousRanking(for snapshot: StatsSnapshot) async throws -> StatsPreviousRanking? {
+    public func previousRanking(
+        for snapshot: StatsSnapshot,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
+    ) async throws -> StatsPreviousRanking? {
         guard let interval = snapshot.previousInterval else { return nil }
         let fetched = try await reader.trackTotals(in: interval, sources: snapshot.sources)
         let totals = snapshot.artistNames.resolving(fetched)
@@ -71,6 +79,13 @@ extension StatsService {
             songs: songs, artists: Self.artists(from: totals), albums: Self.albums(from: totals),
             sources: snapshot.sources, previousInterval: nil, artistNames: snapshot.artistNames
         )
-        return StatsPreviousRanking(previous)
+        // Hidden entries are not on the lists, so they hold no previous place either. The top of each list is
+        // checked, which is every place a visible entry's rank could shift by.
+        let top = Self.previousCheckedRanks
+        let candidates = StatsMetric.allCases.flatMap {
+            previous.topSongs(by: $0, limit: top) + previous.topArtists(by: $0, limit: top) + previous.topAlbums(by: $0, limit: top)
+        }
+        let unique = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return StatsPreviousRanking(previous, hidden: await hiddenIDs(Array(unique.values)))
     }
 }

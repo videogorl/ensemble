@@ -346,8 +346,10 @@ extension StatsService {
         guard !best.isEmpty else { return nil }
         let entries = Dictionary(uniqueKeysWithValues: snapshot.songs.map { ($0.id, $0) })
         let ranked = best.values.sorted { ($0.plays, $1.day) > ($1.plays, $0.day) }.filter { entries[$0.entryID] != nil }
-        let hidden = await hiddenIDs(ranked.prefix(100).compactMap { entries[$0.entryID] })
-        guard let winner = ranked.first(where: { !hidden.contains($0.entryID) }), let entry = entries[winner.entryID] else { return nil }
+        // Only the days whose songs were checked can win; when all of them are hidden there is no card.
+        let candidates = Array(ranked.prefix(100))
+        let hidden = await hiddenIDs(candidates.compactMap { entries[$0.entryID] })
+        guard let winner = candidates.first(where: { !hidden.contains($0.entryID) }), let entry = entries[winner.entryID] else { return nil }
         let key = winner.songKey
         let perDay = try await reader.reduceCompletedDays(
             in: interval, sources: sources, calendar: calendar, initial: [Date: Int]()

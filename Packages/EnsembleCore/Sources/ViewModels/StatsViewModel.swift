@@ -145,7 +145,9 @@ public final class StatsViewModel {
         guard let snapshot, movementsRevision != revision else { return }
         let revision = revision
         movementsRevision = revision
-        let ranking = try? await service.previousRanking(for: snapshot)
+        let ranking = try? await service.previousRanking(
+            for: snapshot, hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+        )
         // A newer snapshot replaced this one while the fetch ran.
         if revision == self.revision { previousRanking = ranking }
     }

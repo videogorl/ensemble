@@ -98,4 +98,30 @@ extension StatsInsightsTests {
         let jane = try XCTUnwrap(snapshot.topArtists(by: .minutes).first { $0.title == "Jane" })
         XCTAssertEqual(previous?.movement(of: jane, rank: 1, by: .minutes), .new)
     }
+
+    func testMovementComparesRanksAmongTheSameVisibleEntries() async throws {
+        // "Top" is hidden in both weeks. Beta is the first visible song now and was last week too: no move.
+        let stats = try await makeService([
+            song("Top", "18", seconds: 900), song("Beta", "18", seconds: 300), song("Gamma", "18", seconds: 200),
+            song("Top", "25", seconds: 900), song("Beta", "25", seconds: 400), song("Gamma", "25", seconds: 300),
+        ])
+        let snapshot = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let previous = try await stats.previousRanking(for: snapshot, hiddenIDs: { Set($0.filter { $0.title == "Top" }.map(\.id)) })
+        let visible = snapshot.topSongs(by: .minutes).filter { $0.title != "Top" }
+        let found = Dictionary(uniqueKeysWithValues: visible.enumerated().map {
+            ($1.title, previous?.movement(of: $1, rank: $0 + 1, by: .minutes))
+        })
+        XCTAssertEqual(found["Beta"], RankMovement.same)
+        XCTAssertEqual(found["Gamma"], RankMovement.same)
+    }
+
+    func testAPreviousPeriodOfPlaysWithoutDurationStillHasARanking() {
+        let entry = StatsEntry(kind: .song, id: "song:u", title: "U", subtitle: nil, seconds: 0, plays: 1, sourceCompositeKey: "s", trackKey: "u")
+        let previous = StatsPreviousRanking(StatsSnapshot(
+            period: StatsPeriod(range: .week), interval: nil, totalSeconds: 0, previousSeconds: nil,
+            songCount: 1, artistCount: 0, buckets: [], songs: [entry], artists: [], albums: [],
+            sources: nil, previousInterval: nil, artistNames: ArtistNameResolver(names: [String?]())
+        ))
+        XCTAssertNotNil(previous)
+    }
 }
