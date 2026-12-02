@@ -2,7 +2,8 @@ import EnsembleSupport
 import Foundation
 
 /// Shared Playlists' local JSON files: `account.json` at the root, then one folder per
-/// iCloud user with `index.json` and one `<zone>.json` per playlist.
+/// iCloud user with `index.json` and one `<zone>.json` per owned playlist. Playlists
+/// shared with the user live under `Shared/`: an `index.json` and a folder per owner.
 /// The store and account gate write these files atomically.
 struct CloudPlaylistFiles: Sendable {
     let root: URL
@@ -26,34 +27,36 @@ struct CloudPlaylistFiles: Sendable {
         try save(account, to: root.appendingPathComponent("account.json"))
     }
 
-    func loadIndex(folder: String) -> CloudPlaylistIndex? {
-        guard let index: CloudPlaylistIndex = load(directory(folder).appendingPathComponent("index.json")),
-              index.zones.allSatisfy({ zone, entry in
-                  CloudPlaylistRecord.playlistID(ofZone: zone) != nil && entry.summary.zoneName == zone
+    /// One index per database: `<user>/index.json` for the private database,
+    /// `<user>/Shared/index.json` for the shared one.
+    func loadIndex(folder: String, database: CloudPlaylistDatabase) -> CloudPlaylistIndex? {
+        guard let index: CloudPlaylistIndex = load(directory(folder, database).appendingPathComponent("index.json")),
+              index.zones.allSatisfy({ key, entry in
+                  CloudPlaylistID(key: key)?.database == database && entry.summary.id.key == key
               }),
-              index.work.keys.allSatisfy({ CloudPlaylistRecord.playlistID(ofZone: $0) != nil })
+              index.work.keys.allSatisfy({ CloudPlaylistID(key: $0)?.database == database })
         else { return nil }
         return index
     }
 
-    func saveIndex(_ index: CloudPlaylistIndex, folder: String) throws {
-        try save(index, to: directory(folder).appendingPathComponent("index.json"))
+    func saveIndex(_ index: CloudPlaylistIndex, folder: String, database: CloudPlaylistDatabase) throws {
+        try save(index, to: directory(folder, database).appendingPathComponent("index.json"))
     }
 
     /// Nil for an absent, unreadable or mismatched file.
-    func loadFile(zone: String, folder: String) -> CloudPlaylistFile? {
-        let file: CloudPlaylistFile? = load(fileURL(zone: zone, folder: folder))
-        return file?.zoneName == zone ? file : nil
+    func loadFile(_ id: CloudPlaylistID, folder: String) -> CloudPlaylistFile? {
+        let file: CloudPlaylistFile? = load(fileURL(id, folder: folder))
+        return file?.id == id ? file : nil
     }
 
-    func saveFile(_ file: CloudPlaylistFile, zone: String, folder: String) throws {
-        guard file.zoneName == zone else { throw CocoaError(.fileWriteInvalidFileName) }
-        try save(file, to: fileURL(zone: zone, folder: folder))
+    func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
+        guard let id = file.id else { throw CocoaError(.fileWriteInvalidFileName) }
+        try save(file, to: fileURL(id, folder: folder))
     }
 
-    /// Only for an authorized deletion: a zone deleted in iCloud or confirmed here.
-    func removeFile(zone: String, folder: String) throws {
-        try remove(fileURL(zone: zone, folder: folder))
+    /// Only for an authorized deletion: a zone deleted in iCloud, left, or confirmed here.
+    func removeFile(_ id: CloudPlaylistID, folder: String) throws {
+        try remove(fileURL(id, folder: folder))
     }
 
     private func remove(_ url: URL) throws {
@@ -64,23 +67,40 @@ struct CloudPlaylistFiles: Sendable {
         }
     }
 
-    /// Zones with a playlist file in the folder.
-    func zonesWithFiles(folder: String) -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory(folder).path)) ?? []
-        return Set(names.compactMap { name in
-            guard name.hasSuffix(".json") else { return nil }
-            let zone = String(name.dropLast(".json".count))
-            return CloudPlaylistRecord.playlistID(ofZone: zone) != nil ? zone : nil
-        })
+    /// Playlists with a file in the database's part of the folder.
+    func idsWithFiles(folder: String, database: CloudPlaylistDatabase) -> Set<CloudPlaylistID> {
+        let root = directory(folder, database)
+        func zones(in url: URL) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).compactMap {
+                $0.hasSuffix(".json") ? String($0.dropLast(".json".count)) : nil
+            }
+        }
+        switch database {
+        case .private:
+            return Set(zones(in: root).compactMap { CloudPlaylistRecord.playlistID(ofZone: $0) }.map { CloudPlaylistID(uuid: $0) })
+        case .shared:
+            let owners = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            return Set(owners.flatMap { folderName -> [CloudPlaylistID] in
+                guard let owner = folderName.removingPercentEncoding, !owner.isEmpty else { return [] }
+                return zones(in: root.appendingPathComponent(folderName, isDirectory: true))
+                    .compactMap { CloudPlaylistRecord.playlistID(ofZone: $0) }.map { CloudPlaylistID(uuid: $0, owner: owner) }
+            })
+        }
     }
 
-    private func directory(_ folder: String) -> URL {
-        let safe = folder.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["_", "-"])) ?? "_"
-        return root.appendingPathComponent(safe, isDirectory: true)
+    private func directory(_ folder: String, _ database: CloudPlaylistDatabase) -> URL {
+        let user = root.appendingPathComponent(Self.safe(folder), isDirectory: true)
+        return database == .private ? user : user.appendingPathComponent("Shared", isDirectory: true)
     }
 
-    private func fileURL(zone: String, folder: String) -> URL {
-        directory(folder).appendingPathComponent("\(zone).json")
+    private func fileURL(_ id: CloudPlaylistID, folder: String) -> URL {
+        let base = directory(folder, id.database)
+        let parent = id.owner.map { base.appendingPathComponent(Self.safe($0), isDirectory: true) } ?? base
+        return parent.appendingPathComponent("\(id.zoneName).json")
+    }
+
+    private static func safe(_ name: String) -> String {
+        name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(["_", "-"])) ?? "_"
     }
 
     func removeAccount() throws {

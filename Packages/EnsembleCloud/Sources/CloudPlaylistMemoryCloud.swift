@@ -2,28 +2,41 @@
 import CloudKit
 import Foundation
 
-/// An in-memory stand-in for the private database, for Debug automation without iCloud.
-/// It holds each user's zones and records, answers the store's feeds from change tokens,
-/// and applies saves and deletes. It simulates no errors, conflicts or paging.
+/// An in-memory stand-in for the private and shared databases, for Debug automation without
+/// iCloud. It holds each user's zones and records, who each zone is shared with and how,
+/// answers the store's feeds from change tokens, and applies saves and deletes. A shared
+/// zone appears in a member's shared database at once, with the share info supplied
+/// directly because `CKShare.Participant` can't be built offline. It simulates no network
+/// errors, conflicts or paging.
 public actor CloudPlaylistMemoryCloud {
+    private struct Member {
+        var access: CloudPlaylistAccess
+        var since: Int
+    }
+
     private struct Zone {
+        /// Keyed by the owner's view of each record ID.
         var records: [CKRecord.ID: (record: CKRecord, changed: Int)] = [:]
         var deletedRecords: [CKRecord.ID: Int] = [:]
         var changed = 0
+        var shareChanged = 0
+        var members: [String: Member] = [:]
+    }
+
+    private struct ZoneKey: Hashable {
+        let owner: String
+        let zone: String
     }
 
     private struct User {
-        var clock = 0
         var zones: [String: Zone] = [:]
         var deletedZones: [String: Int] = [:]
-
-        mutating func tick() -> Int {
-            clock += 1
-            return clock
-        }
+        /// Zones that left this user's shared database: unshared, removed, left or deleted.
+        var sharedGone: [ZoneKey: Int] = [:]
     }
 
     private var users: [String: User] = [:]
+    private var clock = 0
     private var current: String
     private var isSignedOut = false
     private enum Hold { case none, feeds, accountAndFeeds }
@@ -39,7 +52,8 @@ public actor CloudPlaylistMemoryCloud {
 
     /// A store reading and writing this cloud, caching under `directory`.
     public nonisolated func makeStore(directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool) -> CloudPlaylistStore {
-        let store = CloudPlaylistStore(transport: transport, directory: directory, isSyncAllowed: isSyncAllowed)
+        let store = CloudPlaylistStore(transport: transport(shared: false), sharedTransport: transport(shared: true),
+                                       directory: directory, isSyncAllowed: isSyncAllowed)
         self.store = store
         return store
     }
@@ -65,45 +79,131 @@ public actor CloudPlaylistMemoryCloud {
         }
     }
 
+    // MARK: - Scripting
+
     /// Adds a playlist for `user` without going through the store; the next fetch discovers it.
     @discardableResult
-    public func seed(user: String, title: String, items: [CloudPlaylistItem]) -> String {
-        let zone = CloudPlaylistRecord.zoneName(for: UUID())
-        var data = users[user, default: User()]
-        let at = data.tick()
-        data.zones[zone] = Zone(changed: at)
-        users[user] = data
-        let root = CKRecord(recordType: CloudPlaylistRecord.rootType, recordID: Self.id(CloudPlaylistRecord.rootName, zone))
+    public func seed(user: String, title: String, items: [CloudPlaylistItem]) -> CloudPlaylistID {
+        let id = CloudPlaylistID(uuid: UUID())
+        users[user, default: User()].zones[id.zoneName] = Zone(changed: tick())
+        let root = CKRecord(recordType: CloudPlaylistRecord.rootType, recordID: Self.recordID(CloudPlaylistRecord.rootName, id.zoneName, owner: user))
         Self.setFields(CloudPlaylistRecord.fields(of: CloudPlaylistRoot(title: title, createdAt: Date())), on: root)
-        store(root, user: user)
+        store(root, owner: user)
         for item in CloudPlaylistItem.stamped(items, from: Date()) {
-            let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.id(UUID().uuidString, zone))
+            let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, id.zoneName, owner: user))
             Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
-            store(record, user: user)
+            store(record, owner: user)
         }
-        return zone
+        return id
     }
 
-    private func store(_ record: CKRecord, user: String) {
-        var data = users[user, default: User()]
-        let at = data.tick()
-        data.zones[record.recordID.zoneID.zoneName]?.records[record.recordID] = (record.copy() as! CKRecord, at)
-        data.zones[record.recordID.zoneID.zoneName]?.changed = at
-        users[user] = data
+    /// Shares the current user's playlist titled `title` with `user`, who joins at once.
+    public func share(title: String, with user: String, access: CloudPlaylistAccess) {
+        guard let key = zone(titled: title, for: current), key.owner == current else { return }
+        let at = tick()
+        users[key.owner]?.zones[key.zone]?.members[user] = Member(access: access == .view ? .view : .edit, since: at)
+        users[key.owner]?.zones[key.zone]?.changed = at
+        users[key.owner]?.zones[key.zone]?.shareChanged = at
+    }
+
+    /// Removes `user`, or every participant, from the current user's playlist titled `title`.
+    public func unshare(title: String, with user: String? = nil) {
+        guard let key = zone(titled: title, for: current), key.owner == current,
+              let members = users[key.owner]?.zones[key.zone]?.members else { return }
+        let at = tick()
+        for member in members.keys where user == nil || member == user {
+            users[key.owner]?.zones[key.zone]?.members[member] = nil
+            users[member, default: User()].sharedGone[key] = at
+        }
+        users[key.owner]?.zones[key.zone]?.changed = at
+        users[key.owner]?.zones[key.zone]?.shareChanged = at
+    }
+
+    /// Adds songs to the playlist titled `title` as `user`, who can be the owner or a participant.
+    public func add(user: String, to title: String, items: [CloudPlaylistItem]) throws {
+        guard let key = zone(titled: title, for: user) else { throw CKError(.zoneNotFound) }
+        let records = CloudPlaylistItem.stamped(items, from: Date()).map { item -> CKRecord in
+            let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, key.zone, owner: key.owner))
+            Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+            return record
+        }
+        for result in apply(saves: records, deletes: [], as: user).saveResults.values { _ = try result.get() }
+    }
+
+    /// Removes the first song of the playlist titled `title` as `user`.
+    public func removeFirstSong(user: String, from title: String) throws {
+        guard let key = zone(titled: title, for: user) else { throw CKError(.zoneNotFound) }
+        guard let first = users[key.owner]?.zones[key.zone]?.records
+            .filter({ CloudPlaylistRecord.isItemName($0.key.recordName) }).min(by: { $0.value.changed < $1.value.changed })?.key
+        else { return }
+        for result in apply(saves: [], deletes: [first], as: user).deleteResults.values { try result.get() }
+    }
+
+    // MARK: - Zones and access
+
+    private func tick() -> Int {
+        clock += 1
+        return clock
+    }
+
+    private func store(_ record: CKRecord, owner: String) {
+        let at = tick()
+        let name = record.recordID.zoneID.zoneName
+        users[owner]?.zones[name]?.records[record.recordID] = (record.copy() as! CKRecord, at)
+        users[owner]?.zones[name]?.changed = at
+    }
+
+    /// The owner and zone name a request names, whichever database it came through.
+    private func resolve(_ zoneID: CKRecordZone.ID, as viewer: String) -> ZoneKey {
+        ZoneKey(owner: zoneID.ownerName == CKCurrentUserDefaultName ? viewer : zoneID.ownerName, zone: zoneID.zoneName)
+    }
+
+    private func access(_ key: ZoneKey, as viewer: String) -> CloudPlaylistAccess? {
+        guard let zone = users[key.owner]?.zones[key.zone] else { return nil }
+        return key.owner == viewer ? .owner : zone.members[viewer]?.access
+    }
+
+    private func zone(titled title: String, for viewer: String) -> ZoneKey? {
+        let owned = Array(users[viewer]?.zones.keys ?? [:].keys).map { ZoneKey(owner: viewer, zone: $0) }
+        let joined = users.flatMap { owner, user in
+            user.zones.filter { $0.value.members[viewer] != nil }.map { ZoneKey(owner: owner, zone: $0.key) }
+        }
+        return (owned + joined.sorted { ($0.owner, $0.zone) < ($1.owner, $1.zone) }).first {
+            let root = users[$0.owner]?.zones[$0.zone]?.records[Self.recordID(CloudPlaylistRecord.rootName, $0.zone, owner: $0.owner)]?.record
+            return root?[CloudPlaylistRecord.Field.title] as? String == title
+        }
+    }
+
+    /// A record as `viewer` sees it: the zone's owner is `__defaultOwner__` only to the owner.
+    private func view(_ record: CKRecord, of key: ZoneKey, as viewer: String) -> CKRecord {
+        Self.copy(record, as: view(record.recordID, of: key, as: viewer))
+    }
+
+    private func view(_ id: CKRecord.ID, of key: ZoneKey, as viewer: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: id.recordName, zoneID: CKRecordZone.ID(
+            zoneName: key.zone, ownerName: key.owner == viewer ? CKCurrentUserDefaultName : key.owner))
+    }
+
+    private func shareInfo(_ zone: Zone, key: ZoneKey, as viewer: String) -> CloudPlaylistShareInfo? {
+        guard !zone.members.isEmpty else { return nil }
+        if key.owner == viewer { return CloudPlaylistShareInfo(access: .owner, sharedWith: zone.members.count, ownerName: key.owner) }
+        return CloudPlaylistShareInfo(access: zone.members[viewer]?.access ?? .view, sharedWith: zone.members.count - 1, ownerName: key.owner)
     }
 
     // MARK: - Transport
 
-    private nonisolated var transport: CloudPlaylistTransport {
+    private nonisolated func transport(shared: Bool) -> CloudPlaylistTransport {
         CloudPlaylistTransport(
             accountStatus: { await self.accountStatus() },
             userName: { await self.waitWhileHeld(accountProbe: true); return await self.current },
-            databaseChanges: { await self.waitWhileHeld(); return await self.databaseChanges(since: $0) },
+            databaseChanges: { await self.waitWhileHeld(); return await self.databaseChanges(since: $0, shared: shared) },
             zoneChanges: { await self.waitWhileHeld(); return try await self.zoneChanges($0, since: $1) },
             record: { try await self.record($0) },
             saveZone: { await self.saveZone($0) },
-            deleteZone: { await self.deleteZone($0) },
-            modify: { saves, deletes, _ in await self.modify(saves, deletes) }
+            deleteZone: { try await self.deleteZone($0) },
+            modify: { saves, deletes, _ in await self.apply(saves: saves, deletes: deletes, as: self.current) },
+            acceptShare: { _ in },
+            saveSubscription: {}
         )
     }
 
@@ -112,66 +212,107 @@ public actor CloudPlaylistMemoryCloud {
         return isSignedOut ? .noAccount : .available
     }
 
-    private func databaseChanges(since token: Data?) -> CloudPlaylistTransport.DatabasePage {
-        let data = users[current, default: User()]
+    private func databaseChanges(since token: Data?, shared: Bool) -> CloudPlaylistTransport.DatabasePage {
         let since = Self.clock(token)
-        let changed = data.zones.filter { $0.value.changed > since }.map(\.key)
-        let deleted = token == nil ? [] : data.deletedZones.filter { $0.value > since }.map(\.key)
-        return (changed, deleted, Self.token(data.clock), false)
+        let data = users[current, default: User()]
+        func id(_ key: ZoneKey) -> CKRecordZone.ID { CKRecordZone.ID(zoneName: key.zone, ownerName: shared ? key.owner : CKCurrentUserDefaultName) }
+        guard shared else {
+            let changed = data.zones.filter { $0.value.changed > since }.map { id(ZoneKey(owner: current, zone: $0.key)) }
+            let deleted = token == nil ? [] : data.deletedZones.filter { $0.value > since }.map { id(ZoneKey(owner: current, zone: $0.key)) }
+            return (changed, deleted, Self.token(clock), false)
+        }
+        let changed = users.flatMap { owner, user in
+            user.zones.filter { $0.value.members[current] != nil && $0.value.changed > since }.map { id(ZoneKey(owner: owner, zone: $0.key)) }
+        }
+        let deleted = token == nil ? [] : data.sharedGone.filter { $0.value > since }.map { id($0.key) }
+        return (changed, deleted, Self.token(clock), false)
     }
 
     private func zoneChanges(_ id: CKRecordZone.ID, since token: Data?) throws -> CloudPlaylistTransport.ZonePage {
-        let data = users[current, default: User()]
-        guard let zone = data.zones[id.zoneName] else { throw CKError(.zoneNotFound) }
+        let key = resolve(id, as: current)
+        guard let zone = users[key.owner]?.zones[key.zone], access(key, as: current) != nil else { throw CKError(.zoneNotFound) }
         let since = Self.clock(token)
-        let records = zone.records.filter { $0.value.changed > since }.mapValues { Result<CKRecord, Error>.success($0.record.copy() as! CKRecord) }
-        let deleted = token == nil ? [] : Set(zone.deletedRecords.filter { $0.value > since }.keys)
-        return (records, deleted, Self.token(data.clock), false)
+        let records = Dictionary(uniqueKeysWithValues: zone.records.filter { $0.value.changed > since }.map {
+            (view($0.key, of: key, as: current), Result<CKRecord, Error>.success(view($0.value.record, of: key, as: current)))
+        })
+        var deleted = token == nil ? [] : Set(zone.deletedRecords.filter { $0.value > since }.keys.map { view($0, of: key, as: current) })
+        var share: CloudPlaylistShareInfo?
+        if zone.shareChanged > since || token == nil {
+            share = shareInfo(zone, key: key, as: current)
+            // The owner's share record goes when the last participant does.
+            if share == nil, token != nil { deleted.insert(view(CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: id), of: key, as: current)) }
+        }
+        return .init(records: records, deleted: deleted, token: Self.token(clock), share: share)
     }
 
     private func record(_ id: CKRecord.ID) throws -> CKRecord {
-        guard let zone = users[current]?.zones[id.zoneID.zoneName] else { throw CKError(.zoneNotFound) }
-        guard let record = zone.records[id]?.record else { throw CKError(.unknownItem) }
-        return record.copy() as! CKRecord
+        let key = resolve(id.zoneID, as: current)
+        guard access(key, as: current) != nil, let zone = users[key.owner]?.zones[key.zone] else { throw CKError(.zoneNotFound) }
+        guard let record = zone.records[Self.recordID(id.recordName, key.zone, owner: key.owner)]?.record else { throw CKError(.unknownItem) }
+        return view(record, of: key, as: current)
     }
 
     private func saveZone(_ id: CKRecordZone.ID) {
-        var data = users[current, default: User()]
-        let at = data.tick()
-        data.zones[id.zoneName] = data.zones[id.zoneName] ?? Zone(changed: at)
-        data.deletedZones[id.zoneName] = nil
-        users[current] = data
+        users[current, default: User()].zones[id.zoneName] = users[current]?.zones[id.zoneName] ?? Zone(changed: tick())
+        users[current]?.deletedZones[id.zoneName] = nil
     }
 
-    private func deleteZone(_ id: CKRecordZone.ID) {
-        var data = users[current, default: User()]
-        data.deletedZones[id.zoneName] = data.tick()
-        data.zones[id.zoneName] = nil
-        users[current] = data
+    private func deleteZone(_ id: CKRecordZone.ID) throws {
+        let key = resolve(id, as: current)
+        guard key.owner == current else { throw CKError(.permissionFailure) }
+        let at = tick()
+        for member in Array(users[current]?.zones[id.zoneName]?.members.keys ?? [:].keys) { users[member]?.sharedGone[key] = at }
+        users[current, default: User()].deletedZones[id.zoneName] = at
+        users[current]?.zones[id.zoneName] = nil
     }
 
-    private func modify(_ saves: [CKRecord], _ deletes: [CKRecord.ID]) -> CloudPlaylistTransport.Modification {
+    /// Saves and deletes as `viewer`: a view-only participant's writes fail with `permissionFailure`,
+    /// a zone they can't see with `zoneNotFound`. A participant deleting the zone's share record leaves.
+    private func apply(saves: [CKRecord], deletes: [CKRecord.ID], as viewer: String) -> CloudPlaylistTransport.Modification {
         var saved: CloudPlaylistTransport.Records = [:]
         var deleted: [CKRecord.ID: Result<Void, Error>] = [:]
         for record in saves {
-            if users[current]?.zones[record.recordID.zoneID.zoneName] == nil {
-                saved[record.recordID] = .failure(CKError(.zoneNotFound))
-            } else {
-                store(record, user: current)
+            let key = resolve(record.recordID.zoneID, as: viewer)
+            switch access(key, as: viewer) {
+            case nil: saved[record.recordID] = .failure(CKError(.zoneNotFound))
+            case .view?: saved[record.recordID] = .failure(CKError(.permissionFailure))
+            default:
+                store(Self.copy(record, as: Self.recordID(record.recordID.recordName, key.zone, owner: key.owner)), owner: key.owner)
                 saved[record.recordID] = .success(record)
             }
         }
         for id in deletes {
-            guard var data = users[current], var zone = data.zones[id.zoneID.zoneName], zone.records[id] != nil else {
+            let key = resolve(id.zoneID, as: viewer)
+            guard let level = access(key, as: viewer), var zone = users[key.owner]?.zones[key.zone] else {
                 deleted[id] = .failure(CKError(.unknownItem))
                 continue
             }
-            let at = data.tick()
-            zone.records[id] = nil
-            zone.deletedRecords[id] = at
+            if id.recordName == CKRecordNameZoneWideShare {
+                let at = tick()
+                for member in zone.members.keys where level == .owner || member == viewer {
+                    zone.members[member] = nil
+                    users[member, default: User()].sharedGone[key] = at
+                }
+                zone.changed = at
+                zone.shareChanged = at
+                users[key.owner]?.zones[key.zone] = zone
+                deleted[id] = .success(())
+                continue
+            }
+            let canonical = Self.recordID(id.recordName, key.zone, owner: key.owner)
+            guard zone.records[canonical] != nil else {
+                deleted[id] = .failure(CKError(.unknownItem))
+                continue
+            }
+            guard level != .view else {
+                deleted[id] = .failure(CKError(.permissionFailure))
+                continue
+            }
+            let at = tick()
+            zone.records[canonical] = nil
+            zone.deletedRecords[canonical] = at
             zone.changed = at
-            data.zones[id.zoneID.zoneName] = zone
-            users[current] = data
+            users[key.owner]?.zones[key.zone] = zone
             deleted[id] = .success(())
         }
         return (saved, deleted)
@@ -182,8 +323,15 @@ public actor CloudPlaylistMemoryCloud {
     private static func token(_ clock: Int) -> Data { Data(String(clock).utf8) }
     private static func clock(_ token: Data?) -> Int { token.flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0 }
 
-    private static func id(_ name: String, _ zone: String) -> CKRecord.ID {
-        CKRecord.ID(recordName: name, zoneID: CKRecordZone.ID(zoneName: zone, ownerName: CKCurrentUserDefaultName))
+    private static func copy(_ record: CKRecord, as id: CKRecord.ID) -> CKRecord {
+        let copy = CKRecord(recordType: record.recordType, recordID: id)
+        for field in record.allKeys() { copy[field] = record[field] }
+        return copy
+    }
+
+    /// The record ID as stored: the zone named by its owner, whoever is asking.
+    private static func recordID(_ name: String, _ zone: String, owner: String) -> CKRecord.ID {
+        CKRecord.ID(recordName: name, zoneID: CKRecordZone.ID(zoneName: zone, ownerName: owner))
     }
 
     private static func setFields(_ fields: [String: any Sendable], on record: CKRecord) {
