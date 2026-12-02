@@ -4,8 +4,12 @@ import Foundation
 import Observation
 
 public enum CloudPlaylistServiceError: Error, Equatable {
-    /// iCloud Sync is off or CloudKit is unavailable; edits need a connection.
-    case syncUnavailable
+    /// The main iCloud Sync switch is off. Edits and joining need it on.
+    case syncOff
+    /// No CloudKit entitlement, or the Debug "unreachable" option.
+    case cloudUnavailable
+    /// Signed out of iCloud: the last confirmed copy is readable but nothing can change.
+    case signedOut
     /// The edit may or may not have happened: the account changed during it, or CloudKit gave
     /// no clear answer. A refresh was requested; show "couldn't confirm" and never retry
     /// automatically. Create, add and remove report the same notion as `.unknown` results.
@@ -109,6 +113,10 @@ public final class CloudPlaylistService {
               store?.isCurrent(generation: list.generation) == true else { return nil }
         return list
     }
+    /// Called with the cached title of a joined playlist that stopped being shared with this account.
+    public var onNoLongerShared: (@MainActor (String) -> Void)?
+    /// Joined playlists this device is leaving, so their disappearance isn't announced as a loss.
+    private var leaving: Set<CloudPlaylistID> = []
     private var refreshTask: Task<Void, Never>?
     private var pass: (generation: Int, fetching: Bool)?
     private var followUp: RefreshReason?
@@ -252,7 +260,8 @@ public final class CloudPlaylistService {
         if let refreshTask {
             if let generation, let pass, generation != pass.generation {
                 followUp = .account
-            } else if reason == .unconfirmedEdit && pass?.fetching == true && followUp == nil {
+            } else if Self.refetchesWhenJoined.contains(reason) && pass?.fetching == true && followUp == nil {
+                // The running pass may have read its feeds before this change: run one more after it.
                 followUp = reason
             }
             return refreshTask
@@ -272,6 +281,8 @@ public final class CloudPlaylistService {
         refreshTask = task
         return task
     }
+
+    private static let refetchesWhenJoined: Set<RefreshReason> = [.unconfirmedEdit, .push, .shareChanged]
 
     private var canRequest: Bool { availability == .available && (retryAfter.map { $0 <= Date() } ?? true) }
 
@@ -319,7 +330,16 @@ public final class CloudPlaylistService {
         guard let store else { return }
         let read = await store.summaries()
         guard read.generation != hiddenGeneration, store.isCurrent(generation: read.generation) else { return }
+        let before = visibleList
         list = read
+        // Within one account generation a row only leaves on authoritative evidence. A joined one that
+        // did, and that this device didn't just leave, was unshared, removed or deleted by its owner.
+        if let before, before.generation == read.generation {
+            let remaining = Set(read.value.map(\.id))
+            for gone in before.value where !gone.id.isOwned && !remaining.contains(gone.id) && !leaving.contains(gone.id) {
+                onNoLongerShared?(gone.title ?? "Shared Playlist")
+            }
+        }
         revision += 1
         if visibleList != nil {
             EnsembleLogger.info("Shared playlists: list shows \(read.value.count) signedOut=\(read.isSignedOut)")
@@ -376,13 +396,21 @@ public final class CloudPlaylistService {
 
     /// Participant only. Call only after the user confirmed.
     public func leave(_ id: CloudPlaylistID, generation: Int) async throws {
+        leaving.insert(id)
+        defer { leaving.remove(id) }
         try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.leave(id, generation: generation) }
     }
 
     private func edit<T>(
         generation: Int, unclearIsUnconfirmed: Bool = false, _ work: (CloudPlaylistStore) async throws -> T
     ) async throws -> T {
-        guard availability == .available, let store else { throw CloudPlaylistServiceError.syncUnavailable }
+        switch availability {
+        case .syncOff: throw CloudPlaylistServiceError.syncOff
+        case .unavailable: throw CloudPlaylistServiceError.cloudUnavailable
+        case .available: break
+        }
+        guard let store else { throw CloudPlaylistServiceError.cloudUnavailable }
+        if isSignedOut { throw CloudPlaylistServiceError.signedOut }
         let outcome: Result<T, Error>
         do {
             guard store.isCurrent(generation: generation) else { throw CloudPlaylistStoreError.accountChanged }
@@ -399,7 +427,7 @@ public final class CloudPlaylistService {
             await refresh(.unconfirmedEdit)
             throw CloudPlaylistServiceError.couldNotConfirm
         }
-        if case .failure(CloudPlaylistStoreError.syncUnavailable) = outcome { throw CloudPlaylistServiceError.syncUnavailable }
+        if case .failure(CloudPlaylistStoreError.syncUnavailable) = outcome { throw CloudPlaylistServiceError.syncOff }
         if case let .failure(error) = outcome, Self.isUnconfirmed(error, unclearIsUnconfirmed: unclearIsUnconfirmed) {
             await refresh(.unconfirmedEdit)
             throw CloudPlaylistServiceError.couldNotConfirm

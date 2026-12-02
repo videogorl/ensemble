@@ -878,6 +878,10 @@ public final class DependencyContainer: @unchecked Sendable {
         cloudSyncCoordinator.wireCallbacks()
         cloudPlaylistService.start()
         let playlists = cloudPlaylistService
+        let toasts = toastCenter
+        playlists.onNoLongerShared = { title in
+            toasts.show(ToastPayload(style: .info, iconSystemName: "person.2.slash", title: "“\(title)” is no longer shared with you.", dedupeKey: "cloud-no-longer-shared-\(title)"))
+        }
         Task { await cloudSyncService.setDatabaseNotificationHandler { await playlists.scheduleRefresh(.push) } }
         Task { @MainActor [weak self] in
             await self?.bootstrapCloudSyncWhenIdle()

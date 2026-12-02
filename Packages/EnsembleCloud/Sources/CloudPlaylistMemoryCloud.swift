@@ -111,9 +111,10 @@ public actor CloudPlaylistMemoryCloud {
         users[key.owner]?.zones[key.zone]?.shareChanged = at
     }
 
-    /// Removes `user`, or every participant, from the current user's playlist titled `title`.
-    public func unshare(title: String, with user: String? = nil) {
-        guard let key = zone(titled: title, for: current), key.owner == current,
+    /// Removes `user`, or every participant, from `owner`'s playlist titled `title` (the current user's by default).
+    public func unshare(title: String, with user: String? = nil, as owner: String? = nil) {
+        let owner = owner ?? current
+        guard let key = zone(titled: title, for: owner), key.owner == owner,
               let members = users[key.owner]?.zones[key.zone]?.members else { return }
         let at = tick()
         for member in members.keys where user == nil || member == user {

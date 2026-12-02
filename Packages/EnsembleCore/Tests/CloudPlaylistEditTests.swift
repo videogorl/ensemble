@@ -60,6 +60,44 @@ final class CloudPlaylistEditTests: XCTestCase {
         #endif
     }
 
+    #if DEBUG
+    /// A joined playlist that its owner stops sharing is announced once, by its title. Leaving it on this device
+    /// and switching accounts announce nothing.
+    func testNoLongerSharedIsAnnouncedOnlyForAnAuthoritativeLoss() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let syncSettings = SyncSettingsManager()
+        let previous = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previous
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cloud = CloudPlaylistMemoryCloud(user: "user-a")
+        let service = CloudPlaylistService(store: cloud.makeStore(directory: folder, isSyncAllowed: { true }), syncSettings: syncSettings)
+        var announced: [String] = []
+        service.onNoLongerShared = { announced.append($0) }
+        let item = CloudPlaylistItem(addedAt: Date(), title: "Song", artist: "Artist", album: "Album", trackNumber: 1, discNumber: 1, durationMs: 1)
+        for title in ["Stopped", "Left"] {
+            await cloud.seed(user: "user-a", title: title, items: [item])
+            await cloud.share(title: title, with: "user-b", access: .edit)
+        }
+        await cloud.switchUser("user-b")
+        await service.refresh(.launch)
+        XCTAssertEqual(service.playlists.count, 2)
+
+        let left = try XCTUnwrap(service.playlists.first { $0.title == "Left" })
+        try await service.leave(left.id, generation: try XCTUnwrap(service.generation))
+        XCTAssertEqual(announced, [], "Leaving is not a loss")
+
+        await cloud.unshare(title: "Stopped", with: "user-b", as: "user-a")
+        await service.refresh(.pullToRefresh)
+        XCTAssertEqual(announced, ["Stopped"])
+        XCTAssertTrue(service.playlists.isEmpty)
+        await service.refresh(.pullToRefresh)
+        XCTAssertEqual(announced, ["Stopped"], "Announced once")
+    }
+    #endif
+
     private func plex(_ id: String, title: String = "Song", album: String = "Album", server: String = "srv") -> Track {
         Track(id: id, key: "/library/metadata/\(id)", title: title, artistName: "Artist", albumName: album,
               trackNumber: 2, duration: 200.9, sourceCompositeKey: "plex:acct:\(server):lib")

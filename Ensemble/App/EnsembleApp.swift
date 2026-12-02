@@ -94,7 +94,9 @@ struct EnsembleApp: App {
                     #endif
                 }
                 .onOpenURL { url in
-                    AppLogger.info("SIRI_APP: onOpenURL called with: \(url.absoluteString)")
+                    // Debug routes can carry a share link in their query: log only where they point.
+                    let logged = url.scheme == "ensemble" && url.host == "debug" ? "ensemble://debug\(url.path)" : url.absoluteString
+                    AppLogger.info("SIRI_APP: onOpenURL called with: \(logged)")
                     handleIncomingURL(url)
                 }
                 .onContinueUserActivity(SystemMediaSpotlightRouter.activityType) { userActivity in

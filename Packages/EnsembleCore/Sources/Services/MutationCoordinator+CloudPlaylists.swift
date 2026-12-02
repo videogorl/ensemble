@@ -157,7 +157,8 @@ extension MutationCoordinator {
     static func cloudFailureMessage(_ error: Error, playlist: CloudPlaylistID? = nil) -> String {
         switch error {
         case CloudPlaylistServiceError.couldNotConfirm: couldNotConfirmMessage
-        case CloudPlaylistServiceError.syncUnavailable: "Shared Playlists need iCloud Sync and a connection."
+        case CloudPlaylistServiceError.syncOff, CloudPlaylistServiceError.cloudUnavailable, CloudPlaylistServiceError.signedOut:
+            "Shared Playlists need iCloud Sync and a connection."
         case CloudPlaylistStoreError.viewOnly: CloudPlaylistService.viewOnlyMessage
         case CloudPlaylistStoreError.playlistMissing where playlist?.isOwned == false: "No longer shared with you"
         default: "Try again later."
