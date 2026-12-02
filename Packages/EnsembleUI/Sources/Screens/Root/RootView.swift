@@ -161,7 +161,10 @@ public struct RootView: View {
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if AutomationLaunchOptions.current.isEnabled {
-                AutomationPlaybackProbe(playback: dependencies.playbackService, network: dependencies.networkMonitor)
+                AutomationPlaybackProbe(
+                    playback: dependencies.playbackService, network: dependencies.networkMonitor,
+                    seededTrackIDs: dependencies.cloudPlaylistService.automationSeededTrackIDs
+                )
             }
         }
         .overlay(alignment: .topLeading) {
@@ -887,6 +890,7 @@ private extension NSView {
 private struct AutomationPlaybackProbe: View {
     let playback: PlaybackService
     let network: NetworkMonitor
+    let seededTrackIDs: [String]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
@@ -914,6 +918,8 @@ private struct AutomationPlaybackProbe: View {
             "pid=\(ProcessInfo.processInfo.processIdentifier)",
             "state=\(state)",
             "id=\(playback.currentTrack?.id ?? "")",
+            "scopedID=\(playback.currentTrack?.sourceScopedID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")",
+            "sharedSeed=\(seededTrackIDs.compactMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.joined(separator: ","))",
             "pos=\(String(format: "%.1f", playback.currentTimeValue))",
             "dur=\(String(format: "%.1f", playback.duration))",
             "idx=\(playback.currentQueueIndex)",

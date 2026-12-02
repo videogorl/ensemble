@@ -1352,10 +1352,17 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: confirm which device class this switch targets (a foldable, per Device MCP's `fold`), and add a debug window-size
   override or test it on that device.
 
-## Suspected: Mac track tables give no feedback for a double-clicked unavailable row (2026-12-01)
+## Confirmed: Source-scoped rating callback test assumes task order (2026-12-01)
 
-- Evidence: `MacNativeTrackTableView.tableDoubleClicked` calls `onTrackTap` without the availability check the iOS table
-  makes, so a dimmed row (for example a Shared Playlist song "Not in your libraries") does nothing when double-clicked
-  and shows no reason.
-- Impact: no feedback on the Mac; no wrong playback (`playbackSelection` refuses unavailable tracks).
-- Next step: show the same toast as the iOS table when a dimmed row is activated.
+- Evidence: `EnsembleUITests.testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` passed one focused run and failed
+  another with both correct source-scoped IDs in reverse order. `TrackRowInteractionModel.resolve` runs each rating callback
+  in a separate task.
+- Impact: the test can fail even when each rating reaches its own source.
+- Next step: assert that each source-scoped ID received its expected rating, regardless of callback order.
+
+## Confirmed: An active simulator test can outlive its device lock (2026-12-01)
+
+- Evidence: `~/.t3/bin/device-lock acquire` reclaimed the iOS 27 iPhone 17 Pro lock after 45 minutes while the previous
+  owner's `xcodebuild` was still running and the simulator was still booted. The new claim was released untracked.
+- Impact: a second runner can appear to own the device while the first runner still controls it.
+- Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.

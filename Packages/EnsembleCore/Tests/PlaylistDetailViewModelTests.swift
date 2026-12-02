@@ -13,6 +13,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     private final class MockLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
         var favoriteTracks: [CDTrack] = []
         var albumTracks: [String: [CDTrack]] = [:]
+        var sourceTracks: [String: [CDTrack]] = [:]
+        var candidateRead: CandidateReadGate?
         var refreshedFavoriteTracks: [CDTrack]?
         var refreshContextCallCount = 0
 
@@ -28,7 +30,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
         func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
         func fetchTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
+        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] {
+            let tracks = sourceTracks[sourceCompositeKey] ?? []
+            try await candidateRead?.holdFirstRead()
+            return tracks
+        }
         func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
         func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] { [] }
         func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { albumTracks["\(sourceCompositeKey)|\(albumRatingKey)"] ?? [] }
@@ -60,6 +66,35 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
         func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
         func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
+    }
+
+    private actor CandidateReadGate {
+        let fails: Bool
+        private var entered = false
+        private var read: CheckedContinuation<Void, Never>?
+        private var start: CheckedContinuation<Void, Never>?
+
+        init(fails: Bool) { self.fails = fails }
+
+        func holdFirstRead() async throws {
+            guard !entered else { return }
+            entered = true
+            start?.resume()
+            start = nil
+            await withCheckedContinuation { read = $0 }
+            if fails { throw MockError.unimplemented }
+        }
+
+        func waitForRead() async {
+            if !entered {
+                await withCheckedContinuation { start = $0 }
+            }
+        }
+
+        func release() {
+            read?.resume()
+            read = nil
+        }
     }
 
     private final class MockPlaylistRepository: PlaylistRepositoryProtocol, @unchecked Sendable {
@@ -403,8 +438,12 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
     }
 
-    private func makePlaylistAccount(libraryEnabled: Bool) -> PlexAccountConfig {
-        PlexAccountConfig(
+    private func makePlaylistAccount(libraryEnabled: Bool, includesSecondLibrary: Bool = false) -> PlexAccountConfig {
+        var libraries = [PlexLibraryConfig(id: "lib-1", key: "lib-1", title: "Music", isEnabled: libraryEnabled)]
+        if includesSecondLibrary {
+            libraries.append(PlexLibraryConfig(id: "lib-2", key: "lib-2", title: "Other", isEnabled: true))
+        }
+        return PlexAccountConfig(
             id: "account-1",
             email: "user@example.com",
             plexUsername: "felicity",
@@ -420,14 +459,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                     ],
                     token: "server-token",
                     platform: "Linux",
-                    libraries: [
-                        PlexLibraryConfig(
-                            id: "lib-1",
-                            key: "lib-1",
-                            title: "Music",
-                            isEnabled: libraryEnabled
-                        )
-                    ]
+                    libraries: libraries
                 )
             ]
         )
@@ -961,6 +993,142 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
 
     #if DEBUG
+    func testSharedPlaylistDropsLateResolutionAcrossRevisionAccountAndDisappearance() async throws {
+        enum Change: CaseIterable { case revision, account, disappearance }
+        for change in Change.allCases {
+            try await withSharedPlaylist { model, cloud, repository, _, _, _ in
+                let gate = CandidateReadGate(fails: change == .account)
+                repository.candidateRead = gate
+                let appearance = Task { await model.appeared() }
+                await gate.waitForRead()
+                let zone = CloudPlaylistRecord.zoneName(for: model.playlistID)
+                let read = await model.service.playlist(zone: zone)
+                let saved = try XCTUnwrap(read)
+
+                switch change {
+                case .revision:
+                    let item = try XCTUnwrap(saved.snapshot.items.first)
+                    _ = try await model.service.remove([item.recordName], from: zone, generation: saved.generation)
+                case .account:
+                    await cloud.switchUser("other")
+                    await model.service.refresh(.account)
+                case .disappearance:
+                    model.disappeared()
+                }
+                // Let the old read complete before asking for a new presentation.
+                XCTAssertNil(model.generation, "Partial publication during \(change)")
+                XCTAssertTrue(model.items.isEmpty, "Partial publication during \(change)")
+                await gate.release()
+                await appearance.value
+
+                XCTAssertTrue(model.items.isEmpty, "Late rows published during \(change)")
+                XCTAssertEqual(model.generation, change == .revision ? saved.generation : nil, "\(change)")
+            }
+        }
+    }
+
+    func testSharedPlaylistPlaybackRechoosesWithCurrentSourcesAndRows() async throws {
+        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes in
+            await model.appeared()
+            let preferred = "plex:account-1:server-1:lib-1"
+            let fallback = "plex:account-1:server-1:lib-2"
+            let selected = try XCTUnwrap(model.tracks.first)
+            XCTAssertEqual(selected.sourceCompositeKey, preferred)
+            let request = try XCTUnwrap(model.playbackRequest(for: selected))
+
+            func assertChoice(_ expected: String?, _ reason: String) async {
+                var chosen: String?
+                await model.withFreshPlayback(request) { tracks, _, index in
+                    chosen = tracks[index].sourceCompositeKey
+                }?.value
+                XCTAssertEqual(chosen, expected, reason)
+            }
+
+            await assertChoice(preferred, "Before queue replacement")
+            visibility.setFocusVisibleSourceCompositeKeys([fallback])
+            await assertChoice(fallback, "Focus changed while queue replacement was pending")
+            visibility.setFocusVisibleSourceCompositeKeys(nil)
+            account.updatePlexAccount(makePlaylistAccount(libraryEnabled: false, includesSecondLibrary: true))
+            await assertChoice(fallback, "Preferred library disabled")
+            account.updatePlexAccount(makePlaylistAccount(libraryEnabled: true, includesSecondLibrary: true))
+            await model.loadTracks()
+
+            let savedPreferredRows = repository.sourceTracks.removeValue(forKey: preferred)
+            changes.send(.downloadsChanged)
+            await model.loadTracks()
+            XCTAssertEqual(model.tracks.first?.sourceCompositeKey, fallback, "Downloads must invalidate cached candidates")
+            repository.sourceTracks[preferred] = savedPreferredRows
+
+            repository.sourceTracks = [:]
+            await assertChoice(nil, "Library rows cleared before the completion notification")
+            changes.send(.libraryDataCleared)
+            await cloud.switchUser("other")
+            await assertChoice(nil, "Request belongs to the previous iCloud account")
+        }
+    }
+
+    private func withSharedPlaylist(
+        _ body: (
+            CloudPlaylistDetailViewModel, CloudPlaylistMemoryCloud, MockLibraryRepository,
+            AccountManager, LibraryVisibilityStore, LibraryChanges
+        ) async throws -> Void
+    ) async throws {
+        let name = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let syncSettings = SyncSettingsManager()
+        let previousSyncSetting = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previousSyncSetting
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cloud = CloudPlaylistMemoryCloud(user: "test")
+        let service = CloudPlaylistService(
+            store: cloud.makeStore(directory: folder, isSyncAllowed: { true }),
+            syncSettings: syncSettings
+        )
+        let zone = await cloud.seed(user: "test", title: "Shared", items: [
+            CloudPlaylistItem(
+                addedAt: Date(), title: "Song", artist: "Artist", album: "Album",
+                trackNumber: 1, discNumber: 1, durationMs: 100_000
+            )
+        ])
+        await service.refresh(.launch)
+
+        let account = AccountManager(keychain: TestKeychain())
+        account.addPlexAccount(makePlaylistAccount(libraryEnabled: true, includesSecondLibrary: true))
+        let stack = CoreDataStack.inMemory()
+        let repository = MockLibraryRepository()
+        for (index, source) in account.enabledSources().enumerated() {
+            let row = makeCachedFavoriteTrack(id: String(index), title: "Song", context: stack.viewContext)
+            row.sourceCompositeKey = source.compositeKey
+            row.trackNumber = 1
+            row.discNumber = 1
+            repository.sourceTracks[source.compositeKey] = [row]
+        }
+        let visibility = LibraryVisibilityStore(userDefaults: defaults)
+        let settings = SettingsManager(defaults: defaults)
+        let network = makeOnlineNetworkMonitor()
+        let changes = LibraryChanges()
+        let availability = TrackAvailabilityResolver(
+            networkMonitor: network,
+            serverHealthChecker: ServerHealthChecker(accountManager: account, networkMonitor: network)
+        )
+        let context = CloudPlaylistResolverContext(
+            accountManager: account, visibilityStore: visibility,
+            libraryRepository: repository, availabilityResolver: availability
+        )
+        let model = CloudPlaylistDetailViewModel(
+            playlistID: try XCTUnwrap(CloudPlaylistRecord.playlistID(ofZone: zone)), service: service,
+            context: context, accountManager: account, visibilityStore: visibility,
+            settingsManager: settings, availabilityResolver: availability, libraryChanges: changes
+        )
+        defer { model.disappeared() }
+        try await body(model, cloud, repository, account, visibility, changes)
+    }
+
     func testPlaylistViewModelKeepsSharedPlaylistsAfterLibraryDataClearNotification() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

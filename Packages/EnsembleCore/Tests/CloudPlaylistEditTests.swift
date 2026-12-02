@@ -53,4 +53,14 @@ final class CloudPlaylistEditTests: XCTestCase {
         dropped.queueChanged(withoutB, currentIndex: 1)
         XCTAssertEqual(dropped.rowID, "r2", "a song the queue dropped doesn't shift later copies")
     }
+
+    /// A tap on the second copy of a repeated song starts there, with or without hidden songs dropped.
+    func testRepeatedSongStartsAtTheTappedCopy() {
+        let tracks = [plex("a"), plex("b"), plex("a"), plex("c")]
+        XCTAssertEqual(NowPlayingViewModel.visibleIndex(of: 2, in: tracks, visible: tracks), 2)
+        XCTAssertEqual(NowPlayingViewModel.visibleIndex(of: 2, in: tracks, visible: [tracks[0], tracks[2], tracks[3]]), 1)
+        XCTAssertEqual(NowPlayingViewModel.visibleIndex(of: 0, in: tracks, visible: tracks), 0)
+        let items = tracks.enumerated().map { PlaylistItem(id: "r\($0.offset)", playlistItemID: nil, track: $0.element) }
+        XCTAssertEqual(CloudPlaylistDetailViewModel.rowIDs(of: items, keeping: [tracks[0], tracks[2]]), ["r0", "r2"])
+    }
 }

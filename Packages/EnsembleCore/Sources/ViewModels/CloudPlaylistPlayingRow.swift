@@ -47,13 +47,3 @@ public final class CloudPlaylistPlayingRow {
         return !map.isEmpty && droppedOnly ? map : nil
     }
 }
-
-extension CloudPlaylistDetailViewModel {
-    /// The queue a tap on row `rowID` starts: the shown rows that can play, in order, and where that row sits among them.
-    public func playbackSelection(rowID: String) -> (tracks: [Track], rowIDs: [String], index: Int)? {
-        guard filteredTracks.count == filteredRowIDs.count else { return nil }
-        let playable = zip(filteredTracks, filteredRowIDs).filter { $0.0.isLibraryAvailable }
-        guard let index = playable.firstIndex(where: { $0.1 == rowID }) else { return nil }
-        return (playable.map(\.0), playable.map(\.1), index)
-    }
-}

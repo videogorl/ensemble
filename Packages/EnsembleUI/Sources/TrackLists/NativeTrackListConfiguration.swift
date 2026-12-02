@@ -44,6 +44,7 @@ public struct NativeTrackListConfiguration {
     public var availabilityGeneration: UInt64
     public var activeDownloadTrackIdentities: Set<String>
     public var interactionModel: TrackRowInteractionModel
+    public var rechecksPlaybackOnTap: Bool
 
     public init(
         showArtwork: Bool = true,
@@ -64,7 +65,8 @@ public struct NativeTrackListConfiguration {
         contentRevision: UInt64? = nil,
         availabilityGeneration: UInt64 = 0,
         activeDownloadTrackIdentities: Set<String> = [],
-        interactionModel: TrackRowInteractionModel = TrackRowInteractionModel()
+        interactionModel: TrackRowInteractionModel = TrackRowInteractionModel(),
+        rechecksPlaybackOnTap: Bool = false
     ) {
         self.showArtwork = showArtwork
         self.showTrackNumbers = showTrackNumbers
@@ -85,5 +87,6 @@ public struct NativeTrackListConfiguration {
         self.availabilityGeneration = availabilityGeneration
         self.activeDownloadTrackIdentities = activeDownloadTrackIdentities
         self.interactionModel = interactionModel
+        self.rechecksPlaybackOnTap = rechecksPlaybackOnTap
     }
 }

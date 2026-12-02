@@ -30,10 +30,10 @@ struct CloudPlaylistDetailView: View {
         content
             .accessibilityIdentifier("cloudPlaylist.detail")
             .task { await viewModel.appeared() }
-            .onChange(of: viewModel.service.revision) { Task { await viewModel.savedCopyChanged() } }
+            .onChange(of: viewModel.service.revision) { viewModel.savedCopyChanged() }
             // Apple Music authorization changes in Settings, which backgrounds the app.
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await viewModel.loadTracks() } }
+                if phase == .active { viewModel.savedCopyChanged() }
             }
             .onDisappear { viewModel.disappeared() }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting)
@@ -63,8 +63,8 @@ struct CloudPlaylistDetailView: View {
                 navigationTitle: viewModel.title,
                 configuration: DetailConfiguration(
                     menu: .cloud(CloudDetailMenuActions(
-                        onPlayNext: { nowPlayingVM.playNext(viewModel.playableTracks) },
-                        onPlayLast: { nowPlayingVM.playLast(viewModel.playableTracks) },
+                        onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
+                        onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
                         onRename: { renaming = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
                         onDelete: { deleting = deps.cloudPlaylistService.editTarget(id: viewModel.playlistID) },
                         editBlockedReason: deps.cloudPlaylistService.editBlockedReason(forPlaylist: viewModel.playlistID)

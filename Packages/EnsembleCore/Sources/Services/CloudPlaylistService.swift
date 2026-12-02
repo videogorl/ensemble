@@ -119,6 +119,7 @@ public final class CloudPlaylistService {
     #if DEBUG
     /// Set when `ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1` (with automation mode) replaces CloudKit.
     @ObservationIgnored private(set) var memoryCloud: CloudPlaylistMemoryCloud?
+    public internal(set) var automationSeededTrackIDs: [String] = []
     #endif
 
     public convenience init(cloudSync: CloudSyncService, syncSettings: SyncSettingsManager) {

@@ -1627,3 +1627,5 @@ missing song and the hint check chose the right copy). Not provable there:
 - iPhone with an Apple Music test account: Apple Music hidden, disabled, unauthorized (Settings > Privacy) and unsubscribed
   each remove Apple copies, including a library-only song, with the page choosing again on return to the app; catalog-only
   copies need a current subscription.
+- Mac: double-click a Shared Playlist song labeled “Not in your libraries” and confirm the toast repeats the reason.
+  The desktop interaction still needs a runtime check.
