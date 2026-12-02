@@ -113,7 +113,6 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         launch(user: "user-a")
         try seedLibrary(title: "ZZ Test Library", count: 4)
         openPlaylist("ZZ Test Library")
-        let rows = app.cells
         XCTAssertTrue(waitFor { self.songRows().count >= 6 }, "The seeded rows did not resolve: \(excerpt())")
         let songA = try rowTitle(try songRow(index: 1))
         XCTAssertEqual(try rowTitle(try songRow(index: 5)), songA, "The last row should repeat the first song")
@@ -152,7 +151,6 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         app.buttons["cloudPlaylist.detail.menu"].tap()
         app.buttons["cloudPlaylist.detail.menu.delete"].tap()
         app.alerts.buttons["Delete"].tap()
-        _ = rows
     }
 
     // MARK: - Account change and sign-out

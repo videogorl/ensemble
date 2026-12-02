@@ -1643,3 +1643,7 @@ library. Real iCloud timing and conflicts are not provable there:
   open: nothing lands in the new account's list.
 - iPhone: sign out of iCloud, then confirm every Shared Playlist edit control is off and the saved playlists stay readable.
 - iPad: the Shared Playlist row menus, swipe delete and the sidebar rows (the scripted tests ran on a phone only).
+- Mac: the live iCloud Development run (debug links: create, add, rename, remove, delete on a `ZZ Test` playlist) passed, but
+  the window checks did not run because another thread held `mac-gui`. Still owed: the New Playlist sheet's Shared Playlist
+  choice, the Add to Playlist picker's Shared rows and "Add new Shared Playlist", Rename and Delete in the page's cloud menu,
+  and Remove from Playlist on the right copy of a repeated song in the Mac table.
