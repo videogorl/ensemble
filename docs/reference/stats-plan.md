@@ -206,7 +206,7 @@ Each step lands on `develop` and is useful alone.
 | 2. Plex import | The connector capability, paging, cursor, account filter, double-count rule. | A test against saved history pages; a live import from the local server matches the 2026-11-30 counts within the double-count rule. |
 | 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
-| 5. iCloud | The listening zone and per-day records. | Two-device check: play on one, see it on the other. |
+| 5. iCloud | The listening zone and per-day records. **Built, switched off** (`ListeningSyncService.isAvailable = false`): Clear over iCloud is to be redesigned around a per-device cleared-at marker. The code stays compiled and tested; nothing reads, writes or deletes in the `EnsembleListening` zone while it is off. | Two-device check: play on one, see it on the other (waiting on the redesign). |
 | 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
 | 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel and share image (built, simulator and device checks owed), iPad and Mac polish, widget and watch. | Per feature. |
 
@@ -267,10 +267,12 @@ check. Physical iPhone checks owed by each step go in
   another device's rows are corrected locally only, and a later download of its older copy can put the old name back
   until the next library sync corrects it again.
   A play is refreshed only when its stored title still loosely matches the library track's (case, accents and
-  punctuation ignored), so a Plex rating key reused for another song never relabels it; a pure song-title rename
-  therefore does not carry to past plays. An empty name never replaces a stored one. The artist is read from the
+  punctuation ignored) and its stored album or its stored artist still loosely matches the library's current album
+  or album artist, so a Plex rating key reused for another song (even one with the same title) never relabels it.
+  An artist rename or merge keeps the album, an album rename keeps the artist; when both changed, or the row has
+  neither, the snapshot stays. A pure song-title rename therefore does not carry to past plays. An empty name, or the app's "Unknown Album" / "Unknown Artist" placeholder, never replaces a stored one. The artist is read from the
   album's artist row first. Apple Music's library API does not expose the album artist, so Apple plays keep the
-  artist they were recorded with. The scan runs when a library sync changed something, and once per launch.
+  artist they were recorded with. The scan runs when a committed library sync changed artists, albums or tracks (a rejected stale apply does not count, and genres alone do not), and once per launch after a scan that completed.
   A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and a day's save never cancels
   the delete the Clear queued unless that day has plays after it.
 

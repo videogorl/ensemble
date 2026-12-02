@@ -35,7 +35,7 @@ Listening history is personal data about what the user plays.
   count fell. A window that contains a Clear or a switch-off writes nothing and re-baselines. Count rows are reconciled
   by count, never by timestamp: they are exempt from the nearby-play rule, and an Ensemble play that arrives from
   another device inside a count row's window removes one of that window's rows.
-- History stays in the app's own store and is sent to no third party. The one exception is the user's private
+- History stays in the app's own store and is sent to no third party. iCloud sync of it is switched off (`ListeningSyncService.isAvailable`) until Clear is redesigned; nothing uploads, reads or deletes in the zone meanwhile. The designed exception is the user's private
   iCloud database (the `EnsembleListening` zone), which carries only rows of origin `ensemble`. Rows imported from Plex and Apple
   play-count rows (`appleCountDelta`) are derived on each device from its source and never uploaded.
 - Each device writes only its own iCloud day records. A row names its author in its id, a device uploads only the

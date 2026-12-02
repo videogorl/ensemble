@@ -240,7 +240,7 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         func row(_ id: String, track: String, artist: String, origin: ListenOrigin, at: TimeInterval = 5) -> ListenRecord {
             ListenRecord(
                 id: id, sourceCompositeKey: source, trackKey: track, title: "Make Me Feel", artistName: artist,
-                albumName: "Old Album", startedAt: Date(timeIntervalSince1970: at), completed: true, origin: origin
+                albumName: "new album", startedAt: Date(timeIntervalSince1970: at), completed: true, origin: origin
             )
         }
         _ = try await repository.importListens([
@@ -291,12 +291,15 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
             track("same", title: "Make Me Feel", albumName: "")      // empty track album name loses to the album row
             track("reused", title: "A Different Song", albumName: "Other") // the key now names another song
             track("blank", title: "  ", albumName: nil)               // a blank library title never overwrites
+            track("intro", title: "Intro", albumName: nil)
             try context.save()
         }
         let repository = ListeningHistoryRepository(coreDataStack: stack)
-        func play(_ id: String, track: String, title: String) -> ListenRecord {
+        func play(
+            _ id: String, track: String, title: String, artist: String = "Old", album: String = "current album"
+        ) -> ListenRecord {
             ListenRecord(
-                id: id, sourceCompositeKey: source, trackKey: track, title: title, artistName: "Old", albumName: "Old Album",
+                id: id, sourceCompositeKey: source, trackKey: track, title: title, artistName: artist, albumName: album,
                 startedAt: Date(timeIntervalSince1970: 5), completed: true, origin: .plexHistory
             )
         }
@@ -304,20 +307,30 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
             play("p1", track: "same", title: "make me feel!"),
             play("p2", track: "reused", title: "Original Song"),
             play("p3", track: "blank", title: "Blank"),
+            // "Intro" by another artist on another album: the key was reused, the play keeps its snapshot.
+            play("p5", track: "intro", title: "Intro", artist: "Other Artist", album: "Other Album"),
+            // An album rename keeps the artist: this one follows.
+            play("p6", track: "intro", title: "Intro", artist: "Current Artist", album: "Old Album"),
+            // A placeholder in the library never replaces a stored name.
+            play("p7", track: "same", title: "Make Me Feel", artist: "Current Artist", album: "Current Album"),
         ])
         let refresh = try await repository.refreshNamesFromLibrary(
             sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: true
         )
-        XCTAssertEqual(refresh.changed, 1)
+        XCTAssertEqual(refresh.changed, 2)
         let rows = Dictionary(uniqueKeysWithValues: try await repository.fetchListens(limit: 10).map { ($0.id, $0) })
         XCTAssertEqual(rows["p1"]?.title, "Make Me Feel")
         XCTAssertEqual(rows["p1"]?.artistName, "Current Artist", "the album's artist row is read first")
         XCTAssertEqual(rows["p1"]?.albumName, "Current Album", "an empty track album name never wins")
         XCTAssertEqual(rows["p2"]?.artistName, "Old", "a reused key never relabels another song's play")
         XCTAssertEqual(rows["p3"]?.title, "Blank")
+        XCTAssertEqual(rows["p5"]?.artistName, "Other Artist")
+        XCTAssertEqual(rows["p5"]?.albumName, "Other Album")
+        XCTAssertEqual(rows["p6"]?.albumName, "Current Album")
 
         // A source that does not know its album artists keeps the play's own.
         _ = try await repository.importListens([play("p4", track: "same", title: "Make Me Feel")])
+        _ = try await repository.importListens([play("p8", track: "same", title: "Make Me Feel", artist: "Old")])
         _ = try await repository.refreshNamesFromLibrary(
             sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: false
         )
@@ -335,6 +348,63 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         let updated = try await repository.fetchListens(limit: 10).first { $0.id == "p1" }
         XCTAssertEqual(updated?.title, "Make Me Feel")
         XCTAssertEqual(updated?.artistName, "Current Artist")
+    }
+
+    func testPlaceholderNamesNeverReplaceStoredOnesAndAClearedPlayIsNotRecorded() async throws {
+        let stack = CoreDataStack.inMemory()
+        try await stack.performBackgroundContext { context in
+            let album = CDAlbum(context: context)
+            album.ratingKey = "al1"
+            album.key = "/library/metadata/al1"
+            album.title = "Unknown Album"
+            album.albumArtist = "Unknown Artist"
+            let track = CDTrack(context: context)
+            track.ratingKey = "t1"
+            track.key = "/library/metadata/t1"
+            track.title = "Song"
+            track.albumName = "Song Album"
+            track.sourceCompositeKey = self.source
+            track.album = album
+            try context.save()
+        }
+        let repository = ListeningHistoryRepository(coreDataStack: stack)
+        _ = try await repository.importListens([ListenRecord(
+            id: "a", sourceCompositeKey: source, trackKey: "t1", title: "Song", artistName: "Real Artist",
+            albumName: "Song Album", startedAt: Date(timeIntervalSince1970: 5), completed: true, origin: .plexHistory
+        )])
+        _ = try await repository.refreshNamesFromLibrary(
+            sourceCompositeKey: source, ownDeviceID: nil, calendar: .current, refreshesArtist: true
+        )
+        let stored = try await repository.fetchListens(limit: 5).first
+        XCTAssertEqual(stored?.artistName, "Real Artist")
+        XCTAssertEqual(stored?.albumName, "Song Album")
+
+        // A play that began at or before the Clear cutoff is refused by the writer; a later one lands.
+        let cutoff = Date(timeIntervalSince1970: 100)
+        func ensemble(_ id: String, at: TimeInterval) -> ListenRecord {
+            ListenRecord(
+                id: id, sourceCompositeKey: source, trackKey: "t1", title: "Song", artistName: "A", albumName: "B",
+                startedAt: Date(timeIntervalSince1970: at), completed: false, origin: .ensemble
+            )
+        }
+        try await repository.record(ensemble("old", at: 100), clearedAt: { cutoff })
+        try await repository.record(ensemble("new", at: 101), clearedAt: { cutoff })
+        let ids = try await repository.fetchListens(limit: 10).map(\.id).sorted()
+        XCTAssertEqual(ids, ["a", "new"])
+
+        // A row from another device replaces names; a local progress update keeps them.
+        let other = ListenRecord(
+            id: "dev2:x", sourceCompositeKey: source, trackKey: "t9", title: "Old Title", artistName: "A", albumName: "B",
+            startedAt: Date(timeIntervalSince1970: 500), completed: false, origin: .ensemble
+        )
+        _ = try await repository.upsertSyncedListens([other])
+        let renamed = ListenRecord(
+            id: "dev2:x", sourceCompositeKey: source, trackKey: "t9", title: "New Title", artistName: "A", albumName: "B",
+            startedAt: Date(timeIntervalSince1970: 500), secondsListened: 5, completed: false, origin: .ensemble
+        )
+        _ = try await repository.upsertSyncedListens([renamed])
+        let synced = try await repository.fetchListens(limit: 10).first { $0.id == "dev2:x" }
+        XCTAssertEqual(synced?.title, "New Title")
     }
 
     func testImportTakesDurationGenresAndYearFromTheMatchingLibraryTrack() async throws {

@@ -1637,6 +1637,9 @@ Unit-tested on an in-memory store only; not run against a real library.
 
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 
+**Waiting on the sync redesign.** Listening sync is switched off in code (`ListeningSyncService.isAvailable`), so none
+of the iCloud two-device items here, and the two-device Apple Music item under step 6, can be run until it is back.
+
 Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
 Needs two devices on one Apple ID, with the Listening History switch on.
 

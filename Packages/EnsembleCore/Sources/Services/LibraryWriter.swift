@@ -205,7 +205,7 @@ public actor LibraryWriter {
         if let newest = try await cursors?.fetchCursor(scopeKey: key, scopeType: .library)?.lastSuccessfulSyncAt,
            batch.queryStartedAt <= newest, newest <= Date() {
             EnsembleLogger.info("Ignoring a stale library batch for \(key): query started before the last committed pass")
-            return LibrarySyncResult()
+            return LibrarySyncResult(rejectedAsStale: true)
         }
         try await ensureSource(source, batch: batch)
         var result = try await writeRows(batch, key: key)

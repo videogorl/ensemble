@@ -118,6 +118,12 @@ struct KeychainAuthorID: ListeningAuthorIDStoring {
 /// id; a row that arrived from elsewhere is never uploaded again because its id names another
 /// author. History imported from Plex is not synced; each device reads it from the server.
 public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
+    /// Listening history does not sync through iCloud yet: while false, `CloudSyncService` never makes
+    /// this service or its zone store, so nothing is uploaded to, read from or deleted in the
+    /// `EnsembleListening` zone (an existing zone and `listening-cloud.json` are left as they are).
+    /// Clear over iCloud is to be redesigned; see docs/reference/stats-plan.md.
+    public static let isAvailable = false
+
     private static let deviceIDKey = "listeningSyncDeviceID"
     private static let backfilledKey = "listeningSyncBackfilled"
 
