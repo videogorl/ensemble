@@ -80,11 +80,21 @@ public struct PlaylistRow: View {
                 playlistRowContent
             }
             .buttonStyle(.plain)
-            .sharedPlaylistIdentifier(displayPlaylist.cloudPlaylistID)
+            .accessibilityIdentifier(rowIdentifier)
+            #if DEBUG
+            .if(AutomationLaunchOptions.current.isEnabled && displayPlaylist.cloudPlaylistID == nil) { row in
+                row.accessibilityValue(displayPlaylist.title)
+            }
+            #endif
         } else {
             playlistRowContent
-                .sharedPlaylistIdentifier(displayPlaylist.cloudPlaylistID)
+                .accessibilityIdentifier(rowIdentifier)
         }
+    }
+
+    private var rowIdentifier: String {
+        if let id = displayPlaylist.cloudPlaylistID { return "cloudPlaylist.row.\(id.uuidString)" }
+        return "sourcePlaylist.row.\(displayPlaylist.id)"
     }
 
     private var playlistRowContent: some View {
@@ -187,13 +197,5 @@ public struct PlaylistRowChip: View {
             }
         }
         .lineLimit(1)
-    }
-}
-
-private extension View {
-    /// Shared Playlist rows get a stable identifier carrying the playlist's UUID.
-    @ViewBuilder
-    func sharedPlaylistIdentifier(_ id: UUID?) -> some View {
-        if let id { accessibilityIdentifier("cloudPlaylist.row.\(id.uuidString)") } else { self }
     }
 }

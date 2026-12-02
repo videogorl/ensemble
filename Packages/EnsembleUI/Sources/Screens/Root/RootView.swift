@@ -133,7 +133,10 @@ public struct RootView: View {
         .onChange(of: navigationCoordinator.selectedTab, initial: true) { _, tab in
             syncSidebarSelection(to: tab)
         }
-        // An account change empties the Shared Playlist list at once: close their pages with it.
+        // Sign-out can bring back the same rows as read-only. Close their pages on the account change itself.
+        .onChange(of: dependencies.cloudPlaylistService.generation) {
+            navigationCoordinator.removeCloudPlaylistRoutes(except: [])
+        }
         .onChange(of: dependencies.cloudPlaylistService.playlistIDs) { _, ids in
             navigationCoordinator.removeCloudPlaylistRoutes(except: ids)
         }

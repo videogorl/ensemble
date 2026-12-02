@@ -88,6 +88,7 @@ public struct PlaylistsView: View {
     private let presentationMode: PresentationMode
     private let externalSelectedPlaylist: Binding<DisplayPlaylist?>?
     @State private var localSelectedPlaylist: DisplayPlaylist?
+    @State private var cloudSurfaceID = UUID()
     @State private var pendingDeletionPlaylistIdentities: Set<String> = []
     @State private var playlistPendingSwipeDelete: Playlist?
     @State private var playlistForEditSheet: Playlist?
@@ -257,11 +258,9 @@ public struct PlaylistsView: View {
                 await viewModel.loadPlaylistsIfNeeded()
             }
             #if !os(tvOS)
-            .task {
-                deps.cloudPlaylistService.setSurface(.list, visible: true)
-                await deps.cloudPlaylistService.refresh(.listOpened)
-            }
-            .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false) }
+            .onAppear { deps.cloudPlaylistService.setSurface(.list, visible: true, id: cloudSurfaceID) }
+            .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false, id: cloudSurfaceID) }
+            .task { await deps.cloudPlaylistService.refresh(.listOpened) }
             #endif
             // Keep cached displayed playlists in sync (avoids recomputing grouping on every body eval)
             .onChange(of: viewModel.displayPlaylists, initial: true) { _, displayPlaylists in

@@ -170,13 +170,15 @@ final class CloudPlaylistStoreTests: XCTestCase {
             case createSaved, createRejected, createUnknown, createZoneUnknown
             case addRejected, addUnknown, addRecovered, addLosesRoot, addOffline
             case renameConflict, renameConflictRejected, renameConflictMissing, renameSaveFails, removePartial, removeOffline
-            case delete, deleteMissing, deleteWrongAccount, staleEdit
+            case delete, deleteMissing, deleteWrongAccount, staleEdit, accountChangeDuringModify
         }
         for scenario in Scenario.allCases {
             let fixture = try Fixture(itemCount: scenario == .removePartial ? 201 : scenario == .removeOffline ? 1 : 0)
             defer { fixture.remove() }
             let zone = fixture.zone
             let calls = Calls()
+            let request = SuspendedRequest()
+            let modifying = XCTestExpectation(description: "CloudKit modify suspended")
             var transport = fixture.transport
             if [.deleteWrongAccount, .staleEdit].contains(scenario) {
                 transport.userName = {
@@ -223,6 +225,8 @@ final class CloudPlaylistStoreTests: XCTestCase {
                     try FileManager.default.removeItem(at: fixture.fileURL(zone))
                     try FileManager.default.createDirectory(at: fixture.fileURL(zone), withIntermediateDirectories: true)
                     try Data([1]).write(to: fixture.fileURL(zone).appendingPathComponent("existing"))
+                case .accountChangeDuringModify:
+                    await request.pause(modifying)
                 case .removePartial:
                     if attempt == 2 { throw CKError(.networkFailure) }
                     XCTAssertEqual(deletes.count, 200)
@@ -337,8 +341,62 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 }
                 let writes = await calls.total("saveZone")
                 XCTAssertEqual(writes, 0)
+            case .accountChangeDuringModify:
+                let file = fixture.file(zone)
+                let index = fixture.index
+                let edit = Task { try await store.rename(zone: zone, title: "New", generation: generation) }
+                await fulfillment(of: [modifying], timeout: 5)
+                store.accountDidChange()
+                await request.resume()
+                do {
+                    try await edit.value
+                    XCTFail("Accepted an edit from the previous generation")
+                } catch {
+                    XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
+                }
+                XCTAssertEqual(fixture.file(zone), file)
+                XCTAssertEqual(fixture.index, index)
             }
         }
+    }
+
+    func testAccountSaveFailureHidesOnceWhileTheCheckRemainsPending() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var transport = fixture.transport
+        transport.userName = { "_otherAccount" }
+        let store = fixture.store(transport)
+        var events = store.accountEvents.makeAsyncIterator()
+        let generation = store.accountGeneration
+
+        // A file at the cache directory's path keeps both account writes failing until restored.
+        let root = fixture.files.root
+        let backup = root.appendingPathExtension("backup")
+        let files = FileManager.default
+        try files.moveItem(at: root, to: backup)
+        defer { try? files.removeItem(at: backup) }
+        try Data().write(to: root)
+
+        for _ in 0..<2 {
+            do {
+                try await store.checkAccount()
+                XCTFail("Expected the account save to fail")
+            } catch {
+                XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain)
+            }
+            let cache = await store.summaries()
+            XCTAssertEqual(cache.generation, generation + 1)
+            XCTAssertTrue(cache.value.isEmpty)
+        }
+
+        try files.removeItem(at: root)
+        try files.moveItem(at: backup, to: root)
+        let settled = try await store.checkAccount()
+        XCTAssertTrue(settled)
+        let hidden = await events.next()
+        let recovered = await events.next()
+        XCTAssertEqual(hidden, .hidden(generation: generation + 1))
+        XCTAssertEqual(recovered, .settled(generation: generation + 2))
     }
 
     func testThrottledAccountProbePreservesRetryDelayAndCache() async throws {
