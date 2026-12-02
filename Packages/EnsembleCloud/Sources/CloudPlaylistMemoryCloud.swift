@@ -9,6 +9,10 @@ import Foundation
 /// directly because `CKShare.Participant` can't be built offline. It simulates no network
 /// errors, conflicts or paging.
 public actor CloudPlaylistMemoryCloud {
+    /// CloudKit moves the root's change tag whenever a song is saved under it, so a root saved from an
+    /// older read conflicts. Here the tag is this field on the root, which every read carries.
+    private static let tagField = "memoryTag"
+
     /// The name of a shared zone's share record here.
     private static let shareRecordName = "Share-MemoryCloud"
 
@@ -95,7 +99,9 @@ public actor CloudPlaylistMemoryCloud {
         for item in CloudPlaylistItem.stamped(items, from: Date()) {
             let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, id.zoneName, owner: user))
             Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+            record.setParent(Self.recordID(CloudPlaylistRecord.rootName, id.zoneName, owner: user))
             store(record, owner: user)
+            bumpRootTag(ZoneKey(owner: user, zone: id.zoneName))
         }
         return id
     }
@@ -131,6 +137,7 @@ public actor CloudPlaylistMemoryCloud {
         let records = CloudPlaylistItem.stamped(items, from: Date()).map { item -> CKRecord in
             let record = CKRecord(recordType: CloudPlaylistRecord.itemType, recordID: Self.recordID(UUID().uuidString, key.zone, owner: key.owner))
             Self.setFields(CloudPlaylistRecord.fields(of: item), on: record)
+            record.setParent(view(Self.recordID(CloudPlaylistRecord.rootName, key.zone, owner: key.owner), of: key, as: user))
             return record
         }
         for result in apply(saves: records, deletes: [], as: user).saveResults.values { _ = try result.get() }
@@ -157,6 +164,17 @@ public actor CloudPlaylistMemoryCloud {
     private func tick() -> Int {
         clock += 1
         return clock
+    }
+
+    @discardableResult
+    private func bumpRootTag(_ key: ZoneKey) -> Int64 {
+        let id = Self.recordID(CloudPlaylistRecord.rootName, key.zone, owner: key.owner)
+        guard let entry = users[key.owner]?.zones[key.zone]?.records[id] else { return 0 }
+        let tag = ((entry.record[Self.tagField] as? Int64) ?? 0) + 1
+        entry.record[Self.tagField] = tag
+        users[key.owner]?.zones[key.zone]?.records[id] = (entry.record, tick())
+        users[key.owner]?.zones[key.zone]?.changed = clock
+        return tag
     }
 
     private func store(_ record: CKRecord, owner: String) {
@@ -252,7 +270,11 @@ public actor CloudPlaylistMemoryCloud {
         let key = resolve(id, as: current)
         guard let zone = users[key.owner]?.zones[key.zone], access(key, as: current) != nil else { throw CKError(.zoneNotFound) }
         let since = Self.clock(token)
-        let records = Dictionary(uniqueKeysWithValues: zone.records.filter { $0.value.changed > since }.map {
+        // Only the root and records under it are shared.
+        let visible = zone.records.filter {
+            $0.value.changed > since && (key.owner == current || $0.key.recordName == CloudPlaylistRecord.rootName || $0.value.record.parent != nil)
+        }
+        let records = Dictionary(uniqueKeysWithValues: visible.map {
             (view($0.key, of: key, as: current), Result<CKRecord, Error>.success(view($0.value.record, of: key, as: current)))
         })
         var deleted = token == nil ? [] : Set(zone.deletedRecords.filter { $0.value > since }.keys.map { view($0, of: key, as: current) })
@@ -297,7 +319,21 @@ public actor CloudPlaylistMemoryCloud {
             case nil: saved[record.recordID] = .failure(CKError(.zoneNotFound))
             case .view?: saved[record.recordID] = .failure(CKError(.permissionFailure))
             default:
-                store(Self.copy(record, as: Self.recordID(record.recordID.recordName, key.zone, owner: key.owner)), owner: key.owner)
+                let canonical = Self.recordID(record.recordID.recordName, key.zone, owner: key.owner)
+                let isRoot = record.recordID.recordName == CloudPlaylistRecord.rootName
+                // A participant's song without a parent is not under the shared root: refused.
+                if !isRoot, key.owner != viewer, record.parent == nil {
+                    saved[record.recordID] = .failure(CKError(.permissionFailure))
+                    continue
+                }
+                if isRoot, let stored = users[key.owner]?.zones[key.zone]?.records[canonical]?.record,
+                   (record[Self.tagField] as? Int64 ?? -1) != (stored[Self.tagField] as? Int64 ?? 0) {
+                    saved[record.recordID] = .failure(CKError(.serverRecordChanged, userInfo: [
+                        CKRecordChangedErrorServerRecordKey: view(stored, of: key, as: viewer)]))
+                    continue
+                }
+                store(Self.copy(record, as: canonical), owner: key.owner)
+                if isRoot { record[Self.tagField] = bumpRootTag(key) } else if record.parent != nil { bumpRootTag(key) }
                 saved[record.recordID] = .success(record)
             }
         }
@@ -325,8 +361,15 @@ public actor CloudPlaylistMemoryCloud {
                 continue
             }
             // Only the owner deletes the playlist record; a view-only member deletes nothing.
-            guard level != .view, id.recordName != CloudPlaylistRecord.rootName || level == .owner else {
+            guard level != .view else {
                 deleted[id] = .failure(CKError(.permissionFailure))
+                continue
+            }
+            // As CloudKit answers a participant: a root with songs under it is a reference violation, one
+            // without is a permission failure. Either way it cannot be deleted, and the playlist is not gone.
+            if id.recordName == CloudPlaylistRecord.rootName, level != .owner {
+                let hasSongs = zone.records.keys.contains { CloudPlaylistRecord.isItemName($0.recordName) }
+                deleted[id] = .failure(CKError(hasSongs ? .referenceViolation : .permissionFailure))
                 continue
             }
             let at = tick()
@@ -347,6 +390,7 @@ public actor CloudPlaylistMemoryCloud {
     private static func copy(_ record: CKRecord, as id: CKRecord.ID) -> CKRecord {
         let copy = CKRecord(recordType: record.recordType, recordID: id)
         for field in record.allKeys() { copy[field] = record[field] }
+        if let parent = record.parent { copy.setParent(CKRecord.ID(recordName: parent.recordID.recordName, zoneID: id.zoneID)) }
         return copy
     }
 

@@ -1264,10 +1264,17 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(rejoined.count, 1)
         XCTAssertEqual(rejoined.first?.itemCount, 2)
 
+        // A song saved under the root moves the root's change tag. A rename still saves, from a fresh read.
+        try await cloud.add(user: "_a", to: "Mix", items: [song])
+        let joinedID = try XCTUnwrap(rejoined.first).id
+        try await store.rename(id: joinedID, title: "Renamed", generation: await store.summaries().generation)
+        let renamed = await store.playlist(id: joinedID).value?.summary.title
+        XCTAssertEqual(renamed, "Renamed")
+
         // A participant never deletes the playlist record, whatever the access.
         for member in ["_b"] {
-            do { try await cloud.deletePlaylistRecord(user: member, titled: "Mix"); XCTFail("A participant deleted the playlist record") }
-            catch { XCTAssertEqual((error as? CKError)?.code, .permissionFailure) }
+            do { try await cloud.deletePlaylistRecord(user: member, titled: "Renamed"); XCTFail("A participant deleted the playlist record") }
+            catch { XCTAssertEqual((error as? CKError)?.code, .referenceViolation, "As CloudKit refuses a root with songs") }
         }
     }
 }

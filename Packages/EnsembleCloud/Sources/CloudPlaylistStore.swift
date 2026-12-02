@@ -527,12 +527,11 @@ public actor CloudPlaylistStore {
     public func rename(id: CloudPlaylistID, title: String, generation: Int) async throws {
         try await edit(id, writing: true, generation: generation) { store, ticket, folder in
             var file = try store.editableFile(id, folder: folder, ticket: ticket)
-            guard var value = file.root?.value,
-                  let record = file.root?.systemFields.flatMap(Self.record(fromSystemFields:)),
-                  record.recordID == id.rootID, record.recordType == CloudPlaylistRecord.rootType
-            else { throw CloudPlaylistStoreError.notEditable }
+            guard var value = file.root?.value else { throw CloudPlaylistStoreError.notEditable }
             let saved: CKRecord
             do {
+                // Any song saved under the root moves its change tag, so a cached tag is almost always stale.
+                let record = try await store.liveRoot(id, ticket: ticket)
                 record[CloudPlaylistRecord.Field.title] = title
                 do { saved = try await store.saveRecord(record, in: id, ticket: ticket) }
                 catch let error as CKError where error.code == .serverRecordChanged {
@@ -773,8 +772,7 @@ public actor CloudPlaylistStore {
             guard let title = try store.editableFile(id, folder: folder, ticket: ticket).root?.value?.title
             else { throw CloudPlaylistStoreError.notEditable }
             do {
-                let root = try await store.cloud(generation) { try await store.privateTransport.record(id.rootID) }
-                guard case .root = Self.decode(root) else { throw CloudPlaylistStoreError.notEditable }
+                var root = try await store.liveRoot(id, ticket: ticket)
                 if let reference = root.share {
                     let record = try await store.cloud(generation) { try await store.privateTransport.record(reference.recordID) }
                     guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
@@ -784,13 +782,24 @@ public actor CloudPlaylistStore {
                     else { throw CloudPlaylistStoreError.unexpectedResponse }
                     return saved
                 }
+                // Saving a song under the root moves the root's change tag, so the root is fetched again after
+                // the songs are parented, and once more if a concurrent add moves it before the share saves.
                 try await store.parentOrphanedSongs(id, ticket: ticket)
-                let share = CKShare(rootRecord: root)
-                share.publicPermission = .none
-                share[CKShare.SystemFieldKey.title] = title
-                let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
-                guard let saved = try responses.saveResults[share.recordID]?.get() as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
-                return saved
+                root = try await store.liveRoot(id, ticket: ticket)
+                for attempt in 0... {
+                    let share = CKShare(rootRecord: root)
+                    share.publicPermission = .none
+                    share[CKShare.SystemFieldKey.title] = title
+                    do {
+                        let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
+                        guard let saved = try responses.saveResults[share.recordID]?.get() as? CKShare
+                        else { throw CloudPlaylistStoreError.unexpectedResponse }
+                        return saved
+                    } catch let error as CKError where error.code == .serverRecordChanged && attempt == 0 {
+                        root = try await store.liveRoot(id, ticket: ticket)
+                    }
+                }
+                throw CloudPlaylistStoreError.unexpectedResponse
             } catch {
                 try await store.repairMissing(error, id, folder: folder, ticket: ticket)
                 throw error
@@ -966,6 +975,14 @@ public actor CloudPlaylistStore {
         if id.database == .shared { _ = try await confirmAccount(ticket) }
     }
 
+    /// The playlist record as the server has it now, with its current change tag.
+    private func liveRoot(_ id: CloudPlaylistID, ticket: Ticket) async throws -> CKRecord {
+        let transport = transport(id.database)
+        let record = try await cloud(ticket.generation) { try await transport.record(id.rootID) }
+        guard case .root = Self.decode(record) else { throw CloudPlaylistStoreError.notEditable }
+        return record
+    }
+
     private func requireLiveRoot(_ id: CloudPlaylistID, ticket: Ticket) async throws {
         let transport = transport(id.database)
         let record = try await cloud(ticket.generation) { try await transport.record(id.rootID) }
@@ -1058,13 +1075,6 @@ public actor CloudPlaylistStore {
         record.encodeSystemFields(with: coder)
         coder.finishEncoding()
         return coder.encodedData
-    }
-
-    private static func record(fromSystemFields data: Data) -> CKRecord? {
-        guard let coder = try? NSKeyedUnarchiver(forReadingFrom: data) else { return nil }
-        coder.requiresSecureCoding = true
-        defer { coder.finishDecoding() }
-        return CKRecord(coder: coder)
     }
 
     private static func describe(_ error: Error) -> String {
