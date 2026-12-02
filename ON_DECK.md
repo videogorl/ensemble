@@ -1351,3 +1351,11 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: `promoteCompactBrowseSelection` and the compact `SidebarSelection` path can't be exercised by a scripted run.
 - Next step: confirm which device class this switch targets (a foldable, per Device MCP's `fold`), and add a debug window-size
   override or test it on that device.
+
+## Confirmed: Source-scoped rating callback test assumes task order (2026-12-01)
+
+- Evidence: `EnsembleUITests.testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` passed one focused run and failed
+  another with both correct source-scoped IDs in reverse order. `TrackRowInteractionModel.resolve` runs each rating callback
+  in a separate task.
+- Impact: the test can fail even when each rating reaches its own source.
+- Next step: assert that each source-scoped ID received its expected rating, regardless of callback order.
