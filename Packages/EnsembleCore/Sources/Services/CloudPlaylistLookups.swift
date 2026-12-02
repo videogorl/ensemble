@@ -199,7 +199,8 @@ final class CloudPlaylistLookups {
                 missedLibrary = true
             } catch {
                 guard canContinue() else { return .skipped }
-                EnsembleLogger.info("[CloudPlaylistLookups] library lookup failed: \(error.localizedDescription)")
+                let failure = error as NSError
+                EnsembleLogger.info("[CloudPlaylistLookups] library lookup failed: \(failure.domain) (\(failure.code))")
                 return .failed
             }
         }
@@ -221,7 +222,8 @@ final class CloudPlaylistLookups {
             return .missed
         } catch {
             guard canContinue() else { return .skipped }
-            EnsembleLogger.info("[CloudPlaylistLookups] catalog search failed: \(error.localizedDescription)")
+            let failure = error as NSError
+            EnsembleLogger.info("[CloudPlaylistLookups] catalog search failed: \(failure.domain) (\(failure.code))")
             return .failed
         }
     }
