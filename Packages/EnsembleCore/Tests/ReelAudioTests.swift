@@ -44,6 +44,8 @@ final class ReelAudioTests: XCTestCase {
             self.onVolumeUp = onVolumeUp
             self.onDisturbed = onDisturbed
         }
+        var silent: Bool?
+        func silentSwitchIsOn() async -> Bool? { silent }
         func allowOverSilentSwitch() { overrides += 1 }
         func end(restorePrevious: Bool) { ended.append(restorePrevious) }
     }
@@ -286,6 +288,25 @@ final class ReelAudioTests: XCTestCase {
         await settle()
         XCTAssertEqual(rig.players().first?.volume, 1)
         XCTAssertEqual(rig.session.overrides, 1, "unmuting plays through the silent switch")
+    }
+
+    func testASilentSwitchShowsTheSpeakerOffAndATapPlaysOverIt() async {
+        let quiet = rig(queuePlaying: false)
+        quiet.session.silent = true
+        quiet.controller.begin()
+        await settle()
+        XCTAssertTrue(quiet.controller.isSilencedBySwitch, "the icon shows crossed out")
+        XCTAssertEqual(quiet.session.overrides, 0)
+        quiet.controller.toggleMute()
+        XCTAssertFalse(quiet.controller.isSilencedBySwitch, "the tap flips it")
+        XCTAssertFalse(quiet.controller.isMuted)
+        XCTAssertEqual(quiet.session.overrides, 1)
+
+        let loud = rig(queuePlaying: false)
+        loud.session.silent = false
+        loud.controller.begin()
+        await settle()
+        XCTAssertFalse(loud.controller.isSilencedBySwitch)
     }
 
     func testVolumeUpUnmutesAndPlaysThroughTheSilentSwitch() async {
