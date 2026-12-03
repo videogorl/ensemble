@@ -1893,3 +1893,8 @@ Owed on the iPhone:
 - The first page's cover mosaic drifts slowly and the number stays legible over it; it holds still with Reduce Motion.
 - At an accessibility text size: no shrunken text, pages scroll, Previous and Next buttons page, nothing auto-advances.
 - VoiceOver: "Page 3 of 7, Top Song" on each change; Next Page and Previous Page in the actions rotor.
+- Review fixes (`927fda29`): with Apple Music playing, open the reel, tap the speaker and close before the clip
+  starts: the song resumes. Lock-screen Pause while a clip plays: the clip stops at once and the speaker dims.
+  Background an audible reel over Plex: no clip under the resumed song. Edited queue playing, unmute, Play Top
+  Songs: Replace Queue is asked over the reel (also on iPad and Mac); Cancel leaves the reel playing. Open the reel
+  during a track change: silent until the speaker is tapped after the track starts.
