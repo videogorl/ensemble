@@ -158,6 +158,7 @@ protocol ReelPlaybackHosting: AnyObject {
     func isExternalPreviewLive(_ token: UUID) -> Bool
     /// The queue's playback state now and then each change.
     func playbackStates() -> AsyncStream<PlaybackState>
+    var playbackState: PlaybackState { get }
 }
 
 /// The audio session while a reel plays: the ring/silent switch is obeyed until the user asks for sound.
@@ -175,7 +176,9 @@ protocol ReelAudioSessionManaging: AnyObject {
     func end(restorePrevious: Bool)
 }
 
-/// The music of one reel viewing. Every open starts unmuted; the speaker only toggles mute for that viewing.
+/// The music of one reel viewing. Opened over music that is playing, the reel is silent and leaves that music alone
+/// until the speaker is tapped; the tap does what opening does over a quiet queue: pauses the queue under the
+/// external-preview claim and plays the reel's clips. Otherwise the speaker only toggles mute for that viewing.
 @MainActor
 @Observable
 public final class ReelAudioController {
@@ -183,14 +186,20 @@ public final class ReelAudioController {
 
     public private(set) var phase = Phase.idle
     public private(set) var isMuted = false
-    /// Something unusual happened while the reel was up (the queue changed under it, a call, a route change, the
-    /// app left the screen): the reel is silent for the rest of the viewing, forgets its resume and leaves the
-    /// queue and its audio session alone.
+    /// The reel is silent and has not touched the queue or the audio session: music was playing when it opened, or
+    /// the app went to the background. A tap on the speaker starts its sound.
+    public private(set) var awaitsTap = false
+    /// Something unusual happened while the reel played (the queue changed under it, a call, a route change): the
+    /// reel is silent for the rest of the viewing, forgets its resume and leaves the queue and its audio session alone.
     public private(set) var queueTookOver = false
     /// The silent switch is on and the reel has not been told to play over it, so nothing can be heard.
     public private(set) var isSilencedBySwitch = false
+    /// The page showing has no song that can be played: none to try, or none would load.
+    public private(set) var pageIsQuiet = false
     /// Whether the speaker can do anything.
     public var canPlaySound: Bool { phase == .active && !queueTookOver }
+    /// Whether the reel's own sound is running: it has claimed the queue and the session.
+    private var isLive: Bool { canPlaySound && !awaitsTap }
 
     /// One line per viewing, without titles; see `end()`.
     private(set) var summary = Summary()
@@ -214,7 +223,9 @@ public final class ReelAudioController {
     @ObservationIgnored private var isHolding = false
     /// The app is inactive (Control Center, a call banner): the clip waits, and the reel goes on when it is back.
     @ObservationIgnored private var isSuspended = false
-    @ObservationIgnored private var sessionReleased = false
+    @ObservationIgnored private var ownsSession = false
+    /// The songs of the page showing, kept while the reel awaits a tap so the tap can start them.
+    @ObservationIgnored private var pageTracks: [Track] = []
     @ObservationIgnored private var playsOverSwitch = false
     @ObservationIgnored private var previewToken: UUID?
     @ObservationIgnored private var pending: ReelClipPlaying?
@@ -236,13 +247,24 @@ public final class ReelAudioController {
         self.makePlayer = makePlayer
     }
 
-    /// Pauses the queue if it is playing and starts the session. Once per viewing.
+    /// Starts the viewing. Once per viewing. Music already playing is left alone until the speaker is tapped.
     public func begin() {
         guard phase == .idle else { return }
         phase = .active
+        if host.playbackState == .playing || host.playbackState == .buffering {
+            awaitsTap = true
+        } else {
+            claim()
+        }
+    }
+
+    /// Pauses the queue if it is playing and starts the session: what opening over a quiet queue does, and what the
+    /// tap does when the reel awaits one.
+    private func claim() {
         // The queue pauses before the session changes category, so nothing hears the switch.
         previewToken = host.beginExternalPreview()
-        summary.queueWasPlaying = previewToken != nil
+        summary.queueWasPlaying = summary.queueWasPlaying || previewToken != nil
+        ownsSession = true
         session.begin(onVolumeUp: { [weak self] in self?.volumeUp() }, onDisturbed: { [weak self] in self?.abandon() })
         watchQueue()
         checkSilentSwitch()
@@ -251,8 +273,13 @@ public final class ReelAudioController {
     /// The songs to try for the page now showing, in order: the first that can be played plays. None fades the
     /// music out.
     public func show(_ tracks: [Track]) {
-        guard canPlaySound else { return }
+        pageTracks = tracks
+        guard isLive else {
+            pageIsQuiet = tracks.isEmpty
+            return
+        }
         guard let first = tracks.first else {
+            pageIsQuiet = true
             requestedTrackID = nil
             cancelLoad()
             fadeOutCurrent()
@@ -260,6 +287,7 @@ public final class ReelAudioController {
         }
         // The same song on the next page keeps playing.
         guard first.playbackIdentity != requestedTrackID else { return }
+        pageIsQuiet = false
         requestedTrackID = first.playbackIdentity
         cancelLoad()
         loadTask = Task { await load(tracks) }
@@ -281,7 +309,7 @@ public final class ReelAudioController {
     }
 
     private func applyPause() {
-        guard canPlaySound else { return }
+        guard isLive else { return }
         if isHolding || isSuspended {
             stopOutgoing()
             current?.player.pause()
@@ -292,19 +320,30 @@ public final class ReelAudioController {
 
     public func toggleMute() {
         guard canPlaySound else { return }
+        EnsembleLogger.debug("Reel audio: speaker tapped, awaitsTap=\(awaitsTap) muted=\(isMuted) silencedBySwitch=\(isSilencedBySwitch)")
+        // A tap is a request for sound: it takes over from the queue, plays over the switch and starts the page's song.
+        if awaitsTap {
+            awaitsTap = false
+            isMuted = false
+            claim()
+            playOverSwitch()
+            show(pageTracks)
+            return
+        }
         // With the switch on silent the speaker shows as off; tapping it plays over the switch.
         if isSilencedBySwitch {
-            isSilencedBySwitch = false
-            playsOverSwitch = true
-            session.allowOverSilentSwitch()
+            playOverSwitch()
             return
         }
         isMuted.toggle()
-        if !isMuted {
-            playsOverSwitch = true
-            session.allowOverSilentSwitch()
-        }
+        if !isMuted { playOverSwitch() }
         applyVolume(over: 0.15)
+    }
+
+    private func playOverSwitch() {
+        isSilencedBySwitch = false
+        playsOverSwitch = true
+        session.allowOverSilentSwitch()
     }
 
     /// Ends the viewing: fades out, puts the audio session back and resumes the queue if the reel paused it and
@@ -331,7 +370,7 @@ public final class ReelAudioController {
         if let token = previewToken { accepted = host.endExternalPreview(token, resume: resumes) }
         previewToken = nil
         releaseSession(restorePrevious: !accepted && !queueTookOver)
-        summary.queueResumed = accepted
+        summary.queueResumed = summary.queueResumed || accepted
         EnsembleLogger.info(
             "Reel audio: clipsAttempted=\(summary.clipsAttempted) played=\(summary.clipsPlayed) failed=\(summary.clipsFailed) "
                 + "queueWasPlaying=\(summary.queueWasPlaying) resumeRequested=\(resumes) accepted=\(accepted) "
@@ -340,8 +379,8 @@ public final class ReelAudioController {
     }
 
     private func releaseSession(restorePrevious: Bool) {
-        guard !sessionReleased else { return }
-        sessionReleased = true
+        guard ownsSession else { return }
+        ownsSession = false
         session.end(restorePrevious: restorePrevious)
     }
 
@@ -363,7 +402,7 @@ public final class ReelAudioController {
         pending = player
         let started = await player.start(clip)
         if pending === player { pending = nil }
-        guard started, !Task.isCancelled, canPlaySound else {
+        guard started, !Task.isCancelled, isLive else {
             player.stop()
             if !Task.isCancelled { failed() }
             return
@@ -400,6 +439,7 @@ public final class ReelAudioController {
 
     private func failed() {
         summary.clipsFailed += 1
+        pageIsQuiet = true
         // The reel stays quiet rather than carrying the last page's song under the wrong page.
         fadeOutCurrent()
     }
@@ -425,19 +465,19 @@ public final class ReelAudioController {
 
     /// One probe, at the start and when the app comes back: not while the reel is already playing over the switch.
     private func checkSilentSwitch() {
-        guard canPlaySound, !playsOverSwitch else { return }
+        guard isLive, !playsOverSwitch else { return }
         Task { [weak self, session] in
             let silent = await session.silentSwitchIsOn()
-            guard let self, self.canPlaySound, !self.playsOverSwitch, let silent else { return }
+            guard let self, self.isLive, !self.playsOverSwitch, let silent else { return }
             self.isSilencedBySwitch = silent
         }
     }
 
+    /// Heard only while the reel's sound runs: the session reports it, and the reel has no session while it awaits a
+    /// tap, when the volume buttons belong to the music that is playing.
     private func volumeUp() {
-        guard canPlaySound else { return }
-        isSilencedBySwitch = false
-        playsOverSwitch = true
-        session.allowOverSilentSwitch()
+        guard isLive else { return }
+        playOverSwitch()
         if isMuted {
             isMuted = false
             applyVolume(over: 0.15)
@@ -445,22 +485,30 @@ public final class ReelAudioController {
     }
 
     /// The app left the screen: the reel's audio ends and the queue the reel paused carries on, as the user would
-    /// expect when leaving the app with music playing. The reel stays silent if the user comes back.
+    /// expect when leaving the app with music playing. Back on screen the reel is where it is when opened over music:
+    /// silent, holding no claim and no session, until the speaker is tapped. Starting again from there is safe for the
+    /// same reasons opening is: the tap claims whatever the queue is doing then.
     public func backgrounded() {
-        guard phase == .active, !queueTookOver else { return }
-        queueTookOver = true
+        guard isLive else { return }
+        awaitsTap = true
         silence()
+        queueWatch?.cancel()
+        requestedTrackID = nil
         var accepted = false
         if let token = previewToken { accepted = host.endExternalPreview(token, resume: true) }
         previewToken = nil
-        summary.queueResumed = accepted
+        summary.queueResumed = summary.queueResumed || accepted
         releaseSession(restorePrevious: !accepted)
+        // Asked again after the next tap: the switch may be flipped meanwhile.
+        playsOverSwitch = false
+        isSilencedBySwitch = false
     }
 
     /// One rule for anything unusual: the reel stops its clips, lets go of the audio session and gives up its
-    /// resume, and stays silent for the rest of the viewing. No attempt to do the right thing per case.
+    /// resume, and stays silent for the rest of the viewing. No attempt to do the right thing per case. Handing the
+    /// queue new music from the reel is one of these too.
     public func abandon() {
-        guard phase == .active, !queueTookOver else { return }
+        guard isLive else { return }
         queueTookOver = true
         silence()
         releaseSession(restorePrevious: false)
