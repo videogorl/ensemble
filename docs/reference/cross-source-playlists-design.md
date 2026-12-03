@@ -550,6 +550,9 @@ on the device and is never written to a record.
 - Recommended (decision 4): a joined row's second line reads "From Alex · 12 songs" through
   `PlaylistRow`'s existing `statusText`, falling back to the song count when the name is
   unknown. A joined page's header says "Shared by Alex"; an owned one says "Shared with N people".
+  The name needs the `com.apple.developer.icloud-extended-share-access` entitlement with
+  `InProcessShareOwnerParticipantInfo`: since iOS 26 a `CKShare` gives an app without it no participant
+  names. Whether App Review accepts the entitlement is not confirmed.
 - Apple TV keeps its stage 1 rows.
 
 #### Refresh
@@ -588,6 +591,9 @@ on the device and is never written to a record.
   export matched the file. The deploy added only `CloudPlaylist` and `CloudPlaylistItem`.
   3. On a TestFlight build with two accounts: create, add, share, accept from Messages,
      edit both ways, rename at once, stop sharing, leave and delete.
+     One account is done (2026-12-03, a Debug build pointed at Production on the iPhone SE):
+     create, add a Plex and an Apple Music song, rename, share by link, stop sharing and delete
+     all saved. Accepting and editing from a second account on Production is still owed.
 - **Before TestFlight:** the schema is deployed (stage 1 needs this too); `CKSharingSupported`
   is set; decisions 1 to 3 are made; `shared-playlists.md`, `mutations.md` and
   `sync-and-refresh.md` describe sharing, and `VOCABULARY.md` has Share, Leave and joined;

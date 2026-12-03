@@ -1990,12 +1990,52 @@ Checked:
 - Item 7 again by deleting: the owner deleted a playlist the SE had open. The SE's page closed and the notice
   showed 3.3 seconds later.
 
+### Second run, 2026-12-03 (iPhone SE, iPad Pro, Mac, Apple TV; Production on the SE)
+
+Build `bb184233` (the extended share access entitlement), Development iCloud unless noted. The SE is on
+the second Apple Account; the iPad, Mac and Apple TV are on the first. All test playlists were deleted.
+
+Checked:
+
+- Item 6, owner line: with the entitlement, a joined row reads "From <owner> · N songs" and the page
+  "Shared by <owner>", for an invited person (SE, iPad, Mac) and for a join by link (iPad). Without it
+  the name was always empty.
+- Item 1: inviting a person from the iPhone's sharing sheet through Messages worked in both directions.
+  On the iPad and the Mac, Share opened the system sheet for an owned playlist and listed both
+  participants. Not run on the iPad or Mac: sending an invite, and Stop Sharing.
+- Item 3, iPhone: the invite bubble tapped in Messages on the SE. With Ensemble not running, iOS
+  launched it and the page opened; with it running, the page opened within 6 seconds.
+- Item 3, iPad: the invite handed to iPadOS's share handler (the `ShareBear` launch above) with Ensemble
+  running: the system asked to open it, "Open" joined, and the page opened. Not run: the bubble tapped
+  in Messages on the iPad (its Messages window was floating and Device MCP's taps missed it), Ensemble
+  not running, and the Mac.
+- Item 5, in part: the owner lowered a link share to view-only for everyone. The participant's menu
+  then had only Leave, and Add to Playlist left the playlist out while still listing the one it can
+  edit. Not run: iCloud Sync off, no connection, and an `add` refused by the server.
+- Item 8: the iPad's sidebar lists joined playlists, with "From <owner>" on the selected row. The page
+  menu matches the iPhone's: Rename and Leave with edit access, Leave only with view-only access, and
+  Rename, Share Playlist and Delete Playlist for the owner. The sidebar row has no long-press menu.
+- Item 9: the Living Room Apple TV listed the joined playlist in the Playlists grid, marked Shared
+  Playlist. Its page opened, Play started the first song and queued the second, and the More menu had
+  two items (Play Next and Play Last in the code; their labels are not exposed) and no Leave.
+- Item 9 of the stage 1 list (owner delete): with the page open on the iPad, the SE deleted the
+  playlist. The iPad's page closed and the notice showed 2.9 seconds later.
+- A song the device does not have: the iPad's library had neither of the playlist's songs. Play and
+  Shuffle were off, and tapping a song showed "Not in your libraries". The Mac and Apple TV had both.
+- Mac: the joined playlist showed in the sidebar and the Playlists list with "From <owner>", its page
+  said "Shared by <owner>" with Play available (not pressed), and its menu had Rename and Leave only.
+- Production, one account: a Debug build pointed at Production on the SE created a Shared Playlist,
+  added a Plex song and an Apple Music song, renamed it, shared it by link, stopped sharing and deleted
+  it. The log has no Shared Playlist error and each fetch read the change back.
+
 Still owed:
 
-- Item 6: the owner line never showed on the SE, on the row or the page, after a debug join or an invite.
-  `share.owner.userIdentity.nameComponents` was empty for a link join. Check it with an invited person, who
-  may get the name.
-- Items 5, 8 and 9, the Mac half of item 1, view-only in Add to Playlist, and playback of a joined playlist.
+- On Production with two accounts (the first TestFlight build): accept from Messages, edit both ways,
+  rename at once, leave.
+- Item 3: the bubble tapped in Messages on the iPad, and the Mac.
+- Item 5: an invite opened with iCloud Sync off and with no connection.
+- Item 6 of the stage 1 list: two participants, one removed.
+- Playback of a joined playlist on an iPhone (played on the Apple TV only).
 
 ## Stats: Deep Cuts and Taste vs the Charts
 

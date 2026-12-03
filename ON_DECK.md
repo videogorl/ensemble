@@ -5,15 +5,41 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: a joined Shared Playlist shows no owner name after a link join (2026-12-03)
+## Confirmed: saved iCloud sync state is not kept per environment (2026-12-03)
 
-- Evidence: iPhone SE joined a playlist the iPhone 16 Pro shared with Anyone with the Link (build `c4be5094`).
-  The row read "Shared Playlist, 2 songs" with no "From …", and the page had no "Shared by …" line.
-  `CloudPlaylistStore.shareInfo` reads `share.owner.userIdentity.nameComponents`, which was empty. The owner's own
-  sharing sheet also listed the SE with no name.
-- Impact: people who join by a link cannot see whose playlist it is. The row and page fall back to no line.
-- Next step: check an invited person (a private share), who may get the name. If link joins never do, keep the
-  owner's name from `CKShare.Metadata.ownerIdentity` at join time, or store a display name on the playlist record.
+- Evidence: iPhone SE, a Debug build switched from Development to Production iCloud on the same install
+  (build `202612030801.1842`). The first launch logged "Listening cloud: sent 0 saved, 1 failed saves" and
+  "Settings cloud: sent [], 1 failed", then sent one listening day two seconds later. The saved engine
+  state (`SettingsCloudStore` `engineState`, and the listening store's) has no environment in its key.
+- Impact: a device that moves between a Debug build and a TestFlight build carries one environment's sync
+  state and unsent records into the other. Felicity's own devices do this. An unsent "listening cleared"
+  record made in Development would reach Production.
+- Next step: key the saved state by container environment, or drop it when the environment changes. Until
+  then, do not point a Debug build at Production on a device with real data.
+
+## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
+
+- Evidence: iPhone SE, Development iCloud. A link copied with Copy Link and pasted into Messages showed the
+  preview "ZZ Test Link C" over "CKSharingSpike". Invites sent from the sharing sheet said "Ensemble".
+- Impact: a pasted link names the old spike app instead of Ensemble.
+- Next step: check a Production link. If it says the same, find where the spike's app is tied to the
+  container (App Store Connect, CloudKit Console) and remove it.
+
+## Unconfirmed: App Review's view of the extended share access entitlement (2026-12-03)
+
+- Evidence: `com.apple.developer.icloud-extended-share-access` with `InProcessShareOwnerParticipantInfo`
+  signed with automatic signing for iOS, macOS and tvOS and returns the owner's name. The value comes from
+  a developer's post in Apple forum thread 788427, not from Apple's documentation.
+- Impact: if a distribution build or App Review rejects it, joined playlists lose "From …" and "Shared by …".
+- Next step: archive a TestFlight build and confirm it uploads and the name still shows.
+
+## Suspected: the iPad's Plex library is missing albums other devices have (2026-12-03)
+
+- Evidence: iPad Pro, build `202612030703.6752`. Search found no "The Right Wrong" (The Dear Hunter) and no
+  "Venus" (Planetarium), which the iPhone SE, the Mac and the Apple TV all had from the same Plex server.
+- Impact: songs read "Not in your libraries" on the iPad. Possibly only a stale library on a device that
+  is rarely opened.
+- Next step: open the iPad's sync status, run a full sync, and search again.
 
 ## Confirmed: Add to Playlist offers to create a playlist beside an exact title match (2026-12-03)
 
