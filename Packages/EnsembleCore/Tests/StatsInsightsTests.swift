@@ -231,7 +231,10 @@ final class StatsInsightsTests: XCTestCase {
 
         let card = try XCTUnwrap(found[.devices])
         XCTAssertEqual(card.number, "2")
-        XCTAssertTrue(card.headline.contains("75%"), card.headline)
+        // Grouped by kind of device, never by a device's own (host or person) name.
+        guard case let .shares(_, deviceShares) = card.chart else { return XCTFail("no shares") }
+        XCTAssertEqual(Set(deviceShares.map(\.label)), ["iPhone", "Mac"])
+        XCTAssertTrue(card.headline.contains("75% of your listening with a known device"), card.headline)
         XCTAssertTrue(card.facts.contains { $0.hasPrefix("Device information covers") })
         XCTAssertNil(none[.devices])
 
@@ -258,7 +261,9 @@ final class StatsInsightsTests: XCTestCase {
         let decades = try XCTUnwrap(found[.decades])
         guard case let .shares(_, decadeShares) = decades.chart else { return XCTFail("no shares") }
         XCTAssertEqual(decadeShares.map(\.label), ["1990s", "2010s"])
-        XCTAssertEqual(decades.headline, "Music from the 1990s made up 80% of your listening time.")
+        // Shares are of the listening that has the attribute, and say so when that is not all of it.
+        XCTAssertEqual(decades.headline, "Music from the 1990s made up 80% of your listening with a known year.")
+        XCTAssertEqual(genres.headline, "Rock made up 60% of your listening with a known genre.")
     }
 
     // MARK: - Sources

@@ -69,7 +69,7 @@ public struct HighlightReel: Identifiable, Sendable {
         if !artists.isEmpty { pages.append(.artist) }
         if !songs.isEmpty { pages.append(.song) }
         if !albums.isEmpty { pages.append(.album) }
-        pages += insightPages(from: insights).map(Page.insight)
+        pages += insightPages(from: insights, totalMinutes: StatsService.minuteCount(snapshot.totalSeconds)).map(Page.insight)
         // The summary repeats the top picks, so it needs at least one.
         if !(artists.isEmpty && songs.isEmpty && albums.isEmpty) { pages.append(.summary) }
 
@@ -81,9 +81,9 @@ public struct HighlightReel: Identifiable, Sendable {
 
     /// The insights that get pages, from the user's cards in their order: Sources first when Apple Music and Plex
     /// both had listening (the one fact only Ensemble has), then the rest as arranged. Top Album is left out, since
-    /// the album page already says it.
-    static func insightPages(from insights: [InsightCard]) -> [InsightCard] {
-        let usable = insights.filter { $0.kind != .topAlbum }
+    /// the album page already says it, and so is Listening Time when its number is the total the first page shows.
+    static func insightPages(from insights: [InsightCard], totalMinutes: String? = nil) -> [InsightCard] {
+        let usable = insights.filter { $0.kind != .topAlbum && !($0.kind == .listeningTime && $0.number == totalMinutes) }
         let lead = usable.filter(\.mixesAppleMusicAndPlex)
         return Array((lead + usable.filter { !$0.mixesAppleMusicAndPlex }).prefix(maxInsightPages))
     }
