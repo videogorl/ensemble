@@ -1950,3 +1950,29 @@ on one iCloud environment (a Debug build's link is a Development share).
    "“Title” is no longer shared with you." shows once.
 8. iPad: the sidebar lists joined playlists and their menus match the iPhone's.
 9. Apple TV on the participant's account lists and plays a joined playlist, and offers no Leave.
+
+### Two-account run, 2026-12-03 (iPhone 16 Pro as owner, iPhone SE on another Apple Account)
+
+Build `c4be5094`, Development iCloud, driven through Device MCP. The test playlist was deleted afterwards.
+
+Checked:
+
+- Item 1, iPhone only: Share opened the system sheet (after the fix in `c4be5094`; before it the app crashed
+  as soon as the sheet opened). Anyone with the Link, edit and view-only, Copy Link and Stop Sharing all worked.
+  Reopening Share listed the participant. Not run: inviting a person, and the Mac.
+- Item 2: the SE joined by the link with edit access, renamed the playlist and added a song. The song showed
+  on the owner's open page about 8 seconds later.
+- Item 6, in part: an editor's menu had Rename and Leave, with no Share or Delete. With view-only access
+  it had only Leave. Leave asked first, removed the playlist from the SE with no notice, and the owner kept
+  both songs. Rejoining by the same link showed the row in under 2 seconds.
+- Item 7: with the page open on the SE, the owner stopped sharing. The page closed, the row went, and the
+  notice showed 2.7 seconds later. No crash.
+
+Still owed:
+
+- Item 3 is not checked on any device. The SE joined through the Debug route `accept&url=`, which calls the
+  same `CloudPlaylistService.join` but skips iOS handing the invite to the app. An iCloud share link opened by
+  Device MCP loads icloud.com in Safari, so open it from Messages, Notes or Mail.
+- Item 6: the owner line never showed on the SE, on the row or the page. `share.owner.userIdentity.nameComponents`
+  was empty for a link join. Check it with an invited person, who may get the name.
+- Items 4, 5, 8 and 9, the Mac half of item 1, view-only in Add to Playlist, and playback of a joined playlist.

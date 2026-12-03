@@ -5,6 +5,32 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: a joined Shared Playlist shows no owner name after a link join (2026-12-03)
+
+- Evidence: iPhone SE joined a playlist the iPhone 16 Pro shared with Anyone with the Link (build `c4be5094`).
+  The row read "Shared Playlist, 2 songs" with no "From …", and the page had no "Shared by …" line.
+  `CloudPlaylistStore.shareInfo` reads `share.owner.userIdentity.nameComponents`, which was empty. The owner's own
+  sharing sheet also listed the SE with no name.
+- Impact: people who join by a link cannot see whose playlist it is. The row and page fall back to no line.
+- Next step: check an invited person (a private share), who may get the name. If link joins never do, keep the
+  owner's name from `CKShare.Metadata.ownerIdentity` at join time, or store a display name on the playlist record.
+
+## Confirmed: Add to Playlist offers to create a playlist beside an exact title match (2026-12-03)
+
+- Evidence: iPhone 16 Pro and SE, build `c4be5094`. Typing "ZZ Test Shared Run" in the picker's search listed
+  that Shared Playlist and, under it, "Add new Shared Playlist" and "Add new playlist" with the same name.
+  The Playlists filter hides its create rows when a playlist matches.
+- Impact: a mis-tap makes a second playlist with the same name.
+- Next step: decide whether the picker should hide its create rows on an exact match, as the filter does.
+
+## Confirmed: playlist rows say "1 songs" (2026-12-03)
+
+- Evidence: iPhone 16 Pro, build `c4be5094`, read from the accessibility labels. Playlists rows and Add to Playlist
+  rows read "ZZ Test Siri AI, 1 songs" and "ZZ Test Shared Run, Shared Playlist, 1 songs". A Shared Playlist's
+  page reads "1 song". The visible row text was not looked at.
+- Impact: wrong wording for VoiceOver on any one-song playlist, and probably in the row text too.
+- Next step: find the row's count string and use the singular for one.
+
 ## Suspected: an account change under an open Shared Playlist page may still crash the Playlists list (2026-12-02)
 
 - Evidence: by reading the code, not by a run. `PlaylistsView` holds row changes while a page covers it, which stopped
