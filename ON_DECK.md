@@ -17,16 +17,23 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: decide whether a Clear should hold across environments. If not, keep the cutoff used for iCloud
   reconciliation per environment (`CloudEnvironment`).
 
-## Suspected: a listening upload can replace this device's own day with fewer plays after a reset (2026-12-03)
+## Confirmed by code trace: a listening upload can replace this device's own day with fewer plays (2026-12-03)
 
-- Evidence: code reading, same review. `ListeningCloudStore.fetchChanges` and `fetched` keep an own day's
-  record tag (`receiveOwn`) before its rows are applied locally, and a newer-schema record keeps its tag with
-  its rows skipped. A queued upload of that day then saves over the server's copy. It needs a local log that
-  lacks rows the server has: a reinstall (the author ID survives in the Keychain), a failed import, or the
-  Clear case above.
-- Impact: plays lost from iCloud for that device's days. Not seen in a run.
-- Next step: hold a fetched own day's upload until its rows are applied, and never write over a newer-schema
-  record. Add a store test with a fake transport first.
+- Evidence: not seen in a run, and no test reproduces it: `ListeningCloudStore` only runs against real
+  CloudKit. In the code, `readZoneDirectly` and `fetched` keep an own day's record tag (`receiveOwn`) before
+  its rows are merged into the local log, and `nextBatch` builds an upload from the log without looking at
+  `state.unapplied`. With the tag, that upload saves over the server's copy instead of meeting the conflict
+  path that merges first. A newer-schema record keeps its tag the same way, although `handleFailedSave`
+  refuses to write over one.
+- Impact: narrow. It needs a queued day whose server copy has rows the log lacks: a reinstall (the author
+  ID survives in the Keychain; the last 3 days are queued at every start) or another install sharing the
+  author ID. The loss is certain when the merge fails (a database error). Otherwise it is a short race
+  while the app's own zone read merges a page, and the next launch within 3 days uploads the merged rows
+  again. A newer-schema day is replaced only after a downgrade, or with mixed versions sharing an author ID.
+- Next step (proposed 2026-12-03, not approved): hold a day in `nextBatch` while its name is in
+  `state.unapplied`, have `readZoneDirectly` hand its days over through `apply` so they are tracked the
+  same way, and skip `receiveOwn` for a newer-schema record. One `ListeningCloudState` test for the hold.
+  Do it before listening sync gets a schema 2.
 
 ## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
 
