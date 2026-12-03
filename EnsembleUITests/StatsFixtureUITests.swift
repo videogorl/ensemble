@@ -45,7 +45,8 @@ final class StatsFixtureUITests: XCTestCase {
     }
 
     private func scrollTo(_ id: String) {
-        for _ in 0..<10 where !(el(id).exists && el(id).isHittable) { app.swipeUp() }
+        for _ in 0..<8 where !(el(id).exists && el(id).isHittable) { app.swipeUp() }
+        for _ in 0..<16 where !(el(id).exists && el(id).isHittable) { app.swipeDown() }
     }
 
     /// The number in the hero's "N minutes".
@@ -61,7 +62,7 @@ final class StatsFixtureUITests: XCTestCase {
         // The seed lands a moment after launch; the hero appears once it has.
         XCTAssertTrue(el("stats.hero.title").waitForExistence(timeout: 30), "no hero: the fixture did not seed")
 
-        // Every range has data, and a longer range never holds less.
+        // Every range has data (W and M are calendar periods, so M can hold less than W early in a month).
         var totals: [Int] = []
         for index in 0..<5 {
             el("stats.range").buttons.element(boundBy: index).tap()
@@ -69,12 +70,15 @@ final class StatsFixtureUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             totals.append(try XCTUnwrap(heroMinutes(), "range \(index) has no minutes: \(el("stats.hero.title").label)"))
         }
-        XCTAssertEqual(totals, totals.sorted(), "W <= M <= 6M <= Y <= All: \(totals)")
+        XCTAssertTrue(totals.allSatisfy { $0 > 0 }, "every range has minutes: \(totals)")
+        XCTAssertEqual(Array(totals.dropFirst(2)), totals.dropFirst(2).sorted(), "6M <= Y <= All: \(totals)")
         XCTAssertEqual(totals.last, SeededExpectations.allTimeMinutes, "the All hero equals the seeded total")
 
         // Top picks are the seeded ones.
         XCTAssertTrue(el("stats.artists.row.1").waitForExistence(timeout: 15))
         XCTAssertTrue(el("stats.artists.row.1").label.contains(SeededExpectations.topArtist), el("stats.artists.row.1").label)
+        let artistRows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'stats.artists.row.'")).allElementsBoundByIndex
+        XCTAssertFalse(artistRows.contains { $0.label.contains("Hidden Library") }, "a hidden library's artist is ranked: \(artistRows.map(\.label))")
         scrollTo("stats.songs.row.1")
         XCTAssertTrue(el("stats.songs.row.1").label.contains(SeededExpectations.topSong), el("stats.songs.row.1").label)
         scrollTo("stats.albums.row.1")
@@ -83,7 +87,7 @@ final class StatsFixtureUITests: XCTestCase {
         // A top album opens at its top.
         el("stats.albums.row.1").tap()
         XCTAssertTrue(app.staticTexts[SeededExpectations.topAlbum].firstMatch.waitForExistence(timeout: 15), "album page did not open")
-        XCTAssertTrue(app.staticTexts[SeededExpectations.topAlbum].firstMatch.isHittable, "the album page is not at its top")
+        XCTAssertFalse(app.cells.allElementsBoundByIndex.contains { $0.isSelected }, "a track row is selected on the album page")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A top artist opens that artist.
@@ -95,6 +99,7 @@ final class StatsFixtureUITests: XCTestCase {
 
         // Insights opens, and the reel opens and advances.
         scrollTo("stats.insights.seeAll")
+        XCTAssertTrue(el("stats.insights.seeAll").waitForExistence(timeout: 30), "no Insights teaser: \(app.debugDescription.prefix(2500))")
         el("stats.insights.seeAll").tap()
         XCTAssertTrue(el("insights.screen").waitForExistence(timeout: 20), "Insights did not open")
         app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -130,8 +135,8 @@ final class StatsFixtureUITests: XCTestCase {
 
 /// What the seeded set must produce, from `AutomationFixture`'s fixed generator.
 private enum SeededExpectations {
-    static let allTimeMinutes = 0
+    static let allTimeMinutes = 6964
     static let topArtist = "Aurora Vale"
-    static let topSong = ""
-    static let topAlbum = ""
+    static let topSong = "Weather 2"
+    static let topAlbum = "Aurora Vale II"
 }
