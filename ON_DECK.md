@@ -30,6 +30,168 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: average per day and scale to a week (seconds over the half's days × 7), or start the first bar on the
   calendar week.
 
+## Confirmed: saved iCloud sync state is not kept per environment (2026-12-03)
+
+- Evidence: iPhone SE, a Debug build switched from Development to Production iCloud on the same install
+  (build `202612030801.1842`). The first launch logged "Listening cloud: sent 0 saved, 1 failed saves" and
+  "Settings cloud: sent [], 1 failed", then sent one listening day two seconds later. The saved engine
+  state (`SettingsCloudStore` `engineState`, and the listening store's) has no environment in its key.
+- Impact: a device that moves between a Debug build and a TestFlight build carries one environment's sync
+  state and unsent records into the other. Felicity's own devices do this. An unsent "listening cleared"
+  record made in Development would reach Production.
+- Next step: key the saved state by container environment, or drop it when the environment changes. Until
+  then, do not point a Debug build at Production on a device with real data.
+
+## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
+
+- Evidence: iPhone SE, Development iCloud. A link copied with Copy Link and pasted into Messages showed the
+  preview "ZZ Test Link C" over "CKSharingSpike". Invites sent from the sharing sheet said "Ensemble".
+- Impact: a pasted link names the old spike app instead of Ensemble.
+- Next step: check a Production link. If it says the same, find where the spike's app is tied to the
+  container (App Store Connect, CloudKit Console) and remove it.
+
+## Unconfirmed: App Review's view of the extended share access entitlement (2026-12-03)
+
+- Evidence: `com.apple.developer.icloud-extended-share-access` with `InProcessShareOwnerParticipantInfo`
+  signed with automatic signing for iOS, macOS and tvOS and returns the owner's name. The value comes from
+  a developer's post in Apple forum thread 788427, not from Apple's documentation.
+- Impact: if a distribution build or App Review rejects it, joined playlists lose "From …" and "Shared by …".
+- Next step: archive a TestFlight build and confirm it uploads and the name still shows.
+
+## Suspected: the iPad's Plex library is missing albums other devices have (2026-12-03)
+
+- Evidence: iPad Pro, build `202612030703.6752`. Search found no "The Right Wrong" (The Dear Hunter) and no
+  "Venus" (Planetarium), which the iPhone SE, the Mac and the Apple TV all had from the same Plex server.
+- Impact: songs read "Not in your libraries" on the iPad. Possibly only a stale library on a device that
+  is rarely opened.
+- Next step: open the iPad's sync status, run a full sync, and search again.
+
+## Confirmed: Add to Playlist offers to create a playlist beside an exact title match (2026-12-03)
+
+- Evidence: iPhone 16 Pro and SE, build `c4be5094`. Typing "ZZ Test Shared Run" in the picker's search listed
+  that Shared Playlist and, under it, "Add new Shared Playlist" and "Add new playlist" with the same name.
+  The Playlists filter hides its create rows when a playlist matches.
+- Impact: a mis-tap makes a second playlist with the same name.
+- Next step: decide whether the picker should hide its create rows on an exact match, as the filter does.
+
+## Confirmed: playlist rows say "1 songs" (2026-12-03)
+
+- Evidence: iPhone 16 Pro, build `c4be5094`, read from the accessibility labels. Playlists rows and Add to Playlist
+  rows read "ZZ Test Siri AI, 1 songs" and "ZZ Test Shared Run, Shared Playlist, 1 songs". A Shared Playlist's
+  page reads "1 song". The visible row text was not looked at.
+- Impact: wrong wording for VoiceOver on any one-song playlist, and probably in the row text too.
+- Next step: find the row's count string and use the singular for one.
+
+## Suspected: an account change under an open Shared Playlist page may still crash the Playlists list (2026-12-02)
+
+- Evidence: by reading the code, not by a run. `PlaylistsView` holds row changes while a page covers it, which stopped
+  the List crash when an owner stops sharing (14 runs, no crash). It lets an iCloud account change through at once,
+  and `RootView` closes Shared Playlist pages on that same change, so rows can again leave as the page above closes.
+- Impact: a possible crash when the iCloud account changes while a Shared Playlist page is open. Rare.
+- Next step: run `SharedPlaylistEditingUITests` with a `memoryswitch` while a page is open, about ten times. If it
+  crashes, drop the account exception and clear the covered list's cache instead.
+
+## Suspected: the create rows wait out an iCloud backoff when a push arrives (2026-12-02)
+
+- Evidence: by reading the code. `CloudPlaylistService.requestRefresh` sleeps inside the refresh task until
+  `retryAfter` for `.push` and `.shareChanged`, so `isRefreshing` stays true for the whole wait.
+  `PlaylistViewModel.hasCurrentSearchProjection` is false while `isRefreshing` is true.
+- Impact: when iCloud asks the app to slow down and a push arrives, the Playlists filter's create rows stay hidden
+  until the wait ends, which can be a minute or more.
+- Next step: check what `hasCurrentSearchProjection` gates, then wait for the backoff before starting the task, or
+  leave the wait out of `isRefreshing`.
+
+## Suspected: settings sync retries CloudKit with no delay when the daemon is unreachable (2026-12-02)
+
+- Evidence: on a simulator with no iCloud services, the existing settings sync logged `CloudKit fetchChanges error:
+  Error connecting to CloudKit daemon` 16 times within 150 ms at 19:17:23, then about 100 `XPC connection interrupted`
+  lines at 19:17:53. File: `/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-0bad30e5-f436d566f3ecde68-ensemble/8e027cb8-79f6-4e94-8b66-953f86a6629b/scratchpad/repro1-app.log`
+  (may be cleared by a reboot).
+- Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
+- Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
+
+## Suspected: `testJoinedPlaylistAccessLeaveAndRevocation` fails early about one run in ten (2026-12-02)
+
+- Evidence: in about 20 runs it failed twice before the revocation step, both times on the picker step. Once the
+  picker's `playlistPicker.shared.<owned>` row never appeared within 15 s (`SharedPlaylistEditingUITests.swift:238`).
+  Once the "4 songs" header never appeared and the screen showed the Playlists list filtered to the joined playlist
+  (`:246`), as if the picker's search text went to the Playlists search field.
+- Impact: noise in the Shared Playlist UI run; a real picker or detail regression could hide in it.
+- Next step: record the screen when the picker row is missing to tell a sheet that never presented from a focus that went
+  to the page's search field.
+
+## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
+
+- Evidence: the focused Core run (`--filter 'CloudPlaylist|PlaylistDetailViewModelTests|MergedPlaylist|NowPlayingViewModel|Playlist'`)
+  passed once and then failed a different 1 to 4 tests in `NowPlayingViewModelFavoriteTests` on each of five reruns
+  (playback projection, SmartMix state, chord mode, initial artwork), on unchanged code, while other agents were building.
+  One `PlaylistDetailViewModelTests` rating test failed once too.
+- Impact: noise in the Shared Playlist verification run; a real regression could hide in it.
+- Next step: rerun one failing test alone and in a loop on an idle Mac; if it only fails under load, find the wait
+  or main-actor hop the assertion races (suspected timing, not confirmed).
+
+## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
+
+- Evidence: [PlaybackService+Session.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Session.swift)
+  awaits playable-queue resolution before assigning the queue in `play` and `shufflePlay`. An ordinary start that
+  suspends there can install its queue after a second start has installed a newer one. The request revision check
+  applies to Shared Playlist starts.
+- Evidence: after confirming Replace Queue in [NowPlayingViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/NowPlayingViewModel.swift),
+  Play Last on an active queue or a reorder can still run during that same wait.
+  [PlaybackService+Queue.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Queue.swift) applies the edit without
+  advancing the playback request revision, so the approved start can overwrite the edit. Ordinary starts have the same window.
+- Impact: playback can use the older selection or lose a queue addition or reorder the user made after confirming.
+- Next step: gate queue preparation in a focused test. Start a second queue, add a song with Play Last, or reorder
+  during the wait, then release the first request and check which queue survives.
+
+## Confirmed, pre-existing: Apple Music playlist edits can overwrite changes from another device (2026-12-02)
+
+- Evidence: [PlaylistViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/PlaylistViewModel.swift) builds removals
+  from its loaded items. The default edit in [MusicSourceConnector.swift](Packages/EnsembleCore/Sources/Services/MusicSourceConnector.swift)
+  passes the full edited list to `replacePlaylistContents`.
+  [AppleMusicConnector.swift](Packages/EnsembleCore/Sources/Services/AppleMusicConnector.swift) supplies that list to
+  `MusicLibrary.shared.edit(playlist, items:)` without comparing the current membership to the original items.
+- Impact: a removal or reorder can overwrite a change made elsewhere that has yet to reach this device.
+- Next step: check whether MusicKit offers item-level or conditional edits. If it requires a full replacement,
+  test checking the latest membership before writing and surfacing a conflict when it changed.
+
+## Confirmed: Shared Playlist listens are missing from playlist insights (2026-12-02)
+
+- Evidence: [NowPlayingViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/NowPlayingViewModel.swift) starts
+  Shared Playlist playback without a playlist listening context. [ListeningRecorder.swift](Packages/EnsembleCore/Sources/Services/ListeningRecorder.swift)
+  still records the chosen track and source. [StatsViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/StatsViewModel.swift)
+  resolves playlist IDs through the source playlist repository, which holds no Shared Playlists.
+- Impact: these listens count toward their songs and sources but do not count toward playlist insights.
+- Next step: add a typed Shared Playlist listening context and resolve its ID against the current iCloud account's
+  Shared Playlist summaries when producing Stats insights.
+
+## Confirmed: Shared Playlist adds can store unknown disc numbers as disc 1 (2026-12-02)
+
+- Evidence: Plex and Apple Music catalog mapping substitute `1` for a missing disc. `Track.discNumber` and the persisted library row carry only the number, so Shared Playlist conversion cannot tell a default from a real disc 1.
+- Impact: a record can acquire a disc-1 merge key or fail the hint check against a copy on another disc. Under design §3.2, an absent disc prevents a complete merge key. The current fallback hint check compares disc numbers only when both sides have one.
+- Next step: preserve disc presence through the mappers and library rows, then check merge and hint matching for an unknown disc and real discs 1 and 2.
+
+## Confirmed, pre-existing: swipe-deleting a merged playlist crashes the Playlists list (2026-12-02)
+
+- Evidence: iPhone 17 Pro simulator, iOS 27, build `202612020449.9012`. A disposable playlist on two Plex servers
+  reproduced SwiftUI's section item-count exception with and without a Shared Playlist visible. With none, the crash
+  happened after confirming deletion of one source (`Ensemble-2026-12-02-045516.ips`). With one visible, the swipe's
+  Delete button crashed before the chooser opened (`Ensemble-2026-12-02-045624.ips`).
+- Cause: the destructive swipe leaves SwiftUI tracking one fewer row than the data source. Selecting a source still
+  leaves the merged row in the list. Confirming removal of one constituent replaces it with the surviving row,
+  so UIKit's batch still cannot account for the extra row. The source swipe and optimistic-delete code match
+  `develop`. Shared rows are unnecessary to trigger it. One run per condition shows different timing, with the same
+  one-row discrepancy.
+- Next step: keep the swipe row present until a source deletion is confirmed, then verify the merged-to-single
+  transition and the final deletion. Temporarily turning off playlist merging allowed both disposable copies to be deleted.
+
+## Suspected: a deleted playlist's page stays open (2026-12-02)
+
+- Evidence: deleting a source playlist from its page's menu left the page showing, with the title and "2 sources" until
+  the list refreshed. Shared Playlist pages close on delete; source pages don't.
+- Impact: a page for a playlist that no longer exists.
+- Next step: have the source playlist page pop when its playlist is gone.
+
 ## Suspected: a playlist's Download item flips between opens with no change (2026-12-02)
 
 - Evidence: on the iPhone 17 Pro simulator (iOS 27), "hearty test playlist" (106 songs) showed "Remove Download"
@@ -1246,7 +1408,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   exports its id as plain text, so any text drop target accepts it. Impact: cosmetic, a stray id string in the field.
   Next step: export a private content type instead of a string from `PinnedReorderTransfer`.
 
-
 ## Suspected: StreamingAudioPipelineTests.testPathChangeRestartsOnlyAStalledDownload is load-sensitive (2026-11-18)
 
 - Evidence: failed once in a full `swift test` of EnsembleCore on macOS (stalled count 88200 vs 85994), passed twice
@@ -1437,6 +1598,57 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
 - Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.
 
+## Suspected: the compact-to-wide shell switch can't be reached on an iPhone or iPad simulator (2026-12-01)
+
+- Evidence: `PhoneBrowseNavigation.usesSidebar` needs a window of at least 768 x 500 pt. No iPhone in landscape reaches that
+  height, and an iPad uses the native-browse shell, never the compact tabs; only an iPad Split View or Slide Over window
+  narrows its split view. The Device MCP tools offer no window resize.
+- Impact: `promoteCompactBrowseSelection` and the compact `SidebarSelection` path can't be exercised by a scripted run.
+- Next step: confirm which device class this switch targets (a foldable, per Device MCP's `fold`), and add a debug window-size
+  override or test it on that device.
+
+## Confirmed: Source-scoped rating callback test assumes task order (2026-12-01)
+
+- Evidence: `EnsembleUITests.testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` passed one focused run and failed
+  another with both correct source-scoped IDs in reverse order. `TrackRowInteractionModel.resolve` runs each rating callback
+  in a separate task.
+- Impact: the test can fail even when each rating reaches its own source.
+- Next step: assert that each source-scoped ID received its expected rating, regardless of callback order.
+
+## Confirmed: An active simulator test can outlive its device lock (2026-12-01)
+
+- Evidence: `~/.t3/bin/device-lock acquire` reclaimed the iOS 27 iPhone 17 Pro lock after 45 minutes while the previous
+  owner's `xcodebuild` was still running and the simulator was still booted. The new claim was released untracked.
+- Impact: a second runner can appear to own the device while the first runner still controls it.
+- Next step: refresh the lease during long runs and check the recorded runner's process before allowing stale claims.
+
+## Suspected: the app can stay "animating" for minutes after a tap (2026-12-02)
+
+- Evidence: iPhone 17 Pro simulator, iOS 27. In one of three runs of `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete`,
+  XCTest logged "App animations complete notification not received" twice (60 s each) right after tapping a Shared
+  Playlist in the Add to Playlist picker. The picker had closed, so the add was confirmed, and the app answered
+  accessibility queries in 50 ms afterwards. The "Added to…" toast was gone by the time the wait ended, which failed
+  the test. A row of the page behind showed "Playing" in that run. The two other runs had no stall.
+- Second sighting, a different screen: `testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff` at `425eef4d`,
+  07:57 on 2026-12-02. After tapping the Playlists filter field while signed out of iCloud, three 60 s waits in a row
+  ended the same way and the test timed out. Nothing was playing and no toast was up. The app process logged nothing
+  between its once-a-minute iCloud checks, so it is not a refresh loop. Other threads were building at the time. The
+  same test passed alone in 67 s twenty minutes later.
+- Impact: an intermittent test failure. If a repeating animation really runs that long, it costs battery on a device.
+- Next step: when it recurs, read the screen during the wait (Device MCP `list_elements`) or sample the app to find
+  the running animation. Both sightings follow a tap that opens or closes the keyboard or a sheet.
+
+## Suspected: Full EnsembleCore test run hangs, and a rating-queue test flakes (2026-12-02)
+
+- Evidence: `swift test` on the whole `EnsembleCore` package stalled at 0% CPU for 20 minutes after
+  `StreamingAudioDecoderTests testDecoderEmitsPCMBeforeEndOfGeneratedMP3File` started. In another full run
+  `PlaylistDetailViewModelTests.testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` failed (`["older", "other-album"]`
+  instead of `["older"]`) and passed when run with `--filter PlaylistDetailViewModelTests|CloudPlaylist`. Neither area is touched
+  by the lookups branch; not checked against the base commit.
+- Impact: the whole-package check can't finish here; the rating test is order- or timing-sensitive.
+- Next step: run the MP3 decoder test alone on the base commit to see if it hangs there; make the rating test wait on its
+  completion instead of timing.
+
 ## Suspected: listening sync needs two-device checks (Stats step 5)
 
 - Listening days reach a device without a push through a direct `recordZoneChanges` read with its own saved change
@@ -1465,7 +1677,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: if per-station names matter, give radio starts a reference (name and id) and store the playlist's
   source with the context; that touches the `CDListen` model, which step 7 left alone.
 
-
 ## Suspected: the system Now Playing surfaces are occasionally empty while Ensemble plays (2026-12-01)
 
 - Evidence: Felicity saw the Lock Screen, Control Center and Dynamic Island show nothing for Ensemble on the
@@ -1483,7 +1694,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 
 - Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
   it starts on the next launch. Fine unless launches before first unlock are common.
-
 
 ## Confirmed: the hub ordering sheet names a hub differently from the Feed (2026-12-01)
 

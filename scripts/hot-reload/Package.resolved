@@ -1,0 +1,43 @@
+{
+  "object": {
+    "pins": [
+      {
+        "package": "DLKit",
+        "repositoryURL": "https://github.com/johnno1962/DLKit",
+        "state": {
+          "branch": null,
+          "revision": "b62413f5676b2957fd8e8bf0d295ed2053b212c7",
+          "version": "3.6.1"
+        }
+      },
+      {
+        "package": "fishhook",
+        "repositoryURL": "https://github.com/johnno1962/fishhook",
+        "state": {
+          "branch": null,
+          "revision": "adc337e921bd1ce6ed2e298156a1316cc2f0bd96",
+          "version": "1.2.3"
+        }
+      },
+      {
+        "package": "Popen",
+        "repositoryURL": "https://github.com/johnno1962/Popen",
+        "state": {
+          "branch": null,
+          "revision": "8767ec3adf8001959e690a5a2f1cc27fc2331ee0",
+          "version": "2.2.4"
+        }
+      },
+      {
+        "package": "SwiftRegex",
+        "repositoryURL": "https://github.com/johnno1962/SwiftRegex5",
+        "state": {
+          "branch": null,
+          "revision": "84c3fa9a180b2c02e65e9a61287445b0482a5efe",
+          "version": "6.3.0"
+        }
+      }
+    ]
+  },
+  "version": 1
+}

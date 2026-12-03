@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import Foundation
@@ -886,6 +887,27 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     }
 
     public var isFavorite: Bool { MediaRating(rating: rating ?? 0) == .favorite }
+
+    /// The reserved key of a display-only Shared Playlist row. It has no source key.
+    public static let cloudPlaylistKey = "cloud-playlist"
+
+    /// A display-only row for a Shared Playlist. The `id` is the UUID for one this account owns
+    /// and `<UUID>/<owner>` for one another person shared, so the two never share an ID.
+    public init?(cloudPlaylist summary: CloudPlaylistSummary) {
+        let id = summary.id
+        self.init(
+            id: id.owner.map { "\(id.uuid.uuidString)/\($0)" } ?? id.uuid.uuidString, key: Self.cloudPlaylistKey,
+            title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount
+        )
+    }
+
+    /// The Shared Playlist this row stands for, computed from the reserved key.
+    public var cloudPlaylistID: CloudPlaylistID? {
+        guard key == Self.cloudPlaylistKey, sourceCompositeKey == nil else { return nil }
+        let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let uuid = parts.first.flatMap(UUID.init(uuidString:)), parts.count <= 2 else { return nil }
+        return CloudPlaylistID(uuid: uuid, owner: parts.count == 2 ? parts[1] : nil)
+    }
 
     /// Returns a copy with updated track-derived metadata while preserving source metadata.
     public func withTracks(_ tracks: [Track], dateModified: Date = Date()) -> Playlist {

@@ -367,7 +367,7 @@ public struct MergedPlaylistDetailLoader: View {
         let normalizedTitle = DisplayPlaylist.normalizedTitle(title)
         // Check displayPlaylists (merge-aware) — authoritative source once pipeline has fired
         if let dp = playlistsVM.displayPlaylists.first(where: {
-            DisplayPlaylist.normalizedTitle($0.title) == normalizedTitle && $0.isSmart == isSmart
+            $0.cloudPlaylistID == nil && DisplayPlaylist.normalizedTitle($0.title) == normalizedTitle && $0.isSmart == isSmart
         }) {
             return dp
         }

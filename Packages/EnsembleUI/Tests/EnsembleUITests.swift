@@ -680,7 +680,7 @@ final class EnsembleUITests: XCTestCase {
             trackAvailabilityResolver: dependencies.trackAvailabilityResolver,
             settingsManager: dependencies.settingsManager,
             onRemoveFromPlaylist: nil,
-            onTrackTap: { _, _ in }
+            onTrackTap: { _, _, _ in }
         )
 
         XCTAssertNotNil(coordinator.tableView(NSTableView(), viewFor: nil, row: 0))

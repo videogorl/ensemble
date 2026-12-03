@@ -1,3 +1,4 @@
+import EnsembleCloud
 #if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
@@ -16,6 +17,8 @@ struct SidebarPlaylistItem: Identifiable, Equatable {
     let title: String
     let isSmart: Bool
     let isMerged: Bool
+    /// The Shared Playlist this row stands for.
+    let cloudPlaylistID: CloudPlaylistID?
     let compositePath: String?
     let dropTargets: [PlaylistDropTargetReference]
 }

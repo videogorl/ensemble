@@ -133,6 +133,13 @@ public struct RootView: View {
         .onChange(of: navigationCoordinator.selectedTab, initial: true) { _, tab in
             syncSidebarSelection(to: tab)
         }
+        // Sign-out can bring back the same rows as read-only. Close their pages on the account change itself.
+        .onChange(of: dependencies.cloudPlaylistService.generation) {
+            navigationCoordinator.removeCloudPlaylistRoutes(except: [])
+        }
+        .onChange(of: dependencies.cloudPlaylistService.playlistIDs) { _, ids in
+            navigationCoordinator.removeCloudPlaylistRoutes(except: ids)
+        }
         .onChange(of: navigationCoordinator.externalRouteSequence) {
             if usesNativeBrowse {
                 // External routes target a library stack, never a transient Pin tab.
@@ -154,7 +161,10 @@ public struct RootView: View {
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if AutomationLaunchOptions.current.isEnabled {
-                AutomationPlaybackProbe(playback: dependencies.playbackService, network: dependencies.networkMonitor)
+                AutomationPlaybackProbe(
+                    playback: dependencies.playbackService, network: dependencies.networkMonitor,
+                    seededTrackIDs: dependencies.cloudPlaylistService.automationSeededTrackIDs
+                )
             }
         }
         .overlay(alignment: .topLeading) {
@@ -880,6 +890,7 @@ private extension NSView {
 private struct AutomationPlaybackProbe: View {
     let playback: PlaybackService
     let network: NetworkMonitor
+    let seededTrackIDs: [String]
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { _ in
@@ -907,6 +918,8 @@ private struct AutomationPlaybackProbe: View {
             "pid=\(ProcessInfo.processInfo.processIdentifier)",
             "state=\(state)",
             "id=\(playback.currentTrack?.id ?? "")",
+            "scopedID=\(playback.currentTrack?.sourceScopedID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")",
+            "sharedSeed=\(seededTrackIDs.compactMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }.joined(separator: ","))",
             "pos=\(String(format: "%.1f", playback.currentTimeValue))",
             "dur=\(String(format: "%.1f", playback.duration))",
             "idx=\(playback.currentQueueIndex)",

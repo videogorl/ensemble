@@ -3,6 +3,7 @@ import XCTest
 @testable import EnsembleCore
 import Combine
 import EnsembleAPI
+import EnsembleCloud
 import CoreData
 import EnsemblePersistence
 
@@ -12,6 +13,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     private final class MockLibraryRepository: LibraryRepositoryProtocol, @unchecked Sendable {
         var favoriteTracks: [CDTrack] = []
         var albumTracks: [String: [CDTrack]] = [:]
+        var sourceTracks: [String: [CDTrack]] = [:]
+        var candidateRead: CandidateReadGate?
         var refreshedFavoriteTracks: [CDTrack]?
         var refreshContextCallCount = 0
 
@@ -27,7 +30,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         func fetchAlbum(ratingKey: String) async throws -> CDAlbum? { nil }
         func fetchAlbums(forArtist artistRatingKey: String) async throws -> [CDAlbum] { [] }
         func fetchTracks() async throws -> [CDTrack] { [] }
-        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] { [] }
+        func fetchTracks(forSource sourceCompositeKey: String) async throws -> [CDTrack] {
+            let tracks = sourceTracks[sourceCompositeKey] ?? []
+            try await candidateRead?.holdFirstRead()
+            return tracks
+        }
         func fetchSiriEligibleTracks() async throws -> [CDTrack] { [] }
         func fetchTracks(forAlbum albumRatingKey: String) async throws -> [CDTrack] { [] }
         func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { albumTracks["\(sourceCompositeKey)|\(albumRatingKey)"] ?? [] }
@@ -59,6 +66,35 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         func batchUpsertAlbums(_ inputs: [AlbumUpsertInput], sourceCompositeKey: String) async throws {}
         func batchUpsertTracks(_ inputs: [TrackUpsertInput], sourceCompositeKey: String) async throws {}
         func drainTrackReparentInfo() -> [TrackReparentInfo] { [] }
+    }
+
+    private actor CandidateReadGate {
+        let fails: Bool
+        private var entered = false
+        private var read: CheckedContinuation<Void, Never>?
+        private var start: CheckedContinuation<Void, Never>?
+
+        init(fails: Bool) { self.fails = fails }
+
+        func holdFirstRead() async throws {
+            guard !entered else { return }
+            entered = true
+            start?.resume()
+            start = nil
+            await withCheckedContinuation { read = $0 }
+            if fails { throw MockError.unimplemented }
+        }
+
+        func waitForRead() async {
+            if !entered {
+                await withCheckedContinuation { start = $0 }
+            }
+        }
+
+        func release() {
+            read?.resume()
+            read = nil
+        }
     }
 
     private final class MockPlaylistRepository: PlaylistRepositoryProtocol, @unchecked Sendable {
@@ -402,8 +438,12 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
     }
 
-    private func makePlaylistAccount(libraryEnabled: Bool) -> PlexAccountConfig {
-        PlexAccountConfig(
+    private func makePlaylistAccount(libraryEnabled: Bool, includesSecondLibrary: Bool = false) -> PlexAccountConfig {
+        var libraries = [PlexLibraryConfig(id: "lib-1", key: "lib-1", title: "Music", isEnabled: libraryEnabled)]
+        if includesSecondLibrary {
+            libraries.append(PlexLibraryConfig(id: "lib-2", key: "lib-2", title: "Other", isEnabled: true))
+        }
+        return PlexAccountConfig(
             id: "account-1",
             email: "user@example.com",
             plexUsername: "felicity",
@@ -419,14 +459,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
                     ],
                     token: "server-token",
                     platform: "Linux",
-                    libraries: [
-                        PlexLibraryConfig(
-                            id: "lib-1",
-                            key: "lib-1",
-                            title: "Music",
-                            isEnabled: libraryEnabled
-                        )
-                    ]
+                    libraries: libraries
                 )
             ]
         )
@@ -958,6 +991,185 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.displayPlaylists.isEmpty)
         XCTAssertFalse(viewModel.isShowingStaleSnapshot)
     }
+
+    #if DEBUG
+    func testSharedPlaylistDropsLateResolutionAcrossRevisionAccountAndDisappearance() async throws {
+        enum Change: CaseIterable { case revision, account, disappearance }
+        for change in Change.allCases {
+            try await withSharedPlaylist { model, cloud, repository, _, _, _, _ in
+                let gate = CandidateReadGate(fails: change == .account)
+                repository.candidateRead = gate
+                let appearance = Task { await model.appeared() }
+                await gate.waitForRead()
+                let read = await model.service.playlist(id: model.playlistID)
+                let saved = try XCTUnwrap(read)
+
+                switch change {
+                case .revision:
+                    let item = try XCTUnwrap(saved.snapshot.items.first)
+                    _ = try await model.service.remove([item.recordName], from: model.playlistID, generation: saved.generation)
+                case .account:
+                    await cloud.switchUser("other")
+                    await model.service.refresh(.account)
+                case .disappearance:
+                    model.disappeared()
+                }
+                // Let the old read complete before asking for a new presentation.
+                XCTAssertNil(model.generation, "Partial publication during \(change)")
+                XCTAssertTrue(model.items.isEmpty, "Partial publication during \(change)")
+                await gate.release()
+                await appearance.value
+
+                XCTAssertTrue(model.items.isEmpty, "Late rows published during \(change)")
+                XCTAssertEqual(model.generation, change == .revision ? saved.generation : nil, "\(change)")
+            }
+        }
+    }
+
+    func testSharedPlaylistPlaybackRechoosesWithCurrentSourcesAndRows() async throws {
+        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes, _ in
+            await model.appeared()
+            let preferred = "plex:account-1:server-1:lib-1"
+            let fallback = "plex:account-1:server-1:lib-2"
+            let selected = try XCTUnwrap(model.tracks.first)
+            XCTAssertEqual(selected.sourceCompositeKey, preferred)
+            let request = try XCTUnwrap(model.playbackRequest(for: selected))
+
+            func assertChoice(_ expected: String?, _ reason: String) async {
+                var chosen: String?
+                await model.withFreshPlayback(request, onUnavailable: { _, _ in }) { tracks, _, index in
+                    chosen = tracks[index].sourceCompositeKey
+                }?.value
+                XCTAssertEqual(chosen, expected, reason)
+            }
+
+            await assertChoice(preferred, "Before queue replacement")
+            visibility.setFocusVisibleSourceCompositeKeys([fallback])
+            await assertChoice(fallback, "Focus changed while queue replacement was pending")
+            visibility.setFocusVisibleSourceCompositeKeys(nil)
+            account.updatePlexAccount(makePlaylistAccount(libraryEnabled: false, includesSecondLibrary: true))
+            await assertChoice(fallback, "Preferred library disabled")
+            account.updatePlexAccount(makePlaylistAccount(libraryEnabled: true, includesSecondLibrary: true))
+            await model.loadTracks()
+
+            let savedPreferredRows = repository.sourceTracks.removeValue(forKey: preferred)
+            changes.send(.downloadsChanged)
+            await model.loadTracks()
+            XCTAssertEqual(model.tracks.first?.sourceCompositeKey, fallback, "Downloads must invalidate cached candidates")
+            repository.sourceTracks[preferred] = savedPreferredRows
+
+            repository.sourceTracks = [:]
+            await assertChoice(nil, "Library rows cleared before the completion notification")
+            changes.send(.libraryDataCleared)
+            await cloud.switchUser("other")
+            await assertChoice(nil, "Request belongs to the previous iCloud account")
+        }
+    }
+
+    private func withSharedPlaylist(
+        _ body: (
+            CloudPlaylistDetailViewModel, CloudPlaylistMemoryCloud, MockLibraryRepository,
+            AccountManager, LibraryVisibilityStore, LibraryChanges, CloudPlaylistStore
+        ) async throws -> Void
+    ) async throws {
+        let name = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let syncSettings = SyncSettingsManager()
+        let previousSyncSetting = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previousSyncSetting
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cloud = CloudPlaylistMemoryCloud(user: "test")
+        let store = cloud.makeStore(directory: folder, isSyncAllowed: { true })
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
+        let id = await cloud.seed(user: "test", title: "Shared", items: [
+            CloudPlaylistItem(
+                addedAt: Date(), title: "Song", artist: "Artist", album: "Album",
+                trackNumber: 1, discNumber: 1, durationMs: 100_000
+            )
+        ])
+        await service.refresh(.launch)
+
+        let account = AccountManager(keychain: TestKeychain())
+        account.addPlexAccount(makePlaylistAccount(libraryEnabled: true, includesSecondLibrary: true))
+        let stack = CoreDataStack.inMemory()
+        let repository = MockLibraryRepository()
+        for (index, source) in account.enabledSources().enumerated() {
+            let row = makeCachedFavoriteTrack(id: String(index), title: "Song", context: stack.viewContext)
+            row.sourceCompositeKey = source.compositeKey
+            row.trackNumber = 1
+            row.discNumber = 1
+            repository.sourceTracks[source.compositeKey] = [row]
+        }
+        let visibility = LibraryVisibilityStore(userDefaults: defaults)
+        let settings = SettingsManager(defaults: defaults)
+        let network = makeOnlineNetworkMonitor()
+        let changes = LibraryChanges()
+        let availability = TrackAvailabilityResolver(
+            networkMonitor: network,
+            serverHealthChecker: ServerHealthChecker(accountManager: account, networkMonitor: network)
+        )
+        let context = CloudPlaylistResolverContext(
+            accountManager: account, visibilityStore: visibility,
+            libraryRepository: repository, availabilityResolver: availability,
+            lookups: CloudPlaylistLookups(store: .init(defaults: defaults))
+        )
+        let model = CloudPlaylistDetailViewModel(
+            playlistID: id, service: service,
+            context: context, accountManager: account, visibilityStore: visibility,
+            settingsManager: settings, availabilityResolver: availability, libraryChanges: changes
+        )
+        defer { model.disappeared() }
+        try await body(model, cloud, repository, account, visibility, changes, store)
+    }
+
+    func testPlaylistViewModelKeepsSharedPlaylistsAfterLibraryDataClearNotification() async throws {
+        PlaylistViewModel.resetLastGoodSnapshotForTesting()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let syncSettings = SyncSettingsManager()
+        let previousSyncSetting = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer { syncSettings.isMasterSyncEnabled = previousSyncSetting }
+        let cloud = CloudPlaylistMemoryCloud(user: "test")
+        let store = cloud.makeStore(directory: folder, isSyncAllowed: { true })
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
+        await cloud.seed(user: "test", title: "Shared", items: [])
+        await service.refresh(.launch)
+
+        let syncCoordinator = makeSyncCoordinator()
+        let repository = MockPlaylistRepository()
+        let context = CoreDataStack.inMemory().viewContext
+        let playlist = makePlaylist(id: "playlist-a", sourceCompositeKey: "plex:account-1:server-1")
+        repository.playlists[repository.playlistKey(
+            ratingKey: playlist.id,
+            sourceCompositeKey: playlist.sourceCompositeKey
+        )] = makeCachedPlaylist(playlist, tracks: [], context: context)
+        let libraryChanges = LibraryChanges()
+        let viewModel = PlaylistViewModel(
+            playlistRepository: repository,
+            syncCoordinator: syncCoordinator,
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator),
+            toastCenter: ToastCenter(),
+            libraryChanges: libraryChanges,
+            cloudPlaylistService: service
+        )
+        viewModel.start()
+        await viewModel.loadPlaylists()
+        XCTAssertEqual(viewModel.playlists.map(\.id), [playlist.id])
+        let sharedID = try XCTUnwrap(viewModel.sortedDisplayPlaylists.compactMap(\.cloudPlaylistID).first)
+
+        repository.playlists.removeAll()
+        libraryChanges.send(.libraryDataCleared)
+        try await waitForPlaylistIDs(viewModel: viewModel, expectedIDs: [])
+        XCTAssertEqual(viewModel.sortedDisplayPlaylists.map(\.cloudPlaylistID), [sharedID])
+        XCTAssertEqual(viewModel.displayPlaylists.map(\.cloudPlaylistID), [sharedID])
+    }
+    #endif
 
     func testPlaylistViewModelReloadsAfterSourceCleanupCompletion() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()
@@ -2321,6 +2533,243 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             XCTAssertEqual(error, .invalidSourceKey(sourceKey))
         } catch {
             XCTFail("Unexpected error: \(error)")
+        }
+    }
+    #if DEBUG
+    func testSharedPlaylistResolutionRespectsNewerPlaybackAndQueueConfirmation() async throws {
+        enum Race: CaseIterable {
+            case playOvertaken, additionOvertaken, confirmedPlayOvertaken, confirmedQueueChanged, confirmedAfterPlayheadMoved
+            case confirmedAccountChangedDuringQueuePreparation
+        }
+        for race in Race.allCases {
+            try await withSharedPlaylist { model, _, repository, account, _, _, store in
+                await model.appeared()
+                let sourceTrack = makeTrack(
+                    id: "source-track", sourceCompositeKey: try XCTUnwrap(account.enabledSources().first?.compositeKey)
+                )
+                let suite = UUID().uuidString
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+                let queueFolder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+                let queueStore = PlaybackQueueStore(
+                    defaults: defaults,
+                    snapshotURL: queueFolder.appendingPathComponent("queue.json"),
+                    progressURL: queueFolder.appendingPathComponent("progress.json")
+                )
+                defer {
+                    queueStore.flush()
+                    _ = try? queueStore.load()
+                    defaults.removePersistentDomain(forName: suite)
+                    try? FileManager.default.removeItem(at: queueFolder)
+                }
+                let accountChangesDuringPreparation = race == .confirmedAccountChangedDuringQueuePreparation
+                let (nowPlaying, playback) = makeSharedPlaylistPlaybackHarness(
+                    repository: repository, queueStore: queueStore, isOffline: !accountChangesDuringPreparation
+                )
+                let initialTrack = makeTrack(id: "initial-track", sourceCompositeKey: sourceTrack.sourceCompositeKey ?? "")
+                playback.queue = [QueueItem(track: initialTrack, source: .upNext)]
+                if race == .confirmedAfterPlayheadMoved { playback.queue.append(QueueItem(track: sourceTrack, source: .upNext)) }
+                playback.currentQueueIndex = 0
+                playback.playbackState = .playing
+                playback.hasUserQueueEdits = true
+
+                let needsConfirmation = race != .playOvertaken && race != .additionOvertaken
+                if needsConfirmation {
+                    let initial = try XCTUnwrap(nowPlaying.playSharedPlaylist(model, action: .play))
+                    await initial.value
+                    XCTAssertTrue(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                }
+
+                if race == .confirmedAfterPlayheadMoved {
+                    // The question was up while the queue played on: the answer still stands.
+                    playback.next()
+                    let confirmed = try XCTUnwrap(nowPlaying.confirmQueueReplacement())
+                    await confirmed.value
+                    XCTAssertFalse(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                    XCTAssertFalse(playback.queue.contains { $0.track.id == initialTrack.id }, "\(race)")
+                    return
+                }
+
+                if accountChangesDuringPreparation {
+                    let generation = try XCTUnwrap(model.generation)
+                    let expectedQueue = playback.queue.map(\.id)
+                    playback.setTrackPlayability { _ in
+                        // Queue preparation has received the resolved tracks. Advance the account
+                        // before the UI receives the account event and before the queue is installed.
+                        store.accountDidChange()
+                        return true
+                    }
+                    let confirmed = try XCTUnwrap(nowPlaying.confirmQueueReplacement())
+                    await confirmed.value
+                    XCTAssertFalse(store.isCurrent(generation: generation), "Reached playback queue preparation")
+                    XCTAssertEqual(playback.queue.map(\.id), expectedQueue, "\(race)")
+                    XCTAssertFalse(nowPlaying.isQueueReplacementConfirmationPresented, "\(race)")
+                    return
+                }
+
+                let gate = CandidateReadGate(fails: false)
+                repository.candidateRead = gate
+                let resolution = try XCTUnwrap(needsConfirmation
+                    ? nowPlaying.confirmQueueReplacement()
+                    : nowPlaying.playSharedPlaylist(model, action: race == .additionOvertaken ? .playLast : .play))
+                await gate.waitForRead()
+
+                if race == .confirmedQueueChanged {
+                    // A queue replacement without a newer start leaves the request current,
+                    // but invalidates the approval for the original protected queue.
+                    playback.queue = [QueueItem(track: sourceTrack, source: .upNext)]
+                } else {
+                    // Bypass the view model, as Siri and the watch do.
+                    await playback.play(track: sourceTrack, context: PlaybackStartContext(origin: .siri))
+                    XCTAssertEqual(playback.queue.map(\.track.sourceScopedID), [sourceTrack.sourceScopedID], "\(race)")
+                }
+                let expectedQueue = playback.queue.map(\.id)
+                await gate.release()
+                await resolution.value
+
+                XCTAssertEqual(playback.queue.map(\.id), expectedQueue, "\(race)")
+                XCTAssertEqual(nowPlaying.isQueueReplacementConfirmationPresented, race == .confirmedQueueChanged, "\(race)")
+            }
+        }
+    }
+
+    private func makeSharedPlaylistPlaybackHarness(
+        repository: MockLibraryRepository, queueStore: PlaybackQueueStore, isOffline: Bool
+    ) -> (NowPlayingViewModel, PlaybackService) {
+        let stack = CoreDataStack.inMemory()
+        let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
+        let sync = makeSyncCoordinator(providers: [])
+        let network = NetworkMonitor()
+        network.injectNetworkStateForTesting(isOffline ? .offline : .online(.wifi), debounced: false)
+        let artwork = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: EmptyArtworkDownloadManager())
+        let playback = PlaybackService(
+            syncCoordinator: sync,
+            networkMonitor: network,
+            artworkLoader: artwork,
+            downloadManager: DownloadManager(coreDataStack: stack),
+            queueStore: queueStore,
+            trackRatingLocalStore: ratingStore
+        )
+        let viewModel = NowPlayingViewModel(
+            playbackService: playback,
+            syncCoordinator: sync,
+            libraryRepository: repository,
+            navigationCoordinator: NavigationCoordinator(),
+            toastCenter: ToastCenter(),
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: sync),
+            trackRatingLocalStore: ratingStore,
+            trackAvailabilityResolver: TrackAvailabilityResolver(
+                networkMonitor: network,
+                serverHealthChecker: ServerHealthChecker(accountManager: sync.accountManager, networkMonitor: network)
+            ),
+            lyricsService: LyricsService(syncCoordinator: sync),
+            artworkLoader: artwork,
+            foregroundWorkScheduler: ForegroundWorkScheduler()
+        )
+        return (viewModel, playback)
+    }
+    #endif
+
+    /// Entries without an entry ID (Apple Music playlists) are told apart by which copy they are.
+    func testRemovalTargetsTheChosenCopyOfARepeatedSongWithoutEntryIDs() {
+        let a = makeTrack(id: "a")
+        let b = makeTrack(id: "b")
+        func item(_ track: Track, _ index: Int) -> PlaylistItem {
+            PlaylistItem(id: "\(track.id)-\(index)", playlistItemID: nil, track: track)
+        }
+        let items = [item(a, 0), item(b, 1), item(a, 2)]
+        let ids = PlaylistDetailTrackDerivation.rowIDs(for: items.map(\.track), in: items)
+        XCTAssertEqual(Set(ids ?? []).count, 3, "Each row needs its own ID")
+
+        let secondA = ids?[2]
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: ids?[0], in: items), 0)
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: items), 2)
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: nil, in: items), "Two copies and no row: refuse")
+        // A copy went away after the row was captured: which one is unknown, so neither stale row removes the one left.
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: ids?[0], in: [item(b, 1), item(a, 2)]))
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1), item(a, 2)]))
+        // Other songs coming and going don't disturb the copies.
+        XCTAssertEqual(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(a, 0), item(a, 2)]), 1)
+        // The song is gone: nothing is removed in its place.
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: [item(b, 1)]))
+        // An entry with its own ID is never matched by a copy number.
+        let keyed = [PlaylistItem(id: "k", playlistItemID: "99", track: a)]
+        XCTAssertNil(PlaylistDetailTrackDerivation.removalIndex(for: a, rowID: secondA, in: keyed))
+    }
+
+    func testRemovingFromStalePlaylistRowUsesCapturedMembership() async throws {
+        for (merged, entrySurvives) in [(true, true), (true, false), (false, true), (false, false)] {
+            let firstProvider = makeRecordingPlaylistProvider()
+            let secondProvider = makeRecordingPlaylistProvider(accountID: "account-2", serverID: "server-2", libraryID: "lib-2")
+            let sync = makeSyncCoordinator(providers: [firstProvider, secondProvider])
+            sync.refreshServerPlaylistsHandlerForTesting = { _ in }
+            let mutations = makeMutationCoordinator(syncCoordinator: sync)
+            let context = CoreDataStack.inMemory().viewContext
+            let repository = MockPlaylistRepository()
+            let first = makePlaylist(id: "first", sourceCompositeKey: "plex:account-1:server-1")
+            let second = makePlaylist(id: "second", sourceCompositeKey: "plex:account-2:server-2")
+            let track = makeTrack(id: "same-key")
+            let otherSource = makeTrack(id: track.id, sourceCompositeKey: "plex:account-2:server-2:lib-2")
+            let firstBody = makeCachedPlaylist(
+                first, tracks: merged ? [track] : [track, track], includesPlaylistItemIDs: true, context: context
+            )
+            repository.playlists[repository.playlistKey(ratingKey: first.id, sourceCompositeKey: first.sourceCompositeKey)] = firstBody
+            let secondBody = makeCachedPlaylist(second, tracks: [otherSource], includesPlaylistItemIDs: true, context: context)
+            repository.playlists[repository.playlistKey(ratingKey: second.id, sourceCompositeKey: second.sourceCompositeKey)] = secondBody
+
+            let originalEntries = firstBody.playlistItemsArray
+            let removed: Bool
+            if merged {
+                let model = MergedPlaylistDetailViewModel(
+                    displayPlaylist: .merged(title: "Road", isSmart: false, playlists: [first, second]),
+                    playlistRepository: repository, syncCoordinator: sync, mutationCoordinator: mutations
+                )
+                model.filterOptions = FilterOptions()
+                await model.loadTracks()
+                let row = try XCTUnwrap(model.filteredTracks.first)
+                let rowID = try XCTUnwrap(model.filteredRowIDs?.first)
+                XCTAssertEqual(row.sourceScopedID, track.sourceScopedID)
+
+                if entrySurvives {
+                    await model.updateDisplayPlaylist(.merged(title: "Road", isSmart: false, playlists: [second, first]))
+                } else {
+                    firstBody.playlistTracks = NSSet()
+                    firstBody.trackCount = 0
+                    await model.loadTracks()
+                }
+                XCTAssertEqual(model.filteredTracks.first?.sourceScopedID, otherSource.sourceScopedID)
+                removed = await model.removeTrackFromPlaylist(row, displayIndex: 0, rowID: rowID)
+                XCTAssertEqual(model.tracks.map(\.sourceScopedID), [otherSource.sourceScopedID])
+            } else {
+                let model = PlaylistDetailViewModel(
+                    playlist: first, playlistRepository: repository, syncCoordinator: sync, mutationCoordinator: mutations
+                )
+                model.filterOptions = FilterOptions()
+                await model.loadTracks()
+                let row = try XCTUnwrap(model.filteredTracks.first)
+                let rowID = try XCTUnwrap(model.filteredRowIDs?.first)
+
+                if entrySurvives {
+                    originalEntries[0].order = 1
+                    originalEntries[1].order = 0
+                } else {
+                    firstBody.playlistTracks = NSSet(object: originalEntries[1])
+                    firstBody.trackCount = 1
+                }
+                await model.loadTracks()
+                XCTAssertNotEqual(model.filteredRowIDs?.first, rowID)
+                removed = await model.removeTrackFromPlaylist(row, displayIndex: 0, rowID: rowID)
+                XCTAssertEqual(model.playlistItems.map(\.playlistItemID), [originalEntries[1].playlistItemID])
+            }
+
+            XCTAssertEqual(removed, entrySurvives, "merged=\(merged)")
+            let firstEvents = await firstProvider.eventsSnapshot()
+            let secondEvents = await secondProvider.eventsSnapshot()
+            let expectedIDs = merged ? [] : ["item-first-1"]
+            let preEditIDs = merged ? ["item-first-0"] : ["item-first-1", "item-first-0"]
+            XCTAssertEqual(firstEvents, entrySurvives
+                ? [.edit(playlistID: first.id, originalItemIDs: preEditIDs, editedItemIDs: expectedIDs)]
+                : [])
+            XCTAssertTrue(secondEvents.isEmpty)
         }
     }
 

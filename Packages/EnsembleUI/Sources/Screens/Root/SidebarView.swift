@@ -1,3 +1,4 @@
+import EnsembleCloud
 #if !os(tvOS)
 import EnsembleDesignTokens
 import EnsembleCore
@@ -58,6 +59,9 @@ public struct SidebarView: View {
     @State private var playlistsPendingRename: [Playlist] = []
     @State private var playlistPendingRenameTitle = ""
     @State private var playlistPendingDelete: Playlist?
+    @State private var sharedRenaming: SharedPlaylistActionTarget?
+    @State private var sharedDeleting: SharedPlaylistActionTarget?
+    @State private var sharedLeaving: SharedPlaylistActionTarget?
     #if os(macOS)
     @State private var pendingSidebarSelection: (from: SidebarSelection?, to: SidebarSelection?)?
     #endif
@@ -125,7 +129,7 @@ public struct SidebarView: View {
         switch selection {
         case .library(let tab):
             return navigationCoordinator.pathSnapshot(for: tab).isEmpty
-        case .playlist, .mergedPlaylist, .pin:
+        case .playlist, .mergedPlaylist, .cloudPlaylist, .pin:
             return false
         case .hidden:
             return navigationCoordinator.pathSnapshot(for: .settings).isEmpty
@@ -136,26 +140,22 @@ public struct SidebarView: View {
     /// Uses @State instead of computed properties to survive NavigationSplitView
     /// re-layouts on macOS that can drop computed property changes.
     private func rebuildCachedSidebarPlaylists() {
-        guard libraryVM.hasEnabledLibraries || libraryVM.isRestoringCloudSources else {
-            isApplyingAuthoritativePlaylistClear = false
-            cachedSmartPlaylists = []
-            cachedRegularPlaylists = []
-            return
-        }
+        // Shared Playlists don't depend on sources, so they stay through a source clear or with none.
+        let items = buildSidebarPlaylistItems()
+        let sharedItems = items.filter { $0.cloudPlaylistID != nil }
+        var newSmart: [SidebarPlaylistItem] = []
+        var newRegular = sharedItems
 
-        if isApplyingAuthoritativePlaylistClear {
-            cachedSmartPlaylists = []
-            cachedRegularPlaylists = []
-            if playlistsVM.playlists.isEmpty,
-               playlistsVM.sortedDisplayPlaylists.isEmpty {
+        if !(libraryVM.hasEnabledLibraries || libraryVM.isRestoringCloudSources) {
+            isApplyingAuthoritativePlaylistClear = false
+        } else if isApplyingAuthoritativePlaylistClear {
+            if playlistsVM.playlists.isEmpty, items.count == sharedItems.count {
                 isApplyingAuthoritativePlaylistClear = false
             }
-            return
+        } else {
+            newSmart = items.filter(\.isSmart)
+            newRegular = items.filter { !$0.isSmart }
         }
-
-        let items = buildSidebarPlaylistItems()
-        let newSmart = items.filter(\.isSmart)
-        let newRegular = items.filter { !$0.isSmart }
 
         if newSmart != cachedSmartPlaylists {
             cachedSmartPlaylists = newSmart
@@ -178,6 +178,7 @@ public struct SidebarView: View {
                 title: displayPlaylist.isMerged ? displayPlaylist.title : resolvedSidebarPlaylistTitle(for: playlist),
                 isSmart: displayPlaylist.isSmart,
                 isMerged: displayPlaylist.isMerged,
+                cloudPlaylistID: playlist.cloudPlaylistID,
                 compositePath: playlist.compositePath,
                 dropTargets: sidebarDropTargets(for: displayPlaylist.playlists)
             )
@@ -359,6 +360,7 @@ public struct SidebarView: View {
             )
             .nativeSheetNavigationContainer()
         }
+        .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
         .alert("Rename Playlist", isPresented: Binding(
             get: { !playlistsPendingRename.isEmpty },
             set: { if !$0 { playlistsPendingRename = [] } }
@@ -404,8 +406,14 @@ public struct SidebarView: View {
             _ = await (libRefresh, pinsLoad, playlistsLoad)
             rebuildCachedSidebarPlaylists()
         }
-        .onChange(of: playlistsVM.sortedDisplayPlaylists) { _, _ in
+        .onChange(of: playlistsVM.sortedDisplayPlaylists) {
             rebuildCachedSidebarPlaylists()
+        }
+        .onChange(of: deps.cloudPlaylistService.generation) {
+            clearCloudPlaylistSelections(except: [])
+        }
+        .onChange(of: deps.cloudPlaylistService.playlistIDs) { _, ids in
+            clearCloudPlaylistSelections(except: ids)
         }
         .onChange(of: libraryVM.hasEnabledLibraries) { _, _ in
             rebuildCachedSidebarPlaylists()
@@ -416,9 +424,17 @@ public struct SidebarView: View {
         .task {
             for await _ in deps.libraryChanges.events([.libraryDataCleared]) {
                 isApplyingAuthoritativePlaylistClear = true
-                cachedSmartPlaylists = []
-                cachedRegularPlaylists = []
+                rebuildCachedSidebarPlaylists()
             }
+        }
+    }
+
+    private func clearCloudPlaylistSelections(except ids: Set<CloudPlaylistID>) {
+        if let id = selectedPlaylist?.cloudPlaylistID, !ids.contains(id) {
+            selectedPlaylist = nil
+        }
+        if case .cloudPlaylist(let id) = selection, !ids.contains(id) {
+            selectSidebar(.library(.playlists))
         }
     }
 
@@ -479,7 +495,7 @@ public struct SidebarView: View {
         clearCoordinatorPath(forPinnedSelection: previousSelection)
 
         switch newSelection {
-        case .library(.playlists), .playlist, .mergedPlaylist:
+        case .library(.playlists), .playlist, .mergedPlaylist, .cloudPlaylist:
             guard !navigationCoordinator.pathSnapshot(for: .playlists).isEmpty else { return }
             navigationCoordinator.setPath([], for: .playlists)
         case .pin:
@@ -512,6 +528,8 @@ public struct SidebarView: View {
             return (cachedSmartPlaylists + cachedRegularPlaylists)
                 .first { $0.playlistID == id && $0.sourceKey == sourceKey }?.title ?? ""
         case .mergedPlaylist(let title, _): return title
+        case .cloudPlaylist(let id):
+            return (cachedSmartPlaylists + cachedRegularPlaylists).first { $0.cloudPlaylistID == id }?.title ?? ""
         case .pin(let id, let sourceKey, let type):
             return resolvedPin(id: id, sourceKey: sourceKey, type: type)?.pinnedItem.title ?? ""
         case .hidden: return "Hidden"
@@ -753,6 +771,8 @@ public struct SidebarView: View {
                 nowPlayingVM: nowPlayingVM,
                 playlistsVM: playlistsVM
             )
+        case .cloudPlaylist(let id):
+            CloudPlaylistDetailView(playlistID: id, nowPlayingVM: nowPlayingVM, dependencies: deps)
         case .pin(let id, let sourceKey, let type):
             pinnedDetailRootView(id: id, sourceKey: sourceKey, type: type)
         case .hidden:
@@ -773,7 +793,7 @@ public struct SidebarView: View {
         switch selection {
         case .library(let tab):
             return navigationCoordinator.pathSnapshot(for: tab)
-        case .playlist, .mergedPlaylist:
+        case .playlist, .mergedPlaylist, .cloudPlaylist:
             return navigationCoordinator.pathSnapshot(for: .playlists)
         case .pin:
             guard let tab = selection?.correspondingTab else { return [] }
@@ -797,7 +817,7 @@ public struct SidebarView: View {
                 return
             }
             navigationCoordinator.setPath(newPath, for: tab)
-        case .playlist, .mergedPlaylist:
+        case .playlist, .mergedPlaylist, .cloudPlaylist:
             navigationCoordinator.setPath(newPath, for: .playlists)
         case .pin:
             guard let tab = selection?.correspondingTab else { return }
@@ -953,6 +973,9 @@ public struct SidebarView: View {
                 $0.id == id && $0.sourceCompositeKey == sourceKey
             }) else { return }
             selectedPlaylist = .single(playlist)
+        case (.playlists, .cloudPlaylist(let id)):
+            guard let playlist = playlistsVM.sortedDisplayPlaylists.first(where: { $0.cloudPlaylistID == id }) else { return }
+            selectedPlaylist = playlist
         case (.playlists, .mergedPlaylist(let title, let isSmart)):
             guard let playlist = playlistsVM.sortedDisplayPlaylists.first(where: {
                 $0.title == title && $0.isSmart == isSmart && $0.isMerged
@@ -1455,7 +1478,36 @@ public struct SidebarView: View {
             .clipShape(RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: EnsembleScaffold.Sidebar.artworkDimension), style: .continuous))
         }
 
-        if playlist.isMerged {
+        if let cloudID = playlist.cloudPlaylistID {
+            let sharedTarget = SharedPlaylistActionTarget(id: cloudID, service: deps.cloudPlaylistService)
+            Label {
+                VStack(alignment: .leading) {
+                    Text(playlist.title)
+                    if let status = sharedTarget?.summary.joinedStatusText {
+                        Text(status)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            } icon: {
+                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                    .accessibilityLabel("Shared Playlist")
+            }
+            .tag(SidebarSelection.cloudPlaylist(id: cloudID))
+            .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")
+            .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
+            .contextMenu {
+                if let sharedTarget {
+                    SharedPlaylistEditButtons(
+                        target: sharedTarget, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+                    )
+                }
+            }
+            .if(sharedTarget?.canDelete == true) { row in
+                row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
+            }
+        } else if playlist.isMerged {
             sidebarPlaylistDropDestination(artworkLabel, playlist: playlist)
                 .tag(SidebarSelection.mergedPlaylist(title: playlist.title, isSmart: playlist.isSmart))
                 .sidebarAccessibilityAction {

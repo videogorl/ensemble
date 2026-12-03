@@ -1,0 +1,172 @@
+import EnsembleCloud
+import Foundation
+
+/// Shared Playlist edits. They reuse this coordinator's toasts and removal feedback but not its queue: an edit
+/// needs a connection, changes the list only after iCloud confirms, and is never retried automatically. Each
+/// command takes the generation the screen captured when it showed the rows or presented the sheet.
+extension MutationCoordinator {
+    private enum CloudIcon {
+        static let success = "checkmark.circle.fill"
+        static let failure = "xmark.octagon.fill"
+        static let warning = "exclamationmark.triangle.fill"
+    }
+
+    static let couldNotConfirmMessage = "Couldn’t confirm the change. Your Shared Playlists will refresh to show what iCloud has."
+
+    /// Creates the playlist and adds `tracks` to it. True when the playlist exists.
+    public func createCloudPlaylist(
+        title: String, tracks: [Track], service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+        do {
+            switch try await service.create(title: title, generation: generation) {
+            case let .saved(id):
+                if tracks.isEmpty {
+                    show(.success, CloudIcon.success, "Created \(title)", key: "cloud-create-\(id.scopedZoneName)")
+                } else {
+                    await addToCloudPlaylist(
+                        tracks, id: id, title: title, service: service, generation: generation, created: true
+                    )
+                }
+                return true
+            case .rejected:
+                show(.error, CloudIcon.failure, "Could not create playlist", "iCloud didn’t accept the playlist.", key: "cloud-create-error")
+            case .unknown:
+                show(.warning, CloudIcon.warning, "Could not confirm “\(title)”", Self.couldNotConfirmMessage, key: "cloud-create-unconfirmed")
+            }
+        } catch {
+            showCloudFailure("Could not create playlist", error, key: "cloud-create-error")
+        }
+        return false
+    }
+
+    public func renameCloudPlaylist(
+        id: CloudPlaylistID, to title: String, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return false }
+        do {
+            try await service.rename(id: id, title: title, generation: generation)
+            show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(id.scopedZoneName)")
+            return true
+        } catch {
+            showCloudFailure("Could not rename playlist", error, playlist: id, key: "cloud-rename-error-\(id.scopedZoneName)")
+            return false
+        }
+    }
+
+    /// Owner only. Call only after the user confirmed.
+    public func deleteCloudPlaylist(
+        id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        do {
+            try await service.delete(id: id, generation: generation)
+            show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(id.scopedZoneName)")
+            return true
+        } catch {
+            showCloudFailure("Could not delete \(title)", error, playlist: id, key: "cloud-delete-error-\(id.scopedZoneName)")
+            return false
+        }
+    }
+
+    /// Participant only. Call only after the user confirmed.
+    public func leaveCloudPlaylist(
+        id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        do {
+            try await service.leave(id, generation: generation)
+            show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(id.scopedZoneName)")
+            return true
+        } catch {
+            showCloudFailure("Could not leave \(title)", error, playlist: id, key: "cloud-leave-error-\(id.scopedZoneName)")
+            return false
+        }
+    }
+
+    /// Adds any song, from any source. False when no add could be confirmed.
+    @discardableResult
+    public func addToCloudPlaylist(
+        _ tracks: [Track], id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
+    ) async -> Bool {
+        let zone = id.scopedZoneName
+        let existing = await service.playlist(id: id)
+            .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
+        let items = CloudPlaylistItem.itemsToAdd(from: tracks, existing: existing)
+        guard !items.isEmpty else {
+            show(.warning, CloudIcon.warning, "Already in \(title)", "Selected songs are already in this playlist.", key: "cloud-add-\(zone)")
+            return true
+        }
+        do {
+            let result = try await service.add(items, to: id, generation: generation)
+            if Self.isUnconfirmedAdd(result) {
+                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)",
+                     Self.couldNotConfirmMessage, key: "cloud-add-unconfirmed-\(zone)")
+                return false
+            }
+            let added = result.saved.count
+            guard added > 0 else {
+                let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
+                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                return false
+            }
+            let notAdded = items.count - added
+            let heading = created ? "Created \(title)" : "Added to \(title)"
+            let count = added == 1 ? "1 song added." : "\(added) songs added."
+            if notAdded == 0 {
+                show(.success, CloudIcon.success, heading, count, key: "cloud-add-\(zone)")
+            } else {
+                let reason = result.unknown > 0 ? " The rest couldn’t be confirmed." : ""
+                show(.warning, CloudIcon.warning, heading, "\(count) \(notAdded) couldn’t be added.\(reason)", key: "cloud-add-\(zone)")
+            }
+            return true
+        } catch {
+            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
+            return false
+        }
+    }
+
+    static func isUnconfirmedAdd(_ result: CloudPlaylistAddResult) -> Bool {
+        result.saved.isEmpty && result.unknown > 0
+    }
+
+    /// Removes the one song `recordName` names, the ID its row carried when the menu was built.
+    @discardableResult
+    public func removeFromCloudPlaylist(
+        recordName: String, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)") {
+            do {
+                let result = try await service.remove([recordName], from: id, generation: generation)
+                if result.removed.contains(recordName) { return nil }
+                return result.unknown > 0 ? Self.couldNotConfirmMessage : "iCloud didn’t remove it."
+            } catch {
+                return Self.cloudFailureMessage(error, playlist: id)
+            }
+        }
+    }
+
+    private func show(
+        _ style: ToastStyle, _ icon: String, _ title: String, _ message: String? = nil, key: String
+    ) {
+        toastCenter.show(ToastPayload(style: style, iconSystemName: icon, title: title, message: message, dedupeKey: key))
+    }
+
+    private func showCloudFailure(_ title: String, _ error: Error, playlist: CloudPlaylistID? = nil, key: String) {
+        let unconfirmed = (error as? CloudPlaylistServiceError) == .couldNotConfirm
+        show(unconfirmed ? .warning : .error, unconfirmed ? CloudIcon.warning : CloudIcon.failure,
+             title, Self.cloudFailureMessage(error, playlist: playlist), key: key)
+    }
+
+    /// `playlist` is the one the edit named, if any: a missing joined playlist means the owner stopped sharing it.
+    static func cloudFailureMessage(_ error: Error, playlist: CloudPlaylistID? = nil) -> String {
+        switch error {
+        case CloudPlaylistServiceError.couldNotConfirm: couldNotConfirmMessage
+        case CloudPlaylistServiceError.syncOff, CloudPlaylistServiceError.cloudUnavailable, CloudPlaylistServiceError.signedOut:
+            "Shared Playlists need iCloud Sync and a connection."
+        case CloudPlaylistStoreError.viewOnly: CloudPlaylistService.viewOnlyMessage
+        case CloudPlaylistStoreError.playlistMissing where playlist?.isOwned == false: "No longer shared with you"
+        default: "Try again later."
+        }
+    }
+}

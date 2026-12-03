@@ -74,6 +74,8 @@
 		<string>com.videogorl.ensemble.siri.playmedia</string>
 		<string>com.apple.corespotlightitem</string>
 	</array>
+	<key>CKSharingSupported</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

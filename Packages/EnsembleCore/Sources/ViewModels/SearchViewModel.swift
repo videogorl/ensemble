@@ -59,11 +59,7 @@ public final class SearchViewModel {
     }
     /// Whether Apple Music is a source that neither the visibility profile nor a Focus filter hides.
     public var isAppleMusicScopeAvailable: Bool {
-        let sourceKey = MusicSourceIdentifier.appleMusic.compositeKey
-        return accountManager.isAppleMusicEnabled &&
-            !visibilityStore.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: [sourceKey]
-            ).contains(sourceKey)
+        accountManager.isAppleMusicVisible(in: visibilityStore)
     }
     public private(set) var recentSearches: [String] = []
     public private(set) var trackResults: [Track] = []

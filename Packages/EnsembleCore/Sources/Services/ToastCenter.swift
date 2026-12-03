@@ -54,6 +54,28 @@ public struct ToastPayload: Identifiable {
         self.dedupeKey = dedupeKey
         self.showsActivityIndicator = showsActivityIndicator
     }
+
+    public static let sharedPlaylistPlaybackUnavailableKey = "shared-playlist-playback-unavailable"
+
+    static var unavailableSharedPlaylistPlayback: ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "exclamationmark.triangle",
+            title: "Shared Playlist unavailable",
+            message: "This playlist or its songs are no longer available to play.",
+            dedupeKey: sharedPlaylistPlaybackUnavailableKey
+        )
+    }
+
+    public static func unavailablePlayback(for track: Track, availability: TrackAvailability) -> ToastPayload {
+        ToastPayload(
+            style: .warning,
+            iconSystemName: "wifi.slash",
+            title: track.unavailableReason ?? availability.userMessage ?? "Not available offline",
+            message: track.unavailableReason == nil ? "Download this track before going offline." : nil,
+            dedupeKey: "table-offline-track-blocked-\(track.sourceScopedID)"
+        )
+    }
 }
 
 @MainActor

@@ -9,11 +9,15 @@ public struct NativeTrackListSection: Identifiable, Equatable {
     public let id: String
     public let title: String
     public let tracks: [Track]
+    /// A stable ID for each track (a Shared Playlist's record name), in the same order. A row's action saves its own
+    /// ID when the action is built, so a refresh or filter can't change which song it acts on. Nil for other lists.
+    public let rowIDs: [String]?
 
-    public init(id: String, title: String, tracks: [Track]) {
+    public init(id: String, title: String, tracks: [Track], rowIDs: [String]? = nil) {
         self.id = id
         self.title = title
         self.tracks = tracks
+        self.rowIDs = rowIDs
     }
 
     /// One section per disc in disc order, keeping track order within a disc.
@@ -38,6 +42,12 @@ extension Array where Element == NativeTrackListSection {
     /// updates.
     var allTracks: [Track] {
         count == 1 ? self[0].tracks : flatMap(\.tracks)
+    }
+
+    /// All row IDs in order, or nil unless every section has them.
+    var allRowIDs: [String]? {
+        let ids = compactMap(\.rowIDs)
+        return ids.count == count ? ids.flatMap { $0 } : nil
     }
 }
 
@@ -66,6 +76,8 @@ struct TrackListRows {
         case bottomSpacer(CGFloat)
     }
 
+    typealias IndexedTrack = (track: Track, index: Int, rowID: String?)
+
     let sections: [NativeTrackListSection]
     /// Global index of each section's first track.
     private let firstTrackIndexes: [Int]
@@ -81,10 +93,12 @@ struct TrackListRows {
 
     /// The track at `row` of `section` with its global index, or nil for a
     /// position the table still holds from before an update.
-    func track(section: Int, row: Int) -> (track: Track, index: Int)? {
-        guard sections.indices.contains(section),
-              sections[section].tracks.indices.contains(row) else { return nil }
-        return (sections[section].tracks[row], firstTrackIndexes[section] + row)
+    func track(section: Int, row: Int) -> IndexedTrack? {
+        guard sections.indices.contains(section) else { return nil }
+        let content = sections[section]
+        guard content.tracks.indices.contains(row) else { return nil }
+        let rowID = content.rowIDs.flatMap { $0.indices.contains(row) ? $0[row] : nil }
+        return (content.tracks[row], firstTrackIndexes[section] + row, rowID)
     }
 
     /// Every track in order. One section keeps the caller's array storage.
@@ -166,6 +180,7 @@ enum TrackListChange: Equatable {
         let trackSourceLabels: [String: String]
         let rowAnnotations: [String: TrackRowAnnotation]
         let currentTrackId: String?
+        let currentRowID: String?
         let availabilityGeneration: UInt64
         let activeDownloadTrackIdentities: Set<String>
         let isOffline: Bool
@@ -181,6 +196,7 @@ enum TrackListChange: Equatable {
             trackSourceLabels = configuration.trackSourceLabels
             rowAnnotations = configuration.rowAnnotations
             currentTrackId = configuration.currentTrackId
+            currentRowID = configuration.currentRowID
             availabilityGeneration = configuration.availabilityGeneration
             activeDownloadTrackIdentities = configuration.activeDownloadTrackIdentities
             self.isOffline = isOffline
@@ -211,6 +227,7 @@ enum TrackListChange: Equatable {
             }
             if detailsChanged { return .reconfigureVisibleRows }
         }
-        return old.rowState == new.rowState ? .none : .reconfigureVisibleRows
+        let rowIDsUnchanged = zip(old.rows.sections, new.rows.sections).allSatisfy { $0.rowIDs == $1.rowIDs }
+        return rowIDsUnchanged && old.rowState == new.rowState ? .none : .reconfigureVisibleRows
     }
 }

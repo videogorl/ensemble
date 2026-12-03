@@ -85,6 +85,10 @@ public final class DependencyContainer: @unchecked Sendable {
     public let cloudSyncService: CloudSyncService
     public let syncSettingsManager: SyncSettingsManager
     public let kvsSyncService: KVSSyncService
+    /// Shared Playlists' list and commands; not built on watchOS.
+    public let cloudPlaylistService: CloudPlaylistService
+    /// What Shared Playlist pages need to choose the copy that plays on this device.
+    public let cloudPlaylistResolverContext: CloudPlaylistResolverContext
     private let cloudSyncCoordinator: CloudSyncCoordinator
     private var hasScheduledDeferredSyncStartup = false
     private var hasDeferredCloudBootstrap = false
@@ -251,6 +255,9 @@ public final class DependencyContainer: @unchecked Sendable {
         cloudSyncService = core.cloudSyncService
         syncSettingsManager = core.syncSettingsManager
         kvsSyncService = core.kvsSyncService
+        cloudPlaylistService = MainActor.assumeIsolated {
+            CloudPlaylistService(cloudSync: core.cloudSyncService, syncSettings: core.syncSettingsManager)
+        }
 
         accountManager = network.accountManager
         accountDiscoveryService = network.accountDiscoveryService
@@ -258,6 +265,14 @@ public final class DependencyContainer: @unchecked Sendable {
         serverHealthChecker = network.serverHealthChecker
         webSocketCoordinator = network.webSocketCoordinator
         trackAvailabilityResolver = network.trackAvailabilityResolver
+        cloudPlaylistResolverContext = MainActor.assumeIsolated {
+            CloudPlaylistResolverContext(
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                libraryRepository: core.libraryRepository,
+                availabilityResolver: network.trackAvailabilityResolver
+            )
+        }
 
         syncCoordinator = sync.syncCoordinator
 
@@ -868,6 +883,13 @@ public final class DependencyContainer: @unchecked Sendable {
         guard !hasScheduledDeferredSyncStartup else { return }
         hasScheduledDeferredSyncStartup = true
         cloudSyncCoordinator.wireCallbacks()
+        cloudPlaylistService.start()
+        let playlists = cloudPlaylistService
+        let toasts = toastCenter
+        playlists.onNoLongerShared = { title in
+            toasts.show(ToastPayload(style: .info, iconSystemName: "person.2.slash", title: "“\(title)” is no longer shared with you.", duration: 5, dedupeKey: "cloud-no-longer-shared-\(title)"))
+        }
+        Task { await cloudSyncService.setDatabaseNotificationHandler { await playlists.scheduleRefresh(.push) } }
         Task { @MainActor [weak self] in
             await self?.bootstrapCloudSyncWhenIdle()
         }
@@ -884,7 +906,9 @@ public final class DependencyContainer: @unchecked Sendable {
         }
         hasDeferredCloudBootstrap = false
         EnsembleLogger.info("Sync startup: iCloud/KVS bootstrap running")
-        await cloudSyncCoordinator.refreshSyncState(reason: "launch")
+        async let settings: Void = cloudSyncCoordinator.refreshSyncState(reason: "launch")
+        await cloudPlaylistService.refresh(.launch)
+        await settings
     }
 
     /// Runs the iCloud/KVS bootstrap that a background launch skipped. A no-op when it already ran or is still waiting.

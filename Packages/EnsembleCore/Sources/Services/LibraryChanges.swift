@@ -18,13 +18,22 @@ public final class LibraryChanges {
         case artworkInvalidated(ratingKeys: Set<String>)
         /// Servers that were unreachable are available; failed artwork can retry.
         case artworkServersAvailable
+
+        var invalidatesPlaylistCandidates: Bool {
+            self == .catalogChanged || self == .libraryDataCleared || self == .downloadsChanged
+        }
     }
 
     private let broadcast = Broadcast<Event>()
+    /// Changes that invalidate cached Shared Playlist copies, even before observers receive the event.
+    private(set) var playlistCandidateRevision: UInt64 = 0
 
     public init() {}
 
     public func send(_ event: Event) {
+        if event.invalidatesPlaylistCandidates {
+            playlistCandidateRevision &+= 1
+        }
         broadcast.send(event)
     }
 

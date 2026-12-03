@@ -49,7 +49,8 @@ public extension PlaylistViewModel {
             hiddenMediaStore: dependencies.hiddenMediaStore,
             settingsManager: dependencies.settingsManager,
             observesExternalChanges: observesExternalChanges,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
     }
 }

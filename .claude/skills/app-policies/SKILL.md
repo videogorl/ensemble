@@ -31,6 +31,8 @@ Policy is a product-invariant layer, not an implementation diary.
   authoritative inventories, source cleanup, provider freshness, indexing.
 - [mutations.md](references/mutations.md): exact-source mutations, offline replay,
   capability gating, playlist merging, optimistic convergence.
+- [shared-playlists.md](references/shared-playlists.md): iCloud-owned mixed-source
+  playlists, copy choice at play time, Apple Music lookups, account changes.
 - [listening-history.md](references/listening-history.md): privacy, switch,
   clearing, and counting rules for the listening log and its imports.
 - [ui-platform.md](references/ui-platform.md): native platform ownership,

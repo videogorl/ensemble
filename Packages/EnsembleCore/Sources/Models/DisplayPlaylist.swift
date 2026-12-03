@@ -1,4 +1,5 @@
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import Foundation
@@ -17,6 +18,9 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     public var editablePlaylists: [Playlist] { playlists.filter(\.supportsPlaylistEditing) }
 
     public var deletablePlaylists: [Playlist] { playlists.filter(\.supportsPlaylistDeletion) }
+
+    /// The Shared Playlist this row stands for, if it is one.
+    public var cloudPlaylistID: CloudPlaylistID? { primaryPlaylist.cloudPlaylistID }
 
     /// The first constituent playlist (used for artwork, primary source key, etc.)
     public var primaryPlaylist: Playlist { playlists[0] }
@@ -68,7 +72,8 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Wraps a single playlist as a non-merged DisplayPlaylist
     public static func single(_ playlist: Playlist) -> DisplayPlaylist {
         DisplayPlaylist(
-            id: "single:\(playlist.id):\(playlist.sourceCompositeKey ?? "")",
+            id: playlist.cloudPlaylistID != nil
+                ? "cloud:\(playlist.id)" : "single:\(playlist.id):\(playlist.sourceCompositeKey ?? "")",
             title: playlist.title,
             isSmart: playlist.isSmart,
             playlists: [playlist]
@@ -92,7 +97,9 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Mutability does not affect grouping; regular and smart classification remains semantic.
     /// When merge is disabled, each playlist becomes its own DisplayPlaylist.
     /// The input order is preserved — the first occurrence of each group key
-    /// determines the group's position in the output.
+    /// determines the group's position in the output. A Shared Playlist is a different type
+    /// from every source playlist and from every other Shared Playlist, so it always gets
+    /// its own row, merging on or off; those rows follow the grouped source playlists.
     public static func group(
         _ playlists: [Playlist],
         merge: Bool,
@@ -101,9 +108,11 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         guard merge else {
             return playlists.map { .single($0) }
         }
+        let shared = playlists.filter { $0.cloudPlaylistID != nil }
+        let sourcePlaylists = shared.isEmpty ? playlists : playlists.filter { $0.cloudPlaylistID == nil }
 
         return PlexPlaylistMergeRules.grouped(
-            playlists,
+            sourcePlaylists,
             title: \.title,
             isSmart: \.isSmartForPlaylistGrouping
         ).map { group in
@@ -116,7 +125,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
                 isSmart: playlists.contains(where: \.isSmart),
                 playlists: playlists
             )
-        }
+        } + shared.map { .single($0) }
     }
 
     /// What a playlist opened from outside the app (Spotlight, a link, a pin, a saved shortcut) lands on, as the playlist
@@ -128,6 +137,8 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         among visible: [Playlist],
         preferences: EnsembleMergingPreferences
     ) -> DisplayPlaylist? {
+        guard playlist.cloudPlaylistID == nil else { return nil }
+        let visible = visible.filter { $0.cloudPlaylistID == nil }
         guard preferences.isEnabled, preferences.mergePlaylists else {
             return visible.first { $0.sourceScopedID == playlist.sourceScopedID }.map(single)
         }
@@ -144,7 +155,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         // Group by (title, isSmart), then check if any group has 2+ distinct source keys
         var groups: [String: (title: String, sourceKeys: Set<String>)] = [:]
 
-        for playlist in playlists {
+        for playlist in playlists where playlist.cloudPlaylistID == nil {
             let groupKey = PlexPlaylistMergeRules.key(
                 title: playlist.title,
                 isSmart: playlist.isSmartForPlaylistGrouping
@@ -187,6 +198,9 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracksWithOrigins(for: playlists, title: title, using: playlistRepository)
     }
 
+    // The bodies belong to the main-queue context, so they are read on the main actor here and in the two below.
+    // Read on another thread they crash, which the Stats menu preload did on the Playlists list.
+    @MainActor
     public static func resolvedTracksWithOrigins(
         for playlists: [Playlist],
         title: String,
@@ -221,6 +235,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Resolves cached tracks for playlists with proven source ownership, batching
     /// source-scoped lookups before interleaving. Legacy unscoped entries are skipped
     /// because a provider-local playlist ID is not globally unique.
+    @MainActor
     public static func resolvedTracks(
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
@@ -231,6 +246,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
 
     /// For the tvOS playlist screen only: like `resolvedTracks`, but keeps memberships whose track is outside the
     /// synced libraries (as unavailable placeholders), so a playlist shows all of its songs.
+    @MainActor
     public static func resolvedItems(
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol

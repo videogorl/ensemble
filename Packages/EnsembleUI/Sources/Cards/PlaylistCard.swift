@@ -6,6 +6,10 @@ public struct PlaylistCard: View {
     let playlist: Playlist
     let onTap: (() -> Void)?
     let allowsDragExport: Bool
+    @Environment(DependencyContainer.self) private var deps
+    @State private var renaming: SharedPlaylistActionTarget?
+    @State private var deleting: SharedPlaylistActionTarget?
+    @State private var leaving: SharedPlaylistActionTarget?
 
     public init(
         playlist: Playlist,
@@ -18,6 +22,9 @@ public struct PlaylistCard: View {
     }
 
     public var body: some View {
+        let target = playlist.cloudPlaylistID.flatMap {
+            SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService)
+        }
         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
             ArtworkView(playlist: playlist, size: .thumbnail, isResponsive: true)
 
@@ -27,7 +34,7 @@ public struct PlaylistCard: View {
                     .lineLimit(2)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
-                Text("\(playlist.trackCount) songs")
+                Text(target?.summary.joinedStatusText ?? "\(playlist.trackCount) songs")
                     .font(EnsembleDesign.Typography.cardSubtitle)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
@@ -39,8 +46,18 @@ public struct PlaylistCard: View {
                 onTap?()
             }
         }
+        #if os(iOS) || os(macOS)
+        .if(target != nil) { view in
+            view.contextMenu {
+                if let target {
+                    SharedPlaylistEditButtons(target: target, renaming: $renaming, deleting: $deleting, leaving: $leaving)
+                }
+            }
+            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
+        }
+        #endif
         #if !os(tvOS)
-        .if(allowsDragExport) { view in
+        .if(allowsDragExport && playlist.cloudPlaylistID == nil) { view in
             view.onDrag {
                 MediaDragExportPolicy.itemProvider(for: MediaDragPayload.playlist(playlist))
             }
@@ -80,9 +97,21 @@ public struct PlaylistRow: View {
                 playlistRowContent
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier(rowIdentifier)
+            #if DEBUG
+            .if(AutomationLaunchOptions.current.isEnabled && displayPlaylist.cloudPlaylistID == nil) { row in
+                row.accessibilityValue(displayPlaylist.title)
+            }
+            #endif
         } else {
             playlistRowContent
+                .accessibilityIdentifier(rowIdentifier)
         }
+    }
+
+    private var rowIdentifier: String {
+        if displayPlaylist.cloudPlaylistID != nil { return "cloudPlaylist.row.\(displayPlaylist.primaryPlaylist.id)" }
+        return "sourcePlaylist.row.\(displayPlaylist.id)"
     }
 
     private var playlistRowContent: some View {
@@ -106,6 +135,11 @@ public struct PlaylistRow: View {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.cardMetadata)
                     }
+                    if displayPlaylist.primaryPlaylist.cloudPlaylistID != nil {
+                        Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .accessibilityLabel("Shared Playlist")
+                    }
                     Text(statusText ?? "\(displayPlaylist.trackCount) songs")
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
@@ -127,8 +161,10 @@ public struct PlaylistRow: View {
         .contentShape(Rectangle())
         .opacity(isDisabled ? 0.55 : 1.0)
         #if !os(tvOS)
-        .onDrag {
-            MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+        .if(displayPlaylist.primaryPlaylist.cloudPlaylistID == nil) { view in
+            view.onDrag {
+                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.displayPlaylist(displayPlaylist))
+            }
         }
         #endif
     }

@@ -21,6 +21,7 @@ let package = Package(
         ),
     ],
     dependencies: [
+        .package(path: "../EnsembleCloud"),
         .package(path: "../EnsembleSupport"),
         .package(path: "../EnsembleCore"),
         .package(path: "../EnsembleDomain"),
@@ -35,6 +36,7 @@ let package = Package(
         .target(
             name: "EnsembleUI",
             dependencies: [
+                "EnsembleCloud",
                 "EnsembleSupport",
                 "EnsembleCore",
                 "EnsembleDomain",
