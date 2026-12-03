@@ -132,7 +132,7 @@ public enum CloudPlaylistDebugRoute {
             if let delay = Double(query["delay"] ?? ""), delay > 0 { try await Task.sleep(for: .seconds(delay)) }
             if let user = query["user"] {
                 try await service.memoryCloud?.removeFirstSong(user: user, from: title)
-                await service.refresh(.debug)
+                await service.refresh(.push)
                 EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory removed as another user")
                 break
             }
@@ -148,17 +148,17 @@ public enum CloudPlaylistDebugRoute {
                 user: query["user"] ?? CloudPlaylistService.memoryUsers[0], to: title,
                 items: sampleItems(prefix: query["songs"] ?? title, count: Int(query["count"] ?? "") ?? 1)
             )
-            await service.refresh(.debug)
+            await service.refresh(.push)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory added")
         case .memoryshare:
             let title = try memoryTitle(query["title"])
             let access: CloudPlaylistAccess = query["permission"] == "view" ? .view : .edit
             await service.memoryCloud?.share(title: title, with: query["with"] ?? "", access: access)
-            await service.refresh(.debug)
+            await service.refresh(.push)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory shared access=\(access.rawValue)")
         case .memoryunshare:
             await service.memoryCloud?.unshare(title: try memoryTitle(query["title"]), with: query["with"], as: query["user"])
-            await service.refresh(.debug)
+            await service.refresh(.push)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory unshared")
         case .memoryuser:
             let user = query["signedout"] == "1" ? nil : query["user"] ?? CloudPlaylistService.memoryUsers[0]

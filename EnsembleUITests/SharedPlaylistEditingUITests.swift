@@ -229,16 +229,22 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         add.tap()
         let close = app.buttons["Close"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
+        // A real library makes a long picker: narrow it. The keyboard then hides the toolbar's Close, so the
+        // sheet closes by choosing the editable playlist, which must be listed while the view-only one is not.
         let search = app.searchFields.firstMatch
         search.tap()
-        search.typeText("ZZ Test C\n")  // Return puts the keyboard away, which hides the toolbar's Close
+        search.typeText("ZZ Test C")
         let pickerRows = app.descendants(matching: .any)
         XCTAssertTrue(pickerRows["playlistPicker.shared.\(owned)"].waitForExistence(timeout: 15))
         XCTAssertFalse(pickerRows["playlistPicker.shared.\(shared)"].exists)
-        close.tap()
+        pickerRows["playlistPicker.shared.\(owned)"].tap()
+        XCTAssertTrue(waitFor { !close.exists }, "The picker stayed open")
 
         link("debug/cloud-playlists?action=memoryadd&title=\(sharedTitle)&user=user-a&songs=Remote")
-        XCTAssertTrue(app.staticTexts["Remote Song 1"].waitForExistence(timeout: 20))
+        // The new song joins the three already there. Its row can sit below the fold, so count it in the header.
+        let fourSongs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Shared Playlist · 4 songs'")).firstMatch
+        XCTAssertTrue(fourSongs.waitForExistence(timeout: 20),
+                      "The owner's new song didn't appear: \(app.staticTexts.allElementsBoundByIndex.map(\.label).prefix(24))")
 
         menu.tap()
         leave.tap()
