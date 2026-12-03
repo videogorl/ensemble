@@ -497,6 +497,7 @@ final class StatsUITests: XCTestCase {
             }
             if kind == "artistOrbit" {
                 for _ in 0..<12 where !el("insights.detail.orbitReset").isHittable { app.swipeDown() }
+                liftClearOfMiniPlayer("insights.detail.orbitReset")
                 el("insights.detail.orbitReset").tap()
                 check(waitUntil(5) { !self.el("insights.detail.orbitReset").exists }, "Back to the top artist restores the orbit")
             }
@@ -793,10 +794,18 @@ final class StatsUITests: XCTestCase {
     private func tapInsightsSeeAll() {
         for _ in 0..<3 {
             guard scrollTo("stats.insights.seeAll") else { return }
+            liftClearOfMiniPlayer("stats.insights.seeAll")
             el("stats.insights.seeAll").tap()
             if waitFor("insights.screen", 8) { return }
             log("See All did not open Insights; trying again")
         }
+    }
+
+    /// The mini player floats over the bottom of the screen and takes a tap aimed under it.
+    private func liftClearOfMiniPlayer(_ identifier: String) {
+        guard el(identifier).frame.maxY > app.windows.firstMatch.frame.maxY - 220 else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
     }
 
     private func setInsightVisible(_ kind: String, visible: Bool) throws {
