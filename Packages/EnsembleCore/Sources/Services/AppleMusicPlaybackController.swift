@@ -357,6 +357,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private var hasReportedEnd = false
     private var endStallTracker = AppleMusicPlaybackEndStallTracker()
     private var pausedEndTask: Task<Void, Never>?
+    /// Our own pause has not landed: MusicKit can still publish `.playing` for a moment after `pause()`, which is not
+    /// a resume. Cleared when MusicKit reports paused or stopped, when we play again, or when `.playing` lasts.
+    private var pauseLandingTask: Task<Void, Never>?
+    private var isPauseLanding = false
     private var suppressPausedEndUntilPlaybackResumes = false
     private var isInterrupted = false
     private var isPreparingQueue = false
@@ -639,6 +643,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             wasPlaying = false
             endStallTracker.reset()
             if !wasAlreadyInactive { player.pause() }
+            isPauseLanding = !wasAlreadyInactive
         }
     }
     func resume() async throws {
@@ -655,6 +660,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         }
     }
     func stop() {
+        endPauseLanding()
         operations.stop()
         pausedEndTask?.cancel()
         pausedEndTask = nil
@@ -1058,9 +1064,34 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         )
     }
 
+    private func endPauseLanding() {
+        isPauseLanding = false
+        pauseLandingTask?.cancel()
+        pauseLandingTask = nil
+    }
+
+    /// A `.playing` while our pause lands is reported only if it is still `.playing` 300 ms later: a real resume.
+    private func confirmPlayingAfterPause() {
+        guard pauseLandingTask == nil else { return }
+        pauseLandingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.pauseLandingTask = nil
+            guard self.isPauseLanding, self.player.state.playbackStatus == .playing else { return }
+            self.isPauseLanding = false
+            self.publishState()
+        }
+    }
+
     private func publishState() {
         guard !isPreparingQueue, activeQueueGeneration != nil else { return }
         let playbackStatus = player.state.playbackStatus
+        // Our own play since the pause (`wasPlaying`) means the pause is over, not landing.
+        if playbackStatus == .playing, isPauseLanding, !wasPlaying {
+            confirmPlayingAfterPause()
+            return
+        }
+        endPauseLanding()
         if (playbackStatus == .stopped || playbackStatus == .paused),
            AppleMusicPlaybackEndPolicy.shouldConfirmInactiveState(
                wasPlaying: wasPlaying,

@@ -150,8 +150,8 @@ protocol ReelClipPlaying: AnyObject {
 /// The queue's side of a reel: pausing it for the reel and putting it back.
 @MainActor
 protocol ReelPlaybackHosting: AnyObject {
-    /// The claim on the paused queue; nil when the queue was not playing or another preview holds it.
-    func beginExternalPreview() -> UUID?
+    /// Pauses a playing queue under a claim; `onReleased` runs when anything else takes the claim away.
+    func beginExternalPreview(onReleased: @escaping @MainActor () -> Void) -> PlaybackService.ExternalPreviewClaim
     /// Whether the queue was resumed; a stale claim does nothing.
     func endExternalPreview(_ token: UUID, resume: Bool) -> Bool
     /// Whether the claim still describes the queue: same song and session, nothing has released it.
@@ -247,27 +247,35 @@ public final class ReelAudioController {
         self.makePlayer = makePlayer
     }
 
-    /// Starts the viewing. Once per viewing. Music already playing is left alone until the speaker is tapped.
+    /// Starts the viewing. Once per viewing. Music playing or starting is left alone until the speaker is tapped, and
+    /// so is a queue another preview holds.
     public func begin() {
         guard phase == .idle else { return }
         phase = .active
-        if host.playbackState == .playing || host.playbackState == .buffering {
-            awaitsTap = true
-        } else {
-            claim()
+        let isIdle = switch host.playbackState {
+        case .paused, .stopped, .failed: true
+        case .loading, .buffering, .playing: false
         }
+        if !(isIdle && claim()) { awaitsTap = true }
     }
 
     /// Pauses the queue if it is playing and starts the session: what opening over a quiet queue does, and what the
-    /// tap does when the reel awaits one.
-    private func claim() {
+    /// tap does when the reel awaits one. Nothing starts unless the host grants the claim or has nothing to claim;
+    /// a refusal (a track loading, another reel holding the queue) leaves the reel silent.
+    private func claim() -> Bool {
         // The queue pauses before the session changes category, so nothing hears the switch.
-        previewToken = host.beginExternalPreview()
+        let claim = host.beginExternalPreview(onReleased: { [weak self] in self?.abandon() })
+        guard claim != .refused else {
+            EnsembleLogger.debug("Reel audio: the queue refused the claim; the reel stays silent")
+            return false
+        }
+        previewToken = claim.token
         summary.queueWasPlaying = summary.queueWasPlaying || previewToken != nil
         ownsSession = true
         session.begin(onVolumeUp: { [weak self] in self?.volumeUp() }, onDisturbed: { [weak self] in self?.abandon() })
         watchQueue()
         checkSilentSwitch()
+        return true
     }
 
     /// The songs to try for the page now showing, in order: the first that can be played plays. None fades the
@@ -323,9 +331,9 @@ public final class ReelAudioController {
         EnsembleLogger.debug("Reel audio: speaker tapped, awaitsTap=\(awaitsTap) muted=\(isMuted) silencedBySwitch=\(isSilencedBySwitch)")
         // A tap is a request for sound: it takes over from the queue, plays over the switch and starts the page's song.
         if awaitsTap {
+            guard claim() else { return }
             awaitsTap = false
             isMuted = false
-            claim()
             playOverSwitch()
             show(pageTracks)
             return
@@ -514,12 +522,14 @@ public final class ReelAudioController {
         releaseSession(restorePrevious: false)
     }
 
-    /// The reel stops at once: a load in progress, the clip playing and any still fading out.
+    /// The reel stops at once, before anything else is heard: a load in progress, the clip playing (no fade) and
+    /// any still fading out.
     private func silence() {
         cancelLoad()
         stopOutgoing()
         clipLimit?.cancel()
-        fadeOutCurrent()
+        current?.player.stop()
+        current = nil
     }
 
     /// The queue taking over is the host's claim on its pause going: another song or session, or anything that

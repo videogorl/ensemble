@@ -314,6 +314,15 @@ struct HighlightsReelView: View {
         .onKeyPress(.rightArrow) { go(1); return .handled }
         .onKeyPress(.space) { isPaused.toggle(); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
+        .alert("Replace Queue?", isPresented: queueReplacementQuestion) {
+            Button("Cancel", role: .cancel) { session.nowPlayingVM.cancelQueueReplacement() }
+            Button("Clear Queue and Play", role: .destructive) {
+                session.nowPlayingVM.confirmQueueReplacement()
+                handOver()
+            }
+        } message: {
+            Text("This will replace the songs you added to the current queue.")
+        }
         .onAppear { hasFocus = true }
         .task {
             let controller = ReelAudioController.make(playback: deps.playbackService, syncCoordinator: deps.syncCoordinator)
@@ -471,11 +480,26 @@ struct HighlightsReelView: View {
         timer.reset(full: next == pages.count - 1)
     }
 
+    /// Plays the top songs, the way the Top Songs page does. A queue the user edited asks first, here over the reel,
+    /// which carries on if the answer is Cancel.
     private func playTopSongs() {
-        // New music for the queue is a takeover: the reel lets go of its claim and its session before the queue starts.
-        audio?.abandon()
         session.nowPlayingVM.play(tracks: topSongTracks)
+        if !session.nowPlayingVM.isQueueReplacementConfirmationPresented { handOver() }
+    }
+
+    /// The play was accepted: the reel stops its clip and gives up its claim before the new queue is heard, so
+    /// closing does not resume the old one, then closes.
+    private func handOver() {
+        audio?.abandon()
         dismiss()
+    }
+
+    /// The app's Replace Queue question, asked from the reel: the root's alert cannot show over this cover.
+    private var queueReplacementQuestion: Binding<Bool> {
+        Binding(
+            get: { session.nowPlayingVM.isQueueReplacementConfirmationPresented },
+            set: { if !$0 { session.nowPlayingVM.cancelQueueReplacement() } }
+        )
     }
 
     /// Taps move, a hold pauses, a swipe down closes. The finger going down pauses at once.

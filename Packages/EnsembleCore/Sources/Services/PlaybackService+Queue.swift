@@ -906,10 +906,11 @@ extension PlaybackService {
         commitQueueMutation(refreshAutoplay: false)
     }
 
-    /// Only active playback protects a manually edited queue from direct app UI starts.
+    /// Only active playback protects a manually edited queue from direct app UI starts. A queue paused only for a
+    /// preview (the highlight reel) counts as playing.
     public func shouldConfirmQueueReplacement() -> Bool {
         Self.shouldConfirmQueueReplacement(
-            playbackState: playbackState,
+            playbackState: liveExternalPreviewToken == nil ? playbackState : .playing,
             hasUserQueueEdits: hasUserQueueEdits,
             isQueueEmpty: queue.isEmpty
         )
