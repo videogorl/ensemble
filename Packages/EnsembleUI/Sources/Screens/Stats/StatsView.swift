@@ -381,38 +381,26 @@ extension View {
 /// current period, as does the Today / This Month / This Year button shown away from it). All time has no
 /// stepping, so it shows the picker alone.
 ///
-/// One line when it fits, as before: with the return button if that fits too, else without it (the dates still
-/// return). Otherwise two lines (large Dynamic Type, a long date): the picker spelled out when it has room, then
-/// the stepper with the return button beside it where that fits.
+/// Always two lines: the picker (spelled out when it has room), then the stepper with the return button beside
+/// it where that fits.
 struct StatsPeriodBar: View {
     let viewModel: StatsViewModel
     var indicatesSourceFilter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+            // Always two lines: the range picker, then the stepper, so the bar does not change height
+            // between ranges and the return-to-current button has room.
+            ViewThatFits(in: .horizontal) {
+                StatsRangeControls(viewModel: viewModel, spellsOut: true)
+                StatsRangeControls(viewModel: viewModel)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: EnsembleDesign.Spacing.md) {
-                    StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
                     stepper
                     currentButton
                 }
-                HStack(spacing: EnsembleDesign.Spacing.md) {
-                    StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
-                    stepper
-                }
-                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                    ViewThatFits(in: .horizontal) {
-                        StatsRangeControls(viewModel: viewModel, spellsOut: true)
-                        StatsRangeControls(viewModel: viewModel)
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: EnsembleDesign.Spacing.md) {
-                            stepper
-                            currentButton
-                        }
-                        stepper
-                    }
-                }
+                stepper
             }
             if indicatesSourceFilter, let key = viewModel.sourceCompositeKey {
                 Label("Filtered to \(viewModel.sourceLabels[key] ?? "one source")", systemImage: EnsembleDesign.Icon.filterCircle)
