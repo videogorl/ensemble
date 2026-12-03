@@ -26,7 +26,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: a queue the user paused may restart when a call or Siri ends.
 - Next step: keep the existing pause reason when already paused; add a coordinator test.
 
-## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
 ## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
 Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
