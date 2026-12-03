@@ -5,6 +5,18 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the Stats menu preload maps whole playlists on the main thread (2026-12-03)
+
+- Evidence: `MenuStatsPrefetch` calls `MediaItemStats.playlist` for every Playlists row 300 ms after it appears,
+  which maps every song of the playlist from Core Data. It did this off the main thread and crashed
+  (`Ensemble-2026-12-03-060641.ips`); commit `30f5da42` moved the three `DisplayPlaylist` readers onto the main
+  actor, where their main-queue objects belong. The cost on the main thread is not measured. Not checked: whether
+  `DisplayAlbum.resolvedTracks` and the artist figures read Core Data objects the same way.
+- Impact: possible scroll hitches on a Playlists list with large playlists, and the same crash for albums if they
+  share the pattern.
+- Next step: time the preload on a 500-song playlist, and read the album and artist readers. If it is slow, count
+  the figures in a fetch instead of mapping every song.
+
 ## Confirmed: a joined Shared Playlist shows no owner name after a link join (2026-12-03)
 
 - Evidence: iPhone SE joined a playlist the iPhone 16 Pro shared with Anyone with the Link (build `c4be5094`).
