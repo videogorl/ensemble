@@ -5,6 +5,26 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
+
+- Evidence: on unmodified `3cf63e6a`, `swift test -q --filter PlaybackServiceFlowTests` failed in 3 of 6 runs
+  (1 to 3 failures each); `testPruneDuringStartAbandonsTheStart` was among them (`currentTrack` not nil, state
+  `loading` not `stopped`). Run alone it passed 4 of 4. It suspends the start with a single `Task.yield()`, so
+  work left by earlier tests in the class (real AVAudioEngine services) shifts its timing.
+- Impact: noise in any playback verification run; real regressions there can be dismissed as flakes.
+- Next step: make the start wait on an explicit hook instead of one `Task.yield()`, and stop each test's service
+  in `tearDown`.
+
+## Suspected: a reel page paused past the clip limit resumes with no music (2026-12-03)
+
+- Evidence (code reading by the reel-audio review, not reproduced): a clip stops itself after
+  `ReelAudioController.clipLimit` (24 s, `ReelAudio.swift`, the `clipLimit` task in `load`) even while the page is
+  paused, and pressing Play restarts only the page timer (`HighlightsReelView`'s `isPlaying` task); the same page
+  asks for no new clip, so it carries on silent until the next page.
+- Impact: after a long Pause the rest of that page is quiet; the next page plays as usual.
+- Next step: confirm on a device by pausing a page for 30 s and pressing Play; if confirmed, hold the clip-limit
+  clock while paused rather than adding a restart path.
+
 ## Confirmed: Stats design critique findings left for later (2026-12-03)
 
 - Evidence: two independent design reviews of Stats, Insights and the Highlights reel (first read 22/40 and 23/32;

@@ -314,6 +314,8 @@ extension PlaybackService {
             applyPauseForHandoff(reason: .system)
         case .externallyResumed:
             EnsembleLogger.info("[EngineEvent] reconciled externally resumed playback")
+            // Someone else resumed the queue, so a preview's claim on its pause is over.
+            releaseExternalPreview()
             playbackState = .playing
             updateNowPlayingInfo()
         case .externalPrevious:
@@ -1332,35 +1334,52 @@ extension PlaybackService {
         }
     }
 
-    /// Pauses the queue for audio that plays outside it (the Stats highlight reel), keeping its place. Returns
-    /// the token of the claim when the queue was playing, which `endExternalPreview` needs to put it back; nil
-    /// when nothing was playing, or when another preview already holds the queue (a second reel window), whose
-    /// claim is left as it is. The pause is an ordinary one except that it does not top up the autoplay queue;
-    /// the queue, history, Now Playing and the listening log are not touched beyond it, and the preview's own
-    /// audio never goes through this service.
+    /// What `beginExternalPreview` found.
+    public enum ExternalPreviewClaim: Equatable, Sendable {
+        /// The queue was playing; it is paused under this token, which `endExternalPreview` needs to put it back.
+        case granted(UUID)
+        /// Nothing is playing or starting and no other preview holds the queue: the preview may play.
+        case idle
+        /// A track is loading, or another preview (a second reel window) holds the queue: the preview must not play.
+        case refused
+
+        public var token: UUID? { if case .granted(let token) = self { token } else { nil } }
+    }
+
+    /// Pauses the queue for audio that plays outside it (the Stats highlight reel), keeping its place. The pause is
+    /// an ordinary one except that it does not top up the autoplay queue; the queue, history, Now Playing and the
+    /// listening log are not touched beyond it, and the preview's own audio never goes through this service.
+    /// `onReleased` runs when anything else takes the claim away (see `releaseExternalPreview`), so the preview
+    /// hears of it even when the queue's published state does not change.
     @MainActor
-    public func beginExternalPreview() -> UUID? {
-        guard liveExternalPreviewToken == nil,
-              playbackState == .playing || playbackState == .buffering, let track = currentTrack else { return nil }
+    public func beginExternalPreview(onReleased: @escaping @MainActor () -> Void = {}) -> ExternalPreviewClaim {
+        guard liveExternalPreviewToken == nil else { return .refused }
+        switch playbackState {
+        case .paused, .stopped, .failed: return .idle
+        case .loading: return .refused
+        case .playing, .buffering: break
+        }
+        guard let track = currentTrack else { return .idle }
         isPausingForExternalPreview = true
         pauseInternally(source: .system)
         isPausingForExternalPreview = false
         // After the pause, which may itself start a new session.
         let token = UUID()
-        externalPreviewPause = (token, sessionGeneration, track.playbackIdentity)
-        return token
+        externalPreviewPause = (token, sessionGeneration, track.playbackIdentity, onReleased)
+        return .granted(token)
     }
 
     /// Ends the claim `token` names. With `resume`, the queue continues only if the claim is still live, which is
-    /// to say nothing has happened to the queue since: the same session and song, still paused, with no play,
-    /// pause, skip, seek, Clear Queue or source removal in between (each drops the claim), and the preview's
-    /// route still there. A stale or foreign token does nothing. Returns whether the queue was resumed.
+    /// to say nothing has happened to the queue since: the same session and song, with no play, pause, skip, seek,
+    /// Clear Queue, external resume or source removal in between (each drops the claim), and the preview's route
+    /// still there. The claim decides, not the published state, which MusicKit can still show as `playing` just
+    /// after the pause. A stale or foreign token does nothing. Returns whether the queue was resumed.
     @MainActor
     @discardableResult
     public func endExternalPreview(_ token: UUID, resume: Bool) -> Bool {
         guard liveExternalPreviewToken == token else { return false }
         externalPreviewPause = nil
-        guard resume, playbackState == .paused || playbackState == .buffering else { return false }
+        guard resume else { return false }
         // The audio session the queue plays under, which the preview changed.
         _ = ensureAudioSessionConfigured(mixWithOthers: currentTrack?.isAppleMusic == true)
         resumeInternally(source: .system)
@@ -1380,10 +1399,12 @@ extension PlaybackService {
         return held.token
     }
 
-    /// Drops the preview's claim: someone else is now steering the queue.
+    /// Drops the preview's claim and tells its holder: someone else is now steering the queue.
     @MainActor
     func releaseExternalPreview() {
+        guard let released = externalPreviewPause else { return }
         externalPreviewPause = nil
+        released.onReleased()
     }
 
     @MainActor

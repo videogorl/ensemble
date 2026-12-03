@@ -632,10 +632,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var pendingSeek: (itemID: String, time: TimeInterval)?
     /// The current session. See `beginSession()`.
     var sessionGeneration: UInt64 = 0
-    /// The one outstanding claim on the queue's pause made by `beginExternalPreview`: who holds it, and exactly
-    /// what was paused, so `endExternalPreview` resumes only that and nothing newer. Every transport intent
-    /// (see `releaseExternalPreview`) drops it.
-    var externalPreviewPause: (token: UUID, generation: UInt64, trackIdentity: String)?
+    /// The one outstanding claim on the queue's pause made by `beginExternalPreview`: who holds it, exactly what
+    /// was paused, so `endExternalPreview` resumes only that and nothing newer, and whom to tell when it goes.
+    /// Every transport intent (see `releaseExternalPreview`) drops it.
+    var externalPreviewPause: (token: UUID, generation: UInt64, trackIdentity: String, onReleased: @MainActor () -> Void)?
     /// True only while `beginExternalPreview` is pausing, so that pause skips the autoplay top-up.
     var isPausingForExternalPreview = false
     var playbackPreparationShouldStart = true

@@ -48,7 +48,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.currentTrack = track
         service.playbackState = .playing
 
-        let token = try XCTUnwrap(service.beginExternalPreview())
+        let token = try XCTUnwrap(service.beginExternalPreview().token)
         XCTAssertEqual(service.playbackState, .paused)
         XCTAssertEqual(service.currentPauseReason, .system)
         XCTAssertEqual(service.externalPreviewPause?.trackIdentity, track.playbackIdentity)
@@ -79,11 +79,11 @@ final class PlaybackServiceFlowTests: XCTestCase {
             service.currentQueueIndex = 0
             service.currentTrack = a
             service.playbackState = .playing
-            return service.beginExternalPreview()
+            return service.beginExternalPreview().token
         }
 
         let first = try XCTUnwrap(startPaused())
-        XCTAssertNil(service.beginExternalPreview(), "a second reel does not own the pause")
+        XCTAssertEqual(service.beginExternalPreview(), .refused, "a second reel does not own the pause")
         XCTAssertEqual(service.externalPreviewPause?.token, first, "and does not overwrite the first reel's record")
 
         // Clear Queue keeps the current item and its session, so only the explicit release protects it.
@@ -105,6 +105,52 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.playbackState = .playing
         XCTAssertFalse(service.endExternalPreview(fourth, resume: true), "takeover, then dismiss: nothing to resume")
         XCTAssertEqual(service.playbackState, .playing)
+    }
+
+    /// The claim, not the published state, decides: MusicKit can publish `playing` just after the reel's pause, and
+    /// closing then must still resume. Anything that takes the claim tells its holder at once, even a Pause that
+    /// changes no state, and while the reel holds the pause an edited queue is protected as if it played.
+    func testExternalPreviewClaimDecidesTheResumeAndTellsItsHolderWhenTaken() async throws {
+        let service = await makeService()
+        // The resume below starts real playback; it must not run on into the next test.
+        defer { service.stop() }
+        let track = try makeTrack("claimed")
+        func startPlaying() {
+            service.queue = [QueueItem(track: track)]
+            service.currentQueueIndex = 0
+            service.currentTrack = track
+            service.playbackState = .playing
+        }
+
+        startPlaying()
+        let stale = try XCTUnwrap(service.beginExternalPreview().token)
+        service.playbackState = .playing  // the stale MusicKit report
+        XCTAssertTrue(service.endExternalPreview(stale, resume: true), "a live claim resumes whatever was published")
+
+        startPlaying()
+        var released = 0
+        let held = try XCTUnwrap(service.beginExternalPreview(onReleased: { released += 1 }).token)
+        service.setQueueProtection(true, reason: "test")
+        XCTAssertTrue(service.shouldConfirmQueueReplacement(), "the reel's pause protects an edited queue like playing")
+        service.pause()
+        XCTAssertEqual(released, 1, "a Pause while already paused still tells the holder")
+        XCTAssertFalse(service.shouldConfirmQueueReplacement(), "a user's own pause does not")
+        XCTAssertFalse(service.endExternalPreview(held, resume: true))
+
+        startPlaying()
+        let ended = try XCTUnwrap(service.beginExternalPreview(onReleased: { released += 1 }).token)
+        service.endExternalPreview(ended, resume: false)
+        XCTAssertEqual(released, 1, "the holder ending its own claim is not told")
+
+        for state in [PlaybackState.loading] {
+            service.playbackState = state
+            XCTAssertEqual(service.beginExternalPreview(), .refused, "\(state): a starting track is not claimed")
+        }
+        for state in [PlaybackState.paused, .stopped] {
+            service.playbackState = state
+            XCTAssertEqual(service.beginExternalPreview(), .idle, "\(state): nothing to claim")
+        }
+        service.setQueueProtection(false, reason: "test")
     }
 
     /// A source prune that empties the queue while a start is waiting on the engine abandons the start;
