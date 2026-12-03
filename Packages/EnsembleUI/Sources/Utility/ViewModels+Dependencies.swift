@@ -132,7 +132,9 @@ extension ArtistDetailResolver {
                 let source = accountManager.sourceConfigurationSnapshot
                 return LibraryVisibilityFiltering.visibleArtists(
                     artists,
-                    hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
+                    // A surface that includes hidden items (Hidden Media, Stats' listening log) also reaches
+                    // artists of a library the visibility profile or Focus hides; a disabled source still does not.
+                    hiddenSourceCompositeKeys: includesHidden ? [] : visibilityStore.effectiveHiddenSourceCompositeKeys(
                         enabledSourceCompositeKeys: source.enabledSourceKeys
                     ),
                     sourceConfiguration: source.hasAnySources || !source.isAuthoritative ? source : nil,
