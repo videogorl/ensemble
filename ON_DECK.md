@@ -1503,17 +1503,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   writer). The watch has no listening log of its own, so its view depends on what the phone sends it.
   Next step: ask Felicity what the widget and the watch view should show, then design the shared snapshot.
 
-## Suspected: the Mac imports almost no Plex listening history (2026-12-03)
-
-- Evidence: on Minibar (build d36250ff) the listening log holds 19 `plexHistory` rows (2026-09-04 to 2026-12-02)
-  and 23 `ensemble` rows, while the iPhone 16 Pro on the same Plex and iCloud accounts holds about 9,800 rows.
-  The Mac session log has two "Listening history device names unavailable: HTTP error: 403" lines and no import
-  summary line. iCloud sync carries only plays heard in Ensemble, so it does not close the gap.
-  Impact: Stats on the Mac shows a fraction of what the phone shows.
-  Next step: log the import's page counts and failures per source on the Mac, and check whether the Mac treats
-  the Minibar server as owned (`isServerOwner`); an owner token read without the account filter returns every
-  account's rows, which the importer refuses.
-
 ## Suspected: a play is written to the listening log only when the track changes (2026-12-03)
 
 - Evidence: in the two-device sync check, a 47 s play on the Mac and a 49 s play on the iPhone were absent from
