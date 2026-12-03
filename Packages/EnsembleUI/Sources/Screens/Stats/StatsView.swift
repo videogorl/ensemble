@@ -80,7 +80,9 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.screen)
         #if !os(tvOS)
         .toolbar {
-            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
+            if StatsSourceMenu.sources(in: deps).count > 1 {
+                ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
+            }
             if let reel = highlightReel {
                 ToolbarItem {
                     HighlightsShareLink(reel: reel) {
@@ -221,6 +223,9 @@ public struct StatsView: View {
                 }
                 .padding(.horizontal)
             }
+            // Once, under the first ranked section, to say what the marks beside the ranks mean.
+            RankMovementFootnote(viewModel: viewModel, kind: .artist)
+                .padding(.horizontal)
         }
     }
 
@@ -336,9 +341,10 @@ public struct StatsView: View {
 
 // MARK: - Controls
 
-/// The W M 6M Y All control.
+/// The W M 6M Y All control, or Week Month 6 Months Year All where it has room.
 struct StatsRangeControls: View {
     let viewModel: StatsViewModel
+    var spellsOut = false
 
     private var rangeBinding: Binding<StatsRange> {
         Binding(
@@ -350,7 +356,7 @@ struct StatsRangeControls: View {
     var body: some View {
         Picker("Range", selection: rangeBinding) {
             ForEach(StatsRange.allCases) { range in
-                Text(range.shortTitle)
+                Text(spellsOut ? range.title : range.shortTitle)
                     .accessibilityLabel(range.accessibilityName)
                     .tag(range)
             }
@@ -361,28 +367,59 @@ struct StatsRangeControls: View {
 }
 
 extension View {
-    /// Pins the period stepper under the navigation bar while the content scrolls beneath it.
-    func statsPeriodBar(_ viewModel: StatsViewModel) -> some View {
-        safeAreaInset(edge: .top, spacing: 0) { StatsPeriodBar(viewModel: viewModel) }
+    /// Pins the period stepper under the navigation bar while the content scrolls beneath it. The pages below Stats
+    /// pass `indicatesSourceFilter`: they have no Sources menu, so the bar says when one source is chosen.
+    func statsPeriodBar(_ viewModel: StatsViewModel, indicatesSourceFilter: Bool = false) -> some View {
+        safeAreaInset(edge: .top, spacing: 0) {
+            StatsPeriodBar(viewModel: viewModel, indicatesSourceFilter: indicatesSourceFilter)
+        }
     }
 }
 
 /// The pinned bar under the navigation bar: the range picker, then the period stepper (previous and next arrows
 /// around the period's dates, accent-coloured while it is the current period; tapping the dates returns to the
-/// current period). On one line when they fit, on two when they do not (large Dynamic Type, a long date). All
-/// time has no stepping, so it shows the picker alone.
+/// current period, as does the Today / This Month / This Year button shown away from it). All time has no
+/// stepping, so it shows the picker alone.
+///
+/// One line when it fits, as before: with the return button if that fits too, else without it (the dates still
+/// return). Otherwise two lines (large Dynamic Type, a long date): the picker spelled out when it has room, then
+/// the stepper with the return button beside it where that fits.
 struct StatsPeriodBar: View {
     let viewModel: StatsViewModel
+    var indicatesSourceFilter = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: EnsembleDesign.Spacing.md) {
-                StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
-                stepper
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: EnsembleDesign.Spacing.md) {
+                    StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
+                    stepper
+                    currentButton
+                }
+                HStack(spacing: EnsembleDesign.Spacing.md) {
+                    StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
+                    stepper
+                }
+                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                    ViewThatFits(in: .horizontal) {
+                        StatsRangeControls(viewModel: viewModel, spellsOut: true)
+                        StatsRangeControls(viewModel: viewModel)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: EnsembleDesign.Spacing.md) {
+                            stepper
+                            currentButton
+                        }
+                        stepper
+                    }
+                }
             }
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                StatsRangeControls(viewModel: viewModel)
-                stepper
+            if indicatesSourceFilter, let key = viewModel.sourceCompositeKey {
+                Label("Filtered to \(viewModel.sourceLabels[key] ?? "one source")", systemImage: EnsembleDesign.Icon.filterCircle)
+                    .font(EnsembleDesign.Typography.cardMetadata)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    .lineLimit(1)
+                    .accessibilityIdentifier(StatsIdentifiers.sourceFilter)
             }
         }
         .padding(.horizontal)
@@ -425,16 +462,36 @@ struct StatsPeriodBar: View {
         }
     }
 
+    /// Back to the current period, shown only away from it.
+    @ViewBuilder
+    private var currentButton: some View {
+        if viewModel.period.range.isSteppable, viewModel.period.offset != 0 {
+            Button(viewModel.period.range.currentTitle) {
+                Task { await viewModel.showCurrentPeriod() }
+            }
+            .font(EnsembleDesign.Typography.chipLabel)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .fixedSize()
+            .accessibilityHint("Returns to the current period")
+            .accessibilityIdentifier(StatsIdentifiers.periodCurrent)
+        }
+    }
+
     private func stepButton(direction: Int, systemImage: String, identifier: String, label: String) -> some View {
         Button {
             Task { await viewModel.step(direction) }
         } label: {
             Image(systemName: systemImage)
                 .font(.body.weight(.semibold))
-                .frame(width: 32, height: 32)
+                // A 44 pt target that lays out as 32 pt, as the arrows did before, so the bar does not get wider.
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .padding(-6)
+        // Above the dates, which the target overlaps by those 6 pt.
+        .zIndex(1)
         .foregroundColor(viewModel.canStep(direction) ? EnsembleDesign.Color.accent : EnsembleDesign.Color.secondaryText.opacity(0.4))
         .disabled(!viewModel.canStep(direction))
         .accessibilityLabel(label)
@@ -450,13 +507,17 @@ private struct StatsBarChart: View {
     var body: some View {
         let range = snapshot.period.range
         let labels = range.axisLabels
+        // The bar still filling (today, this month) is drawn lighter and read as "so far", so it never looks like a drop.
+        let current = snapshot.inProgressBucket()?.start
         Chart(snapshot.buckets) { bucket in
+            let minutes = StatsFormat.counted(StatsFormat.minuteCount(bucket.seconds), "minute", "minutes")
             BarMark(
                 x: .value("Period", bucket.start, unit: range.barUnit),
                 y: .value("Minutes", bucket.minutes)
             )
-            .foregroundStyle(EnsembleDesign.Color.accent)
+            .foregroundStyle(EnsembleDesign.Color.accent.opacity(bucket.start == current ? 0.4 : 1))
             .cornerRadius(3)
+            .accessibilityValue(bucket.start == current ? "\(minutes) so far" : minutes)
         }
         .chartXAxis {
             AxisMarks(values: .stride(by: labels.component, count: labels.count)) { _ in

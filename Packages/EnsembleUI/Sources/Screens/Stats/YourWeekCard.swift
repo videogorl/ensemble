@@ -5,8 +5,10 @@ import EnsemblePersistence
 import SwiftUI
 
 /// Home's "Your week": this week's minutes, the change since last week, the top artist and a
-/// bar for each day. Opens Stats; hidden until there is something to show.
+/// bar for each day. Opens Stats on this week; hidden until there is something to show.
 struct YourWeekCard: View {
+    /// The Stats screen's model, moved to this week when the card opens it.
+    let stats: StatsViewModel?
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var viewModel: StatsViewModel?
@@ -67,11 +69,14 @@ struct YourWeekCard: View {
     }
 
     private func cardLink(_ snapshot: StatsSnapshot) -> some View {
-        navigationCoordinator.routeLink(to: .view(.stats)) {
+        Button {
+            Task { await stats?.show(StatsPeriod(range: .week)) }
+            navigationCoordinator.route(to: .view(.stats))
+        } label: {
             HStack(alignment: .bottom, spacing: EnsembleDesign.Spacing.lg) {
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                    Text(StatsFormat.minutes(snapshot.totalSeconds))
-                        .font(.title.weight(.bold))
+                    let minutes = StatsFormat.minuteCount(snapshot.totalSeconds)
+                    Text("\(Text(minutes.formatted()).font(.title.weight(.bold))) \(Text(minutes == 1 ? "minute" : "minutes").font(.title3.weight(.semibold)))")
                         .foregroundColor(EnsembleDesign.Color.primaryText)
                     if let comparison = StatsFormat.comparison(for: snapshot) {
                         StatsTrendLabel(comparison)
@@ -85,12 +90,14 @@ struct YourWeekCard: View {
                     }
                 }
                 Spacer(minLength: 0)
+                // Today is still going: drawn lighter, as on Stats.
+                let today = snapshot.inProgressBucket()?.start
                 Chart(snapshot.buckets) { bucket in
                     BarMark(
                         x: .value("Day", bucket.start, unit: .day),
                         y: .value("Minutes", bucket.minutes)
                     )
-                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(bucket.start == today ? 0.4 : 1))
                     .cornerRadius(2)
                 }
                 .chartXAxis(.hidden)

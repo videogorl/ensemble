@@ -1854,3 +1854,22 @@ Sources, menu rows had no icons, and a Viva Las Vengeance album menu stayed wher
 back to the top before, from a song-length total that changed with the songs' order).
 - iPad and Mac: sidebar pin menus show Stats on first open.
 - Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.
+
+## Stats design fixes, batch 1: controls, period bar and comparisons (feat/stats-design-fixes)
+
+Built and unit-tested (comparison rules, Listening Time card, "new" markers); never run on a simulator or device.
+Owed on the iPhone:
+
+- Period bar: on Year, Month, Week and 6M, after stepping back, does a Today / This Month / This Year button appear
+  next to the stepper, and does the bar stay on one line exactly where it did before? Estimated from widths (not
+  measured): on an iPhone in portrait, Year fits on one line but has no room for the button there, so Year shows
+  only the tappable date; Week, Month and 6M are on two lines and show the button on the stepper row. The two-line
+  picker spells out Week / Month / 6 Months / Year / All only where those fit (likely iPad, Mac, Pro Max).
+- The arrows' 44 pt targets: easy to hit, and a tap at the date's edge next to an arrow steps rather than returning.
+- Top Songs / Artists / Albums: the pinned period bar, the compact header (Play / Shuffle / Radio on Top Songs
+  only), Save as Playlist as a direct toolbar button, the "↑↓ compared with …" footnote.
+- Sources menu only on Stats and only with two or more sources; child pages say "Filtered to …" when one is chosen.
+- Your Week opens Stats on the current week after Stats was left on Year; its "% less than last week" line and the
+  hero's comparison show only when notable (10% or more over 7+ comparable days).
+- The hero chart's current bar (today, this month) is lighter; VoiceOver reads "N minutes so far".
+- Listening Time is not among the two Insights cards on Stats; on Insights it names real date spans.

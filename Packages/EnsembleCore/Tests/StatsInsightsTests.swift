@@ -88,30 +88,39 @@ final class StatsInsightsTests: XCTestCase {
 
     // MARK: - Listening time
 
-    func testTrendComparesTheRecentStretchWithTheEarlierOne() async throws {
-        let more = try await cards([
-            listen("a", at: "2026-11-25T09:00", seconds: 60),
-            listen("b", track: "t2", at: "2026-11-29T09:00", seconds: 600),
-            listen("c", track: "t3", at: "2026-11-30T09:00", seconds: 600),
-        ])
-        let less = try await cards([
-            listen("a", at: "2026-11-24T09:00", seconds: 600),
-            listen("b", track: "t2", at: "2026-11-25T09:00", seconds: 600),
-            listen("c", track: "t3", at: "2026-11-30T09:00", seconds: 60),
-        ])
-        let same = try await cards([
-            listen("a", at: "2026-11-25T09:00", seconds: 450),
-            listen("b", track: "t2", at: "2026-11-29T09:00", seconds: 600),
-        ])
+    /// Now is Monday 30 November, noon. November's finished days split into 1–14 and 15–29; today is still going
+    /// and is left out. A week's halves are three days each, too short to compare.
+    func testListeningTimeComparesOnlyFinishedHalvesOfAWeekOrMoreThatDifferNotably() async throws {
+        let today = listen("today", track: "t9", at: "2026-11-30T09:00", seconds: 6_000)
+        let cases: [(name: String, rows: [ListenRecord], range: StatsRange, offset: Int, headline: String, trend: StatsTrend?)] = [
+            ("more", [listen("a", at: "2026-11-05T09:00", seconds: 60), listen("b", track: "t2", at: "2026-11-20T09:00", seconds: 1_200), today],
+             .month, 0, "On average, you listened more during Nov 15", .up),
+            ("less", [listen("a", at: "2026-11-05T09:00", seconds: 1_200), listen("b", track: "t2", at: "2026-11-20T09:00", seconds: 60), today],
+             .month, 0, "On average, you listened less during Nov 15", .down),
+            ("within 10%", [listen("a", at: "2026-11-05T09:00", seconds: 600), listen("b", track: "t2", at: "2026-11-20T09:00", seconds: 600), today],
+             .month, 0, "You have listened for 120 minutes so far.", nil),
+            ("halves under a week", [listen("a", at: "2026-11-25T09:00", seconds: 60), listen("b", track: "t2", at: "2026-11-29T09:00", seconds: 6_000)],
+             .week, 0, "You have listened for 101 minutes so far.", nil),
+            ("a finished month", [listen("a", at: "2026-10-05T09:00", seconds: 600), listen("b", track: "t2", at: "2026-10-20T09:00", seconds: 630)],
+             .month, -1, "You listened for 21 minutes.", nil),
+        ]
+        for test in cases {
+            let card = try await cards(test.rows, range: test.range, offset: test.offset)[.listeningTime]
+            XCTAssertTrue(card?.headline.hasPrefix(test.headline) == true, "\(test.name): \(card?.headline ?? "no card")")
+            XCTAssertEqual(card?.trend, test.trend, test.name)
+        }
 
-        XCTAssertEqual(more[.listeningTime]?.headline, "On average, you listened more over the past 4 days.")
-        XCTAssertEqual(less[.listeningTime]?.headline, "On average, you listened less over the past 4 days.")
-        XCTAssertEqual(same[.listeningTime]?.headline, "You listened about the same throughout this period.")
-        guard case let .trend(points, split, earlier, recent, _)? = more[.listeningTime]?.chart else { return XCTFail("no trend") }
-        XCTAssertEqual(points.count, 7)
-        XCTAssertEqual(split, 3)
-        XCTAssertLessThan(earlier, recent)
-        XCTAssertTrue(more[.listeningTime]?.facts.contains { $0.hasPrefix("Busiest day:") } ?? false)
+        let more = try await cards(cases[0].rows, range: .month)[.listeningTime]
+        guard case let .trend(points, split, earlier, recent, _)? = more?.chart else { return XCTFail("no trend") }
+        XCTAssertEqual(points.count, 30)
+        XCTAssertEqual(split, 14)
+        XCTAssertEqual(points.map(\.isPartial), Array(repeating: false, count: 29) + [true])
+        // Today's 100 minutes are drawn but not averaged.
+        XCTAssertEqual(earlier, 1.0 / 14, accuracy: 0.001)
+        XCTAssertEqual(recent, 20.0 / 15, accuracy: 0.001)
+        XCTAssertEqual(more?.number, "1")
+        XCTAssertTrue(more?.facts.contains("Today is still going, so it is left out of the averages.") == true)
+        XCTAssertTrue(more?.facts.contains { $0.hasPrefix("Busiest day:") } == true)
     }
 
     // MARK: - Listening clock
@@ -375,7 +384,7 @@ final class StatsInsightsTests: XCTestCase {
 
         // No threshold passed: the biggest day is the headline. All Time adds the first listen.
         let quiet = try await cards([listen("a", at: "2026-11-25T09:00", seconds: 600)], range: .allTime)
-        XCTAssertEqual(quiet[.milestones]?.headline, "Your biggest listening day was Nov 25, 2026, 10 min.")
+        XCTAssertEqual(quiet[.milestones]?.headline, "Your biggest listening day was Nov 25, 2026, 10 minutes.")
         XCTAssertEqual(quiet[.milestones]?.rows.last?.title, "Your first listen")
     }
 
@@ -395,7 +404,7 @@ final class StatsInsightsTests: XCTestCase {
         ]
         let found = try await cards(rows, playlists: ["p1": road, "p3": secret])
         let card = try XCTUnwrap(found[.playlists])
-        XCTAssertEqual(card.headline, "You spent 30 min in Road Trip.")
+        XCTAssertEqual(card.headline, "You spent 30 minutes in Road Trip.")
         XCTAssertEqual(card.rows.map(\.title), ["Road Trip", "Deleted Playlist", "Stations"])
         XCTAssertEqual(card.rows.map(\.detail), ["30 min · 2 plays", "5 min · 1 play", "4 min · 1 play"])
         XCTAssertEqual(card.rows.first?.playlist, road)

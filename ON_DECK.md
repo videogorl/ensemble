@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: 6-month Listening Time averages count a partial first week as a whole one (2026-12-03)
+
+- Evidence: `StatsService.buckets(for:in:)` starts the six-month chart's first bar at the period's first day and
+  ends it at that calendar week's end, so it can hold 1–6 days. The Listening Time card averages per bar
+  (`StatsInsightCards.swift`, `listeningTime`), so that short bar pulls the earlier half's "min a week" down.
+- Impact: on 6 Months the earlier half can read lower than it was, which can tip the "more during …" headline.
+- Next step: average per day and scale to a week (seconds over the half's days × 7), or start the first bar on the
+  calendar week.
+
 ## Suspected: a playlist's Download item flips between opens with no change (2026-12-02)
 
 - Evidence: on the iPhone 17 Pro simulator (iOS 27), "hearty test playlist" (106 songs) showed "Remove Download"

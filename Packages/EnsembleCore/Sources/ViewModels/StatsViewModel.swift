@@ -109,7 +109,13 @@ public final class StatsViewModel {
 
     public func select(range: StatsRange) async {
         guard range != period.range else { return }
-        period = StatsPeriod(range: range)
+        await show(StatsPeriod(range: range))
+    }
+
+    /// Moves to `period`, such as the current week when Home's Your Week card opens Stats.
+    public func show(_ period: StatsPeriod) async {
+        guard period != self.period else { return }
+        self.period = period
         await reload()
     }
 
@@ -128,9 +134,7 @@ public final class StatsViewModel {
 
     /// Returns to the current period of the chosen range.
     public func showCurrentPeriod() async {
-        guard period.offset != 0 else { return }
-        period.offset = 0
-        await reload()
+        await show(StatsPeriod(range: period.range))
     }
 
     public func canStep(_ direction: Int) -> Bool {
@@ -153,7 +157,7 @@ public final class StatsViewModel {
 
     /// How `entry`, now at `rank`, moved against the previous period; `.same` until that ranking has loaded.
     public func movement(of entry: StatsEntry, rank: Int, by metric: StatsMetric) -> RankMovement {
-        previousRanking?.movement(of: entry, rank: rank, by: metric) ?? .same
+        previousRanking?.marker(of: entry, rank: rank, by: metric) ?? .same
     }
 
     /// Loads the previous period's ranking for the snapshot on screen, once per snapshot. Only the Stats
