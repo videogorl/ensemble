@@ -5,6 +5,25 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: an account change under an open Shared Playlist page may still crash the Playlists list (2026-12-02)
+
+- Evidence: by reading the code, not by a run. `PlaylistsView` holds row changes while a page covers it, which stopped
+  the List crash when an owner stops sharing (14 runs, no crash). It lets an iCloud account change through at once,
+  and `RootView` closes Shared Playlist pages on that same change, so rows can again leave as the page above closes.
+- Impact: a possible crash when the iCloud account changes while a Shared Playlist page is open. Rare.
+- Next step: run `SharedPlaylistEditingUITests` with a `memoryswitch` while a page is open, about ten times. If it
+  crashes, drop the account exception and clear the covered list's cache instead.
+
+## Suspected: the create rows wait out an iCloud backoff when a push arrives (2026-12-02)
+
+- Evidence: by reading the code. `CloudPlaylistService.requestRefresh` sleeps inside the refresh task until
+  `retryAfter` for `.push` and `.shareChanged`, so `isRefreshing` stays true for the whole wait.
+  `PlaylistViewModel.hasCurrentSearchProjection` is false while `isRefreshing` is true.
+- Impact: when iCloud asks the app to slow down and a push arrives, the Playlists filter's create rows stay hidden
+  until the wait ends, which can be a minute or more.
+- Next step: check what `hasCurrentSearchProjection` gates, then wait for the backoff before starting the task, or
+  leave the wait out of `isRefreshing`.
+
 ## Suspected: settings sync retries CloudKit with no delay when the daemon is unreachable (2026-12-02)
 
 - Evidence: on a simulator with no iCloud services, the existing settings sync logged `CloudKit fetchChanges error:
