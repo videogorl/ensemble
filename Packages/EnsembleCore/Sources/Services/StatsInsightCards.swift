@@ -50,32 +50,46 @@ extension StatsService {
         "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")"
     }
 
+    /// "1,234 min", for dense rows and facts.
     static func minutes(_ seconds: TimeInterval) -> String {
-        "\(Int((seconds / 60).rounded()).formatted()) min"
+        "\(minuteCount(seconds)) min"
+    }
+
+    /// "1,234 minutes", for sentences where the number is the subject.
+    static func spelledMinutes(_ seconds: TimeInterval) -> String {
+        count(Int((seconds / 60).rounded()), "minute")
+    }
+
+    static func minuteCount(_ seconds: TimeInterval) -> String {
+        Int((seconds / 60).rounded()).formatted()
     }
 
     func dayName(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day().year())
     }
 
-    func hourName(_ hour: Int) -> String {
+    func hourName(_ hour: Int) -> String { Self.hourName(hour, calendar: calendar) }
+
+    /// "5 PM": the one way Stats writes a clock hour, on cards, charts and the reel. The narrow space the system puts
+    /// before AM/PM vanishes at display sizes (the reel's "5PM" beside the card's "5 PM"), so it becomes a full one.
+    public static func hourName(_ hour: Int, calendar: Calendar = .current) -> String {
         guard let date = calendar.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: hour)) else { return "\(hour):00" }
         return date.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).hour())
+            .replacingOccurrences(of: "\u{202F}", with: "\u{00A0}")
     }
 
     // MARK: - Cards
 
     private func listeningTime(_ snapshot: StatsSnapshot, profile: ListenTimeProfile, interval: DateInterval, now: Date) -> InsightCard? {
-        // All time pads its chart with empty earlier years; those are drawn but not averaged.
+        // All time pads its chart with empty earlier years; those are drawn but not averaged. Bars not begun yet are
+        // room on the chart, not listening, and the bar still filling (today, this month) is drawn as "so far" but
+        // left out of the averages, so a month a few days old never reads as a drop.
         let drawn = snapshot.buckets
         let padding = drawn.prefix { $0.start < interval.start }.count
-        let bars = Array(drawn.dropFirst(padding))
-        guard !bars.isEmpty else { return nil }
-        // One bar (all time over a single year) has nothing to compare: it keeps the streak and the calendar.
-        let split = bars.count / 2
-        let earlier = bars[..<split], recent = bars[split...]
-        let earlierAverage = earlier.isEmpty ? 0 : earlier.reduce(0) { $0 + $1.minutes } / Double(earlier.count)
-        let recentAverage = recent.reduce(0) { $0 + $1.minutes } / Double(recent.count)
+        let started = drawn[padding...].prefix { $0.start <= now }
+        guard !started.isEmpty else { return nil }
+        let current = snapshot.inProgressBucket(at: now)
+        let complete = current == nil ? started : started.dropLast()
         let range = snapshot.period.range
         let (noun, unit): (String, Calendar.Component) = switch range {
         case .week, .month: ("day", .day)
@@ -83,21 +97,25 @@ extension StatsService {
         case .year: ("month", .month)
         case .allTime: ("year", .year)
         }
-        let headline: String
-        let trend: StatsTrend?
-        let recentSpan = recent.count == 1 ? noun : Self.count(recent.count, noun)
-        if bars.count == 1 {
-            headline = "You listened for \(Self.minutes(snapshot.totalSeconds)) this \(noun)."
-            trend = nil
-        } else if recentAverage > earlierAverage * 1.05 {
-            headline = "On average, you listened more over the past \(recentSpan)."
-            trend = .up
-        } else if recentAverage < earlierAverage * 0.95 {
-            headline = "On average, you listened less over the past \(recentSpan)."
-            trend = .down
+        func average(_ bars: ArraySlice<StatsBucket>) -> Double {
+            bars.isEmpty ? 0 : bars.reduce(0) { $0 + $1.minutes } / Double(bars.count)
+        }
+        // The finished bars in two halves, set against each other only when each half spans a week or more.
+        let split = complete.startIndex + complete.count / 2
+        let earlier = complete[..<split], recent = complete[split...]
+        let earlierAverage = average(earlier), recentAverage = average(recent)
+        let halfDays = min(spanDays(earlier, range: range, interval: interval), spanDays(recent, range: range, interval: interval))
+        let comparable = !earlier.isEmpty && halfDays >= Self.comparisonMinimumDays
+        let change = comparable ? Self.notableChange(current: recentAverage, previous: earlierAverage, days: halfDays) : nil
+        let earlierName = spanName(earlier, range: range, interval: interval)
+        let recentName = spanName(recent, range: range, interval: interval)
+
+        let headline = if let change {
+            "On average, you listened \(change > 0 ? "more" : "less") during \(recentName) than during \(earlierName)."
+        } else if current != nil {
+            "You have listened for \(Self.spelledMinutes(snapshot.totalSeconds)) so far."
         } else {
-            headline = "You listened about the same throughout this period."
-            trend = .same
+            "You listened for \(Self.spelledMinutes(snapshot.totalSeconds))."
         }
         var facts: [String] = []
         if let streak = streakSummary(interval: interval, profile: profile, now: now) {
@@ -105,11 +123,14 @@ extension StatsService {
                 ? "Current streak \(Self.count(streak.current, "day")) · longest \(Self.count(streak.longest, "day"))"
                 : "Longest streak \(Self.count(streak.longest, "day")) · no current streak")
         }
-        if bars.count > 1 {
+        if comparable {
             facts += [
-                "Earlier \(Self.count(earlier.count, noun)): \(Int(earlierAverage.rounded()).formatted()) min a \(noun) on average.",
-                "Past \(Self.count(recent.count, noun)): \(Int(recentAverage.rounded()).formatted()) min a \(noun) on average.",
+                "\(earlierName): \(Int(earlierAverage.rounded()).formatted()) min a \(noun) on average.",
+                "\(recentName): \(Int(recentAverage.rounded()).formatted()) min a \(noun) on average.",
             ]
+        }
+        if current != nil, !complete.isEmpty {
+            facts.append("\(noun == "day" ? "Today" : "This \(noun)") is still going, so it is left out of the averages.")
         }
         if let busiest = profile.daySeconds.max(by: { $0.value < $1.value }) {
             facts.append("Busiest day: \(dayName(busiest.key)), \(Self.minutes(busiest.value)).")
@@ -119,19 +140,45 @@ extension StatsService {
         if byMonth.count > 1, let month = byMonth.max(by: { $0.value < $1.value }) {
             facts.append("Busiest month: \(month.key.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.wide).year())), \(Self.minutes(month.value)).")
         }
+        let points = drawn.map { InsightPoint(date: $0.start, value: $0.minutes, isPartial: $0.start == current?.start) }
         return InsightCard(
             kind: .listeningTime, headline: headline,
-            number: "\(Int((snapshot.totalMinutes / Double(bars.count)).rounded()).formatted())",
-            numberCaption: "minutes a \(noun), on average",
+            number: complete.isEmpty ? StatsService.minuteCount(snapshot.totalSeconds) : "\(Int(average(complete).rounded()).formatted())",
+            numberCaption: complete.isEmpty ? "minutes so far" : "minutes a \(noun), on average",
             facts: facts,
-            chart: bars.count == 1
-                ? .series(points: drawn.map { InsightPoint(date: $0.start, value: $0.minutes) }, unit: unit, valueName: "Minutes")
-                : .trend(
-                    points: drawn.map { InsightPoint(date: $0.start, value: $0.minutes) },
-                    splitIndex: padding + split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
-                ),
-            trend: trend
+            chart: comparable
+                // The trend stops at the bar still filling: its average lines cover finished bars only.
+                ? .trend(
+                    points: Array(points[..<started.endIndex]),
+                    splitIndex: split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
+                )
+                : .series(points: points, unit: unit, valueName: "Minutes"),
+            trend: change.map { $0 > 0 ? .up : .down }
         )
+    }
+
+    /// Where a chart bar of `range` that starts at `start` ends, as `buckets(for:in:)` cut it.
+    private func bucketEnd(_ start: Date, range: StatsRange, interval: DateInterval) -> Date {
+        min(calendar.dateInterval(of: range.barUnit, for: start)?.end ?? interval.end, interval.end)
+    }
+
+    /// Calendar days from the first bar's start to the last bar's end; 0 for no bars.
+    private func spanDays(_ bars: ArraySlice<StatsBucket>, range: StatsRange, interval: DateInterval) -> Int {
+        guard let first = bars.first, let last = bars.last else { return 0 }
+        return calendar.dateComponents([.day], from: first.start, to: bucketEnd(last.start, range: range, interval: interval)).day ?? 0
+    }
+
+    /// The dates some bars cover, at the bars' own grain: "Nov 1 – 14", "Jan – Jun", "2021 – 2023".
+    private func spanName(_ bars: ArraySlice<StatsBucket>, range: StatsRange, interval: DateInterval) -> String {
+        guard let first = bars.first, let last = bars.last else { return "" }
+        let end = bucketEnd(last.start, range: range, interval: interval).addingTimeInterval(-1)
+        let style = Date.IntervalFormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+        let grained = switch range {
+        case .week, .month, .sixMonths: style.month(.abbreviated).day()
+        case .year: style.month(.abbreviated)
+        case .allTime: style.year()
+        }
+        return (first.start..<max(first.start, end)).formatted(grained)
     }
 
     private func listeningClock(_ profile: ListenTimeProfile) -> InsightCard? {

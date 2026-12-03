@@ -243,7 +243,7 @@ private struct NavigationTabContentView: View {
     private var tabBody: some View {
         switch tab {
         case .home:
-            HomeView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.home, isSelectedRoot: isSelectedRoot)
+            HomeView(nowPlayingVM: nowPlayingVM, viewModel: viewModels.home, stats: viewModels.stats, isSelectedRoot: isSelectedRoot)
         case .songs:
             SongsView(libraryVM: viewModels.library, nowPlayingVM: nowPlayingVM)
         case .artists:

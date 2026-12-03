@@ -58,7 +58,7 @@ struct InsightsView: View {
             }
             .padding()
         }
-        .statsPeriodBar(viewModel)
+        .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .miniPlayerBottomSpacing()
         .navigationTitle("Insights")
         #if os(iOS)
@@ -66,7 +66,6 @@ struct InsightsView: View {
         #endif
         .accessibilityIdentifier(StatsIdentifiers.insightsScreen)
         .toolbar {
-            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             ToolbarItem {
                 Button("Edit Cards") { isEditing = true }
                     .accessibilityIdentifier(StatsIdentifiers.insightsEdit)
@@ -88,8 +87,9 @@ struct InsightsTeaser: View {
     @Environment(DependencyContainer.self) private var deps
     @State private var orbitArtwork: OrbitArtwork?
 
+    /// Listening Time is left out: its bars are the hero chart's, just above. The next card in the user's order shows instead.
     private var cards: [InsightCard] {
-        Array(deps.settingsManager.insightsLayout.arranged(viewModel.insights).prefix(2))
+        Array(deps.settingsManager.insightsLayout.arranged(viewModel.insights).filter { $0.kind != .listeningTime }.prefix(2))
     }
 
     var body: some View {
@@ -264,13 +264,12 @@ struct InsightDetailView: View {
             }
             .padding()
         }
-        .statsPeriodBar(viewModel)
+        .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
         .task(id: "\(viewModel.revision)|\(orbitArtistID ?? "")") { await load() }
         // A new load (another period or source) puts the orbit's own top artist back in the middle.
@@ -395,7 +394,7 @@ struct InsightRowsList: View {
         guard let id = row.entryID, let entry = artwork?.entries[id] else { return nil }
         let items = artwork?.items
         switch entry.kind {
-        case .artist: return items?.artists[id].map { .open(.artistDetail($0)) }
+        case .artist: return items?.artists[id].map { .open(.artistDetail($0, includesHidden: true)) }
         case .album: return items?.tracks[id].flatMap(NavigationCoordinator.Destination.albumPage(of:)).map { .open($0) }
         case .song: return items?.tracks[id].map { .play($0) }
         }
@@ -679,8 +678,9 @@ struct InsightChart: View {
         case let .series(points, unit, valueName):
             Chart(points) { point in
                 BarMark(x: .value("Period", point.date, unit: unit), y: .value(valueName, point.value))
-                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(point.isPartial ? 0.4 : 1))
                     .cornerRadius(2)
+                    .accessibilityValue(Self.spokenValue(point, unit: valueName))
             }
             .chartYAxis(isCompact ? .hidden : .automatic)
         case let .clock(minutes, firstWeekday):
@@ -711,22 +711,33 @@ struct InsightChart: View {
         func end(of index: Int) -> Date {
             calendar.date(byAdding: unit, value: 1, to: points[index].date) ?? points[index].date
         }
+        // The averages cover finished bars only; the one still filling stands after the recent line.
+        let lastAveraged = points.lastIndex { !$0.isPartial } ?? points.count - 1
         return Chart {
             ForEach(points) { point in
                 BarMark(x: .value("Period", point.date, unit: unit), y: .value("Minutes", point.value))
-                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.45))
+                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(point.isPartial ? 0.2 : 0.45))
                     .cornerRadius(2)
+                    .accessibilityValue(Self.spokenValue(point, unit: "Minutes"))
             }
-            if split > 0, split < points.count {
+            if split > 0, split <= lastAveraged {
                 RuleMark(xStart: .value("Start", points[0].date), xEnd: .value("End", end(of: split - 1)), y: .value("Earlier average", earlier))
                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 3]))
-                RuleMark(xStart: .value("Start", points[split].date), xEnd: .value("End", end(of: points.count - 1)), y: .value("Recent average", recent))
+                RuleMark(xStart: .value("Start", points[split].date), xEnd: .value("End", end(of: lastAveraged)), y: .value("Recent average", recent))
                     .foregroundStyle(EnsembleDesign.Color.accent)
                     .lineStyle(StrokeStyle(lineWidth: 2))
             }
         }
         .chartYAxis(isCompact ? .hidden : .automatic)
+    }
+
+    /// "12 minutes", or "12 minutes so far" for the bar still filling.
+    private static func spokenValue(_ point: InsightPoint, unit: String) -> String {
+        let count = Int(point.value.rounded())
+        let plural = unit.lowercased()
+        let value = "\(count.formatted()) \(count == 1 ? String(plural.dropLast()) : plural)"
+        return point.isPartial ? "\(value) so far" : value
     }
 
     /// Weekday rows by hour columns, darker where more was heard.
@@ -754,7 +765,7 @@ struct InsightChart: View {
         .chartXAxis {
             AxisMarks(values: [0, 6, 12, 18]) { value in
                 AxisValueLabel {
-                    if let hour = value.as(Int.self) { Text(hour == 0 ? "12a" : hour == 12 ? "12p" : hour < 12 ? "\(hour)a" : "\(hour - 12)p") }
+                    if let hour = value.as(Int.self) { Text(StatsService.hourName(hour)) }
                 }
             }
         }

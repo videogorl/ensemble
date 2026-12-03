@@ -19,14 +19,18 @@ public struct HomeView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     private let isSelectedRoot: Bool
+    /// The Stats screen's model, which the Your Week card opens on this week.
+    private let stats: StatsViewModel?
 
     public init(
         nowPlayingVM: NowPlayingViewModel,
         viewModel: HomeViewModel,
+        stats: StatsViewModel? = nil,
         isSelectedRoot: Bool = true
     ) {
         self.viewModel = viewModel
         self.nowPlayingVM = nowPlayingVM
+        self.stats = stats
         self.isSelectedRoot = isSelectedRoot
     }
 
@@ -247,7 +251,7 @@ public struct HomeView: View {
                 ForEach(viewModel.hubs) { hub in
                     #if !os(tvOS)
                     if hub.id == HubOrderManager.yourWeekID {
-                        YourWeekCard()
+                        YourWeekCard(stats: stats)
                     } else if hub.id == SharedWithYouStore.hubID {
                         SharedWithYouSection(
                             title: hub.title,

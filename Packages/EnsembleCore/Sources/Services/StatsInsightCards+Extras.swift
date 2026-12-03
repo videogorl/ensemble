@@ -7,6 +7,8 @@ extension StatsService {
     static let milestoneMinutes = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000]
     /// Artists in the orbit: the centre and the ring circles.
     static let orbitArtistLimit = 9
+    /// The share of listening at which the top artist is called the center of it.
+    static let orbitCentreShare = 0.15
 
     // MARK: - Artist Orbit
 
@@ -26,9 +28,15 @@ extension StatsService {
             InsightShare(label: $0.title, value: $0.minutes, fraction: $0.seconds / total, entryID: $0.id)
         }
         let shown = artists.reduce(0) { $0 + $1.seconds }
+        // "Center" only for a clear lead: at least 15% of the time and half again the runner-up's. A top artist at 7%
+        // is the most played, not the center of anything.
+        let share = top.seconds / total
+        let isCentre = share >= Self.orbitCentreShare && top.seconds >= artists[1].seconds * 1.5
         return InsightCard(
             kind: .artistOrbit,
-            headline: "\(top.title) is at the center of your listening, \(Self.percent(top.seconds / total)) of your time.",
+            headline: isCentre
+                ? "\(top.title) is at the center of your listening, \(Self.percent(share)) of your time."
+                : "\(top.title) is your most-played artist out of \(snapshot.artistCount.formatted()), with \(Self.percent(share)) of your time.",
             number: "\(Int((top.seconds / 60).rounded()).formatted())", numberCaption: "minutes with \(top.title)",
             facts: ["These \(artists.count) artists made up \(Self.percent(shown / total)) of your listening time."],
             chart: .orbit(shares),
@@ -100,7 +108,7 @@ extension StatsService {
             number = latest.minutes.formatted()
             caption = "minutes passed"
         } else {
-            headline = "Your biggest listening day was \(dayName(busiest.key)), \(Self.minutes(busiest.value))."
+            headline = "Your biggest listening day was \(dayName(busiest.key)), \(Self.spelledMinutes(busiest.value))."
             number = "\(Int((busiest.value / 60).rounded()).formatted())"
             caption = "minutes on your biggest day"
         }
@@ -199,8 +207,8 @@ extension StatsService {
         return InsightCard(
             kind: .playlists,
             headline: top.title == stations.title && top.playlist == nil
-                ? "You spent \(Self.minutes(top.seconds)) listening to stations."
-                : "You spent \(Self.minutes(top.seconds)) in \(top.title).",
+                ? "You spent \(Self.spelledMinutes(top.seconds)) listening to stations."
+                : "You spent \(Self.spelledMinutes(top.seconds)) in \(top.title).",
             number: "\(Int((listed / 60).rounded()).formatted())", numberCaption: "minutes in playlists and stations",
             facts: facts,
             chart: .shares(valueName: "Minutes", totals.prefix(5).map {

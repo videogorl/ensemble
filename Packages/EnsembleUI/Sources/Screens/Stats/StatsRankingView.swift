@@ -12,21 +12,13 @@ struct StatsRankingView: View {
     /// The lists `items` were resolved for, so a period or source switch keeps the old rows until the new ones land.
     @State private var resolvedLists: [StatsMetric: [StatsEntry]] = [:]
 
-    private var entryKind: StatsEntry.Kind {
-        switch kind {
-        case .songs: return .song
-        case .artists: return .artist
-        case .albums: return .album
-        }
-    }
-
     /// The rows resolved for exactly this snapshot; rows for another are ignored, so a source or range
     /// switch never leaves Play and Shuffle on the old copies. They cover both measures' lists, so
     /// switching Minutes and Plays only reorders what is already on screen.
     private var itemsKey: String { "\(viewModel.revision)" }
     private var resolvedEntries: [StatsEntry] {
         var seen = Set<String>()
-        return (viewModel.ranked(entryKind, by: .minutes) + viewModel.ranked(entryKind, by: .plays)).filter { seen.insert($0.id).inserted }
+        return (viewModel.ranked(kind.entryKind, by: .minutes) + viewModel.ranked(kind.entryKind, by: .plays)).filter { seen.insert($0.id).inserted }
     }
     private var entries: [StatsEntry] { items.visible(resolvedLists[metric] ?? []) }
 
@@ -39,6 +31,7 @@ struct StatsRankingView: View {
                 StatsEntryList(kind: kind, entries: entries, items: items, metric: $metric, viewModel: viewModel)
             }
         }
+        .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .navigationTitle(kind.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -49,7 +42,7 @@ struct StatsRankingView: View {
         }
         .task(id: itemsKey) {
             let key = itemsKey
-            let lists = Dictionary(uniqueKeysWithValues: StatsMetric.allCases.map { ($0, viewModel.ranked(entryKind, by: $0)) })
+            let lists = Dictionary(uniqueKeysWithValues: StatsMetric.allCases.map { ($0, viewModel.ranked(kind.entryKind, by: $0)) })
             let resolved = await viewModel.libraryItems(for: resolvedEntries, key: key)
             if !Task.isCancelled {
                 items = resolved
@@ -61,23 +54,48 @@ struct StatsRankingView: View {
     }
 }
 
-/// The Minutes / Plays switch and the line saying what the page covers.
+/// Play, Shuffle and Radio for a page of songs.
+private struct StatsRankingPlayback {
+    let isDisabled: Bool
+    let play: () -> Void
+    let shuffle: () -> Void
+    let radio: () -> Void
+}
+
+/// The one header every ranking page has (the pinned bar above it names the period): Play, Shuffle and Radio on
+/// the songs page, the Minutes / Plays switch, how many are ranked, and what the marks beside the ranks mean.
 private struct StatsRankingHeader: View {
+    let kind: StatsRankingKind
     let viewModel: StatsViewModel
     @Binding var metric: StatsMetric
-    let summary: String
+    let count: Int
+    var playback: StatsRankingPlayback?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            Text("\(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period)) · \(summary)")
-                .font(EnsembleDesign.Typography.stateMessage)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
+            if let playback {
+                MediaDetailSurface<EmptyView>.PlaybackActionRow(
+                    isDisabled: playback.isDisabled, play: playback.play, shuffle: playback.shuffle
+                ) {
+                    Button(action: playback.radio) {
+                        MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
+                    }
+                    .mediaDetailActionButtonStyle(role: .secondary)
+                    .accessibilityLabel("Radio")
+                }
+            }
             Picker("Rank by", selection: $metric) {
                 Text("Minutes").tag(StatsMetric.minutes)
                 Text("Plays").tag(StatsMetric.plays)
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier(StatsIdentifiers.metricPicker)
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                Text("\(count.formatted()) ranked")
+                    .font(EnsembleDesign.Typography.cardSubtitle)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                RankMovementFootnote(viewModel: viewModel, kind: kind.entryKind, metric: metric)
+            }
         }
     }
 }
@@ -95,7 +113,7 @@ private struct StatsEntryList: View {
     var body: some View {
         List {
             Section {
-                StatsRankingHeader(viewModel: viewModel, metric: $metric, summary: "\(entries.count) ranked")
+                StatsRankingHeader(kind: kind, viewModel: viewModel, metric: $metric, count: entries.count)
                     #if !os(tvOS)
                     .listRowSeparator(.hidden)
                     #endif
@@ -108,7 +126,6 @@ private struct StatsEntryList: View {
         }
         .listStyle(.plain)
         .animation(.default, value: metric)
-        .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .miniPlayerBottomSpacing()
     }
 
@@ -135,7 +152,7 @@ private struct StatsEntryList: View {
     private func destination(for entry: StatsEntry) -> NavigationCoordinator.Destination? {
         switch kind {
         case .artists:
-            return items.artists[entry.id].map { .artistDetail($0) }
+            return items.artists[entry.id].map { .artistDetail($0, includesHidden: true) }
         case .albums:
             return items.tracks[entry.id].flatMap { NavigationCoordinator.Destination.albumPage(of: $0) }
         case .songs:
@@ -165,11 +182,18 @@ private struct StatsSongsList: View {
     var body: some View {
         List {
             Section {
-                header
-                    .listRowInsets(EdgeInsets())
-                    #if !os(tvOS)
-                    .listRowSeparator(.hidden)
-                    #endif
+                StatsRankingHeader(
+                    kind: .songs, viewModel: viewModel, metric: $metric, count: entries.count,
+                    playback: StatsRankingPlayback(
+                        isDisabled: playableTracks.isEmpty,
+                        play: { nowPlayingVM.play(tracks: playableTracks) },
+                        shuffle: { nowPlayingVM.shufflePlay(tracks: playableTracks) },
+                        radio: { nowPlayingVM.enableRadio(tracks: playableTracks) }
+                    )
+                )
+                #if !os(tvOS)
+                .listRowSeparator(.hidden)
+                #endif
             }
             Section {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -181,23 +205,18 @@ private struct StatsSongsList: View {
         .animation(.default, value: metric)
         .miniPlayerBottomSpacing()
         .toolbar {
-            ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             ToolbarItem {
-                Menu {
-                    Button {
-                        playlistActionRequest = PlaylistActionPresentationHost.request(
-                            for: playableTracks,
-                            title: "Save as Playlist",
-                            createsPlaylistAcrossSources: true
-                        )
-                    } label: {
-                        Label("Save as Playlist", systemImage: EnsembleDesign.Icon.addToPlaylist)
-                    }
-                    .disabled(playableTracks.isEmpty)
-                    .accessibilityIdentifier(StatsIdentifiers.saveAsPlaylist)
+                Button {
+                    playlistActionRequest = PlaylistActionPresentationHost.request(
+                        for: playableTracks,
+                        title: "Save as Playlist",
+                        createsPlaylistAcrossSources: true
+                    )
                 } label: {
-                    Label("More", systemImage: EnsembleDesign.Icon.moreCircle)
+                    Label("Save as Playlist", systemImage: EnsembleDesign.Icon.addToPlaylist)
                 }
+                .disabled(playableTracks.isEmpty)
+                .accessibilityIdentifier(StatsIdentifiers.saveAsPlaylist)
             }
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
@@ -247,33 +266,5 @@ private struct StatsSongsList: View {
             },
             onGetInfo: { libraryItemInfoRequest = .track(track) }
         )
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
-            MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
-                title: "Top Songs",
-                subtitle: StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period),
-                tertiary: "\(entries.count) songs",
-                isDisabled: playableTracks.isEmpty,
-                artwork: {
-                    MediaDetailSurface<EmptyView>.SymbolArtwork(
-                        systemImage: EnsembleDesign.Icon.stats,
-                        foregroundColor: EnsembleDesign.Color.accent,
-                        backgroundColor: EnsembleDesign.Color.accent.opacity(0.16)
-                    )
-                },
-                play: { nowPlayingVM.play(tracks: playableTracks) },
-                shuffle: { nowPlayingVM.shufflePlay(tracks: playableTracks) },
-                radio: { nowPlayingVM.enableRadio(tracks: playableTracks) }
-            )
-            Picker("Rank by", selection: $metric) {
-                Text("Minutes").tag(StatsMetric.minutes)
-                Text("Plays").tag(StatsMetric.plays)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-            .accessibilityIdentifier(StatsIdentifiers.metricPicker)
-        }
     }
 }

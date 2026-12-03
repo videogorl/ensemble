@@ -55,11 +55,14 @@ public enum InsightKind: String, CaseIterable, Codable, Identifiable, Sendable {
 public struct InsightPoint: Equatable, Identifiable, Sendable {
     public let date: Date
     public let value: Double
+    /// A bar still filling (today, this month): drawn apart and read as "so far".
+    public let isPartial: Bool
     public var id: Date { date }
 
-    public init(date: Date, value: Double) {
+    public init(date: Date, value: Double, isPartial: Bool = false) {
         self.date = date
         self.value = value
+        self.isPartial = isPartial
     }
 }
 
@@ -99,7 +102,6 @@ public struct StatsPlaylist: Equatable, Sendable {
 public enum StatsTrend: Equatable, Sendable {
     case up
     case down
-    case same
 }
 
 /// One line of a card's detail list.

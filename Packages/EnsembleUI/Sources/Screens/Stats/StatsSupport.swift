@@ -10,6 +10,9 @@ enum StatsIdentifiers {
     static let periodNext = "stats.period.next"
     static let periodTitle = "stats.period.title"
     static let periodBar = "stats.period.bar"
+    static let periodCurrent = "stats.period.current"
+    static let sourceFilter = "stats.source.filter"
+    static let movementFootnote = "stats.movement.footnote"
     static let sourceMenu = "stats.source"
     static let heroTitle = "stats.hero.title"
     static let heroChart = "stats.hero.chart"
@@ -38,6 +41,14 @@ enum StatsRankingKind: String {
         case .albums: return "Top Albums"
         }
     }
+
+    var entryKind: StatsEntry.Kind {
+        switch self {
+        case .songs: return .song
+        case .artists: return .artist
+        case .albums: return .album
+        }
+    }
 }
 
 extension StatsRange {
@@ -58,6 +69,18 @@ extension StatsRange {
         case .sixMonths: return "6 Months"
         case .year: return "Year"
         case .allTime: return "All Time"
+        }
+    }
+
+    /// The segment label where the range control has room for words.
+    var title: String { self == .allTime ? "All" : accessibilityName }
+
+    /// The button that returns to the current period. A week and six months end today; a month and a year are the calendar's.
+    var currentTitle: String {
+        switch self {
+        case .week, .sixMonths, .allTime: return "Today"
+        case .month: return "This Month"
+        case .year: return "This Year"
         }
     }
 
@@ -112,8 +135,13 @@ enum StatsFormat {
     static func periodTitle(for snapshot: StatsSnapshot?, period: StatsPeriod) -> String {
         guard period.range != .allTime else { return "All Time" }
         guard let interval = snapshot?.interval else { return period.range.accessibilityName }
+        return periodTitle(of: interval, range: period.range)
+    }
+
+    /// The name of one period of `range` that spans `interval`.
+    static func periodTitle(of interval: DateInterval, range: StatsRange) -> String {
         let last = interval.end.addingTimeInterval(-1)
-        switch period.range {
+        switch range {
         case .week:
             // A week is the seven days ending with its last day, not a calendar week.
             return (interval.start..<last).formatted(.interval.month(.abbreviated).day())
@@ -151,14 +179,16 @@ enum StatsFormat {
         }
     }
 
-    /// "12% more than last week" with its direction, or nil when there is nothing to compare.
+    /// "12% more than at this point last month" with its direction, or nil unless the change is worth saying:
+    /// a week or more compared, like for like, and at least 10% apart (`StatsSnapshot.notableChange`).
     static func comparison(for snapshot: StatsSnapshot) -> StatsComparison? {
-        guard let change = snapshot.changeFraction else { return nil }
+        guard let change = snapshot.notableChange, let compared = snapshot.comparison else { return nil }
         let percent = Int((abs(change) * 100).rounded())
-        let name = previousName(for: snapshot.period)
-        if percent == 0 { return StatsComparison(text: "About the same as \(name)", trend: .same) }
+        let range = snapshot.period.range
+        // A week ends today on both sides; a month or year still going is compared with the same point in the last.
+        let point = compared.isPartial && range != .week ? (range == .sixMonths ? "at this point in " : "at this point ") : ""
         return StatsComparison(
-            text: "\(percent)% \(change > 0 ? "more" : "less") than \(name)",
+            text: "\(percent)% \(change > 0 ? "more" : "less") than \(point)\(previousName(for: snapshot.period))",
             trend: change > 0 ? .up : .down
         )
     }
@@ -175,7 +205,6 @@ extension StatsTrend {
         switch self {
         case .up: return "arrow.up.right"
         case .down: return "arrow.down.right"
-        case .same: return "arrow.right"
         }
     }
 }
@@ -385,7 +414,34 @@ struct StatsEntryArtwork: View {
     }
 }
 
-/// "All Sources" or one enabled source; the choice filters every number on Stats.
+/// What the ↑ ↓ and ✦ beside ranks mean, and the period they compare with. Shown once the previous ranking is in.
+struct RankMovementFootnote: View {
+    let viewModel: StatsViewModel
+    let kind: StatsEntry.Kind
+    var metric: StatsMetric = .minutes
+
+    var body: some View {
+        if let previous = viewModel.previousRanking, let interval = viewModel.snapshot?.previousInterval {
+            let name = StatsFormat.periodTitle(of: interval, range: viewModel.period.range)
+            let arrows = Text("\(Image(systemName: "arrow.up"))\(Image(systemName: "arrow.down")) compared with \(name)")
+            let marksNew = previous.marksNew(kind, by: metric)
+            Group {
+                if marksNew {
+                    Text("\(arrows) · \(Image(systemName: "sparkle")) new")
+                } else {
+                    arrows
+                }
+            }
+            .font(EnsembleDesign.Typography.cardMetadata)
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
+            .accessibilityLabel("Arrows show moves since \(name)\(marksNew ? "; a sparkle marks a new entry" : "").")
+            .accessibilityIdentifier(StatsIdentifiers.movementFootnote)
+        }
+    }
+}
+
+/// "All Sources" or one enabled source; the choice filters every number on Stats. Shown on Stats itself, and only
+/// when there is more than one source to choose; the pages below it say when a filter is on.
 struct StatsSourceMenu: View {
     let viewModel: StatsViewModel
     @Environment(DependencyContainer.self) private var deps
