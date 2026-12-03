@@ -45,7 +45,7 @@ import AppKit
 /// The memory actions that change what another person did (`memoryshare`, `memoryunshare`, `memoryadd`,
 /// `memoryremove&user=`) then fetch, standing in for the push a device would get.
 ///
-/// Titles must start with "ZZ Test", and only playlists titled that way can be edited
+/// Titles of the live actions must start with "ZZ Test" (the memory ones take any title), and only playlists titled that way can be edited
 /// or deleted. Nothing runs while the main iCloud Sync switch is off.
 public enum CloudPlaylistDebugRoute {
     @MainActor private static var tail: Task<Void, Never>?
@@ -128,7 +128,7 @@ public enum CloudPlaylistDebugRoute {
         case .memoryhold:
             break
         case .memoryremove:
-            let title = try testTitle(query["title"])
+            let title = try memoryTitle(query["title"])
             if let delay = Double(query["delay"] ?? ""), delay > 0 { try await Task.sleep(for: .seconds(delay)) }
             if let user = query["user"] {
                 try await service.memoryCloud?.removeFirstSong(user: user, from: title)
@@ -143,7 +143,7 @@ public enum CloudPlaylistDebugRoute {
             let result = try await service.remove([first.recordName], from: summary.id, generation: detail.generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory removed count=\(result.removed.count)")
         case .memoryadd:
-            let title = try testTitle(query["title"])
+            let title = try memoryTitle(query["title"])
             try await service.memoryCloud?.add(
                 user: query["user"] ?? CloudPlaylistService.memoryUsers[0], to: title,
                 items: sampleItems(prefix: query["songs"] ?? title, count: Int(query["count"] ?? "") ?? 1)
@@ -151,13 +151,13 @@ public enum CloudPlaylistDebugRoute {
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory added")
         case .memoryshare:
-            let title = try testTitle(query["title"])
+            let title = try memoryTitle(query["title"])
             let access: CloudPlaylistAccess = query["permission"] == "view" ? .view : .edit
             await service.memoryCloud?.share(title: title, with: query["with"] ?? "", access: access)
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory shared access=\(access.rawValue)")
         case .memoryunshare:
-            await service.memoryCloud?.unshare(title: try testTitle(query["title"]), with: query["with"], as: query["user"])
+            await service.memoryCloud?.unshare(title: try memoryTitle(query["title"]), with: query["with"], as: query["user"])
             await service.refresh(.debug)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG memory unshared")
         case .memoryuser:
@@ -263,6 +263,12 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG detail items=\(detail.snapshot.items.count)")
         }
         EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG playlists count=\(service.playlists.count)")
+    }
+
+    /// The memory cloud holds no real data, so any title will do.
+    private static func memoryTitle(_ title: String?) throws -> String {
+        guard let title, !title.isEmpty else { throw DebugRouteError.titleMustStartWithZZTest }
+        return title
     }
 
     private static func testTitle(_ title: String?) throws -> String {
