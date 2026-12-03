@@ -840,6 +840,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     identity: hiddenIdentity
                 )
             }
+
+            configuration.menuInfo
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
@@ -866,6 +868,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 Divider()
                 editing
             }
+
+            configuration.menuInfo
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }

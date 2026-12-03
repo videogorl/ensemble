@@ -806,7 +806,9 @@ public struct SearchView: View {
                 } label: {
                     Label("Unpin", systemImage: EnsembleDesign.Icon.unpin)
                 }
+                MediaMenuInfoSections.pinned(pin, among: [], deps: deps)
             }
+            .prefetchingMenuStats { .pinned(pin, among: [], deps: $0) }
             .opacity(pinnedVM.draggingPinId == pin.id ? 0.1 : 1.0)
             .accessibilityIdentifier("search.pin.\(pin.id)")
 

@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleCore
 import EnsembleDomain
 import SwiftUI
@@ -37,7 +38,7 @@ enum MediaMenuInfo {
             let songs = count(trackCount, "song")
             rows.append(MediaMenuInfoRow(
                 title: stats.albumCount.map { "\(count($0, "album")), \(songs)" } ?? songs,
-                subtitle: trackCount > 0 ? MediaFormatters.collectionDuration(stats.duration) : nil
+                subtitle: stats.duration > 0 ? MediaFormatters.collectionDuration(stats.duration) : nil
             ))
         } else {
             rows.append(MediaMenuInfoRow(title: MediaFormatters.trackClock(stats.duration)))
@@ -156,6 +157,33 @@ extension MediaMenuInfoSections {
         ) {
             try await .playlist(playlists, repository: deps.playlistRepository)
         }
+    }
+
+    /// A pinned item. A pinned playlist that is one copy of a merged playlist in `playlists` covers every copy,
+    /// as its menu does.
+    @MainActor
+    static func pinned(_ pin: ResolvedPin, among playlists: [Playlist], deps: DependencyContainer) -> MediaMenuInfoSections {
+        switch pin {
+        case .artist(let artist, _): .artists([artist], deps: deps)
+        case .mergedArtist(let displayArtist, _): .artists(displayArtist.artists, deps: deps)
+        case .album(let album, _): .albums([album], deps: deps)
+        case .mergedAlbum(let displayAlbum, _): .albums(displayAlbum.albums, deps: deps)
+        case .playlist(let playlist, _):
+            .playlists(
+                DisplayPlaylist.displayedGroup(
+                    for: playlist,
+                    among: playlists,
+                    preferences: deps.settingsManager.mergingPreferences
+                ).flatMap { $0.isMerged ? $0.playlists : nil } ?? [playlist],
+                deps: deps
+            )
+        case .mergedPlaylist(let displayPlaylist, _): .playlists(displayPlaylist.playlists, deps: deps)
+        }
+    }
+
+    /// A Shared Playlist row: its song count. Its songs and their sources are read when its page opens.
+    static func sharedPlaylist(_ summary: CloudPlaylistSummary) -> MediaMenuInfoSections {
+        MediaMenuInfoSections(sourceKeys: [], stats: .songCount(summary.itemCount))
     }
 }
 

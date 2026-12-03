@@ -2037,6 +2037,27 @@ Still owed:
 - Item 6 of the stage 1 list: two participants, one removed.
 - Playback of a joined playlist on an iPhone (played on the Apple TV only).
 
+### iCloud sync state per environment, 2026-12-03 (iPhone SE, Development)
+
+Commit `2f913b0f`: every `EnsembleCloud` store keeps its files under `EnsembleCloud/Development` or
+`EnsembleCloud/Production`, chosen from how the build was signed.
+
+Checked on the SE with a development-signed build over an install that had the old files:
+
+- The app created `EnsembleCloud/Development/` (settings, listening, `Playlists/`) and left the old files
+  at the root of `EnsembleCloud` untouched.
+- Settings started with no saved state and fetched 7 records. Listening sync found no saved account,
+  queued the device's one day again and sent it with no failed saves. The Shared Playlists launch fetch
+  finished with no error.
+
+Still owed:
+
+- The first TestFlight build on an iPhone and on the Mac: the app container gets
+  `EnsembleCloud/Production/`, and a development build installed afterwards goes back to `Development`
+  without sending anything to Production.
+- A second launch of the same build reuses its saved state (the log reads `savedState=true`).
+- Apple Watch and Apple TV: not run with this change.
+
 ## Stats: Deep Cuts and Taste vs the Charts
 
 Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account
@@ -2167,3 +2188,15 @@ never run on a simulator or device. Owed on the iPhone:
   average and a trend line only (no total). Share card: a long song title wraps to two lines or shrinks; check three
   long titles with a long artist name for overlap with the album block.
 
+On 2026-12-03 Stats reached every item menu. On an iOS 27.0 simulator the following menus showed Stats:
+- an album page's ⋯ menu ("18 songs, 55 min", matching the header once lengths were cut to whole minutes the same way)
+- a merged playlist's page and row ("30 songs, 2 hr 27 min", matching the header; it had counted only songs from
+  synced libraries, "3 songs")
+- the Now Playing ⋯ menu
+- a Shared Playlist row ("4 songs") and its page ⋯ menu ("4 songs, 12 min"), from the in-memory iCloud
+- a Search pin
+
+Still owed:
+- iPhone: the same menus on a real library.
+- iPad: the mini player's ⋯ popover rows (the iPhone shows no ⋯ there).
+- Mac: the mini player's ⋯ menu, and a Shared Playlist's sidebar row.

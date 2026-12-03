@@ -71,6 +71,9 @@ These hold for every agent and thread; a request in the current conversation can
   Bluetooth route (there are HomePods in the house), and lock it when done.
 - **Minibar:** its audio output cannot be muted; do not start playback on the Mac.
 - **App Store Connect:** read-only, and touch no other browser tabs.
+- **iCloud environments:** a development-signed build uses Development iCloud and keeps its sync state apart from a
+  TestFlight build's. Never add the Production environment entitlement to a development build on a device with real
+  data: the app cannot see that override on iOS and would send Development state to Production.
 - End a device report with what you left behind: installed build, songs or playlists added, playback state, lock state.
 
 ## Assign Isolated Lanes

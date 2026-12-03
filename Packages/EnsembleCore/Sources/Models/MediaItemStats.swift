@@ -24,8 +24,13 @@ public struct MediaItemStats: Equatable, Sendable {
         )
     }
 
+    /// A collection whose songs aren't read yet, such as a Shared Playlist in a list.
+    public static func songCount(_ count: Int) -> MediaItemStats {
+        MediaItemStats(trackCount: count, albumCount: nil, duration: 0, playCount: nil, downloadedCount: 0)
+    }
+
     /// A collection: `songs` are the copies that play once merged, `allCopies` every source's copy.
-    static func collection(
+    public static func collection(
         songs: [Track],
         allCopies: [Track],
         albumCount: Int? = nil,
@@ -34,9 +39,9 @@ public struct MediaItemStats: Equatable, Sendable {
         MediaItemStats(
             trackCount: songs.count,
             albumCount: albumCount,
-            // Whole seconds: a sum of fractional lengths changes with the songs' order, and a reload that only
-            // reorders them must compare equal, or an open menu rebuilds and jumps back to its top.
-            duration: songs.reduce(0) { $0 + $1.duration }.rounded(),
+            // Whole seconds, cut off as page headers cut them: a sum of fractional lengths changes with the songs'
+            // order, and a reload that only reorders them must compare equal, or an open menu jumps back to its top.
+            duration: songs.reduce(0) { $0 + $1.duration }.rounded(.down),
             playCount: countsPlays ? allCopies.reduce(0) { $0 + $1.playCount } : nil,
             downloadedCount: songs.filter { $0.localFilePath != nil }.count
         )
@@ -83,7 +88,8 @@ public struct MediaItemStats: Equatable, Sendable {
         _ playlists: [Playlist],
         repository: PlaylistRepositoryProtocol
     ) async throws -> MediaItemStats {
-        let tracks = try await DisplayPlaylist.resolvedTracks(for: playlists, using: repository)
+        // Every song the page lists, including those from a library this device doesn't sync.
+        let tracks = try await DisplayPlaylist.resolvedItems(for: playlists, using: repository).map(\.track)
         return .collection(songs: tracks, allCopies: tracks, countsPlays: false)
     }
 }

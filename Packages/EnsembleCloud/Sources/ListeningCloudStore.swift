@@ -258,10 +258,16 @@ public actor ListeningCloudStore: CloudZoneHandler {
         if state.accountID != account {
             EnsembleCloudLogger.info("Listening cloud: new iCloud account; forgetting the server state, keeping the local log")
             epoch += 1
-            state.resetForAccount(account)
+            let resetEpoch = epoch
+            // The account is saved only after this device's days are queued again, so a quit in
+            // between runs the reset again instead of leaving older days unsent.
+            state.resetForAccount(nil)
             persist()
             if let engine { rejoin(engine) }
             await resetHandler?()
+            guard epoch == resetEpoch else { return verified }
+            state.accountID = account
+            persist()
         }
         // Every verification, including the same account after a sign-out and in again, makes sure
         // the engine routes this zone here and queues its pending work.

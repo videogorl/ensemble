@@ -60,17 +60,47 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: average per day and scale to a week (seconds over the half's days × 7), or start the first bar on the
   calendar week.
 
-## Confirmed: saved iCloud sync state is not kept per environment (2026-12-03)
+## Confirmed: simulator hot reload loses debug launch state and misses a relaunch (2026-12-03)
 
-- Evidence: iPhone SE, a Debug build switched from Development to Production iCloud on the same install
-  (build `202612030801.1842`). The first launch logged "Listening cloud: sent 0 saved, 1 failed saves" and
-  "Settings cloud: sent [], 1 failed", then sent one listening day two seconds later. The saved engine
-  state (`SettingsCloudStore` `engineState`, and the listening store's) has no environment in its key.
-- Impact: a device that moves between a Debug build and a TestFlight build carries one environment's sync
-  state and unsent records into the other. Felicity's own devices do this. An unsent "listening cleared"
-  record made in Development would reach Production.
-- Next step: key the saved state by container environment, or drop it when the environment changes. Until
-  then, do not point a Debug build at Production on a device with real data.
+Evidence: after `scripts/hot_reload.py install`, a Device MCP relaunch with `ENSEMBLE_AUTOMATION_MODE=1` and
+`ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1` seeded a Shared Playlist. After the first reload the
+`memoryseed` route logged "requires the memory transport" and the seeded playlist was gone. Relaunching without
+running `install` again made `warmup` fail with "ps failed": it reads the first `watching` event in `events.jsonl`,
+which belongs to the exited process, and the first warmup had deleted the marker file.
+Impact: checks that rely on the memory iCloud or other launch-time debug state can't use a reload, and every
+relaunch needs `install` again.
+Next: have warmup take the newest `watching` event, and find which part of the reload recreates the dependency
+container without the launch environment.
+
+## Confirmed: a Clear of listening history made under one iCloud environment still shapes the other (2026-12-03)
+
+- Evidence: code reading, raised by an independent review of the per-environment sync folders. The Clear
+  cutoff is one `UserDefaults` value (`SettingsManager.listeningHistoryClearedAt`) and the listening log is one
+  local database. `ListeningSyncService.payload(forDay:)` filters uploads by that cutoff and `apply` refuses
+  older rows. After a Clear in a development build, a TestFlight build re-sends this device's last three days
+  without the cleared plays, with a valid record tag, and refuses Production's older rows for good.
+- Impact: only a device that moves between development and TestFlight builds, and only after a Clear. The
+  Clear marker itself no longer crosses environments.
+- Next step: decide whether a Clear should hold across environments. If not, keep the cutoff used for iCloud
+  reconciliation per environment (`CloudEnvironment`).
+
+## Confirmed by code trace: a listening upload can replace this device's own day with fewer plays (2026-12-03)
+
+- Evidence: not seen in a run, and no test reproduces it: `ListeningCloudStore` only runs against real
+  CloudKit. In the code, `readZoneDirectly` and `fetched` keep an own day's record tag (`receiveOwn`) before
+  its rows are merged into the local log, and `nextBatch` builds an upload from the log without looking at
+  `state.unapplied`. With the tag, that upload saves over the server's copy instead of meeting the conflict
+  path that merges first. A newer-schema record keeps its tag the same way, although `handleFailedSave`
+  refuses to write over one.
+- Impact: narrow. It needs a queued day whose server copy has rows the log lacks: a reinstall (the author
+  ID survives in the Keychain; the last 3 days are queued at every start) or another install sharing the
+  author ID. The loss is certain when the merge fails (a database error). Otherwise it is a short race
+  while the app's own zone read merges a page, and the next launch within 3 days uploads the merged rows
+  again. A newer-schema day is replaced only after a downgrade, or with mixed versions sharing an author ID.
+- Next step (proposed 2026-12-03, not approved): hold a day in `nextBatch` while its name is in
+  `state.unapplied`, have `readZoneDirectly` hand its days over through `apply` so they are tracked the
+  same way, and skip `receiveOwn` for a newer-schema record. One `ListeningCloudState` test for the hold.
+  Do it before listening sync gets a schema 2.
 
 ## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
 

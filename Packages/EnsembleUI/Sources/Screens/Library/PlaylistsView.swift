@@ -541,6 +541,7 @@ public struct PlaylistsView: View {
             SharedPlaylistEditButtons(
                 target: target, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
             )
+            MediaMenuInfoSections.sharedPlaylist(target.summary)
         }
     }
 
@@ -983,7 +984,8 @@ public struct PlaylistDetailView: View {
                             )
                         ),
                         hiddenCandidates: viewModel.playlist.hiddenCandidate(deps: deps).map { [$0] } ?? [],
-                        hiddenIdentity: HiddenMediaIdentity(viewModel.playlist)
+                        hiddenIdentity: HiddenMediaIdentity(viewModel.playlist),
+                        menuInfo: .playlists([viewModel.playlist], deps: deps)
                     ),
                     initialArtworkImage: initialArtworkImage
                 )

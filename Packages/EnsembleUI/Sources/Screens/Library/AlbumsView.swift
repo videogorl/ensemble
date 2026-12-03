@@ -399,6 +399,7 @@ public struct AlbumDetailView: View {
                 hiddenCandidates: displayAlbum.albums.compactMap { $0.hiddenCandidate(deps: deps) },
                 hiddenIdentity: displayAlbum.isMerged ? nil : HiddenMediaIdentity(album),
                 includesHidden: includesHidden,
+                menuInfo: .albums(displayAlbum.albums, deps: deps),
                 footerContent: AnyView(albumMetadataFooter),
                 supplementalLoad: {
                     await viewModel.loadAlbumDetail()

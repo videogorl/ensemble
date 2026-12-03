@@ -1155,7 +1155,7 @@ public struct SidebarView: View {
                 type: pinnedItem.type.rawValue
             ))
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
         case .mergedArtist(let displayArtist, let pinnedItems):
             let pinnedItem = pinnedItems[0]
@@ -1171,7 +1171,7 @@ public struct SidebarView: View {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
         case .album(let album, let pinnedItem):
             Label {
@@ -1191,7 +1191,7 @@ public struct SidebarView: View {
                 type: pinnedItem.type.rawValue
             ))
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
         case .mergedAlbum(let displayAlbum, let pinnedItems):
             let pinnedItem = pinnedItems[0]
@@ -1208,7 +1208,7 @@ public struct SidebarView: View {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
         case .playlist(let playlist, let pinnedItem):
             Label {
@@ -1228,7 +1228,7 @@ public struct SidebarView: View {
                 type: pinnedItem.type.rawValue
             ))
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
 
         case .mergedPlaylist(let displayPlaylist, let pinnedItems):
             Label {
@@ -1261,27 +1261,7 @@ public struct SidebarView: View {
                 type: pinnedItems[0].type.rawValue
             ))
             .contextMenu { sidebarPinContextMenu(pin) }
-            .prefetchingMenuStats { sidebarPinMenuInfo(pin, deps: $0) }
-        }
-    }
-
-    private func sidebarPinMenuInfo(_ pin: ResolvedPin, deps: DependencyContainer) -> MediaMenuInfoSections {
-        switch pin {
-        case .artist(let artist, _): .artists([artist], deps: deps)
-        case .mergedArtist(let displayArtist, _): .artists(displayArtist.artists, deps: deps)
-        case .album(let album, _): .albums([album], deps: deps)
-        case .mergedAlbum(let displayAlbum, _): .albums(displayAlbum.albums, deps: deps)
-        case .playlist(let playlist, _):
-            // Matches the menu, which covers every copy when the pinned playlist is one copy of a merged one.
-            .playlists(
-                DisplayPlaylist.displayedGroup(
-                    for: playlist,
-                    among: playlistsVM.playlists,
-                    preferences: deps.settingsManager.mergingPreferences
-                ).flatMap { $0.isMerged ? $0.playlists : nil } ?? [playlist],
-                deps: deps
-            )
-        case .mergedPlaylist(let displayPlaylist, _): .playlists(displayPlaylist.playlists, deps: deps)
+            .prefetchingMenuStats { .pinned(pin, among: playlistsVM.playlists, deps: $0) }
         }
     }
 
@@ -1502,6 +1482,7 @@ public struct SidebarView: View {
                     SharedPlaylistEditButtons(
                         target: sharedTarget, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
                     )
+                    MediaMenuInfoSections.sharedPlaylist(sharedTarget.summary)
                 }
             }
             .if(sharedTarget?.canDelete == true) { row in

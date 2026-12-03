@@ -1,4 +1,3 @@
-import EnsembleSupport
 import Foundation
 
 /// Shared Playlists' local JSON files: `account.json` at the root, then one folder per
@@ -9,14 +8,7 @@ struct CloudPlaylistFiles: Sendable {
     let root: URL
 
     static var defaultRoot: URL {
-        #if DEBUG
-        let name = "Playlists-Debug"
-        #else
-        let name = "Playlists"
-        #endif
-        return EnsembleDirectories.applicationSupport
-            .appendingPathComponent("EnsembleCloud", isDirectory: true)
-            .appendingPathComponent(name, isDirectory: true)
+        SettingsCloudStore.defaultDirectory.appendingPathComponent("Playlists", isDirectory: true)
     }
 
     func loadAccount() -> CloudPlaylistAccount? {
