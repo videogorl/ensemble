@@ -231,13 +231,11 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 15))
         let search = app.searchFields.firstMatch
         search.tap()
-        search.typeText("ZZ Test C")
+        search.typeText("ZZ Test C\n")  // Return puts the keyboard away, which hides the toolbar's Close
         let pickerRows = app.descendants(matching: .any)
         XCTAssertTrue(pickerRows["playlistPicker.shared.\(owned)"].waitForExistence(timeout: 15))
         XCTAssertFalse(pickerRows["playlistPicker.shared.\(shared)"].exists)
-        // With the search focused, the toolbar's Close can read Cancel; dismiss the search, then the sheet.
-        app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Cancel"])).firstMatch.tap()
-        if close.waitForExistence(timeout: 3) { close.tap() }
+        close.tap()
 
         link("debug/cloud-playlists?action=memoryadd&title=\(sharedTitle)&user=user-a&songs=Remote")
         XCTAssertTrue(app.staticTexts["Remote Song 1"].waitForExistence(timeout: 20))
