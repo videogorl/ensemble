@@ -254,7 +254,7 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
         if let artist = currentItems.artists[entry.id] {
-            navigationCoordinator.routeLink(to: .artistDetail(artist, includesHidden: true)) { card }
+            navigationCoordinator.routeLink(to: .artistDetail(artist)) { card }
                 .buttonStyle(.plain)
         } else {
             card
