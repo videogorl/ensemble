@@ -5,6 +5,18 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: simulator hot reload loses debug launch state and misses a relaunch (2026-12-03)
+
+Evidence: after `scripts/hot_reload.py install`, a Device MCP relaunch with `ENSEMBLE_AUTOMATION_MODE=1` and
+`ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_MEMORY=1` seeded a Shared Playlist. After the first reload the
+`memoryseed` route logged "requires the memory transport" and the seeded playlist was gone. Relaunching without
+running `install` again made `warmup` fail with "ps failed": it reads the first `watching` event in `events.jsonl`,
+which belongs to the exited process, and the first warmup had deleted the marker file.
+Impact: checks that rely on the memory iCloud or other launch-time debug state can't use a reload, and every
+relaunch needs `install` again.
+Next: have warmup take the newest `watching` event, and find which part of the reload recreates the dependency
+container without the launch environment.
+
 ## Confirmed: a Clear of listening history made under one iCloud environment still shapes the other (2026-12-03)
 
 - Evidence: code reading, raised by an independent review of the per-environment sync folders. The Clear

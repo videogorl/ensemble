@@ -2113,3 +2113,16 @@ Sources, menu rows had no icons, and a Viva Las Vengeance album menu stayed wher
 back to the top before, from a song-length total that changed with the songs' order).
 - iPad and Mac: sidebar pin menus show Stats on first open.
 - Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.
+
+On 2026-12-03 Stats reached every item menu. On an iOS 27.0 simulator the following menus showed Stats:
+- an album page's ⋯ menu ("18 songs, 55 min", matching the header once lengths were cut to whole minutes the same way)
+- a merged playlist's page and row ("30 songs, 2 hr 27 min", matching the header; it had counted only songs from
+  synced libraries, "3 songs")
+- the Now Playing ⋯ menu
+- a Shared Playlist row ("4 songs") and its page ⋯ menu ("4 songs, 12 min"), from the in-memory iCloud
+- a Search pin
+
+Still owed:
+- iPhone: the same menus on a real library.
+- iPad: the mini player's ⋯ popover rows (the iPhone shows no ⋯ there).
+- Mac: the mini player's ⋯ menu, and a Shared Playlist's sidebar row.
