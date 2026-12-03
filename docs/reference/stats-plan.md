@@ -146,11 +146,29 @@ hundred records per device instead of ten thousand. Other devices' days are upse
   change token (applied by row id, so overlap with the engine's delivery is harmless; the token moves only past
   pages that were applied, and deletions are ignored). It runs with the settings refresh, not more often.
 - Listening History off: nothing is recorded, so nothing new uploads; downloads are still applied.
-- Clear: deletes this device's day records from iCloud (including days whose first save was still queued; the
-  deletes survive a sign-out) and its local rows. Other devices' records stay. Downloaded
-  rows dated at or before the cleared-at time are not applied. Nothing is ever deleted or cleared from an
-  unavailable or partial CloudKit response, a remote deletion, an account change or a deleted zone; those only
-  make this device upload its days again.
+- Clear is global through one `ListeningCleared` record named `cleared-at` in the zone, holding one date. Nothing
+  is ever deleted from CloudKit. Clear here removes the local rows up to the cutoff (unchanged), then saves
+  marker = max(known, cutoff) and queues this device's uploaded days again, so they re-upload without the cleared
+  plays (a day left empty uploads an empty record). The later date always wins: on a save conflict the resend is
+  max(server, ours), so the marker only moves forward.
+- A device that reads a later marker from a fetched record (the engine's or the direct read; markers are processed
+  before the days of the same page) runs the same local clear to that date, imported and synced copies included,
+  raises its cutoff first, and queues its days again. A marker later than the reader's now counts as now. The
+  marker is remembered only after the clear succeeded, so an interrupted one repeats.
+  A play at or before the cutoff is never applied, whatever order records arrive in (the cutoff is read inside the
+  write). A missing marker, an error, an empty or partial answer, a deleted record or zone, or an account change never
+  clears anything; a deleted zone only sends the known marker and the days again.
+- The saved state names the iCloud account it belongs to (a SHA-256 of the user record name, read before the zone
+  is registered with the engine). A different or unknown account resets the change token, record tags and the
+  known marker, without touching local rows or the local cutoff and without sending anything derived from the old
+  state, and queues this device's days. Until the account is known nothing is sent, applied or read; the direct
+  read checks the state's epoch before it commits rows. A Clear made while the account is unknown stays local: its
+  marker is never queued or adopted into the account that turns up later. The local cutoff only moves forward
+  (`max(existing, new)`), Clear is published before the local rows are deleted, a marker whose local clear failed is
+  read again (the direct read's token stays behind it), only the canonical marker record is read, and a deleted
+  marker record is sent again.
+- An older `listening-cloud.json` with queued deletes loads; they are ignored, and deletes queued on the shared
+  engine for this zone are removed when the zone joins.
 
 ### 4.5 Screens
 
@@ -206,7 +224,7 @@ Each step lands on `develop` and is useful alone.
 | 2. Plex import | The connector capability, paging, cursor, account filter, double-count rule. | A test against saved history pages; a live import from the local server matches the 2026-11-30 counts within the double-count rule. |
 | 3. Stats | `StatsService`, Stats screen, Top 100 list pages with the library list header (Play, Shuffle, Radio), the tab and the Home card. | Service tests on a fixed log; scripted UI test opens Stats, changes range, opens Top Songs and starts playback. |
 | 4. Insights | The Insights screen and its cards, card details, reorder and hide. | Service tests per card; scripted UI test. |
-| 5. iCloud | The listening zone and per-day records. **Built, switched off** (`ListeningSyncService.isAvailable = false`): Clear over iCloud is to be redesigned around a per-device cleared-at marker. The code stays compiled and tested; nothing reads, writes or deletes in the `EnsembleListening` zone while it is off. | Two-device check: play on one, see it on the other (waiting on the redesign). |
+| 5. iCloud | The listening zone and per-day records, with Clear everywhere through a forward-only `cleared-at` marker (no CloudKit deletes). Behind the same iCloud availability and switch gate as before. | Two-device check: play on one, see it on the other; Clear on one empties both. |
 | 6. Apple Music | Count-change rows; optional "Apple Music Replay" shelf from `music-summaries` that hides itself when the call fails. | iPhone check with the real account (Apple Music is not a Mac source). Replay shelf is songs only, playable as catalog tracks. |
 | 7. Extras | Top playlists and stations, orbit and milestones (built, simulator and device checks owed), then highlight reel and share image (built, simulator and device checks owed), iPad and Mac polish, widget and watch. | Per feature. |
 
@@ -273,8 +291,44 @@ check. Physical iPhone checks owed by each step go in
   neither, the snapshot stays. A pure song-title rename therefore does not carry to past plays. An empty name, or the app's "Unknown Album" / "Unknown Artist" placeholder, never replaces a stored one. The artist is read from the
   album's artist row first. Apple Music's library API does not expose the album artist, so Apple plays keep the
   artist they were recorded with. The scan runs when a committed library sync changed artists, albums or tracks (a rejected stale apply does not count, and genres alone do not), and once per launch after a scan that completed.
-  A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and a day's save never cancels
-  the delete the Clear queued unless that day has plays after it.
+  A Clear is final for iCloud: nothing at or before its cutoff is ever uploaded, and the marker removes the plays
+  from the other devices.
+
+### Apple Music catalog insights (Deep Cuts, Taste vs the Charts)
+
+Two Insights cards, built on `AppleMusicCatalogInsightsLoader` (pure parts in `StatsCatalogInsights`), present only
+while an Apple Music source is enabled and MusicKit is authorized, never in the reel or share image. Owner's decisions:
+they cover all listening in the period and source scope, Plex included, matched to Apple's catalog by name ("Yes, all
+listening"); Deep Cuts shows an overall share, the standout artist, and a per-artist list; Charts compares with the
+country chart and the global one. Hidden media is never looked up or shown.
+
+- **Deep Cuts.** The period's top 20 artists by minutes, kept if they have at least 10 minutes over 3 songs and are not
+  hidden; the first 8 are looked up. Each: a catalog artist search by name (5 results), accepted only when its
+  `StatsArtistKey` equals ours; then one `MusicCatalogResourceRequest<Artist>` for `topSongs`, read on with up to 4
+  `nextBatch` calls until 50 songs (Apple's first batch is short, so a hit was counted as a deep cut). N, the songs
+  Apple returned (at most 50), is what a deep cut is judged against and is named on the detail. The artist's played
+  songs are merged by normalized title (case, accents, punctuation, "(Remastered 2011)", "- Single Version",
+  "(feat. X)" removed; live and acoustic kept apart) so a credit variant is one song, shown under the shortest title.
+  A song is a deep cut when its *base* title, which also drops live/acoustic/demo/remix/edit/version/"from …" marks, is not
+  among Apple's N: a live take of a hit is not a deep cut, and a take of a non-top song is listed under its own title
+  (lead's decision, open to change). The share is minutes on deep cuts over minutes on the artist's 60 longest-heard
+  songs; the headline is the minutes-weighted share over matched artists plus the highest-share artist, named only
+  if it has at least 30 minutes over 5 songs (else the overall share alone). Fewer than 2 matched artists: no card.
+  At most 8 searches, 8 fetches and 32 further batches (48 requests, one at a time) per load; Apple's answers are kept for the session by artist, so a new period
+  only looks up artists not seen yet, and the card itself is worked out again each load. A failed lookup is not kept.
+- **Taste vs the Charts.** The top 50 songs and top 25 artists by minutes (hidden left out) against the user's
+  storefront chart (`MusicCatalogChartsRequest` `.mostPlayed`, songs, 50 a page via `limit`/`offset`, up to 4 pages: the
+  SDK exposes both; the 50 cap is Apple's documented maximum, not checkable in the SDK) and the daily global top. A song matches on normalized title plus the
+  same artist, or an artist who is part of the chart's credit ("Zedd" on "Zedd, Alessia Cara"); an artist matches when
+  any chart credit names them. Charts are cached for six hours; they are today's, not the period's, and the detail says so.
+  The SDK does not say what `.dailyGlobalTop` returns for songs: Apple publishes it as a playlist chart ("Top 100:
+  Global"). The loader asks for songs and playlists together and, when the song chart is empty, reads the first playlist's
+  tracks as the ranking (one more request). Both shapes loaded on a real account (first device run); the detail also
+  names the top artists on each chart with their best position.
+- **Privacy.** Only the artists' names go to Apple (the searches); the charts comparison is done on the device.
+  `app-policies/listening-history.md` carries the invariant. Logs hold counts and error codes only.
+- **Platforms.** MusicKit catalog calls follow the existing Apple catalog gating (`#if os(iOS) || os(tvOS)`); on macOS
+  the loader reports itself unavailable and the cards are absent.
 
 ## 7. Risks
 

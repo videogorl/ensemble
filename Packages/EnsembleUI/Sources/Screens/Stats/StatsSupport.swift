@@ -258,9 +258,33 @@ struct RankMovementMarker: View {
                 Color.clear
             }
         }
-        .frame(width: width)
+        .frame(width: width, height: 12)
         .accessibilityHidden(symbol == nil)
         .accessibilityLabel(movement.accessibilityText(for: period) ?? "")
+    }
+}
+
+/// A rank and its movement mark stacked on a material chip, for laying over artwork. The mark is left out
+/// for an entry that did not move, so the chip hugs the numeral.
+struct RankBadge: View {
+    let rank: Int
+    let movement: RankMovement
+    let period: StatsPeriod
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("\(rank)")
+                .font(.footnote.weight(.heavy).monospacedDigit())
+                .foregroundColor(EnsembleDesign.Color.primaryText)
+            if movement != .same {
+                RankMovementMarker(movement: movement, period: period, width: 14)
+            }
+        }
+        .padding(.horizontal, EnsembleDesign.Spacing.xs + 2)
+        .padding(.vertical, EnsembleDesign.Spacing.xs)
+        .frame(minWidth: 26)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card / 2, style: .continuous))
+        .padding(EnsembleDesign.Spacing.sm)
     }
 }
 
@@ -279,13 +303,14 @@ struct StatsRankedRowLabel: View {
 
     var body: some View {
         HStack(spacing: EnsembleDesign.Spacing.md) {
-            HStack(spacing: 0) {
+            // One column: the rank numeral with its movement mark stacked beneath, both centred.
+            VStack(spacing: 0) {
                 Text("\(rank)")
                     .font(.title3.weight(.bold).monospacedDigit())
                     .foregroundColor(EnsembleDesign.Color.accent)
-                    .frame(width: 28)
                 RankMovementMarker(movement: movement, period: period)
             }
+            .frame(width: 32)
             StatsEntryArtwork(kind: kind, entry: entry, items: items, size: .tiny, dimension: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.title)
@@ -381,23 +406,49 @@ struct StatsSourceMenu: View {
 
     private var sources: [(key: String, label: String)] { Self.sources(in: deps) }
 
+    /// The enabled sources by server, each with its libraries named by library alone; Apple Music is one row
+    /// of its own under no server.
+    private var serverSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
+        var sections: [(id: String, title: String?, libraries: [(key: String, name: String)])] = []
+        for source in deps.accountManager.enabledSources() {
+            let key = source.compositeKey
+            guard let presentation = deps.accountManager.sourcePresentation(for: key) else { continue }
+            let isAppleMusic = source.type == .appleMusic
+            let id = isAppleMusic ? key : "\(source.accountId)|\(source.serverId)"
+            let name = isAppleMusic ? presentation.serverName : presentation.libraryName
+            if let index = sections.firstIndex(where: { $0.id == id }) {
+                sections[index].libraries.append((key, name))
+            } else {
+                let title = isAppleMusic ? nil : DemoModeRedaction.serverName(
+                    presentation.serverName, isEnabled: deps.settingsManager.demoModeEnabled
+                )
+                sections.append((id, title, [(key, name)]))
+            }
+        }
+        return sections
+    }
+
+    /// One menu row with the native checkmark. Rows are toggles, not one `Picker`, because a picker in a
+    /// menu drops its section headers.
+    private func row(_ title: String, key: String?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { viewModel.sourceCompositeKey == key },
+            set: { isOn in if isOn { Task { await viewModel.select(sourceCompositeKey: key) } } }
+        ))
+    }
+
     private var selectedLabel: String {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
 
-    private var sourceBinding: Binding<String?> {
-        Binding(
-            get: { viewModel.sourceCompositeKey },
-            set: { key in Task { await viewModel.select(sourceCompositeKey: key) } }
-        )
-    }
-
     var body: some View {
         Menu {
-            Picker("Source", selection: sourceBinding) {
-                Text("All Sources").tag(String?.none)
-                ForEach(sources, id: \.key) { source in
-                    Text(source.label).tag(String?.some(source.key))
+            row("All Sources", key: nil)
+            ForEach(serverSections, id: \.id) { section in
+                Section {
+                    ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
+                } header: {
+                    if let title = section.title { Text(title) }
                 }
             }
         } label: {
@@ -410,5 +461,35 @@ struct StatsSourceMenu: View {
             .font(EnsembleDesign.Typography.chipLabel)
         }
         .accessibilityIdentifier(StatsIdentifiers.sourceMenu)
+    }
+}
+
+// MARK: - Time-of-day sky
+
+extension StatsTimeOfDay {
+    /// The sky behind the Listening Clock reel page, top to bottom. White text sits over it under the reel's usual scrim.
+    var gradientColors: [Color] {
+        switch self {
+        case .night: return [Color(red: 0.05, green: 0.06, blue: 0.20), Color(red: 0.12, green: 0.12, blue: 0.38)]
+        case .dawn: return [Color(red: 0.36, green: 0.25, blue: 0.62), Color(red: 0.93, green: 0.50, blue: 0.62)]
+        case .morning: return [Color(red: 0.98, green: 0.80, blue: 0.40), Color(red: 0.45, green: 0.72, blue: 0.95)]
+        case .midday: return [Color(red: 0.16, green: 0.50, blue: 0.95), Color(red: 0.42, green: 0.76, blue: 0.98)]
+        case .evening: return [Color(red: 0.98, green: 0.72, blue: 0.22), Color(red: 0.96, green: 0.42, blue: 0.22), Color(red: 0.74, green: 0.22, blue: 0.52)]
+        case .dusk: return [Color(red: 0.43, green: 0.24, blue: 0.62), Color(red: 0.12, green: 0.14, blue: 0.40)]
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass on iOS 26 and macOS 26 (the style the detail screens' actions use), a bordered button before it.
+    @ViewBuilder
+    func statsActionButtonStyle(prominent: Bool) -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            mediaDetailActionButtonStyle(role: prominent ? .primary : .secondary)
+        } else if prominent {
+            buttonStyle(.borderedProminent).tint(EnsembleDesign.Color.accent)
+        } else {
+            buttonStyle(.bordered)
+        }
     }
 }

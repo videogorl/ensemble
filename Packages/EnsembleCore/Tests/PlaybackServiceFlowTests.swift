@@ -38,6 +38,75 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.audioEngine?.stop()
     }
 
+    /// The reel's pause holds a token that only that pause's own end can use; an interruption giving it up leaves
+    /// closing the reel with nothing to resume.
+    func testExternalPreviewPauseHoldsATokenAnInterruptionReleases() async throws {
+        let service = await makeService()
+        let track = try makeTrack("previewed")
+        service.queue = [QueueItem(track: track)]
+        service.currentQueueIndex = 0
+        service.currentTrack = track
+        service.playbackState = .playing
+
+        let token = try XCTUnwrap(service.beginExternalPreview())
+        XCTAssertEqual(service.playbackState, .paused)
+        XCTAssertEqual(service.currentPauseReason, .system)
+        XCTAssertEqual(service.externalPreviewPause?.trackIdentity, track.playbackIdentity)
+        XCTAssertFalse(service.endExternalPreview(UUID(), resume: true), "a token that is not the claim's does nothing")
+        XCTAssertEqual(service.playbackState, .paused)
+
+        #if os(iOS)
+        // A call or Siri beginning is unusual: the reel's claim is given up, so closing resumes nothing.
+        service.handleAudioSessionInterruption(Notification(name: AVAudioSession.interruptionNotification, userInfo: [
+            AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+        ]))
+        XCTAssertNil(service.externalPreviewPause)
+        #else
+        service.releaseExternalPreview()
+        #endif
+        XCTAssertFalse(service.endExternalPreview(token, resume: true))
+        XCTAssertEqual(service.playbackState, .paused)
+    }
+
+    /// One reel owns the queue's pause at a time, and any transport intent or queue change takes the claim away,
+    /// so closing the reel resumes only a queue nothing else has touched.
+    func testExternalPreviewClaimHasOneOwnerAndEveryIntentReleasesIt() async throws {
+        let service = await makeService()
+        let a = try makeTrack("a")
+        let b = try makeTrack("b")
+        func startPaused() -> UUID? {
+            service.queue = [QueueItem(track: a), QueueItem(track: b)]
+            service.currentQueueIndex = 0
+            service.currentTrack = a
+            service.playbackState = .playing
+            return service.beginExternalPreview()
+        }
+
+        let first = try XCTUnwrap(startPaused())
+        XCTAssertNil(service.beginExternalPreview(), "a second reel does not own the pause")
+        XCTAssertEqual(service.externalPreviewPause?.token, first, "and does not overwrite the first reel's record")
+
+        // Clear Queue keeps the current item and its session, so only the explicit release protects it.
+        service.clearQueue()
+        XCTAssertFalse(service.endExternalPreview(first, resume: true), "Clear Queue ends the claim")
+        XCTAssertEqual(service.playbackState, .paused)
+
+        let second = try XCTUnwrap(startPaused())
+        service.seek(to: 1)
+        XCTAssertFalse(service.endExternalPreview(second, resume: true), "a seek ends the claim")
+
+        let third = try XCTUnwrap(startPaused())
+        service.pause()
+        XCTAssertFalse(service.endExternalPreview(third, resume: true), "a user pause ends the claim")
+
+        // Taking over (play from the lock screen) then closing the reel.
+        let fourth = try XCTUnwrap(startPaused())
+        service.releaseExternalPreview()  // what any resume does first
+        service.playbackState = .playing
+        XCTAssertFalse(service.endExternalPreview(fourth, resume: true), "takeover, then dismiss: nothing to resume")
+        XCTAssertEqual(service.playbackState, .playing)
+    }
+
     /// A source prune that empties the queue while a start is waiting on the engine abandons the start;
     /// it used to subscript the queue at index -1 and trap.
     func testPruneDuringStartAbandonsTheStart() async throws {

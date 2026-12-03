@@ -807,6 +807,7 @@ extension PlaybackService {
     }
 
     func resetHandoffForUserPlaybackIntent() {
+        releaseExternalPreview()
         startupCoordinator.recordMutation()
         _ = handoffCoordinator.handle(.explicitPlaybackStart, playbackState: playbackState)
     }
@@ -1326,6 +1327,7 @@ extension PlaybackService {
     }
 
     public func pause() {
+        releaseExternalPreview()
         Task { @MainActor [weak self] in
             self?.pauseInternally(source: .user)
         }
@@ -1333,6 +1335,8 @@ extension PlaybackService {
 
     @MainActor
     func pauseInternally(source: PlaybackHandoffCoordinator.CommandSource) {
+        // Anyone else pausing (a remote command, the user) takes the queue's pause for themselves.
+        if !isPausingForExternalPreview { releaseExternalPreview() }
         let outcome = handoffCoordinator.handle(
             .pauseRequested(source),
             playbackState: playbackState
@@ -1341,13 +1345,70 @@ extension PlaybackService {
     }
 
     public func resume() {
+        releaseExternalPreview()
         Task { @MainActor [weak self] in
             self?.resumeInternally(source: .user)
         }
     }
 
+    /// Pauses the queue for audio that plays outside it (the Stats highlight reel), keeping its place. Returns
+    /// the token of the claim when the queue was playing, which `endExternalPreview` needs to put it back; nil
+    /// when nothing was playing, or when another preview already holds the queue (a second reel window), whose
+    /// claim is left as it is. The pause is an ordinary one except that it does not top up the autoplay queue;
+    /// the queue, history, Now Playing and the listening log are not touched beyond it, and the preview's own
+    /// audio never goes through this service.
+    @MainActor
+    public func beginExternalPreview() -> UUID? {
+        guard liveExternalPreviewToken == nil,
+              playbackState == .playing || playbackState == .buffering, let track = currentTrack else { return nil }
+        isPausingForExternalPreview = true
+        pauseInternally(source: .system)
+        isPausingForExternalPreview = false
+        // After the pause, which may itself start a new session.
+        let token = UUID()
+        externalPreviewPause = (token, sessionGeneration, track.playbackIdentity)
+        return token
+    }
+
+    /// Ends the claim `token` names. With `resume`, the queue continues only if the claim is still live, which is
+    /// to say nothing has happened to the queue since: the same session and song, still paused, with no play,
+    /// pause, skip, seek, Clear Queue or source removal in between (each drops the claim), and the preview's
+    /// route still there. A stale or foreign token does nothing. Returns whether the queue was resumed.
+    @MainActor
+    @discardableResult
+    public func endExternalPreview(_ token: UUID, resume: Bool) -> Bool {
+        guard liveExternalPreviewToken == token else { return false }
+        externalPreviewPause = nil
+        guard resume, playbackState == .paused || playbackState == .buffering else { return false }
+        // The audio session the queue plays under, which the preview changed.
+        _ = ensureAudioSessionConfigured(mixWithOthers: currentTrack?.isAppleMusic == true)
+        resumeInternally(source: .system)
+        return true
+    }
+
+    /// Whether `token` is still the live claim.
+    public func isExternalPreviewLive(_ token: UUID) -> Bool { liveExternalPreviewToken == token }
+
+    /// The claim, only while it still describes the queue.
+    var liveExternalPreviewToken: UUID? {
+        guard let held = externalPreviewPause,
+              sessionGeneration == held.generation,
+              currentTrack?.playbackIdentity == held.trackIdentity else { return nil }
+        // Not the published state: MusicKit can publish `playing` for a moment after the pause, and anything that
+        // really started the queue again (play, skip, seek, Clear Queue) has released the claim.
+        return held.token
+    }
+
+    /// Drops the preview's claim: someone else is now steering the queue.
+    @MainActor
+    func releaseExternalPreview() {
+        externalPreviewPause = nil
+    }
+
     @MainActor
     func resumeInternally(source: PlaybackHandoffCoordinator.CommandSource) {
+        // Any resume, by anyone, ends the preview's claim on the pause.
+        releaseExternalPreview()
         let outcome = handoffCoordinator.handle(
             .resumeRequested(source),
             playbackState: playbackState
@@ -1449,6 +1510,8 @@ extension PlaybackService {
         }
 
         #if !os(macOS)
+            // The queue's own category first: something else (the Stats reel) may have changed it while paused.
+            ensureAudioSessionConfigured(mixWithOthers: false)
             // Ensure session is active before resuming
             try? AVAudioSession.sharedInstance().setActive(true, options: .notifyOthersOnDeactivation)
         #endif
@@ -1506,6 +1569,7 @@ extension PlaybackService {
 
     @MainActor
     public func stop() {
+        releaseExternalPreview()
         beginSession()
         cancelStreamRecovery()
 
@@ -1578,6 +1642,7 @@ extension PlaybackService {
     @MainActor
     public func seek(to time: TimeInterval) {
         guard time.isFinite else { return }
+        releaseExternalPreview()
         audioEngine?.cancelSmartMixTransition(continueIncoming: audioEngine?.hasPromotedSmartMixTransition == true)
         let effectiveDur = duration
         let clampedTime = effectiveDur > 0 ? max(0, min(time, effectiveDur)) : max(0, time)

@@ -10,7 +10,11 @@ public struct StatsView: View {
     let viewModel: StatsViewModel
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var deps
+    /// The library rows, and the entries they were resolved for, kept as a pair: a period or source switch
+    /// leaves them on screen until the next pair lands, so the sections never blank out between loads.
     @State private var items = StatsLibraryItems()
+    @State private var shownCandidates: [StatsEntry] = []
+    @State private var replay: AppleMusicReplay?
     #if !os(tvOS)
     @State private var highlights: HighlightsSession?
     #endif
@@ -25,25 +29,23 @@ public struct StatsView: View {
 
     private var snapshot: StatsSnapshot? { viewModel.snapshot }
     private func shown(_ kind: StatsEntry.Kind, limit: Int) -> [StatsEntry] {
-        guard items.key == itemsKey else { return [] }
-        return Array(items.visible(viewModel.overviewCandidates.filter { $0.kind == kind }).prefix(limit))
+        Array(items.visible(shownCandidates.filter { $0.kind == kind }).prefix(limit))
     }
 
     private var topSongs: [StatsEntry] { shown(.song, limit: Self.overviewSongCount) }
     private var topArtists: [StatsEntry] { shown(.artist, limit: Self.overviewCardCount) }
     private var topAlbums: [StatsEntry] { shown(.album, limit: Self.overviewCardCount) }
 
-    /// The library rows resolved for the snapshot now on screen; rows for an earlier one are ignored.
     private var itemsKey: String { "\(viewModel.revision)" }
-    private var currentItems: StatsLibraryItems { items.key == itemsKey ? items : StatsLibraryItems() }
+    private var currentItems: StatsLibraryItems { items }
 
     #if !os(tvOS)
     /// The reel for what is on screen, once its artwork rows are resolved (so hidden media is known).
     private var highlightReel: HighlightReel? {
-        guard let snapshot, items.key == itemsKey else { return nil }
+        guard let snapshot, !items.key.isEmpty else { return nil }
         return HighlightReel.make(
             snapshot: snapshot,
-            candidates: viewModel.overviewCandidates,
+            candidates: shownCandidates,
             items: items,
             insights: deps.settingsManager.insightsLayout.arranged(viewModel.insights)
         )
@@ -98,11 +100,21 @@ public struct StatsView: View {
         .onChange(of: viewModel.hiddenSnapshot) {
             Task { await viewModel.reload() }
         }
+        // Enabling, disabling, adding or removing a source (on iPad or Mac, Settings can be beside this screen).
+        .onChange(of: Set(deps.accountManager.enabledSources().map(\.compositeKey))) {
+            Task { await viewModel.reloadIfNeeded(includingInsights: true) }
+        }
         .task(id: itemsKey) {
             let key = itemsKey
-            let resolved = await viewModel.libraryItems(for: viewModel.overviewCandidates, key: key)
-            if !Task.isCancelled { items = resolved }
+            let candidates = viewModel.overviewCandidates
+            // The songs and artists insight pages feature are resolved too, so the reel can show their covers.
+            let resolved = await viewModel.libraryItems(for: candidates + viewModel.insights.compactMap(\.featuredEntry), key: key)
+            if !Task.isCancelled {
+                items = resolved
+                shownCandidates = candidates
+            }
         }
+        .modifier(AppleMusicReplayLoading(viewModel: viewModel, replay: $replay))
         // The previous period's ranking arrives after the lists, which never wait for it.
         .task(id: viewModel.revision) { await viewModel.loadMovements() }
     }
@@ -124,7 +136,7 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
-                    AppleMusicReplayShelf(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                    if let replay { AppleMusicReplayShelf(replay: replay, nowPlayingVM: nowPlayingVM) }
                     InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
@@ -165,8 +177,7 @@ public struct StatsView: View {
                     Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
                         .font(EnsembleDesign.Typography.chipLabel)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(EnsembleDesign.Color.accent)
+                .statsActionButtonStyle(prominent: true)
                 .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
             }
             #endif
@@ -210,14 +221,12 @@ public struct StatsView: View {
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
         let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            // Rank and movement mark above the artwork, the same size and style as on the album tiles.
-            HStack(spacing: EnsembleDesign.Spacing.xs) {
-                Text("\(rank)")
-                    .font(.title3.weight(.heavy).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.accent)
-                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
-            }
             StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
+                .overlay(alignment: .topLeading) {
+                    // Nudged in so it sits on the circle, not in the square's empty corner.
+                    RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+                        .padding(EnsembleDesign.Spacing.sm + 2)
+                }
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)
@@ -289,17 +298,13 @@ public struct StatsView: View {
     @ViewBuilder
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
         let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-            // The rank and its movement mark sit above the artwork, never over it or the text below.
-            HStack(spacing: EnsembleDesign.Spacing.xs) {
-                Text("\(rank)")
-                    .font(.title3.weight(.heavy).monospacedDigit())
-                    .foregroundColor(EnsembleDesign.Color.accent)
-                RankMovementMarker(movement: movement(entry, rank), period: viewModel.period, width: 16)
-            }
             StatsEntryArtwork(
                 kind: .albums, entry: entry, items: currentItems, size: .card,
                 dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
             )
+            .overlay(alignment: .topLeading) {
+                RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+            }
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
                 .foregroundColor(EnsembleDesign.Color.primaryText)

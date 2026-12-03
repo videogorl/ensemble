@@ -40,7 +40,11 @@ public struct StatsLibraryItems: Sendable {
 public final class StatsViewModel {
     public private(set) var snapshot: StatsSnapshot?
     /// Every insight card with data for the period, in the default order; the screens arrange them.
-    public private(set) var insights: [InsightCard] = []
+    public var insights: [InsightCard] { baseInsights + catalogInsights }
+    @ObservationIgnored private var baseInsights: [InsightCard] = []
+    /// The Apple Music catalog cards (Deep Cuts, Taste vs the Charts); each joins when its lookups finish,
+    /// and none shows without a connected Apple Music source.
+    private var catalogInsights: [InsightCard] = []
     /// Display names for sources, set by the screen, for the Sources card.
     @ObservationIgnored public var sourceLabels: [String: String] = [:]
     /// Whether the log holds any listen from a connected source; nil until the first load finishes.
@@ -64,6 +68,8 @@ public final class StatsViewModel {
     @ObservationIgnored private let connectedSources: @MainActor () -> Set<String>
     @ObservationIgnored private var loadsInsights = false
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private let catalogLoader: AppleMusicCatalogInsightsLoader?
+    @ObservationIgnored private var catalogTask: Task<Void, Never>?
     @ObservationIgnored private var rankings: [String: [StatsEntry]] = [:]
     @ObservationIgnored private var movementsRevision = -1
 
@@ -84,8 +90,10 @@ public final class StatsViewModel {
         hiddenMediaStore: HiddenMediaStore,
         playlistRepository: PlaylistRepositoryProtocol? = nil,
         connectedSources: @escaping @MainActor () -> Set<String>,
+        catalogInsights: AppleMusicCatalogInsightsLoader? = nil,
         range: StatsRange = .week
     ) {
+        catalogLoader = catalogInsights
         self.service = service
         self.libraryRepository = libraryRepository
         self.hiddenMediaStore = hiddenMediaStore
@@ -153,10 +161,10 @@ public final class StatsViewModel {
     }
 
     /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
-    public func breakdown(for kind: InsightKind) async -> InsightBreakdown? {
+    public func breakdown(for kind: InsightKind, artistID: String? = nil) async -> InsightBreakdown? {
         guard let snapshot else { return nil }
         return try? await service.breakdown(
-            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels,
+            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels, artistID: artistID,
             hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
         )
     }
@@ -212,7 +220,9 @@ public final class StatsViewModel {
             try Task.checkCancellation()
             self.hasListens = hasListens
             self.snapshot = snapshot
-            self.insights = insights
+            baseInsights = insights
+            catalogTask?.cancel()
+            catalogInsights = []
             rankings = [:]
             previousRanking = nil
             movementsRevision = -1
@@ -221,12 +231,33 @@ public final class StatsViewModel {
             } ?? []
             revision += 1
             loaded = Loaded(changeGeneration: generation, day: day, connected: connected, hidden: hidden, insights: withInsights)
+            if withInsights, let snapshot, connected.contains(MusicSourceIdentifier.appleMusic.compositeKey) {
+                loadCatalogInsights(for: snapshot)
+            }
             EnsembleLogger.debug("Stats loaded: range=\(period.range) insightsAsked=\(withInsights) insightCards=\(insights.count)")
         } catch is CancellationError {
             // Replaced by a newer request.
         } catch {
             EnsembleLogger.debug("Stats could not load: \(error)")
             if !Task.isCancelled { hasListens = hasListens ?? false }
+        }
+    }
+
+    /// Starts the Apple Music catalog cards for the snapshot on screen, apart from the load: they join
+    /// `insights` as they finish, and a newer load cancels them.
+    private func loadCatalogInsights(for snapshot: StatsSnapshot) {
+        guard let loader = catalogLoader else { return }
+        let revision = revision
+        let hidden: @Sendable ([StatsEntry]) async -> Set<String> = { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+        catalogTask = Task { [weak self] in
+            await withTaskGroup(of: InsightCard?.self) { group in
+                group.addTask { await loader.charts(for: snapshot, hiddenIDs: hidden) }
+                group.addTask { await loader.deepCuts(for: snapshot, hiddenIDs: hidden) }
+                for await card in group {
+                    guard let card, !Task.isCancelled, let self, self.revision == revision else { continue }
+                    self.catalogInsights.append(card)
+                }
+            }
         }
     }
 

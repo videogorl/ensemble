@@ -589,6 +589,8 @@ public struct PlaylistsView: View {
                             }
                         }
                     }
+                    // A Shared Playlist's menu has no Stats, so there is nothing to load for it.
+                    .prefetchingMenuStats { dp.cloudPlaylistID == nil ? .playlists(dp.playlists, deps: $0) : nil }
                     .if(sharedTarget?.canDelete == true) { row in
                         row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
                     }

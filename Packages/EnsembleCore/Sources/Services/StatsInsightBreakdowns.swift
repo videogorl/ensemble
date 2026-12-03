@@ -24,12 +24,12 @@ private struct BreakdownTally {
 
     /// The `count` most-heard artists not in `hidden` (by entry id), each under its most-heard spelling. Only
     /// the first `StatsService.artistCandidates` are ever considered, the ones `hiddenArtists` checks.
-    func topArtists(_ count: Int, excluding hidden: Set<String> = []) -> [(id: String, name: String)] {
+    func topArtists(_ count: Int, excluding hidden: Set<String> = []) -> [(id: String, name: String, seconds: TimeInterval)] {
         let named = artists.compactMap { key, entry -> (id: String, name: String, seconds: TimeInterval)? in
             StatsService.topSpelling(entry.spellings).map { ("\(StatsEntry.Kind.artist.rawValue):\(key)", $0, entry.seconds) }
         }
         let ranked = named.sorted { ($0.seconds, $1.name) > ($1.seconds, $0.name) }
-        return ranked.prefix(StatsService.artistCandidates).filter { !hidden.contains($0.id) }.prefix(count).map { ($0.id, $0.name) }
+        return ranked.prefix(StatsService.artistCandidates).filter { !hidden.contains($0.id) }.prefix(count).map { ($0.id, $0.name, $0.seconds) }
     }
 }
 
@@ -43,6 +43,7 @@ extension StatsService {
         sources: Set<String>? = nil,
         sourceLabels: [String: String] = [:],
         now: Date = Date(),
+        artistID: String? = nil,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
     ) async throws -> InsightBreakdown {
         guard let interval = snapshot.interval, !snapshot.isEmpty else { return InsightBreakdown() }
@@ -57,7 +58,10 @@ extension StatsService {
         case .onRepeat: return try await repeatBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
         case .mostSkipped: return try await skippedBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
         case .topAlbum: return try await albumBreakdown(snapshot, interval: interval, sources: sources, hiddenIDs: hiddenIDs)
-        case .streak, .artistOrbit, .milestones, .playlists: return InsightBreakdown()
+        case .artistOrbit:
+            guard let artistID else { return InsightBreakdown() }
+            return await orbitBreakdown(snapshot, artistID: artistID, hiddenIDs: hiddenIDs)
+        case .streak, .milestones, .playlists, .deepCuts, .charts: return InsightBreakdown()
         }
     }
 
@@ -199,21 +203,45 @@ extension StatsService {
 
     /// Artists considered per row, enough to find three that are not hidden.
     fileprivate static let artistCandidates = 8
-    /// Rows a breakdown lists at most (genres can number in the hundreds).
+    /// Songs an album page lists at most.
     private static let breakdownRowLimit = 50
+    /// Sections (devices, genres, sources) a breakdown lists at most; genres can number in the hundreds.
+    private static let breakdownGroupLimit = 8
 
-    private func shareRow(
-        _ title: String, tally: BreakdownTally, total: TimeInterval, showsPlays: Bool, hidden: Set<String>
-    ) -> InsightRow {
-        let top = tally.topArtists(showsPlays ? 1 : 3, excluding: hidden).map(\.name)
-        let measures = [Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
-            + [Self.percent(tally.seconds / max(total, 1))]
-        return InsightRow(
-            title: title,
-            detail: measures.joined(separator: " · "),
-            subtitle: top.isEmpty ? nil : (showsPlays ? "Top artist: \(top[0])" : top.joined(separator: ", "))
-        )
+    /// One section per group (a device, genre, decade or source) headed by its minutes, plays and share, listing
+    /// its most-heard artists with their minutes in it: the level below the card's bars, which already name the groups.
+    private func artistSections(
+        _ groups: [(title: String, tally: BreakdownTally)],
+        total: TimeInterval,
+        showsPlays: Bool,
+        snapshot: StatsSnapshot,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async -> InsightBreakdown {
+        let hidden = await hiddenArtists(groups.map(\.tally), in: snapshot, hiddenIDs: hiddenIDs)
+        let byID = Dictionary(snapshot.artists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var rows: [InsightRow] = []
+        var entries: [StatsEntry] = []
+        var listed = Set<String>()
+        for (title, tally) in groups {
+            let measures = ([Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
+                + [Self.percent(tally.seconds / max(total, 1))]).joined(separator: " · ")
+            let artists = tally.topArtists(Self.artistsPerSection, excluding: hidden)
+            if artists.isEmpty {
+                rows.append(InsightRow(title: title, detail: measures, group: title))
+                continue
+            }
+            for (index, artist) in artists.enumerated() {
+                rows.append(InsightRow(
+                    title: artist.name, detail: Self.minutes(artist.seconds), entryID: artist.id,
+                    section: index == 0 ? "\(title) · \(measures)" : nil, group: title
+                ))
+                if let entry = byID[artist.id], listed.insert(artist.id).inserted { entries.append(entry) }
+            }
+        }
+        return InsightBreakdown(rows: rows, entries: entries)
     }
+
+    private static let artistsPerSection = 5
 
     private func devicesBreakdown(
         _ snapshot: StatsSnapshot,
@@ -228,9 +256,8 @@ extension StatsService {
             byDevice[label, default: BreakdownTally()].add(group)
         }
         let total = byDevice.values.reduce(0) { $0 + $1.seconds }
-        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownRowLimit)
-        let hidden = await hiddenArtists(ranked.map(\.value), in: snapshot, hiddenIDs: hiddenIDs)
-        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: true, hidden: hidden) })
+        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
+        return await artistSections(ranked.map { ($0.key, $0.value) }, total: total, showsPlays: true, snapshot: snapshot, hiddenIDs: hiddenIDs)
     }
 
     private func genresBreakdown(
@@ -247,9 +274,8 @@ extension StatsService {
             for name in names { byGenre[name, default: BreakdownTally()].add(group, scale: 1 / Double(names.count)) }
         }
         let total = byGenre.values.reduce(0) { $0 + $1.seconds }
-        let ranked = byGenre.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownRowLimit)
-        let hidden = await hiddenArtists(ranked.map(\.value), in: snapshot, hiddenIDs: hiddenIDs)
-        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: false, hidden: hidden) })
+        let ranked = byGenre.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
+        return await artistSections(ranked.map { ($0.key, $0.value) }, total: total, showsPlays: false, snapshot: snapshot, hiddenIDs: hiddenIDs)
     }
 
     private func decadesBreakdown(
@@ -265,10 +291,10 @@ extension StatsService {
             byDecade[year / 10 * 10, default: BreakdownTally()].add(group)
         }
         let total = byDecade.values.reduce(0) { $0 + $1.seconds }
-        let hidden = await hiddenArtists(Array(byDecade.values), in: snapshot, hiddenIDs: hiddenIDs)
-        return InsightBreakdown(rows: byDecade.sorted { $0.key < $1.key }.map {
-            shareRow("\($0.key)s", tally: $0.value, total: total, showsPlays: false, hidden: hidden)
-        })
+        return await artistSections(
+            byDecade.sorted { $0.key < $1.key }.map { ("\($0.key)s", $0.value) },
+            total: total, showsPlays: false, snapshot: snapshot, hiddenIDs: hiddenIDs
+        )
     }
 
     private func sourcesBreakdown(
@@ -285,9 +311,34 @@ extension StatsService {
             bySource[labels[key] ?? key, default: BreakdownTally()].add(group)
         }
         let total = bySource.values.reduce(0) { $0 + $1.seconds }
-        let ranked = bySource.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownRowLimit)
-        let hidden = await hiddenArtists(ranked.map(\.value), in: snapshot, hiddenIDs: hiddenIDs)
-        return InsightBreakdown(rows: ranked.map { shareRow($0.key, tally: $0.value, total: total, showsPlays: true, hidden: hidden) })
+        let ranked = bySource.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
+        return await artistSections(ranked.map { ($0.key, $0.value) }, total: total, showsPlays: true, snapshot: snapshot, hiddenIDs: hiddenIDs)
+    }
+
+    // MARK: - Artist Orbit
+
+    /// The songs of one artist of the orbit: the level below the artists the orbit already shows.
+    private func orbitBreakdown(
+        _ snapshot: StatsSnapshot,
+        artistID: String,
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
+    ) async -> InsightBreakdown {
+        let name = snapshot.artists.first { $0.id == artistID }?.title ?? ""
+        let candidates = snapshot.songs
+            .filter { "\(StatsEntry.Kind.artist.rawValue):\(StatsArtistKey.key($0.subtitle))" == artistID }
+            .sorted { ($0.seconds, $1.title) > ($1.seconds, $0.title) }
+            .prefix(Self.artistsPerSection * 4)
+        let hidden = await hiddenIDs(Array(candidates))
+        let shown = candidates.filter { !hidden.contains($0.id) }.prefix(Self.artistsPerSection * 2)
+        let rows = shown.enumerated().map { index, song in
+            InsightRow(
+                title: song.title,
+                detail: "\(Self.count(song.plays, "play")) · \(Self.minutes(song.seconds))",
+                entryID: song.id,
+                section: index == 0 ? "Top Songs by \(name)" : nil
+            )
+        }
+        return InsightBreakdown(rows: rows, entries: Array(shown))
     }
 
     // MARK: - Songs

@@ -102,10 +102,19 @@ public actor AppleMusicReplayLoader {
     private static func fetch() async throws -> AppleMusicReplay? {
         guard let url = URL(string: "https://api.music.apple.com/v1/me/music-summaries?filter[year]=latest&views=top-songs") else { return nil }
         let response = try await MusicDataRequest(urlRequest: URLRequest(url: url)).response()
-        guard (200..<300).contains(response.urlResponse.statusCode) else { return nil }
-        let top = try JSONDecoder().decode(AppleMusicSummaries.self, from: response.data).topSongs
-        guard !top.ids.isEmpty else { return nil }
+        let status = response.urlResponse.statusCode
+        guard (200..<300).contains(status) else {
+            EnsembleLogger.info("Apple Music Replay unavailable: HTTP \(status)")
+            return nil
+        }
+        let summaries = try JSONDecoder().decode(AppleMusicSummaries.self, from: response.data)
+        let top = summaries.topSongs
+        guard !top.ids.isEmpty else {
+            EnsembleLogger.info("Apple Music Replay empty: \(summaries.data?.count ?? 0) summaries, no top songs")
+            return nil
+        }
         let tracks = try await AppleMusicCatalogSearch.tracks(forSongIDs: top.ids)
+        EnsembleLogger.info("Apple Music Replay: \(top.ids.count) ranked songs, \(tracks.count) in the catalog")
         return tracks.isEmpty ? nil : AppleMusicReplay(year: top.year, tracks: tracks)
     }
     #endif

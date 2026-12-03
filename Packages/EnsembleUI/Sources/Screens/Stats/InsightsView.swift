@@ -15,6 +15,7 @@ extension StatsIdentifiers {
     static let insightDetailChart = "insights.detail.chart"
     static let insightBreakdown = "insights.detail.breakdown"
     static let insightCalendar = "insights.detail.calendar"
+    static let orbitReset = "insights.detail.orbitReset"
     static func insightVisibility(_ kind: InsightKind) -> String { "insights.edit.visible.\(kind.rawValue)" }
 }
 
@@ -174,7 +175,9 @@ struct InsightCardView: View {
                 if case .trend = card.chart { InsightTrendLegend() }
             }
         }
-        .padding(EnsembleDesign.Spacing.lg)
+        // The card already sits inside the screen's own side margin, so it keeps a slimmer inset of its own.
+        .padding(.horizontal, EnsembleDesign.Spacing.md)
+        .padding(.vertical, EnsembleDesign.Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             EnsembleDesign.Color.groupedSurface,
@@ -195,11 +198,22 @@ struct InsightDetailView: View {
 
     @State private var breakdown: InsightBreakdown?
     @State private var artwork: OrbitArtwork?
+    /// The orbit artist the user tapped into the middle; nil keeps the period's top artist there.
+    @State private var centreID: String?
 
-    private var card: InsightCard? { viewModel.insights.first { $0.kind == kind } }
+    private var baseCard: InsightCard? { viewModel.insights.first { $0.kind == kind } }
+    private var card: InsightCard? { centreID.flatMap { id in baseCard?.recentred(on: id) } ?? baseCard }
+
+    /// The artist whose songs the orbit's list shows: the one tapped, else the top one.
+    private var orbitArtistID: String? {
+        guard kind == .artistOrbit else { return nil }
+        if let centreID { return centreID }
+        if case let .orbit(shares)? = baseCard?.chart { return shares.first?.entryID }
+        return nil
+    }
 
     /// Cards that list their contents themselves have no breakdown to wait for.
-    private var loadsBreakdown: Bool { ![.artistOrbit, .milestones, .playlists].contains(kind) }
+    private var loadsBreakdown: Bool { ![.milestones, .playlists, .deepCuts, .charts].contains(kind) }
 
     var body: some View {
         ScrollView {
@@ -216,13 +230,21 @@ struct InsightDetailView: View {
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
                     InsightHeadline(card: card, font: EnsembleDesign.Typography.detailSubtitle.weight(.semibold))
-                    InsightChart(data: card.chart, isCompact: false, orbitArtwork: artwork)
-                        .frame(height: card.chart.isShares ? nil : kind == .artistOrbit ? 360 : 260)
-                        .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
+                    InsightChart(
+                        data: card.chart, isCompact: false, orbitArtwork: artwork,
+                        onSelectOrbitArtist: kind == .artistOrbit ? { centreID = $0 } : nil
+                    )
+                    .frame(height: card.chart.isShares ? nil : kind == .artistOrbit ? 360 : 260)
+                    .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
+                    if centreID != nil, case let .orbit(shares)? = baseCard?.chart, let top = shares.first {
+                        Button("Back to \(top.label)") { centreID = nil }
+                            .font(EnsembleDesign.Typography.chipLabel)
+                            .accessibilityIdentifier(StatsIdentifiers.orbitReset)
+                    }
                     if case .trend = card.chart { InsightTrendLegend() }
                     if case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)), total > shares.count,
-                       kind != .mostSkipped, kind != .topAlbum {
-                        Text("The bars show the top \(shares.count) of \(total); all \(total) are listed below.")
+                       ![.mostSkipped, .topAlbum, .deepCuts, .charts].contains(kind) {
+                        Text("The bars show the top \(shares.count) of \(total).")
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
@@ -254,7 +276,9 @@ struct InsightDetailView: View {
         #endif
         .toolbar { ToolbarItem { StatsSourceMenu(viewModel: viewModel) } }
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
-        .task(id: viewModel.revision) { await load() }
+        .task(id: "\(viewModel.revision)|\(orbitArtistID ?? "")") { await load() }
+        // A new load (another period or source) puts the orbit's own top artist back in the middle.
+        .onChange(of: viewModel.revision) { centreID = nil }
     }
 
     @ViewBuilder
@@ -263,7 +287,8 @@ struct InsightDetailView: View {
             if let calendar = breakdown?.calendar {
                 InsightCalendarView(calendar: calendar)
             }
-            let rows = card.rows.isEmpty ? (breakdown?.rows ?? []) : card.rows
+            // The orbit's own rows only repeat its circles; below it go the centre artist's songs.
+            let rows = kind == .artistOrbit ? (breakdown?.rows ?? []) : card.rows.isEmpty ? (breakdown?.rows ?? []) : card.rows
             if !rows.isEmpty {
                 InsightRowsList(rows: rows, openPlaylists: true, artwork: artwork, nowPlayingVM: nowPlayingVM)
             } else if loadsBreakdown, breakdown == nil {
@@ -276,7 +301,7 @@ struct InsightDetailView: View {
 
     /// The breakdown, then the library rows behind every entry the page names, for artwork and taps.
     private func load() async {
-        let loaded = loadsBreakdown ? await viewModel.breakdown(for: kind) : nil
+        let loaded = loadsBreakdown ? await viewModel.breakdown(for: kind, artistID: orbitArtistID) : nil
         guard !Task.isCancelled else { return }
         breakdown = loaded
         let resolved = await OrbitArtwork.resolve(for: card, extra: loaded?.entries ?? [], viewModel: viewModel)
@@ -293,7 +318,7 @@ extension OrbitArtwork {
         let ranked = [StatsEntry.Kind.artist, .song, .album].flatMap { viewModel.ranked($0, by: .minutes) }
         var entries: [String: StatsEntry] = [:]
         for entry in ranked where wanted.contains(entry.id) { entries[entry.id] = entry }
-        for entry in extra { entries[entry.id] = entry }
+        for entry in (card?.entries ?? []) + extra { entries[entry.id] = entry }
         let items = await viewModel.libraryItems(for: Array(entries.values), key: "")
         return OrbitArtwork(entries: entries, items: items)
     }
@@ -648,6 +673,8 @@ struct InsightChart: View {
     let data: InsightChartData
     let isCompact: Bool
     var orbitArtwork: OrbitArtwork?
+    /// Makes an Artist Orbit's ring circles tappable.
+    var onSelectOrbitArtist: ((String) -> Void)?
 
     var body: some View {
         switch data {
@@ -677,7 +704,7 @@ struct InsightChart: View {
             }
             .chartYAxis(isCompact ? .hidden : .automatic)
         case let .orbit(shares):
-            ArtistOrbitView(shares: shares, artwork: orbitArtwork, isCompact: isCompact)
+            ArtistOrbitView(shares: shares, artwork: orbitArtwork, isCompact: isCompact, onSelect: onSelectOrbitArtist)
         case let .shares(_, shares):
             InsightShareRows(shares: shares, limit: isCompact ? 5 : nil)
         }

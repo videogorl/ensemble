@@ -198,7 +198,8 @@ extension StatsService {
             chart: .shares(valueName: "Minutes", [
                 InsightShare(label: "New artists", value: newSeconds / 60, fraction: fraction),
                 InsightShare(label: "Familiar artists", value: (total - newSeconds) / 60, fraction: 1 - fraction),
-            ])
+            ]),
+            featuredEntry: newArtists.filter { $0.title != Self.unknownArtistName }.max { $0.seconds < $1.seconds }
         )
     }
 
@@ -375,7 +376,8 @@ extension StatsService {
                     return InsightPoint(date: bucket.start, value: Double(plays))
                 },
                 unit: snapshot.period.range.barUnit, valueName: "Plays"
-            )
+            ),
+            featuredEntry: entry
         )
     }
 

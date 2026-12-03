@@ -38,6 +38,9 @@ struct YourWeekCard: View {
         .onChange(of: viewModel?.hiddenSnapshot) {
             Task { await viewModel?.reload() }
         }
+        .onChange(of: Set(deps.accountManager.enabledSources().map(\.compositeKey))) {
+            Task { await viewModel?.reloadIfNeeded() }
+        }
         // Listens arrive while Home is on screen (a history import, a finished song), so the card
         // cannot rely on appearing again to pick them up.
         .onReceive(

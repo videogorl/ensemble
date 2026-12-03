@@ -107,6 +107,24 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(ids, ["plex:new"])
     }
 
+    func testACountWindowThatSpansTheCutoffWritesNothing() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        // A Clear that landed between chunks of one pass: the window opened before it, the play is after it.
+        func delta(since: TimeInterval) -> CountDelta {
+            CountDelta(trackKey: "t1", title: "T", artistName: nil, albumName: nil, added: 1,
+                       since: Date(timeIntervalSince1970: since), until: Date(timeIntervalSince1970: 9_000),
+                       playedAt: Date(timeIntervalSince1970: 8_000))
+        }
+        let spanning = try await repository.importCountDeltas(
+            sourceCompositeKey: source, [delta(since: 4_000)], clearedAt: { Date(timeIntervalSince1970: 5_000) }
+        )
+        XCTAssertEqual(spanning, 0)
+        let after = try await repository.importCountDeltas(
+            sourceCompositeKey: source, [delta(since: 6_000)], clearedAt: { Date(timeIntervalSince1970: 5_000) }
+        )
+        XCTAssertEqual(after, 1)
+    }
+
     func testCountDeltasSubtractEnsemblePlaysFinishedInTheWindowIncludingOneThatStartedBefore() async throws {
         let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
         // Started before the window (during the earlier read) and finished inside it; and one that

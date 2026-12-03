@@ -242,7 +242,7 @@ final class StatsUITests: XCTestCase {
         let teaser = insightIdentifiers()
         log("teaser cards: \(teaser)")
         check(teaser.count == 2, "the Stats teaser shows two cards (\(teaser.count))")
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens")
         Thread.sleep(forTimeInterval: 3)
         var kinds = Set(insightIdentifiers())
@@ -271,7 +271,7 @@ final class StatsUITests: XCTestCase {
         launchApp()
         try openStats()
         guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found after relaunch") }
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens after the relaunch")
         Thread.sleep(forTimeInterval: 3)
         var after = Set(insightIdentifiers())
@@ -375,6 +375,9 @@ final class StatsUITests: XCTestCase {
         check(waitFor("stats.highlights.open", 30), "the Play Highlights button exists (\(label("stats.highlights.open")))")
     }
 
+    /// How long a reel page lasts (`ReelPageTimer.pageDuration`).
+    private static let reelPageSeconds = 8.0
+
     private func extra3Reel() throws {
         try openStats()
         try tapRange(3)
@@ -391,10 +394,17 @@ final class StatsUITests: XCTestCase {
                 current = page
                 seen.append(page)
                 let name = page.replacingOccurrences(of: "stats.highlights.page.", with: "")
-                // Let the cross-fade finish so the shot shows one page.
-                Thread.sleep(forTimeInterval: 1.2)
+                // Let the cross-fade and the page's own entrance (about 2 s with the counter) finish before the shot.
+                Thread.sleep(forTimeInterval: 2.4)
                 log("reel page \(seen.count): \(page) label=\"\(label(page))\"")
                 shot("07-reel-\(String(format: "%02d", seen.count))-\(name)")
+                // The page, and the buttons on it, lie inside the window, with no side margin lost.
+                let window = app.windows.firstMatch.frame
+                for id in [page, "stats.highlights.close", "stats.highlights.sound", "stats.highlights.share"] where el(id).exists {
+                    let frame = el(id).frame
+                    check(frame.minX >= window.minX - 1 && frame.maxX <= window.maxX + 1,
+                          "reel \(name): \(id) lies within the window (\(frame.minX) to \(frame.maxX) of \(window.width))")
+                }
             }
             if page == "stats.highlights.page.summary" { break }
             let before = current
@@ -404,10 +414,11 @@ final class StatsUITests: XCTestCase {
         check(seen.count >= 3, "the reel showed at least three pages (\(seen.count))")
         check(seen.last == "stats.highlights.page.summary", "the reel reached the summary page (\(seen.last ?? "none"))")
         if seen.last == "stats.highlights.page.summary" {
-            Thread.sleep(forTimeInterval: 7)
+            Thread.sleep(forTimeInterval: Self.reelPageSeconds + 2)
             check(currentReelPage() == "stats.highlights.page.summary", "the reel stays on summary and does not loop (\(currentReelPage()))")
         }
         check(el("stats.highlights.share").exists, "the reel has its share button")
+        check(el("stats.highlights.sound").exists, "the reel has its speaker button (\(label("stats.highlights.sound")))")
         guard el("stats.highlights.close").exists else { throw StepFailure("the reel's close button not found") }
         el("stats.highlights.close").tap()
         check(waitFor("stats.screen", 20) && !el("stats.highlights.reel").exists, "closing the reel returns to Stats")
@@ -419,7 +430,7 @@ final class StatsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         _ = waitUntil(90) { self.el("stats.insights.seeAll").exists }
         guard scrollTo("stats.insights.seeAll") else { throw StepFailure("Insights See All not found") }
-        el("stats.insights.seeAll").tap()
+        tapInsightsSeeAll()
         check(waitFor("insights.screen", 30), "Insights opens")
         Thread.sleep(forTimeInterval: 3)
         // Every card the Year range has, in list order.
@@ -445,6 +456,15 @@ final class StatsUITests: XCTestCase {
             check(waitFor("insights.detail", 20), "\(kind) detail opens")
             Thread.sleep(forTimeInterval: 2)
             shot("\(prefix)-detail")
+            if kind == "artistOrbit" {
+                // Tap a ring artist: it moves to the middle, the stats follow, and the button restores the top artist.
+                for _ in 0..<4 where !el("insights.orbit.node.2").isHittable { app.swipeDown() }
+                el("insights.orbit.node.2").tap()
+                check(waitFor("insights.detail.orbitReset", 10), "tapping an orbit artist recentres it: \(label("insights.detail.number"))")
+                Thread.sleep(forTimeInterval: 1.5)
+                shot("\(prefix)-recentred")
+                check(el("insights.detail.orbitReset").exists, "a way back to the top artist is offered")
+            }
             // On to what made the number up.
             // The breakdown's top edge under the pinned bar. If that did not move the page, swipe.
             let breakdown = el("insights.detail.breakdown")
@@ -476,12 +496,10 @@ final class StatsUITests: XCTestCase {
                 }
             }
             if kind == "artistOrbit" {
-                // On to the ranked list under the orbit.
-                let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1. '")).firstMatch
-                for _ in 0..<4 where !(first.exists && first.isHittable) { app.swipeUp() }
-                scrollContent(by: 120)
-                Thread.sleep(forTimeInterval: 1)
-                shot("\(prefix)-detail-ranked")
+                for _ in 0..<12 where !el("insights.detail.orbitReset").isHittable { app.swipeDown() }
+                liftClearOfMiniPlayer("insights.detail.orbitReset")
+                el("insights.detail.orbitReset").tap()
+                check(waitUntil(5) { !self.el("insights.detail.orbitReset").exists }, "Back to the top artist restores the orbit")
             }
             app.navigationBars.buttons.element(boundBy: 0).tap()
             check(waitFor("insights.screen", 15), "back on Insights from \(kind)")
@@ -768,6 +786,26 @@ final class StatsUITests: XCTestCase {
         let control = el("stats.range")
         guard control.waitForExistence(timeout: 20) else { throw StepFailure("Range control not found") }
         control.buttons.element(boundBy: index).tap()
+    }
+
+    /// Taps Insights' See All and, if the screen does not open, finds the link again and taps it once more. The
+    /// Stats page re-lays itself out as Apple Music's catalog cards join the teaser after a cold launch, which can
+    /// swallow a tap made in the middle of it.
+    private func tapInsightsSeeAll() {
+        for _ in 0..<3 {
+            guard scrollTo("stats.insights.seeAll") else { return }
+            liftClearOfMiniPlayer("stats.insights.seeAll")
+            el("stats.insights.seeAll").tap()
+            if waitFor("insights.screen", 8) { return }
+            log("See All did not open Insights; trying again")
+        }
+    }
+
+    /// The mini player floats over the bottom of the screen and takes a tap aimed under it.
+    private func liftClearOfMiniPlayer(_ identifier: String) {
+        guard el(identifier).frame.maxY > app.windows.firstMatch.frame.maxY - 220 else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)))
     }
 
     private func setInsightVisible(_ kind: String, visible: Bool) throws {

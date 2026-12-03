@@ -1583,6 +1583,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 )?()
             }
         )
+        .withMenuInfo(deps: deps)
     }
 
     /// The header (artwork and actions) is the table's first row, so it

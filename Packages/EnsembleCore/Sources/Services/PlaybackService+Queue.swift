@@ -873,6 +873,7 @@ extension PlaybackService {
     }
 
     public func clearQueue() {
+        releaseExternalPreview()
         queueController.clearUpcoming(
             queue: &queue,
             originalQueue: &originalQueue,
@@ -1399,6 +1400,7 @@ extension PlaybackService {
             || pruneResult.playbackHistory.count != playbackHistory.count
 
         guard hasQueueChanges || !currentTrackStillAvailable else { return }
+        releaseExternalPreview()
 
         let previousPlaybackState = playbackState
 

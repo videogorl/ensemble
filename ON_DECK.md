@@ -141,23 +141,73 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: a page for a playlist that no longer exists.
 - Next step: have the source playlist page pop when its playlist is gone.
 
-## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
+## Suspected: a playlist's Download item flips between opens with no change (2026-12-02)
 
-`ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so
-nothing touches the `EnsembleListening` zone. An existing zone, its records, the persisted `listening-cloud.json` and
-any pending `EnsembleListening` changes in the settings engine state are left as they are. Redesign Clear around a
-per-device cleared-at marker before switching it on, and decide what to do with that file. Open review findings
-(from the re-review, not fixed):
+- Evidence: on the iPhone 17 Pro simulator (iOS 27), "hearty test playlist" (106 songs) showed "Remove Download"
+  in its context menu right after launch, then "Download" when reopened seconds later, with nothing tapped in
+  between. The menu's Stats row (from each song's local file) said "Downloaded" both times.
+- Impact: the menu may offer to download a playlist that is already offline, or the reverse.
+- Next step: log `OfflineDownloadService.isPlaylistDownloadEnabled` for that playlist at launch and on each menu
+  open to see whether the download target's state changes, or only the menu's reading of it.
 
-- A stale pre-Clear payload can be handed to CloudKit when a Clear lands while a batch is being built (the batch's
-  rows are read before the Clear and sent after it).
-- A queued delete can be consumed by, or applied to, another iCloud account after an account change.
-- A restored app-data snapshot can delete the original phone's records: `listening-cloud.json` and the author id
-  are not scoped to the account or the install.
-- Same-day delete then save ordering in the engine state is not proven.
-- A direct zone read (`fetchChanges`) can commit rows across an account or zone reset.
-- A synced upsert keeps old names on another device: another device's later correction is applied, but its older
-  copy can restore an old name until the next library sync.
+## Suspected: Apple Music publishes `playing` for ~300 ms after a pause (2026-12-02)
+
+- Evidence (phone log, `phone-logs-sync/p3/session-2026-12-02-192618.log`): `[Handoff] transportCommand event=pauseRequest(system)`
+  at 19:32:51.259, `[NowPlaying] 'Seasons' rate=0.0 state=paused`, then at .339 `rate=1.0 state=playing` and .345
+  `playing` again, back to `rate=0.0 paused` at .659. No resume request appears in the handoff log in between, so
+  nothing asked to play. Presumably the MusicKit player's state callback lagging the pause; the player ended paused.
+- Impact: Now Playing and every snapshot observer briefly see `playing` after a pause (it falsely looked like a
+  takeover to the Stats reel, which now keys off its claim instead of the state).
+- Next step: in the Apple Music engine adapter, ignore a `playing` MusicKit state that arrives within a short window
+  after a pause the app itself requested; confirm with the same log and a unit test on the adapter.
+
+## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
+
+- Evidence: `PlaybackService+Queue.swift` `handleAccountSourcesChanged`, the `.paused` branch, calls
+  `playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-paused")` with `shouldStartPlayback` defaulting to
+  `true`, then `applyPauseForHandoff`. So a paused queue whose current item is pruned loads its successor as a play
+  request (a Plex timeline "playing" report and a brief `.loading`/`.playing` state) and pauses afterwards. Independent
+  of the reel; found while reviewing the reel's claim on the paused queue. For a reel it can look like a takeover (the
+  reel goes quiet); the reel's claim is dropped there (`releaseExternalPreview`), so nothing resumes afterwards.
+- Impact: a paused queue may flash `.playing` and report to Plex; on a lock-screen-visible queue Now Playing blips.
+- Next step: pass `shouldStartPlayback: false` on that branch and check `PlaybackService+Loading.swift:1335` leaves a
+  paused item with the right time, Now Playing and pre-buffer; add a prune-while-paused test. Not changed here: the
+  prune path has no engine-level test and the change alters ordinary behaviour.
+
+## Suspected: a call ending resumes a queue that was already paused (2026-12-02)
+
+- Evidence: `PlaybackHandoffCoordinator.handleInterruptionBegan` (~:333) sets `pauseReason = .interruption` even when
+  the queue is already paused (by the user or anything else), so `interruptionEnded(shouldResume: true)` then resumes it.
+  Read from the code, not reproduced. Independent of the reel, which now gives up its claim on an interruption.
+- Impact: a queue the user paused may restart when a call or Siri ends.
+- Next step: keep the existing pause reason when already paused; add a coordinator test.
+
+## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
+
+Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
+(see `stats-plan.md` 4.4). Not fixed, by decision or because it needs real CloudKit:
+
+- A synced upsert keeps an old name on another device: that device's later correction is applied, but its older
+  copy can restore an old name until the next library sync. Left as is.
+- A device whose clock is far ahead can Clear "now" for everyone, and a future-dated marker gives devices different
+  boundaries (each reads it as its own now). Only if a wrong-clock device shows up.
+- The `ListeningCleared` and `ListeningDay` record types exist only in the development schema until the first save
+  creates them; deploy the schema to production in the CloudKit dashboard before a TestFlight or release build.
+- A marker the server refuses for a reason a retry will not fix is parked until the next start, in memory only.
+- Never run against CloudKit; the two-device checks are in the physical-device backlog.
+
+## Suspected: Listening iCloud sync: rare cases left open (2026-12-02)
+
+Left on purpose (Felicity: too in the weeds for the first release); each is a scenario, not a seen failure.
+
+- A direct read or a batch can commit across an account or zone reset that happens in the middle of one write.
+- A restored install with a copied author id can pair a stale payload with a fresh change tag.
+- Dedupe of an incoming play can delete a nearby imported row (existing double-count behaviour).
+- Plex `viewedAt` versus the start time at the Clear boundary may keep or drop one play (hypothesis).
+- Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
+  ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
+- Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
+- `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
@@ -1591,13 +1641,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   (a background launch creates the audio engine and publishes a paused state before any foreground scene).
   Could be an iOS 27 bug.
 
-## Suspected: queued Clear deletes can be spent on another account (listening sync)
+## Suspected: listening sync waits for a readable author id (listening sync)
 
-- Evidence: deletes queued before an account switch are kept so signing back in finishes them, but on the new
-  account the same record names fail with `zoneNotFound` (or succeed on a same-named record) and are then counted as
-  done. Impact: the old account's records for those days can stay after switching back; the new account is
-  unaffected unless it holds records under this device's id. Next step: key the queued deletes by account (the
-  engine does not expose the user record ID cheaply) if two-account use shows up.
 - Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
   it starts on the next launch. Fine unless launches before first unlock are common.
 
@@ -1616,3 +1661,48 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   step 1, so Stats did not introduce it. `swift test --filter SyncCoordinatorExecutionTests` passes all 12 tests
   alone, so an earlier test in the full run leaves state behind. Impact: no agent can run the whole Core suite;
   filtered runs hide it. Next step: bisect by test class to find the test that leaves the state.
+
+## Suspected: a renamed Plex artist keeps its old name in the mini-player and a Recently Played tile (2026-12-02)
+
+- Evidence: after "Panic At The Disco" was renamed "Panic! At The Disco" on the Plex server and the iPhone 16 Pro
+  synced (build 8ada82c8), the Artists list, search, the artist page and Stats showed the new name, but the
+  mini-player (a track queued before the rename) and one Feed Recently Played tile still read "Panic At The Disco".
+  Impact: cosmetic and probably self-healing once the queue or hub is rebuilt. Next step: check whether the saved
+  queue and the hub tile ever refresh their names from the library rows.
+- Also seen in the same database: three `CDTrack.artistName` values with a stray trailing character
+  ("Panic! at the Disco愀", "…琀", "…t"), one track each. Next step: read those tracks' tags on their server to
+  tell a server tagging fault from a decoding fault in the Plex mapper.
+
+## Confirmed: a merged artist's name is capitalized differently on the Artists grid than on its page (2026-12-02)
+
+- Evidence: on the iPhone 16 Pro (build 8ada82c8) one artist merged across 3 sources reads "Panic! at the Disco"
+  on the Artists grid and "Panic! At The Disco" on its artist page and in Search. The device database has three
+  `CDArtist` rows, one per source: "Panic! At The Disco", "Panic! At the Disco" and "Panic! at the Disco".
+  Impact: cosmetic; the same artist has two spellings depending on the screen. Next step: find where each screen
+  picks the display name for a merged artist and make them share one rule (for example the primary source's name).
+
+## Not started: Stats widget and Apple Watch view (2026-12-02)
+
+- The last part of Stats step 7 in `docs/reference/stats-plan.md`. Felicity deferred it out of the first Stats
+  release on 2026-12-02. Open question before any build: how the widget reads Stats data (a small snapshot
+  written to the app group on each Stats load is the likely answer; the widget cannot open the Core Data store's
+  writer). The watch has no listening log of its own, so its view depends on what the phone sends it.
+  Next step: ask Felicity what the widget and the watch view should show, then design the shared snapshot.
+
+## Suspected: the Mac imports almost no Plex listening history (2026-12-03)
+
+- Evidence: on Minibar (build d36250ff) the listening log holds 19 `plexHistory` rows (2026-09-04 to 2026-12-02)
+  and 23 `ensemble` rows, while the iPhone 16 Pro on the same Plex and iCloud accounts holds about 9,800 rows.
+  The Mac session log has two "Listening history device names unavailable: HTTP error: 403" lines and no import
+  summary line. iCloud sync carries only plays heard in Ensemble, so it does not close the gap.
+  Impact: Stats on the Mac shows a fraction of what the phone shows.
+  Next step: log the import's page counts and failures per source on the Mac, and check whether the Mac treats
+  the Minibar server as owned (`isServerOwner`); an owner token read without the account filter returns every
+  account's rows, which the importer refuses.
+
+## Suspected: a play is written to the listening log only when the track changes (2026-12-03)
+
+- Evidence: in the two-device sync check, a 47 s play on the Mac and a 49 s play on the iPhone were absent from
+  the log after Pause and appeared only once the next track started. Impact: a play followed by Pause and quit
+  may never be recorded, and it reaches other devices late. Next step: check whether quit, background and a
+  long pause flush the open play; if not, flush on pause after the same threshold a track change uses.

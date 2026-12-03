@@ -95,6 +95,14 @@ Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` ro
 - Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
   is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
 
+### Shared with You Feed hub, `feat/shared-with-you-hub`
+
+Signing, placement and the "From …" pills passed on the iPhone 16 Pro on 2026-12-02; see
+[`2026-12-02-shared-with-you-hub.md`](../investigations/2026-12-02-shared-with-you-hub.md). Still owed:
+
+- Tapping a pill offers the Messages actions (needs Felicity's phone; it opens her conversation).
+- The same section and pills on the Mac build (Messages › Settings › Shared with You must include Ensemble).
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three
@@ -1637,9 +1645,6 @@ Unit-tested on an in-memory store only; not run against a real library.
 
 ## Stats step 5: listening log sync through iCloud (feat/stats-replay-view)
 
-**Waiting on the sync redesign.** Listening sync is switched off in code (`ListeningSyncService.isAvailable`), so none
-of the iCloud two-device items here, and the two-device Apple Music item under step 6, can be run until it is back.
-
 Package tests and the app builds pass. The sync has never run against CloudKit: no simulator or device was used.
 Needs two devices on one Apple ID, with the Listening History switch on.
 
@@ -1651,8 +1656,15 @@ Needs two devices on one Apple ID, with the Listening History switch on.
   (import before or after A's row arrives).
 - A device that already had a log (from step 1) uploads it once on first launch with this build; the other device
   then sees the older days.
-- Clear Listening History on A: A's own day records vanish from the zone; B's records stay; B keeps showing A's
-  old plays until B is cleared; A does not show B's plays from before the Clear but does show later ones.
+- Clear Listening History on A (iPhone and Mac, same iCloud account): B loses all plays up to the Clear after its
+  next refresh (the Mac's 60 s refresh, or a foreground), including plays B itself recorded and Plex imports. Plays
+  after the Clear on either device stay and sync. No record is deleted in the CloudKit dashboard; the zone holds one
+  `cleared-at` record and each device's day records, emptied where nothing remains.
+- Clear on A while B is offline or closed: B clears on its next launch or foreground. Clear on B right after,
+  then on A again: the later date wins, both end empty. Play on B after A's Clear before B has synced: that play
+  is kept if it started after the Clear.
+- Account change on B (sign out, sign in as another account, then back): the local log stays; nothing is cleared;
+  `Listening cloud: new iCloud account` is logged; days upload to the account that is signed in.
 - Switch the history off on A and play: nothing new on B. Switch it on: plays sync again.
 - Account change: sign A out of iCloud and into another account (and back): the local log stays; days upload to
   the new account's zone. Sign out with no network and back in: queued days send.
@@ -1664,8 +1676,8 @@ Needs two devices on one Apple ID, with the Listening History switch on.
 - Restore: restore a backup of the phone onto a second device (or an old install that kept its author id in
   `UserDefaults`), play on both, and confirm neither device's history disappears from the other; the new install's
   author id is in the Keychain only.
-- Clear while a day is still uploading (play, then Clear within a few seconds): after Clear, no record of that day
-  remains in the CloudKit dashboard, and the other device does not get the day back.
+- Clear while a day is still uploading (play, then Clear within a few seconds): the other device does not get the
+  day back, and the day's record is empty or holds only plays after the Clear.
 - Sign out of iCloud right after Clear and sign back in: the deletes still go out.
 - Switch Listening History off, play (nothing is recorded), turn it on: queued days upload without a relaunch.
 - Time zone: change the phone's time zone and play across local midnight; a day's plays stay in one UTC-day record.
@@ -1984,3 +1996,59 @@ Still owed:
   `share.owner.userIdentity.nameComponents` was empty for a link join. Check it with an invited person, who
   may get the name.
 - Items 5, 8 and 9, the Mac half of item 1, view-only in Add to Playlist, and playback of a joined playlist.
+
+## Stats: Deep Cuts and Taste vs the Charts
+
+Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account
+(Apple source enabled, MusicKit authorized, a period with Plex and Apple listening):
+
+- Both cards appear in Insights after the other cards, without delaying them; they are absent with Apple Music
+  disabled or authorization denied.
+- Deep Cuts: the share and standout look plausible, artists with a wrong or missing catalog match are left out, and the
+  detail lists the deep cuts under each artist. Changing the period refetches only new artists (look for
+  "Apple catalog deep cuts" in the session log).
+- Charts: the country line and the global line both load; if "Apple catalog charts" logs only one chart, the daily
+  global top is not coming back as songs or a playlist. Detail shows chart ranks and the "today's charts" note.
+- A hidden artist or song never shows and the hidden artist is not searched.
+## Highlights reel music (built and unit-tested; never heard on a device)
+
+`ReelAudioController` plays clips outside the queue; one rule covers anything unusual (the queue taking over, an
+interruption, a device route change): the reel goes silent, lets go of the audio session and gives up its resume.
+Backgrounding the app is the exception: the reel's audio ends and the queue it paused resumes. Owed on the iPhone:
+
+- Queue playing, open the reel, close it: the queue resumes at the same spot. Queue paused, open and close: it stays paused.
+- Lock-screen or AirPods play mid-reel, then close: the queue keeps sounding and its controls work.
+- Mute and unmute; with the silent switch on, the reel starts quiet and one volume-up press or unmute makes it audible.
+- After the reel, normal play and pause work.
+- Leave the app (home, lock) mid-reel with the queue playing at open: the music carries on; coming back, the reel is
+  silent with the speaker disabled.
+- Open the reel with a song within a few seconds of its end and keep it open past that: closing still resumes the queue.
+- The Share button on the summary page shows its icon and "Share" legibly on any backdrop.
+
+## Context menu Stats and Sources, 2026-12-02
+
+On an iOS 27.0 simulator with one Plex library, the menus showed Stats and a Source section for an album card, an
+artist card, a playlist row (first open, after the row's prefetch), a Search album row and a track row in album
+detail. The album, artist and merged-playlist headers no longer list sources. The Mac app was only built. The
+commit is the one that adds `MediaItemStats`.
+
+Still owed:
+
+- A merged album with plays added across copies (no merged album turned up on the devices; the sum is covered by
+  `testMediaMenuInfoStatsRows`).
+
+On the iPad Pro M1 (build 202612021309.1728), sidebar pins showed Stats on first open, including a playlist merged
+from Minibar and Apple Music ("90 songs, 7 hr 11 min", "51 of 90 downloaded"). Preferred Libraries lists Minibar,
+Hiigel-Server, Christian Music, MattPlex, Apple Music, matching the order Sources used. On the Mac (build
+202612021647.1985) a pinned copy of a merged playlist showed no Stats on first open until its early load used the
+merged playlist's copies; it now does, and song-table menus show Stats and Source.
+
+On the iPhone 16 Pro (build 202612021147.9801), the merged Panic! At The Disco artist card's menu showed
+"14 albums, 116 songs, 6 hr 30 min", "408 plays", "7 of 116 downloaded", and Sources "Music · Minibar",
+"Music · Hiigel-Server", "Apple Music". The artist page header said "16 albums • 128 songs" because it counted every source's copy.
+
+On build 202612021309.1728 the same page's header said "14 albums • 116 songs", its ⋯ menu showed the same Stats and
+Sources, menu rows had no icons, and a Viva Las Vengeance album menu stayed where it was scrolled (it had jumped
+back to the top before, from a song-length total that changed with the songs' order).
+- iPad and Mac: sidebar pin menus show Stats on first open.
+- Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.

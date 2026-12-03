@@ -105,6 +105,10 @@ struct TrackActionsContextMenu: View {
         )
 
         SwiftUIMediaMenuRenderer(
+            info: MediaMenuInfoSections(
+                sourceKeys: mutationTracks.map(\.sourceCompositeKey),
+                stats: .song(copies: mutationTracks)
+            ),
             rating: MediaRatingControl(
                 track: track,
                 copies: mutationTracks,
@@ -342,6 +346,7 @@ struct AlbumActionsContextMenu: View {
         }
 
         SwiftUIMediaMenuRenderer(
+            info: .albums(backingAlbums, deps: deps),
             rating: MediaRatingControl(
                 album: album,
                 copies: backingAlbums,
@@ -610,6 +615,7 @@ struct ArtistActionsContextMenu: View {
             ?? pinManager.isPinned(id: artist.id, sourceKey: artist.sourceCompositeKey ?? "")
 
         SwiftUIMediaMenuRenderer(
+            info: .artists(mutationArtists, deps: deps),
             sections: MediaMenuCatalog.sections(
                 for: .artist,
                 context: .library,
@@ -769,6 +775,7 @@ struct MergedArtistHiddenContextMenu: View {
                 )
             }
         }
+        MediaMenuInfoSections.artists(displayArtist.artists, deps: deps)
     }
 }
 
@@ -952,6 +959,7 @@ struct PlaylistActionsContextMenu: View {
         let isPinned = pinManager.isPinned(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "")
 
         SwiftUIMediaMenuRenderer(
+            info: .playlists(mutationPlaylists, deps: deps),
             rating: MediaRatingControl(playlists: mutationPlaylists, deps: deps),
             sections: MediaMenuCatalog.sections(
                 for: .playlist(isSmart: playlist.isSmart),
@@ -1156,6 +1164,7 @@ struct MergedPlaylistActionsContextMenu: View {
         }
 
         SwiftUIMediaMenuRenderer(
+            info: .playlists(displayPlaylist.playlists, deps: deps),
             rating: MediaRatingControl(playlists: displayPlaylist.playlists, deps: deps),
             sections: MediaMenuCatalog.sections(
                 for: .mergedPlaylist(isSmart: displayPlaylist.isSmart),

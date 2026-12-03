@@ -211,18 +211,10 @@ private struct DisplayArtistRow: View {
                     cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.tiny.cgSize.width)
                 )
 
-                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                    Text(displayArtist.name)
-                        .font(EnsembleDesign.Typography.rowPrimary)
-                        .lineLimit(1)
-                        .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                    if displayArtist.isMerged {
-                        Text("\(displayArtist.artists.count) sources")
-                            .font(EnsembleDesign.Typography.rowSecondary)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    }
-                }
+                Text(displayArtist.name)
+                    .font(EnsembleDesign.Typography.rowPrimary)
+                    .lineLimit(1)
+                    .foregroundColor(EnsembleDesign.Color.primaryText)
 
                 Spacer()
 
@@ -295,14 +287,6 @@ private struct DisplayArtistGrid: View {
                     .lineLimit(1)
                     .multilineTextAlignment(.center)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                Text(displayArtist.isMerged ? "\(displayArtist.artists.count) sources" : " ")
-                    .font(EnsembleDesign.Typography.cardSubtitle)
-                    .lineLimit(1)
-                    .foregroundColor(
-                        displayArtist.isMerged ? EnsembleDesign.Color.secondaryText : .clear
-                    )
-                    .accessibilityHidden(!displayArtist.isMerged)
             }
         }
         .frame(width: ArtworkSize.thumbnail.cgSize.width)

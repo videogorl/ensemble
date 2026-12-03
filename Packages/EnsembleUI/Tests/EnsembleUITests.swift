@@ -1535,6 +1535,36 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertNil(picker)
     }
 
+    func testMediaMenuInfoStatsRows() {
+        func song(_ id: String, plays: Int, downloaded: Bool) -> Track {
+            Track(id: id, key: id, title: id, duration: 200, localFilePath: downloaded ? "/\(id).m4a" : nil, playCount: plays)
+        }
+        let cases: [(String, MediaItemStats, [String])] = [
+            ("song on two sources", .song(copies: [song("a", plays: 3, downloaded: false), song("b", plays: 2, downloaded: true)]),
+             ["3:20", "5 plays", "Downloaded"]),
+            ("partly downloaded album", .collection(
+                songs: [song("a", plays: 1, downloaded: true), song("b", plays: 0, downloaded: false)],
+                allCopies: [song("a", plays: 1, downloaded: true), song("b", plays: 0, downloaded: false), song("c", plays: 4, downloaded: false)]
+            ), ["2 songs · 6 min", "5 plays", "1 of 2 downloaded"]),
+            ("artist", .collection(songs: [song("a", plays: 1, downloaded: false)], allCopies: [song("a", plays: 1, downloaded: false)], albumCount: 1),
+             ["1 album, 1 song · 3 min", "1 play"]),
+            ("playlist", .collection(songs: [], allCopies: [], countsPlays: false), ["0 songs"])
+        ]
+        for (name, stats, expected) in cases {
+            let rows = MediaMenuInfo.rows(for: stats).map { [$0.title, $0.subtitle].compactMap { $0 }.joined(separator: " · ") }
+            XCTAssertEqual(rows, expected, name)
+        }
+
+        // A reload that only reorders the songs must compare equal, or an open menu rebuilds and jumps to its top.
+        let lengths: [TimeInterval] = [0.1, 0.2, 0.3, 100.7, 233.456, 61.03]
+        let songs = lengths.enumerated().map { Track(id: "\($0)", key: "\($0)", title: "\($0)", duration: $1) }
+        XCTAssertNotEqual(lengths.reduce(0, +), lengths.reversed().reduce(0, +))
+        XCTAssertEqual(
+            MediaItemStats.collection(songs: songs, allCopies: songs),
+            MediaItemStats.collection(songs: songs.reversed(), allCopies: songs.reversed())
+        )
+    }
+
     func testMediaMenuCatalogRetainsDisabledModelActionAndReason() throws {
         let availability = MusicItemActionAvailability.readOnly(reason: "This playlist is read-only.")
         let sections = MediaMenuCatalog.sections(

@@ -89,6 +89,8 @@ struct ArtistOrbitView: View {
     let shares: [InsightShare]
     let artwork: OrbitArtwork?
     let isCompact: Bool
+    /// Called with the entry id of a circle on a ring that was tapped; nil makes the orbit read-only.
+    var onSelect: ((String) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase = 0.0
@@ -108,28 +110,26 @@ struct ArtistOrbitView: View {
                         .frame(width: radii[ring] * 2)
                 }
                 ZStack {
-                    ForEach(placements.dropFirst(), id: \.index) { placement in
-                        node(placement)
-                            .offset(x: placement.x, y: placement.y)
+                    // Keyed by artist, so a circle that stays on a ring glides to its new place.
+                    ForEach(placements.dropFirst().map { Positioned(id: shares[$0.index].id, placement: $0) }) { item in
+                        node(item.placement)
+                            .offset(x: item.placement.x, y: item.placement.y)
+                            .transition(.opacity)
                     }
                 }
                 .rotationEffect(.degrees(phase))
                 if let centre = placements.first {
                     node(centre)
                         .overlay(alignment: .bottom) { centreName(diameter: centre.diameter) }
+                        .id(shares[centre.index].id)
+                        .transition(.scale.combined(with: .opacity))
                 }
             }
+            .animation(reduceMotion ? nil : .spring(duration: 0.6), value: shares.map(\.id))
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Artist orbit")
-        .accessibilityChildren {
-            VStack {
-                ForEach(shares) { share in
-                    Text("\(share.label), \(Int((share.fraction * 100).rounded())) percent of your listening")
-                }
-            }
-        }
         .onAppear(perform: startTurning)
         .onDisappear(perform: stopTurning)
         .onChange(of: reduceMotion) { _, _ in
@@ -153,7 +153,22 @@ struct ArtistOrbitView: View {
             }
         }
         .frame(width: placement.diameter, height: placement.diameter)
+        .contentShape(Circle())
+        .onTapGesture {
+            if placement.index > 0, let id = share.entryID { onSelect?(id) }
+        }
         .rotationEffect(.degrees(placement.index == 0 ? 0 : -phase))
+        // Each circle is its own element, so VoiceOver (and a scripted test) can reach and activate it.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(share.label), \(Int((share.fraction * 100).rounded())) percent of your listening")
+        .accessibilityAddTraits(placement.index > 0 && onSelect != nil ? .isButton : [])
+        .accessibilityAction { if placement.index > 0, let id = share.entryID { onSelect?(id) } }
+        .accessibilityIdentifier("insights.orbit.node.\(placement.index)")
+    }
+
+    private struct Positioned: Identifiable {
+        let id: String
+        let placement: OrbitLayout.Placement
     }
 
     @ViewBuilder

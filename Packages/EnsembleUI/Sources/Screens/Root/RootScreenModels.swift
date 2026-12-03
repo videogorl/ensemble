@@ -30,7 +30,8 @@ final class RootScreenModels: ObservableObject {
     lazy var downloads = DownloadsViewModel(dependencies: dependencies)
     lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository, hiddenMediaStore: dependencies.hiddenMediaStore,
         playlistRepository: dependencies.playlistRepository,
-        connectedSources: { [dependencies] in Set(dependencies.accountManager.enabledSources().map(\.compositeKey)) }
+        connectedSources: { [dependencies] in Set(dependencies.accountManager.enabledSources().map(\.compositeKey)) },
+        catalogInsights: dependencies.appleMusicCatalogInsights
     )
 
     init(dependencies: DependencyContainer, navigationCoordinator: NavigationCoordinator) {
@@ -59,7 +60,8 @@ final class RootScreenModels: ObservableObject {
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             appReadinessCoordinator: dependencies.appReadinessCoordinator,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            sharedWithYou: dependencies.sharedWithYouStore
         )
         search = SearchViewModel(dependencies: dependencies)
         pinned = PinnedViewModel(
