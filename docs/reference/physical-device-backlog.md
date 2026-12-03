@@ -1968,11 +1968,19 @@ Checked:
 - Item 7: with the page open on the SE, the owner stopped sharing. The page closed, the row went, and the
   notice showed 2.7 seconds later. No crash.
 
+- Item 3, iPhone only: the invite link was handed to iOS's own share handler on the SE
+  (`xcrun devicectl device process launch --payload-url <link> com.apple.CloudKit.ShareBear`; Device MCP's
+  `open_url` loads icloud.com in Safari instead). With Ensemble not running, iOS launched it, "Joining
+  “ZZ Test Invite”…" showed and the page opened. With Ensemble running, the page opened about 4 seconds later.
+  Not run: a link tapped in Messages, and iPad and Mac.
+- Item 4: the owner's own link, opened the same way on the 16 Pro, opened their own playlist. The list still
+  had one row for it, owned, so nothing was joined.
+- Item 7 again by deleting: the owner deleted a playlist the SE had open. The SE's page closed and the notice
+  showed 3.3 seconds later.
+
 Still owed:
 
-- Item 3 is not checked on any device. The SE joined through the Debug route `accept&url=`, which calls the
-  same `CloudPlaylistService.join` but skips iOS handing the invite to the app. An iCloud share link opened by
-  Device MCP loads icloud.com in Safari, so open it from Messages, Notes or Mail.
-- Item 6: the owner line never showed on the SE, on the row or the page. `share.owner.userIdentity.nameComponents`
-  was empty for a link join. Check it with an invited person, who may get the name.
-- Items 4, 5, 8 and 9, the Mac half of item 1, view-only in Add to Playlist, and playback of a joined playlist.
+- Item 6: the owner line never showed on the SE, on the row or the page, after a debug join or an invite.
+  `share.owner.userIdentity.nameComponents` was empty for a link join. Check it with an invited person, who
+  may get the name.
+- Items 5, 8 and 9, the Mac half of item 1, view-only in Add to Playlist, and playback of a joined playlist.
