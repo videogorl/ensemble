@@ -53,6 +53,9 @@ struct ArtistDetailLoader: View {
                 cachedArtists: libraryVM?.cachedArtistsForDetailResolution,
                 cachedDisplayArtists: libraryVM?.artistBrowse.snapshot.displayArtists ?? []
             )
+            if artist == nil {
+                EnsembleLogger.debug("Artist detail not resolved: \(request.logDescription)")
+            }
             finishLoading(displayArtist: artist, error: nil)
         } catch {
             finishLoading(displayArtist: nil, error: error)

@@ -101,7 +101,7 @@ struct YourWeekCard: View {
             .padding(EnsembleDesign.Spacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                EnsembleDesign.Color.groupedSurface,
+                EnsembleDesign.Color.statsCardSurface,
                 in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
             )
             .contentShape(Rectangle())

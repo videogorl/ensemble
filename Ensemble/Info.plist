@@ -63,6 +63,8 @@
 	</array>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Ensemble uses Apple Music to browse and play music and manage your library and playlists.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Ensemble saves the Highlights image you choose to share to your photo library.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ensemble needs access to your local network to connect to Plex servers.</string>
 	<key>NSSiriUsageDescription</key>

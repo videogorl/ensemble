@@ -34,7 +34,6 @@ struct InsightsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
-                StatsRangeControls(viewModel: viewModel)
                 if cards.isEmpty {
                     EnsembleStateScaffold(
                         kind: .empty,
@@ -75,7 +74,7 @@ struct InsightsView: View {
         }
         .sheet(isPresented: $isEditing) { InsightsEditSheet() }
         .task { await viewModel.reloadIfNeeded(includingInsights: true) }
-        .task(id: viewModel.revision) {
+        .task(id: "\(viewModel.revision)|\(viewModel.insightsRevision)") {
             let resolved = await OrbitArtwork.resolve(for: viewModel.insights.first { $0.kind == .artistOrbit }, viewModel: viewModel)
             if !Task.isCancelled { orbitArtwork = resolved }
         }
@@ -120,7 +119,7 @@ struct InsightsTeaser: View {
             .padding(.horizontal)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(StatsIdentifiers.insightsSection)
-            .task(id: viewModel.revision) {
+            .task(id: "\(viewModel.revision)|\(viewModel.insightsRevision)") {
                 let resolved = await OrbitArtwork.resolve(for: viewModel.insights.first { $0.kind == .artistOrbit }, viewModel: viewModel)
                 if !Task.isCancelled { orbitArtwork = resolved }
             }
@@ -175,12 +174,10 @@ struct InsightCardView: View {
                 if case .trend = card.chart { InsightTrendLegend() }
             }
         }
-        // The card already sits inside the screen's own side margin, so it keeps a slimmer inset of its own.
-        .padding(.horizontal, EnsembleDesign.Spacing.md)
-        .padding(.vertical, EnsembleDesign.Spacing.lg)
+        .padding(EnsembleDesign.Spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            EnsembleDesign.Color.groupedSurface,
+            EnsembleDesign.Color.statsCardSurface,
             in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
         )
         .contentShape(Rectangle())
@@ -218,7 +215,6 @@ struct InsightDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
-                StatsRangeControls(viewModel: viewModel)
                 if let card {
                     VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
                         Text(card.number)
@@ -400,7 +396,7 @@ struct InsightRowsList: View {
         let items = artwork?.items
         switch entry.kind {
         case .artist: return items?.artists[id].map { .open(.artistDetail($0)) }
-        case .album: return items?.tracks[id].flatMap(NavigationCoordinator.Destination.album(for:)).map { .open($0) }
+        case .album: return items?.tracks[id].flatMap(NavigationCoordinator.Destination.albumPage(of:)).map { .open($0) }
         case .song: return items?.tracks[id].map { .play($0) }
         }
     }

@@ -8,6 +8,17 @@ public enum ArtistDetailRequest: Hashable, Sendable {
     case display(id: String)
 }
 
+extension ArtistDetailRequest {
+    /// For logs: the shape of the request and its source, never a name.
+    public var logDescription: String {
+        switch self {
+        case .artist(let artist): "artist(id=\(artist.id) source=\(artist.sourceCompositeKey ?? "nil"))"
+        case .reference(let id, _, let sourceKey): "reference(id=\(id ?? "nil") source=\(sourceKey ?? "nil"))"
+        case .display(let id): "display(id=\(id))"
+        }
+    }
+}
+
 /// Resolves artist routes against exact-source metadata before applying visible-library merging.
 @MainActor
 public struct ArtistDetailResolver {

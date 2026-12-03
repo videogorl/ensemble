@@ -38,6 +38,8 @@ public struct HighlightReel: Identifiable, Sendable {
     public let artists: [StatsEntry]
     public let songs: [StatsEntry]
     public let albums: [StatsEntry]
+    /// More visible songs by minutes, for the reel's music to choose from.
+    public let songPool: [StatsEntry]
     /// The library rows for the entries, for artwork.
     public let items: StatsLibraryItems
 
@@ -61,6 +63,7 @@ public struct HighlightReel: Identifiable, Sendable {
         let artists = top(.artist)
         let songs = top(.song)
         let albums = top(.album)
+        let songPool = Array(items.visible(candidates.filter { $0.kind == .song }).prefix(20))
 
         var pages: [Page] = [.total]
         if !artists.isEmpty { pages.append(.artist) }
@@ -73,7 +76,7 @@ public struct HighlightReel: Identifiable, Sendable {
 
         guard pages.count >= minimumPages else { return nil }
         return HighlightReel(
-            pages: pages, snapshot: snapshot, artists: artists, songs: songs, albums: albums, items: items
+            pages: pages, snapshot: snapshot, artists: artists, songs: songs, albums: albums, songPool: songPool, items: items
         )
     }
 }

@@ -493,3 +493,23 @@ extension View {
         }
     }
 }
+
+extension EnsembleDesign.Color {
+    /// The fill of a Stats card. `groupedSurface` is white on the white light-mode page, so the card vanished; the
+    /// secondary system background is a light grey there and the same dark grey as `groupedSurface` in dark mode.
+    static var statsCardSurface: SwiftUI.Color {
+        #if os(iOS)
+        SwiftUI.Color(UIColor.secondarySystemBackground)
+        #else
+        groupedSurface
+        #endif
+    }
+}
+
+extension NavigationCoordinator.Destination {
+    /// The album a ranked track or album tile stands for, opened at its top. `album(for:)` also selects the track,
+    /// which is for a song's "Go to Album"; for a top album it opened the page scrolled to an arbitrary song.
+    static func albumPage(of track: Track) -> NavigationCoordinator.Destination? {
+        track.albumRatingKey.map { .album(id: $0, sourceKey: track.sourceCompositeKey) }
+    }
+}
