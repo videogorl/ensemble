@@ -97,18 +97,11 @@ Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` ro
 
 ### Shared with You Feed hub, `feat/shared-with-you-hub`
 
-Needs the iPhone 16 Pro: real highlights exist only on Felicity's phone (links sent to and from Moriah and Lula).
-The simulator proved placement, matching and navigation with injected links (`ENSEMBLE_AUTOMATION_SHARED_WITH_YOU_URLS`),
-which carry no sender, so nothing below ran there.
+Signing, placement and the "From …" pills passed on the iPhone 16 Pro on 2026-12-02; see
+[`2026-12-02-shared-with-you-hub.md`](../investigations/2026-12-02-shared-with-you-hub.md). Still owed:
 
-- Signing: the device build provisions with the new `com.apple.developer.shared-with-you` entitlement (the App ID
-  may need the capability added through automatic signing).
-- Feed shows "Shared with You" third, with a "From …" attribution pill under each card, for Ensemble links received
-  in Messages. Settings › Apps › Messages › Shared with You must be on for Ensemble.
-- Whether links Felicity sent (not only received) appear; the system decides, and the log line
-  `SHARED_WITH_YOU: links=… matched=…` gives the counts.
-- Tapping the pill offers the Messages actions; a link not in the library or Apple Music is left out.
-- The same on the Mac build.
+- Tapping a pill offers the Messages actions (needs Felicity's phone; it opens her conversation).
+- The same section and pills on the Mac build (Messages › Settings › Shared with You must include Ensemble).
 
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
