@@ -55,8 +55,6 @@ Sync is on; Clear is global through one forward-only `cleared-at` record and not
   copy can restore an old name until the next library sync. Left as is.
 - A device whose clock is far ahead can Clear "now" for everyone, and a future-dated marker gives devices different
   boundaries (each reads it as its own now). Only if a wrong-clock device shows up.
-- The `ListeningCleared` and `ListeningDay` record types exist only in the development schema until the first save
-  creates them; deploy the schema to production in the CloudKit dashboard before a TestFlight or release build.
 - A marker the server refuses for a reason a retry will not fix is parked until the next start, in memory only.
 - Never run against CloudKit; the two-device checks are in the physical-device backlog.
 
