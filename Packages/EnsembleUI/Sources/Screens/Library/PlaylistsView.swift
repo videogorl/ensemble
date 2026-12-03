@@ -527,10 +527,7 @@ public struct PlaylistsView: View {
             statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
         .if(sharedTarget != nil) { row in
-            row.contextMenu {
-                sharedEditButtons(for: sharedTarget)
-                sharedTarget.map { MediaMenuInfoSections.sharedPlaylist($0.summary) }
-            }
+            row.contextMenu { sharedEditButtons(for: sharedTarget) }
         }
     }
 
@@ -544,6 +541,7 @@ public struct PlaylistsView: View {
             SharedPlaylistEditButtons(
                 target: target, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
             )
+            MediaMenuInfoSections.sharedPlaylist(target.summary)
         }
     }
 
