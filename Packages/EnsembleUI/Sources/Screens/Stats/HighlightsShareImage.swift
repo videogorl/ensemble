@@ -5,8 +5,9 @@ import EnsembleDesignTokens
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The story-sized card a reel shares: the period, minutes, top artist, top three songs and the
-/// top album's artwork. Nothing about accounts, servers or devices, and no hidden media.
+/// The story-sized card a reel ends on and shares: the period, minutes, top artist, top three songs and the top
+/// album. Its backdrop is the top album's artwork, else the accent colour. Nothing about accounts, servers or
+/// devices, no profile photo, and no hidden media.
 struct HighlightsShareContent {
     static let size = CGSize(width: 1080, height: 1920)
 
@@ -17,7 +18,25 @@ struct HighlightsShareContent {
     let albumTitle: String?
     /// Resolved before rendering: `ImageRenderer` does not wait for images that load later.
     let albumArtwork: PlatformImage?
-    let photo: PlatformImage?
+
+    init(reel: HighlightReel, albumArtwork: PlatformImage?) {
+        let snapshot = reel.snapshot
+        periodTitle = StatsFormat.periodTitle(for: snapshot, period: snapshot.period)
+        minutes = StatsFormat.minuteCount(snapshot.totalSeconds)
+        artist = reel.topArtist?.title
+        songs = reel.songs.prefix(3).map { ($0.title, $0.subtitle ?? StatsService.unknownArtistName) }
+        albumTitle = reel.topAlbum?.title
+        self.albumArtwork = albumArtwork
+    }
+
+    /// The card in words, shared when the picture cannot be drawn.
+    var text: String {
+        var lines = ["My Ensemble Highlights, \(periodTitle): \(StatsFormat.counted(minutes, "minute", "minutes")) listened."]
+        if let artist { lines.append("Top artist: \(artist)") }
+        for (offset, song) in songs.enumerated() { lines.append("\(offset + 1). \(song.title) – \(song.artist)") }
+        if let albumTitle { lines.append("Top album: \(albumTitle)") }
+        return lines.joined(separator: "\n")
+    }
 }
 
 struct HighlightsShareCard: View {
@@ -25,7 +44,7 @@ struct HighlightsShareCard: View {
 
     var body: some View {
         ZStack {
-            HighlightsBackdrop(photo: content.photo)
+            HighlightsBackdrop(photo: content.albumArtwork)
             VStack(alignment: .leading, spacing: 44) {
                 Text("Ensemble")
                     .font(.system(size: 44, weight: .heavy, design: .rounded))
@@ -39,7 +58,7 @@ struct HighlightsShareCard: View {
                         .font(.system(size: 230, weight: .heavy, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.4)
-                    Text("minutes listened")
+                    Text(content.minutes == 1 ? "minute listened" : "minutes listened")
                         .font(.system(size: 52, weight: .bold))
                 }
                 if let artist = content.artist {
@@ -63,7 +82,7 @@ struct HighlightsShareCard: View {
                     }
                 }
                 Spacer(minLength: 0)
-                albumBlock
+                if let title = content.albumTitle { albumBlock(title) }
             }
             .padding(90)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -80,8 +99,7 @@ struct HighlightsShareCard: View {
         }
     }
 
-    @ViewBuilder
-    private var albumBlock: some View {
+    private func albumBlock(_ title: String) -> some View {
         HStack(alignment: .bottom, spacing: 36) {
             Group {
                 if let image = content.albumArtwork {
@@ -99,73 +117,83 @@ struct HighlightsShareCard: View {
             .frame(width: 420, height: 420)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .shadow(color: .black.opacity(0.4), radius: 30, y: 16)
-            if let title = content.albumTitle {
-                block("Top Album") {
-                    Text(title).font(.system(size: 50, weight: .bold)).lineLimit(3).minimumScaleFactor(0.6)
-                }
+            block("Top Album") {
+                Text(title).font(.system(size: 50, weight: .bold)).lineLimit(3).minimumScaleFactor(0.6)
             }
         }
     }
 }
 
-/// The share card as an image, rendered once the summary page is up so artwork can load first. It is shared as a
-/// real `Image` item, which the share sheet treats as a picture (Save Image, Copy, AirDrop) rather than as data.
+/// The card drawn for one reel. The reel's summary page shows this very picture and Share sends it, so what is seen is
+/// what is sent; it is used only for the reel it was drawn for.
+struct HighlightsRenderedCard {
+    let reelID: UUID
+    let content: HighlightsShareContent
+    /// Nil when the picture could not be drawn; the card is then shared as text.
+    let image: PlatformImage?
+}
+
 enum HighlightsShareImage {
+    /// The top album's artwork, as the album tile shows it: the album's, else the track it was heard as.
     @MainActor
-    static func render(for reel: HighlightReel, deps: DependencyContainer) async -> PlatformImage? {
-        let snapshot = reel.snapshot
-        var artwork: PlatformImage?
-        if let album = reel.topAlbum, let request = artworkRequest(for: album, items: reel.items) {
-            artwork = await deps.artworkLoader.resolvedImage(for: request)?.image
-        }
-        let content = HighlightsShareContent(
-            periodTitle: StatsFormat.periodTitle(for: snapshot, period: snapshot.period),
-            minutes: StatsFormat.minuteCount(snapshot.totalSeconds),
-            artist: reel.topArtist?.title,
-            songs: reel.songs.prefix(3).map { ($0.title, $0.subtitle ?? StatsService.unknownArtistName) },
-            albumTitle: reel.topAlbum?.title,
-            albumArtwork: artwork,
-            photo: StatsProfilePhoto.load(in: deps)
-        )
+    static func albumArtwork(for reel: HighlightReel, deps: DependencyContainer) async -> PlatformImage? {
+        guard let album = reel.topAlbum, let request = HighlightsHeroArtwork.request(.albums, album, items: reel.items) else { return nil }
+        return await deps.artworkLoader.resolvedImage(for: request)?.image
+    }
+
+    @MainActor
+    static func render(_ content: HighlightsShareContent, for reel: HighlightReel) -> HighlightsRenderedCard {
         let renderer = ImageRenderer(content: HighlightsShareCard(content: content))
         renderer.proposedSize = ProposedViewSize(HighlightsShareContent.size)
         renderer.scale = 1
         #if canImport(UIKit)
-        return renderer.uiImage
+        let image = renderer.uiImage
         #elseif canImport(AppKit)
-        return renderer.nsImage
+        let image = renderer.nsImage
         #endif
-    }
-
-    /// The same artwork the album tile shows: the album's, else the track it was heard as.
-    @MainActor
-    private static func artworkRequest(for entry: StatsEntry, items: StatsLibraryItems) -> ArtworkRequest? {
-        if let album = items.albums[entry.id] { return ArtworkView(album: album, size: .detail).request }
-        if let track = items.tracks[entry.id] { return ArtworkView(track: track, size: .detail).request }
-        return nil
+        if image == nil { EnsembleLogger.info("Highlights: the share card could not be drawn; sharing it as text") }
+        return HighlightsRenderedCard(reelID: reel.id, content: content, image: image)
     }
 }
 
-/// Share for a reel: the card is drawn when the button appears and shared as an `Image`, so the share sheet offers
-/// it as a picture. The button waits, disabled, until the picture exists.
-struct HighlightsShareLink<Label: View>: View {
-    let reel: HighlightReel
-    @ViewBuilder let label: () -> Label
-    @Environment(DependencyContainer.self) private var deps
-    @State private var image: Image?
+/// Share for the card on the summary page. While the card is drawn (nil) it shows progress; if it could not be drawn
+/// it shares the card as text.
+struct HighlightsShareButton: View {
+    let card: HighlightsRenderedCard?
 
     var body: some View {
-        Group {
-            if let image {
-                ShareLink(item: image, preview: SharePreview("My Ensemble Highlights", image: image)) { label() }
+        if let card {
+            if let image = card.image.map(Image.init(platformImage:)) {
+                ShareLink(item: image, preview: SharePreview("My Ensemble Highlights", image: image)) {
+                    label("Share", systemImage: "square.and.arrow.up")
+                }
             } else {
-                Button {} label: { label() }.disabled(true)
+                ShareLink(item: card.content.text, preview: SharePreview("My Ensemble Highlights")) {
+                    label("Share as Text", systemImage: "text.quote")
+                }
             }
+        } else {
+            Button {} label: {
+                HStack(spacing: EnsembleDesign.Spacing.sm) {
+                    ProgressView().tint(.white)
+                    Text("Share")
+                }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .disabled(true)
+            .accessibilityLabel("Share, preparing the picture")
         }
-        .task(id: reel.id) {
-            guard let picture = await HighlightsShareImage.render(for: reel, deps: deps) else { return }
-            image = Image(platformImage: picture)
-        }
+    }
+
+    /// White, as the Close button's icon is: under the tinted glass the label took the tint and vanished.
+    private func label(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.titleAndIcon)
+            .font(.headline)
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
     }
 }
 #endif

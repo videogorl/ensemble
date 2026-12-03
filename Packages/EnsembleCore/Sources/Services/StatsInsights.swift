@@ -200,6 +200,11 @@ public struct InsightCard: Equatable, Identifiable, Sendable {
     public var entries: [StatsEntry] = []
     /// The song or artist the card is about, so the reel can show its cover. Not drawn on cards.
     public var featuredEntry: StatsEntry?
+    /// The reel's line under the big number, for a card whose headline repeats that number: who or when, never the
+    /// number again. Nil uses the headline.
+    public var reelLine: String?
+    /// Sources only: both Apple Music and a Plex source had listening in the period.
+    public var mixesAppleMusicAndPlex = false
 
     public var id: InsightKind { kind }
 }

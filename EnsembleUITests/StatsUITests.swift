@@ -521,7 +521,8 @@ final class StatsUITests: XCTestCase {
 
     private func extra6Share() throws {
         try openStats()
-        check(waitFor("stats.share", 20), "the Stats toolbar share button exists (\(label("stats.share")))")
+        _ = waitFor("stats.hero.title", 20)
+        check(!el("stats.share").exists, "Stats has no toolbar share; sharing lives at the end of the reel")
     }
 
     private func extra7FullPage() throws {

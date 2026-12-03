@@ -235,6 +235,7 @@ extension StatsService {
     private func discovery(_ snapshot: StatsSnapshot, interval: DateInterval, sources: Set<String>?) async throws -> InsightCard? {
         guard let (newArtists, _) = try await firstHeard(snapshot, interval: interval, sources: sources) else { return nil }
         let newSeconds = newArtists.reduce(0) { $0 + $1.seconds }
+        let featured = newArtists.filter { $0.title != Self.unknownArtistName }.max { $0.seconds < $1.seconds }
         let total = max(snapshot.totalSeconds, 1)
         let fraction = min(newSeconds / total, 1)
         return InsightCard(
@@ -249,7 +250,9 @@ extension StatsService {
                 InsightShare(label: "New artists", value: newSeconds / 60, fraction: fraction),
                 InsightShare(label: "Familiar artists", value: (total - newSeconds) / 60, fraction: 1 - fraction),
             ]),
-            featuredEntry: newArtists.filter { $0.title != Self.unknownArtistName }.max { $0.seconds < $1.seconds }
+            featuredEntry: featured,
+            reelLine: featured.map { "Led by \($0.title), \(Self.percent(fraction)) of your listening time" }
+                ?? "\(Self.percent(fraction)) of your listening time"
         )
     }
 
@@ -334,12 +337,17 @@ extension StatsService {
     ) async throws -> InsightCard? {
         let groups = try await reader.groups(by: ["sourceCompositeKey"], matching: .all, in: interval, sources: sources)
         var bySource: [String: TimeInterval] = [:]
+        var keys = Set<String>()
         for group in groups {
             guard let key = group.values["sourceCompositeKey"], group.seconds > 0 else { continue }
             bySource[labels[key] ?? key, default: 0] += group.seconds
+            keys.insert(key)
         }
         guard bySource.count >= 2 else { return nil }
-        return shareCard(.sources, from: bySource, noun: "source", sentence: { "\($0) accounted for \($1) of your listening time." })
+        var card = shareCard(.sources, from: bySource, noun: "source", sentence: { "\($0) accounted for \($1) of your listening time." })
+        let appleMusic = MusicSourceIdentifier.appleMusic.compositeKey
+        card?.mixesAppleMusicAndPlex = keys.contains(appleMusic) && keys.contains { $0 != appleMusic }
+        return card
     }
 
     /// A card of horizontal bars: the shares of `values`, the largest named in the sentence.
@@ -427,7 +435,8 @@ extension StatsService {
                 },
                 unit: snapshot.period.range.barUnit, valueName: "Plays"
             ),
-            featuredEntry: entry
+            featuredEntry: entry,
+            reelLine: "\(entry.title) by \(entry.subtitle ?? StatsService.unknownArtistName), on \(dayName(winner.day))"
         )
     }
 
@@ -511,7 +520,8 @@ extension StatsService {
             ],
             chart: .shares(valueName: "Skips", visible.prefix(5).map {
                 InsightShare(label: $0.entry.title, value: Double($0.skips), fraction: Double($0.skips) / max(total, 1))
-            })
+            }),
+            reelLine: "\(top.entry.title) by \(top.entry.subtitle ?? StatsService.unknownArtistName)"
         )
     }
 }

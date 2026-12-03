@@ -83,14 +83,6 @@ public struct StatsView: View {
             if StatsSourceMenu.sources(in: deps).count > 1 {
                 ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             }
-            if let reel = highlightReel {
-                ToolbarItem {
-                    HighlightsShareLink(reel: reel) {
-                        Label("Share", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
-                    }
-                    .accessibilityIdentifier(StatsIdentifiers.share)
-                }
-            }
         }
         .modifier(HighlightsPresentation(session: $highlights))
         #endif
@@ -178,7 +170,7 @@ public struct StatsView: View {
             #if !os(tvOS)
             if let reel = highlightReel {
                 Button {
-                    highlights = HighlightsSession(reel: reel, backdrop: StatsProfilePhoto.load(in: deps))
+                    highlights = HighlightsSession(reel: reel, backdrop: StatsProfilePhoto.load(in: deps), nowPlayingVM: nowPlayingVM)
                 } label: {
                     // White on the tinted glass: the label otherwise took the tint and could not be read.
                     Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
