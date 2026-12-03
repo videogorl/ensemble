@@ -137,7 +137,7 @@ private struct StatsEntryList: View {
         case .artists:
             return items.artists[entry.id].map { .artistDetail($0) }
         case .albums:
-            return items.tracks[entry.id].flatMap { NavigationCoordinator.Destination.album(for: $0) }
+            return items.tracks[entry.id].flatMap { NavigationCoordinator.Destination.albumPage(of: $0) }
         case .songs:
             return nil
         }

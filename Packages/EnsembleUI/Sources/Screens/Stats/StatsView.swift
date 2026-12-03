@@ -36,7 +36,7 @@ public struct StatsView: View {
     private var topArtists: [StatsEntry] { shown(.artist, limit: Self.overviewCardCount) }
     private var topAlbums: [StatsEntry] { shown(.album, limit: Self.overviewCardCount) }
 
-    private var itemsKey: String { "\(viewModel.revision)" }
+    private var itemsKey: String { "\(viewModel.revision)|\(viewModel.insightsRevision)" }
     private var currentItems: StatsLibraryItems { items }
 
     #if !os(tvOS)
@@ -83,10 +83,9 @@ public struct StatsView: View {
             ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             if let reel = highlightReel {
                 ToolbarItem {
-                    ShareLink(
-                        item: HighlightsShareImage(reel: reel, deps: deps),
-                        preview: SharePreview("My Ensemble Highlights")
-                    )
+                    HighlightsShareLink(reel: reel) {
+                        Label("Share", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+                    }
                     .accessibilityIdentifier(StatsIdentifiers.share)
                 }
             }
@@ -104,19 +103,21 @@ public struct StatsView: View {
         .onChange(of: Set(deps.accountManager.enabledSources().map(\.compositeKey))) {
             Task { await viewModel.reloadIfNeeded(includingInsights: true) }
         }
-        .task(id: itemsKey) {
-            let key = itemsKey
-            let candidates = viewModel.overviewCandidates
-            // The songs and artists insight pages feature are resolved too, so the reel can show their covers.
-            let resolved = await viewModel.libraryItems(for: candidates + viewModel.insights.compactMap(\.featuredEntry), key: key)
-            if !Task.isCancelled {
-                items = resolved
-                shownCandidates = candidates
-            }
-        }
+        .task(id: itemsKey) { await loadItems() }
         .modifier(AppleMusicReplayLoading(viewModel: viewModel, replay: $replay))
         // The previous period's ranking arrives after the lists, which never wait for it.
         .task(id: viewModel.revision) { await viewModel.loadMovements() }
+    }
+
+    private func loadItems() async {
+        let key = itemsKey
+        let candidates = viewModel.overviewCandidates
+        // The songs and artists insight pages feature are resolved too, so the reel can show their covers.
+        let resolved = await viewModel.libraryItems(for: candidates + viewModel.insights.compactMap(\.featuredEntry), key: key)
+        if !Task.isCancelled {
+            items = resolved
+            shownCandidates = candidates
+        }
     }
 
     /// How an entry on these lists (ranked by minutes) moved against the previous period.
@@ -126,10 +127,7 @@ public struct StatsView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
-                StatsRangeControls(viewModel: viewModel)
-                    .padding(.horizontal)
-
+            VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.exploreSectionSpacing) {
                 if let snapshot {
                     hero(snapshot)
                         .padding(.horizontal)
@@ -151,12 +149,18 @@ public struct StatsView: View {
 
     private func hero(_ snapshot: StatsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
-            (Text("You listened for ")
-                + Text(StatsFormat.counted(StatsFormat.minuteCount(snapshot.totalSeconds), "minute", "minutes"))
-                .foregroundColor(EnsembleDesign.Color.accent)
-                + Text(" \(StatsFormat.phrase(for: snapshot.period))."))
-                .font(EnsembleDesign.Typography.screenTitle)
-                .accessibilityIdentifier(StatsIdentifiers.heroTitle)
+            // Three lines: the lead-in and the period phrase small, the figure as large as before.
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                Text("You listened for")
+                    .font(.title3.weight(.semibold))
+                Text(StatsFormat.counted(StatsFormat.minuteCount(snapshot.totalSeconds), "minute", "minutes"))
+                    .font(EnsembleDesign.Typography.screenTitle)
+                    .foregroundColor(EnsembleDesign.Color.accent)
+                Text(StatsFormat.phrase(for: snapshot.period))
+                    .font(.title3.weight(.semibold))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(StatsIdentifiers.heroTitle)
 
             if let comparison = StatsFormat.comparison(for: snapshot) {
                 StatsTrendLabel(comparison)
@@ -174,8 +178,10 @@ public struct StatsView: View {
                 Button {
                     highlights = HighlightsSession(reel: reel, backdrop: StatsProfilePhoto.load(in: deps))
                 } label: {
+                    // White on the tinted glass: the label otherwise took the tint and could not be read.
                     Label("Play Highlights", systemImage: EnsembleDesign.Icon.playCircleFilled)
                         .font(EnsembleDesign.Typography.chipLabel)
+                        .foregroundStyle(.white)
                 }
                 .statsActionButtonStyle(prominent: true)
                 .accessibilityIdentifier(StatsIdentifiers.highlightsOpen)
@@ -223,9 +229,7 @@ public struct StatsView: View {
         let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
             StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
                 .overlay(alignment: .topLeading) {
-                    // Nudged in so it sits on the circle, not in the square's empty corner.
                     RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
-                        .padding(EnsembleDesign.Spacing.sm + 2)
                 }
             Text(entry.title)
                 .font(EnsembleDesign.Typography.cardTitle)
@@ -238,7 +242,7 @@ public struct StatsView: View {
         .padding(EnsembleDesign.Spacing.md)
         .frame(width: 148, alignment: .leading)
         .background(
-            EnsembleDesign.Color.groupedSurface,
+            EnsembleDesign.Color.statsCardSurface,
             in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
         )
         .accessibilityElement(children: .combine)
@@ -321,7 +325,7 @@ public struct StatsView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
 
-        if let track = currentItems.tracks[entry.id], let destination = NavigationCoordinator.Destination.album(for: track) {
+        if let track = currentItems.tracks[entry.id], let destination = NavigationCoordinator.Destination.albumPage(of: track) {
             navigationCoordinator.routeLink(to: destination) { tile }
                 .buttonStyle(.plain)
         } else {
@@ -363,37 +367,59 @@ extension View {
     }
 }
 
-/// Previous and next arrows around the period's dates, accent-coloured while it is the current period.
-/// All time has no stepping, so it has no bar.
+/// The pinned bar under the navigation bar: the range picker, then the period stepper (previous and next arrows
+/// around the period's dates, accent-coloured while it is the current period; tapping the dates returns to the
+/// current period). On one line when they fit, on two when they do not (large Dynamic Type, a long date). All
+/// time has no stepping, so it shows the picker alone.
 struct StatsPeriodBar: View {
     let viewModel: StatsViewModel
 
     var body: some View {
-        if viewModel.period.range.isSteppable {
-            HStack(spacing: EnsembleDesign.Spacing.sm) {
-                stepButton(direction: -1, systemImage: EnsembleDesign.Icon.back, identifier: StatsIdentifiers.periodPrevious, label: "Previous period")
-                Text(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period))
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .foregroundColor(viewModel.period.offset == 0 ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityIdentifier(StatsIdentifiers.periodTitle)
-                stepButton(direction: 1, systemImage: EnsembleDesign.Icon.chevronRight, identifier: StatsIdentifiers.periodNext, label: "Next period")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: EnsembleDesign.Spacing.md) {
+                StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
+                stepper
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal)
-            .padding(.vertical, EnsembleDesign.Spacing.xs)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            #if os(tvOS)
-            .background(.regularMaterial)
-            #else
-            .background(.bar)
-            #endif
-            // Its own accessibility container, so a parent screen's identifier cannot replace the
-            // stepper's: SwiftUI hands an ancestor's identifier to children that are not in a container
-            // of their own, and the inset is not scroll content.
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(StatsIdentifiers.periodBar)
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                StatsRangeControls(viewModel: viewModel)
+                stepper
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, EnsembleDesign.Spacing.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(tvOS)
+        .background(.regularMaterial)
+        #else
+        .background(.bar)
+        #endif
+        // Its own accessibility container, so a parent screen's identifier cannot replace the
+        // stepper's: SwiftUI hands an ancestor's identifier to children that are not in a container
+        // of their own, and the inset is not scroll content.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(StatsIdentifiers.periodBar)
+    }
+
+    @ViewBuilder
+    private var stepper: some View {
+        if viewModel.period.range.isSteppable {
+            HStack(spacing: EnsembleDesign.Spacing.xs) {
+                stepButton(direction: -1, systemImage: EnsembleDesign.Icon.back, identifier: StatsIdentifiers.periodPrevious, label: "Previous period")
+                Button {
+                    Task { await viewModel.showCurrentPeriod() }
+                } label: {
+                    Text(StatsFormat.periodTitle(for: viewModel.snapshot, period: viewModel.period))
+                        .font(EnsembleDesign.Typography.cardTitle)
+                        .foregroundColor(viewModel.period.offset == 0 ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(viewModel.period.offset == 0 ? "" : "Returns to the current period")
+                .accessibilityIdentifier(StatsIdentifiers.periodTitle)
+                stepButton(direction: 1, systemImage: EnsembleDesign.Icon.chevronRight, identifier: StatsIdentifiers.periodNext, label: "Next period")
+            }
         }
     }
 

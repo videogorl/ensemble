@@ -198,6 +198,8 @@ struct HighlightsReelView: View {
     @FocusState private var hasFocus: Bool
 
     private var reel: HighlightReel { session.reel }
+    /// The songs for each page, chosen once so none repeats while others remain.
+    private var clipPlan: [[Track]] { ReelClipPlanner.plan(for: reel) }
     private var pages: [HighlightReel.Page] { reel.pages }
     private var isLastPage: Bool { index == pages.count - 1 }
     private var progress: Double { timer.progress }
@@ -259,14 +261,14 @@ struct HighlightsReelView: View {
             let controller = ReelAudioController.make(playback: deps.playbackService, syncCoordinator: deps.syncCoordinator)
             audio = controller
             controller.begin()
-            controller.show(ReelClipPlanner.track(for: pages[index], in: reel))
+            controller.show(clipPlan[index])
             // The viewing lasts as long as this task: whatever cancels it (closing, navigating away, the view
             // going), the music ends exactly once, in a task of its own so the fade-out is not cancelled too.
             try? await Task.sleep(nanoseconds: .max)
             await Task { await controller.end() }.value
         }
         .task { await loadHeroImages() }
-        .onChange(of: index) { audio?.show(ReelClipPlanner.track(for: pages[index], in: reel)) }
+        .onChange(of: index) { audio?.show(clipPlan[index]) }
         .onChange(of: isTouching) {
             if isTouching { touchStart = Date() }
             isHolding = isTouching
@@ -376,41 +378,33 @@ struct HighlightsReelView: View {
                     if let audio {
                         Button { audio.toggleMute() } label: {
                             Image(systemName: audio.canPlaySound && !audio.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                                .font(.body.weight(.bold))
+                                .font(.body.weight(.semibold))
                                 .foregroundColor(.white.opacity(audio.canPlaySound ? 1 : 0.5))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
                         }
-                        .mediaDetailActionButtonStyle(role: .secondary)
+                        .reelToolbarButtonStyle()
                         .disabled(!audio.canPlaySound)
                         .accessibilityLabel(!audio.canPlaySound ? "Sound off" : audio.isMuted ? "Unmute" : "Mute")
                         .accessibilityIdentifier(StatsIdentifiers.highlightsSound)
                     }
                     Button { dismiss() } label: {
                         Image(systemName: EnsembleDesign.Icon.close)
-                            .font(.body.weight(.bold))
+                            .font(.body.weight(.semibold))
                             .foregroundColor(.white)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
                     }
-                    .mediaDetailActionButtonStyle(role: .secondary)
+                    .reelToolbarButtonStyle()
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier(StatsIdentifiers.highlightsClose)
                 }
             }
             Spacer()
             if pages[index] == .summary {
-                ShareLink(
-                    item: HighlightsShareImage(reel: reel, deps: deps),
-                    preview: SharePreview("My Ensemble Highlights")
-                ) {
-                    // White, as the Close button's icon is: under the tinted glass the label took the tint and vanished.
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .labelStyle(.titleAndIcon)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
+                // White, as the Close button's icon is: under the tinted glass the label took the tint and vanished.
+                let label = Label("Share", systemImage: "square.and.arrow.up")
+                    .labelStyle(.titleAndIcon)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                HighlightsShareLink(reel: reel) { label }
                 .statsActionButtonStyle(prominent: true)
                 .accessibilityIdentifier(StatsIdentifiers.highlightsShare)
             }
@@ -458,8 +452,22 @@ private struct CountingNumber: View {
         min(base, width / (CGFloat(max(target.formatted().count, 1)) * 0.62))
     }
 
+    /// The shown digits right-aligned in the final value's layout, the leading places transparent, so the text is
+    /// always as wide as the final number and growing digits never shift it sideways.
+    private var text: AttributedString {
+        let template = Array(target.formatted())
+        let shown = Array(value.formatted())
+        var result = AttributedString()
+        for character in template.prefix(max(template.count - shown.count, 0)) {
+            var pad = AttributedString(character.isNumber ? "0" : String(character))
+            pad.foregroundColor = .clear
+            result += pad
+        }
+        return result + AttributedString(String(shown))
+    }
+
     var body: some View {
-        Text(value.formatted())
+        Text(text)
             .contentTransition(.numericText(value: Double(value)))
             .font(.system(size: size, weight: .heavy, design: .rounded))
             .monospacedDigit()
@@ -822,4 +830,17 @@ private struct HighlightsPageView: View {
         }
     }
 }
+private extension View {
+    /// The reel's round icon buttons at the system's own toolbar-button size: Liquid Glass where there is any, a
+    /// bordered circle before it. No fixed frame, so the control size sets the size.
+    @ViewBuilder
+    func reelToolbarButtonStyle() -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            buttonStyle(.glass).buttonBorderShape(.circle)
+        } else {
+            buttonStyle(.bordered).buttonBorderShape(.circle).tint(.white)
+        }
+    }
+}
+
 #endif

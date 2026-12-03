@@ -54,6 +54,8 @@ public final class StatsViewModel {
     public private(set) var sourceCompositeKey: String?
     /// Identifies the snapshot on screen; library rows resolved for another revision are stale.
     public private(set) var revision = 0
+    /// Changes when the insight cards are replaced, which lands after the snapshot's own revision.
+    public private(set) var insightsRevision = 0
     /// The entries the overview draws from, ranked by minutes; a few extra so hiding one leaves sections full.
     public private(set) var overviewCandidates: [StatsEntry] = []
 
@@ -121,6 +123,13 @@ public final class StatsViewModel {
     public func step(_ direction: Int) async {
         guard period.range.isSteppable, canStep(direction) else { return }
         period.offset += direction
+        await reload()
+    }
+
+    /// Returns to the current period of the chosen range.
+    public func showCurrentPeriod() async {
+        guard period.offset != 0 else { return }
+        period.offset = 0
         await reload()
     }
 
@@ -206,6 +215,21 @@ public final class StatsViewModel {
         do {
             let hasListens = try await service.hasListens(sources: connected)
             let snapshot = hasListens ? try await service.snapshot(for: period, sources: scope) : nil
+            try Task.checkCancellation()
+            // The snapshot goes on screen as soon as it is ready; the insight cards, the slow part, follow.
+            self.hasListens = hasListens
+            self.snapshot = snapshot
+            baseInsights = []
+            insightsRevision += 1
+            catalogTask?.cancel()
+            catalogInsights = []
+            rankings = [:]
+            previousRanking = nil
+            movementsRevision = -1
+            overviewCandidates = snapshot.map {
+                $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
+            } ?? []
+            revision += 1
             let insights = if withInsights, let snapshot {
                 try await service.insights(
                     for: snapshot,
@@ -218,18 +242,8 @@ public final class StatsViewModel {
                 [InsightCard]()
             }
             try Task.checkCancellation()
-            self.hasListens = hasListens
-            self.snapshot = snapshot
             baseInsights = insights
-            catalogTask?.cancel()
-            catalogInsights = []
-            rankings = [:]
-            previousRanking = nil
-            movementsRevision = -1
-            overviewCandidates = snapshot.map {
-                $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
-            } ?? []
-            revision += 1
+            insightsRevision += 1
             loaded = Loaded(changeGeneration: generation, day: day, connected: connected, hidden: hidden, insights: withInsights)
             if withInsights, let snapshot, connected.contains(MusicSourceIdentifier.appleMusic.compositeKey) {
                 loadCatalogInsights(for: snapshot)

@@ -108,24 +108,11 @@ struct HighlightsShareCard: View {
     }
 }
 
-/// A shareable PNG, rendered when the share sheet asks for it so artwork can load first.
-struct HighlightsShareImage: Transferable {
-    let render: @MainActor @Sendable () async -> Data?
-
+/// The share card as an image, rendered once the summary page is up so artwork can load first. It is shared as a
+/// real `Image` item, which the share sheet treats as a picture (Save Image, Copy, AirDrop) rather than as data.
+enum HighlightsShareImage {
     @MainActor
-    init(reel: HighlightReel, deps: DependencyContainer) {
-        render = { await Self.png(for: reel, deps: deps) }
-    }
-
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .png) { item in
-            guard let data = await item.render() else { throw CocoaError(.fileWriteUnknown) }
-            return data
-        }
-    }
-
-    @MainActor
-    private static func png(for reel: HighlightReel, deps: DependencyContainer) async -> Data? {
+    static func render(for reel: HighlightReel, deps: DependencyContainer) async -> PlatformImage? {
         let snapshot = reel.snapshot
         var artwork: PlatformImage?
         if let album = reel.topAlbum, let request = artworkRequest(for: album, items: reel.items) {
@@ -144,10 +131,9 @@ struct HighlightsShareImage: Transferable {
         renderer.proposedSize = ProposedViewSize(HighlightsShareContent.size)
         renderer.scale = 1
         #if canImport(UIKit)
-        return renderer.uiImage?.pngData()
+        return renderer.uiImage
         #elseif canImport(AppKit)
-        guard let tiff = renderer.nsImage?.tiffRepresentation else { return nil }
-        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        return renderer.nsImage
         #endif
     }
 
@@ -157,6 +143,29 @@ struct HighlightsShareImage: Transferable {
         if let album = items.albums[entry.id] { return ArtworkView(album: album, size: .detail).request }
         if let track = items.tracks[entry.id] { return ArtworkView(track: track, size: .detail).request }
         return nil
+    }
+}
+
+/// Share for a reel: the card is drawn when the button appears and shared as an `Image`, so the share sheet offers
+/// it as a picture. The button waits, disabled, until the picture exists.
+struct HighlightsShareLink<Label: View>: View {
+    let reel: HighlightReel
+    @ViewBuilder let label: () -> Label
+    @Environment(DependencyContainer.self) private var deps
+    @State private var image: Image?
+
+    var body: some View {
+        Group {
+            if let image {
+                ShareLink(item: image, preview: SharePreview("My Ensemble Highlights", image: image)) { label() }
+            } else {
+                Button {} label: { label() }.disabled(true)
+            }
+        }
+        .task(id: reel.id) {
+            guard let picture = await HighlightsShareImage.render(for: reel, deps: deps) else { return }
+            image = Image(platformImage: picture)
+        }
     }
 }
 #endif

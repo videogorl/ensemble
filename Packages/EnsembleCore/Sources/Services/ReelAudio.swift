@@ -17,23 +17,72 @@ struct ReelClip: Equatable, Sendable {
     let startFraction: Double
 }
 
-/// Which song a page plays. Pure, so the choices can be tested: the page's own song, the top song of the page's
-/// artist or album (the copy of it heard longest), the insight's featured song or artist, else the top song.
+/// Which song each page plays, chosen once for the whole reel so that no song repeats while others remain. Pure, so
+/// the choices can be tested. Each page prefers a song tied to its hero: the song page its song; the artist page
+/// that artist's top song of the period (else the copy heard longest); the album page a top song from it; an
+/// insight its featured song, or its featured artist's or album's. The total and summary pages, which have no
+/// hero, and any page whose own songs are used or unplayable take the next top song not yet used.
 public enum ReelClipPlanner {
-    public static func track(for page: HighlightReel.Page, in reel: HighlightReel) -> Track? {
-        let entry: StatsEntry? = switch page {
-        case .song: reel.topSong
-        case .artist: reel.topArtist
-        case .album: reel.topAlbum
-        case .insight(let card): card.featuredEntry ?? reel.topSong
-        case .total, .summary: reel.topSong
+    /// For each page, the songs to try in order (the first is the page's pick; the rest are fallbacks for when the
+    /// pick cannot be played).
+    public static func plan(for reel: HighlightReel) -> [[Track]] {
+        let hidden = reel.items.hidden
+        func track(_ entry: StatsEntry?) -> Track? {
+            guard let entry, !hidden.contains(entry.id) else { return nil }
+            return reel.items.tracks[entry.id]
         }
-        return playable(entry, in: reel) ?? playable(reel.topSong, in: reel)
-    }
-
-    private static func playable(_ entry: StatsEntry?, in reel: HighlightReel) -> Track? {
-        guard let entry, !reel.items.hidden.contains(entry.id) else { return nil }
-        return reel.items.tracks[entry.id]
+        let pool = reel.songPool.compactMap(track)
+        func fromArtist(_ entry: StatsEntry?) -> [Track] {
+            let own = track(entry)
+            let songs = own?.artistRatingKey.map { key in
+                pool.filter { $0.artistRatingKey == key && $0.sourceCompositeKey == own?.sourceCompositeKey }
+            } ?? []
+            return songs + [own].compactMap { $0 }
+        }
+        func fromAlbum(_ entry: StatsEntry?) -> [Track] {
+            let own = track(entry)
+            let songs = own?.albumRatingKey.map { key in
+                pool.filter { $0.albumRatingKey == key && $0.sourceCompositeKey == own?.sourceCompositeKey }
+            } ?? []
+            return songs + [own].compactMap { $0 }
+        }
+        func preferred(_ page: HighlightReel.Page) -> [Track] {
+            switch page {
+            case .song: return [track(reel.topSong)].compactMap { $0 }
+            case .artist: return fromArtist(reel.topArtist)
+            case .album: return fromAlbum(reel.topAlbum)
+            case .insight(let card):
+                guard let entry = card.featuredEntry else { return [] }
+                switch entry.kind {
+                case .song: return [track(entry)].compactMap { $0 }
+                case .artist: return fromArtist(entry)
+                case .album: return fromAlbum(entry)
+                }
+            case .total, .summary: return []
+            }
+        }
+        // Pages with the most specific claim choose first: the song page its song, an insight its featured song,
+        // then the rest by page order, and last the pages with no hero.
+        func rank(_ page: HighlightReel.Page) -> Int {
+            switch page {
+            case .song: return 0
+            case .insight(let card): return card.featuredEntry?.kind == .song ? 1 : 3
+            case .artist, .album: return 2
+            case .total, .summary: return 4
+            }
+        }
+        var used = Set<String>()
+        var plan = [[Track]](repeating: [], count: reel.pages.count)
+        for index in reel.pages.indices.sorted(by: { (rank(reel.pages[$0]), $0) < (rank(reel.pages[$1]), $1) }) {
+            var seen = Set<String>()
+            let fresh = (preferred(reel.pages[index]) + pool)
+                .filter { !used.contains($0.playbackIdentity) && seen.insert($0.playbackIdentity).inserted }
+            // Every song used already: reuse the best rather than going quiet.
+            let list = fresh.isEmpty ? Array(pool.prefix(1)) : fresh
+            plan[index] = list
+            if let first = list.first { used.insert(first.playbackIdentity) }
+        }
+        return plan
     }
 }
 
@@ -193,21 +242,24 @@ public final class ReelAudioController {
         watchQueue()
     }
 
-    /// The song to play for the page now showing; nil fades the music out.
-    public func show(_ track: Track?) {
+    /// The songs to try for the page now showing, in order: the first that can be played plays. None fades the
+    /// music out.
+    public func show(_ tracks: [Track]) {
         guard canPlaySound else { return }
-        guard let track else {
+        guard let first = tracks.first else {
             requestedTrackID = nil
             cancelLoad()
             fadeOutCurrent()
             return
         }
         // The same song on the next page keeps playing.
-        guard track.playbackIdentity != requestedTrackID else { return }
-        requestedTrackID = track.playbackIdentity
+        guard first.playbackIdentity != requestedTrackID else { return }
+        requestedTrackID = first.playbackIdentity
         cancelLoad()
-        loadTask = Task { await load(track) }
+        loadTask = Task { await load(tracks) }
     }
+
+    public func show(_ track: Track?) { show(track.map { [$0] } ?? []) }
 
     public func setHolding(_ holding: Bool) {
         isHolding = holding
@@ -277,9 +329,15 @@ public final class ReelAudioController {
 
     // MARK: - Clips
 
-    private func load(_ track: Track) async {
+    private func load(_ tracks: [Track]) async {
         summary.clipsAttempted += 1
-        guard let clip = await resolver.clip(for: track), !Task.isCancelled else {
+        // The page's own song if it can be played, else the next one, so a page is not silent for one bad file.
+        var found: (Track, ReelClip)?
+        for track in tracks {
+            if let clip = await resolver.clip(for: track) { found = (track, clip); break }
+            if Task.isCancelled { return }
+        }
+        guard let (track, clip) = found, !Task.isCancelled else {
             if !Task.isCancelled { failed() }
             return
         }
