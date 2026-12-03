@@ -14,11 +14,19 @@ public final class SharedWithYouStore {
         public let highlight: SWHighlight?
 
         public var id: String { displayItem.id }
+
+        /// The same link backed only by `items`, or nil when none remain.
+        func keeping(_ items: [HubItem]) -> Entry? {
+            guard !items.isEmpty else { return nil }
+            return Entry(url: url, displayItem: DisplayHubItem(items: items), highlight: highlight)
+        }
     }
 
     /// Feed hub identity; stable because the saved Feed order refers to it.
     public static let hubID = "ensemble.sharedWithYou"
     private static let maximumEntries = 20
+    /// Bounds the library and Apple Music lookups one refresh makes, since unmatched links cost the most.
+    private static let maximumLookups = 30
 
     public private(set) var entries: [Entry] = []
 
@@ -31,8 +39,8 @@ public final class SharedWithYouStore {
         self.resolver = resolver
     }
 
-    /// The Feed section for the current entries, or nil when nothing shared matched.
-    public var hub: Hub? {
+    /// The Feed section for `entries`, or nil when there are none.
+    static func hub(for entries: [Entry]) -> Hub? {
         guard !entries.isEmpty else { return nil }
         return Hub(
             id: Self.hubID,
@@ -59,11 +67,15 @@ public final class SharedWithYouStore {
         }
 
         let links = currentLinks()
+        let currentURLs = Set(links.map(\.url))
+        let remaining = entries.filter { currentURLs.contains($0.url) }
+        if remaining != entries { entries = remaining }
+
         resolveTask?.cancel()
         resolveTask = Task { [resolver] in
             var resolved: [Entry] = []
             var seen = Set<String>()
-            for link in links where resolved.count < Self.maximumEntries {
+            for link in links.prefix(Self.maximumLookups) where resolved.count < Self.maximumEntries {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
                 do {
                     let items = try await resolver.resolveHubItems(permalink)

@@ -7,13 +7,11 @@ import SharedWithYou
 /// Feed section for Ensemble links shared in Messages, each card attributed to its sender.
 struct SharedWithYouSection: View {
     let title: String
+    let entries: [SharedWithYouStore.Entry]
     let nowPlayingVM: NowPlayingViewModel
     @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
     @Binding var libraryItemInfoRequest: LibraryItemInfoRequest?
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(DependencyContainer.self) private var dependencies
-
-    private var entries: [SharedWithYouStore.Entry] { dependencies.sharedWithYouStore.entries }
 
     var body: some View {
         if !entries.isEmpty {

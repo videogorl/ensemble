@@ -242,6 +242,7 @@ public struct HomeView: View {
                     if hub.id == SharedWithYouStore.hubID {
                         SharedWithYouSection(
                             title: hub.title,
+                            entries: viewModel.sharedWithYouEntries,
                             nowPlayingVM: nowPlayingVM,
                             playlistActionRequest: $playlistActionRequest,
                             libraryItemInfoRequest: $libraryItemInfoRequest

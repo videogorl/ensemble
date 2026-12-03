@@ -17,6 +17,8 @@ public final class HomeViewModel {
     }
 
     public private(set) var hubs: [Hub] = []
+    /// Shared with You links whose items pass the same visibility rules as the rest of the Feed.
+    public private(set) var sharedWithYouEntries: [SharedWithYouStore.Entry] = []
     public private(set) var isLoading = true
     public private(set) var error: String?
     public private(set) var hasConfiguredAccounts = false
@@ -206,10 +208,26 @@ public final class HomeViewModel {
 
     /// Places Shared with You third unless a saved Feed order already positions it.
     private func withSharedWithYou(_ hubs: [Hub]) -> [Hub] {
-        Self.inserting(
-            sharedWithYou?.hub,
+        let isVisible = visibleItemFilter()
+        sharedWithYouEntries = (sharedWithYou?.entries ?? []).compactMap {
+            $0.keeping($0.displayItem.items.filter(isVisible))
+        }
+        return Self.inserting(
+            SharedWithYouStore.hub(for: sharedWithYouEntries),
             into: hubs,
             savedOrder: hubOrderManager.loadOrder(for: HomeHubLoader.feedOrderKey)
+        )
+    }
+
+    private func visibleItemFilter() -> (HubItem) -> Bool {
+        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
+        return Self.visibleItemFilter(
+            hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+            ),
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMediaStore.snapshot
         )
     }
 
@@ -645,24 +663,14 @@ public final class HomeViewModel {
         preservesAuthoritativeEmptySourceSnapshot: Bool = true,
         hiddenMedia: HiddenMediaSnapshot = .empty
     ) -> [Hub] {
-        // A fully authoritative empty credential snapshot does not prove that
-        // last-good browse data was deleted. Explicit source cleanup owns that.
-        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
-            configuration.hasAnySources ||
-                !configuration.isAuthoritative ||
-                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
-        }
+        let isVisible = visibleItemFilter(
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMedia
+        )
         return hubs.compactMap { hub in
-            let visibleItems = hub.items.filter { item in
-                MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
-                    (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                    !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
-                    item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
-            }
-
+            let visibleItems = hub.items.filter(isVisible)
             guard !visibleItems.isEmpty else { return nil }
             return Hub(
                 id: hub.id,
@@ -673,6 +681,30 @@ public final class HomeViewModel {
                 semanticKind: hub.semanticKind,
                 sourceScope: hub.sourceScope
             )
+        }
+    }
+
+    private static func visibleItemFilter(
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        preservesAuthoritativeEmptySourceSnapshot: Bool,
+        hiddenMedia: HiddenMediaSnapshot
+    ) -> (HubItem) -> Bool {
+        // A fully authoritative empty credential snapshot does not prove that
+        // last-good browse data was deleted. Explicit source cleanup owns that.
+        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
+            configuration.hasAnySources ||
+                !configuration.isAuthoritative ||
+                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
+        }
+        return { item in
+            MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
+                (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
+                !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
+                item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
         }
     }
 
@@ -1037,7 +1069,10 @@ public final class HomeViewModel {
         // Save the new order and apply it to the displayed hubs
         Task {
             await saveHubOrder(editableHubs)
-            hubs = editableHubs
+            // Reorder the live hubs: content may have changed while the editor was open.
+            hubs = withSharedWithYou(
+                hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
+            )
             editableHubs = []
             isEditingOrder = false
         }
