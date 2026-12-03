@@ -386,17 +386,18 @@ public final class ReelAudioController {
         fadeOutCurrent()
     }
 
-    /// The queue taking over: it plays or loads again after the reel's pause, or the claim on its pause is gone
-    /// (another song, another session, or anything resumed, skipped, sought or cleared it). Paused and buffering
-    /// blips of the same song, which a queue near its end can show by itself, are not.
+    /// The queue taking over is the host's claim on its pause going: another song or session, or anything that
+    /// resumed, skipped, sought or cleared it. The published state only prompts the question: MusicKit can publish
+    /// `playing` for a moment after the reel's own pause, and a queue near its end can blink, so a state alone is not
+    /// a takeover. With no claim (the queue was not playing when the reel opened), the queue starting to play is.
     private func watchQueue() {
         queueWatch = Task { [weak self, host] in
             var seenFirst = false
             for await state in host.playbackStates() {
                 guard let self, self.phase == .active else { return }
                 guard seenFirst else { seenFirst = true; continue }  // the state the reel's own pause left
-                let claimGone = self.previewToken.map { !host.isExternalPreviewLive($0) } ?? false
-                if state == .playing || state == .loading || claimGone {
+                let takenOver = self.previewToken.map { !host.isExternalPreviewLive($0) } ?? (state == .playing || state == .loading)
+                if takenOver {
                     self.abandon()
                     return
                 }

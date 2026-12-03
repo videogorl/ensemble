@@ -151,6 +151,7 @@ final class ReelAudioTests: XCTestCase {
 
         rig.host.emit(.paused)   // the queue is paused for the reel
         await settle()
+        rig.host.claimLive = false  // the play released the host's claim
         rig.host.emit(.playing)  // lock screen or AirPods
         await settle()
         XCTAssertTrue(rig.controller.queueTookOver)
@@ -198,13 +199,27 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(blink.host.ended, [true], "so the queue still resumes")
         XCTAssertTrue(blink.controller.summary.queueResumed)
 
+        // MusicKit publishing `playing` for a moment after the reel's own pause, with the claim still live.
+        let blip = rig(queuePlaying: true)
+        blip.controller.begin()
+        blip.controller.show(track("a"))
+        await settle()
+        blip.host.emit(.playing)
+        blip.host.emit(.paused)
+        await settle()
+        XCTAssertTrue(blip.controller.canPlaySound, "a published state alone is not a takeover")
+        XCTAssertEqual(blip.players().first?.playing, true, "the clip plays")
+        blip.controller.backgrounded()
+        XCTAssertEqual(blip.host.ended, [true], "and backgrounding still resumes the queue")
+
+        // With no claim (the queue was not playing), the queue starting to play is a takeover.
         for change in [PlaybackState.playing, .loading] {
-            let rig = rig(queuePlaying: true)
-            rig.controller.begin()
+            let idle = rig(queuePlaying: false)
+            idle.controller.begin()
             await settle()
-            rig.host.emit(change)
+            idle.host.emit(change)
             await settle()
-            XCTAssertFalse(rig.controller.canPlaySound, "\(change)")
+            XCTAssertFalse(idle.controller.canPlaySound, "\(change)")
         }
 
         // The claim going (another song or session, a skip, a seek, Clear Queue) is a takeover too.

@@ -5,6 +5,17 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: Apple Music publishes `playing` for ~300 ms after a pause (2026-12-02)
+
+- Evidence (phone log, `phone-logs-sync/p3/session-2026-12-02-192618.log`): `[Handoff] transportCommand event=pauseRequest(system)`
+  at 19:32:51.259, `[NowPlaying] 'Seasons' rate=0.0 state=paused`, then at .339 `rate=1.0 state=playing` and .345
+  `playing` again, back to `rate=0.0 paused` at .659. No resume request appears in the handoff log in between, so
+  nothing asked to play. Presumably the MusicKit player's state callback lagging the pause; the player ended paused.
+- Impact: Now Playing and every snapshot observer briefly see `playing` after a pause (it falsely looked like a
+  takeover to the Stats reel, which now keys off its claim instead of the state).
+- Next step: in the Apple Music engine adapter, ignore a `playing` MusicKit state that arrives within a short window
+  after a pause the app itself requested; confirm with the same log and a unit test on the adapter.
+
 ## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
 
 - Evidence: `PlaybackService+Queue.swift` `handleAccountSourcesChanged`, the `.paused` branch, calls

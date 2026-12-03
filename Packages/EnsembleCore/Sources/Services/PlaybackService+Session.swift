@@ -1360,7 +1360,7 @@ extension PlaybackService {
     public func endExternalPreview(_ token: UUID, resume: Bool) -> Bool {
         guard liveExternalPreviewToken == token else { return false }
         externalPreviewPause = nil
-        guard resume else { return false }
+        guard resume, playbackState == .paused || playbackState == .buffering else { return false }
         // The audio session the queue plays under, which the preview changed.
         _ = ensureAudioSessionConfigured(mixWithOthers: currentTrack?.isAppleMusic == true)
         resumeInternally(source: .system)
@@ -1374,10 +1374,9 @@ extension PlaybackService {
     var liveExternalPreviewToken: UUID? {
         guard let held = externalPreviewPause,
               sessionGeneration == held.generation,
-              currentTrack?.playbackIdentity == held.trackIdentity,
-              // A paused queue near its end can show a loading or buffering blip of its own; resuming from that is
-              // still right, and anything that really started it again has released the claim.
-              playbackState == .paused || playbackState == .buffering else { return nil }
+              currentTrack?.playbackIdentity == held.trackIdentity else { return nil }
+        // Not the published state: MusicKit can publish `playing` for a moment after the pause, and anything that
+        // really started the queue again (play, skip, seek, Clear Queue) has released the claim.
         return held.token
     }
 
