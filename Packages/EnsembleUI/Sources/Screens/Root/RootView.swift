@@ -198,6 +198,9 @@ public struct RootView: View {
             #endif
             #if DEBUG
             await applyAutomationSignInIfNeeded()
+            #if targetEnvironment(simulator)
+            await AutomationFixture.seed(into: deps)
+            #endif
             #endif
             // Pre-populate server health states so tracks from unchecked servers
             // are dimmed until health checks confirm reachability.

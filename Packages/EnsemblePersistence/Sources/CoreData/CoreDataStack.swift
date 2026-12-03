@@ -3,7 +3,19 @@ import EnsembleSupport
 import Foundation
 
 public final class CoreDataStack: @unchecked Sendable {
-    public static let shared = CoreDataStack(inMemory: false)
+    /// The app's store. A Simulator DEBUG launch with `-EnsembleAutomationFixture` gets a throwaway SQLite file in the
+    /// temporary directory instead (deleted and recreated each launch; an in-memory store cannot run the Stats
+    /// group-by fetches), so the seeded fixture data never reaches the real store (see `AutomationFixture`).
+    public static let shared: CoreDataStack = {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-EnsembleAutomationFixture") {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("EnsembleFixture.sqlite")
+            for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+            return CoreDataStack.onDisk(at: url)
+        }
+        #endif
+        return CoreDataStack(inMemory: false)
+    }()
 
     public let persistentContainer: NSPersistentContainer
 
