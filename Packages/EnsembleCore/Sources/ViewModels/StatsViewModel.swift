@@ -33,12 +33,25 @@ public struct StatsLibraryItems: Sendable {
 }
 
 
+/// Where a load stands, so a screen can tell loading, a failure and nothing to show apart.
+public enum StatsLoadPhase: Equatable, Sendable {
+    case loading
+    case loaded
+    case failed
+}
+
 /// What the Stats screen, its list pages and the Home card show: the chosen period, source and
 /// ranking, and the snapshot of the log for them.
 @MainActor
 @Observable
 public final class StatsViewModel {
     public private(set) var snapshot: StatsSnapshot?
+    /// The last load of the snapshot. A snapshot already on screen stays there while a reload runs or after
+    /// one fails; `.failed` with no snapshot means nothing could be read, which is not the same as no listening.
+    public private(set) var phase: StatsLoadPhase = .loading
+    /// The insight cards' load for the snapshot on screen. The cards from before stay in `insights` while it
+    /// runs, so a screen never flashes empty between periods.
+    public private(set) var insightsPhase: StatsLoadPhase = .loading
     /// Every insight card with data for the period, in the default order; the screens arrange them.
     public var insights: [InsightCard] { baseInsights + catalogInsights }
     @ObservationIgnored private var baseInsights: [InsightCard] = []
@@ -174,12 +187,18 @@ public final class StatsViewModel {
     }
 
     /// What made up an insight card's number, for its detail page; nil when the screen's snapshot is gone.
-    public func breakdown(for kind: InsightKind, artistID: String? = nil) async -> InsightBreakdown? {
+    /// Throws when the log could not be read, so the page can offer to try again instead of waiting.
+    public func breakdown(for kind: InsightKind, artistID: String? = nil) async throws -> InsightBreakdown? {
         guard let snapshot else { return nil }
-        return try? await service.breakdown(
-            for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels, artistID: artistID,
-            hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
-        )
+        do {
+            return try await service.breakdown(
+                for: kind, snapshot: snapshot, sources: snapshot.sources, sourceLabels: sourceLabels, artistID: artistID,
+                hiddenIDs: { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
+            )
+        } catch {
+            if !(error is CancellationError) { EnsembleLogger.debug("Stats breakdown could not load: kind=\(kind.rawValue) \(error)") }
+            throw error
+        }
     }
 
     /// Loads again only when something the numbers depend on changed: a listen was stored, the day
@@ -216,17 +235,21 @@ public final class StatsViewModel {
         let hidden = hiddenMediaStore.snapshot
         let day = Calendar.current.startOfDay(for: Date())
         let withInsights = loadsInsights
+        var snapshotLanded = false
+        phase = .loading
+        catalogTask?.cancel()
         do {
             let hasListens = try await service.hasListens(sources: connected)
             let snapshot = hasListens ? try await service.snapshot(for: period, sources: scope) : nil
             try Task.checkCancellation()
-            // The snapshot goes on screen as soon as it is ready; the insight cards, the slow part, follow.
+            // The snapshot goes on screen as soon as it is ready; the insight cards, the slow part, follow. The
+            // cards from before stay until then, unless there is no snapshot for new ones to describe.
             self.hasListens = hasListens
             self.snapshot = snapshot
-            baseInsights = []
-            insightsRevision += 1
-            catalogTask?.cancel()
-            catalogInsights = []
+            phase = .loaded
+            snapshotLanded = true
+            insightsPhase = snapshot == nil ? .loaded : .loading
+            if snapshot == nil { replaceInsights(with: []) }
             rankings = [:]
             previousRanking = nil
             movementsRevision = -1
@@ -246,8 +269,8 @@ public final class StatsViewModel {
                 [InsightCard]()
             }
             try Task.checkCancellation()
-            baseInsights = insights
-            insightsRevision += 1
+            replaceInsights(with: insights)
+            if withInsights { insightsPhase = .loaded }
             loaded = Loaded(changeGeneration: generation, day: day, connected: connected, hidden: hidden, insights: withInsights)
             if withInsights, let snapshot, connected.contains(MusicSourceIdentifier.appleMusic.compositeKey) {
                 loadCatalogInsights(for: snapshot)
@@ -256,9 +279,19 @@ public final class StatsViewModel {
         } catch is CancellationError {
             // Replaced by a newer request.
         } catch {
-            EnsembleLogger.debug("Stats could not load: \(error)")
-            if !Task.isCancelled { hasListens = hasListens ?? false }
+            guard !Task.isCancelled else { return }
+            EnsembleLogger.debug("Stats could not load: snapshotLoaded=\(snapshotLanded) \(error)")
+            // A failure is never read as "no listening": the last good numbers stay, and the screens offer a retry.
+            if !snapshotLanded { phase = .failed }
+            insightsPhase = .failed
         }
+    }
+
+    /// Puts a new set of insight cards on screen; the Apple Music catalog cards for the old set leave with it.
+    private func replaceInsights(with cards: [InsightCard]) {
+        baseInsights = cards
+        catalogInsights = []
+        insightsRevision += 1
     }
 
     /// Starts the Apple Music catalog cards for the snapshot on screen, apart from the load: they join

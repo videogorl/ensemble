@@ -95,6 +95,7 @@ struct ArtistOrbitView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase = 0.0
 
+    private static let minimumTarget = 44.0
     private var labelHeight: Double { isCompact ? 0 : 18 }
     private var gap: Double { isCompact ? 4 : 6 }
 
@@ -153,6 +154,11 @@ struct ArtistOrbitView: View {
             }
         }
         .frame(width: placement.diameter, height: placement.diameter)
+        // A circle that can be tapped gets a 44 pt target around it; the circle keeps its size.
+        .frame(
+            width: placement.index > 0 && onSelect != nil ? max(placement.diameter, Self.minimumTarget) : placement.diameter,
+            height: placement.index > 0 && onSelect != nil ? max(placement.diameter, Self.minimumTarget) : placement.diameter
+        )
         .contentShape(Circle())
         .onTapGesture {
             if placement.index > 0, let id = share.entryID { onSelect?(id) }

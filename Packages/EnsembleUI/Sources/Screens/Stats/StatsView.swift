@@ -15,6 +15,7 @@ public struct StatsView: View {
     @State private var items = StatsLibraryItems()
     @State private var shownCandidates: [StatsEntry] = []
     @State private var replay: AppleMusicReplay?
+    @State private var showsAbout = false
     #if !os(tvOS)
     @State private var highlights: HighlightsSession?
     #endif
@@ -47,7 +48,8 @@ public struct StatsView: View {
             snapshot: snapshot,
             candidates: shownCandidates,
             items: items,
-            insights: deps.settingsManager.insightsLayout.arranged(viewModel.insights)
+            // Cards still loading may be the previous period's, so the reel waits for this period's.
+            insights: viewModel.insightsPhase == .loaded ? deps.settingsManager.insightsLayout.arranged(viewModel.insights) : []
         )
     }
     #endif
@@ -59,16 +61,12 @@ public struct StatsView: View {
                 .ignoresSafeArea()
 
             Group {
-                if viewModel.hasListens == false {
-                    EnsembleStateScaffold(
-                        kind: .empty,
-                        title: "Nothing to Show Yet",
-                        message: "Stats fills in as you listen.",
-                        iconSystemName: EnsembleDesign.Icon.stats
-                    )
-                    .accessibilityIdentifier(StatsIdentifiers.empty)
-                } else {
+                if snapshot != nil {
                     content
+                } else {
+                    StatsLoadStateView(phase: viewModel.unloadedPhase) {
+                        Task { await viewModel.reload(includingInsights: true) }
+                    }
                 }
             }
         }
@@ -83,7 +81,14 @@ public struct StatsView: View {
             if StatsSourceMenu.sources(in: deps).count > 1 {
                 ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
             }
+            ToolbarItem {
+                Button { showsAbout = true } label: {
+                    Label("How Stats Are Counted", systemImage: EnsembleDesign.Icon.info)
+                }
+                .accessibilityIdentifier(StatsIdentifiers.about)
+            }
         }
+        .sheet(isPresented: $showsAbout) { StatsAboutSheet() }
         .modifier(HighlightsPresentation(session: $highlights))
         #endif
         .task {
@@ -128,13 +133,14 @@ public struct StatsView: View {
                     if !topArtists.isEmpty { artistsSection }
                     if !topSongs.isEmpty { songsSection }
                     if !topAlbums.isEmpty { albumsSection }
-                    if let replay { AppleMusicReplayShelf(replay: replay, nowPlayingVM: nowPlayingVM) }
+                    if let replay, replay.belongs(to: snapshot) { AppleMusicReplayShelf(replay: replay, nowPlayingVM: nowPlayingVM) }
                     InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
             .padding(.vertical)
         }
-        .statsPeriodBar(viewModel)
+        // The Sources menu is an icon, so the bar names a chosen source here too.
+        .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .foregroundScrollActivity()
         .miniPlayerBottomSpacing()
     }
@@ -265,11 +271,17 @@ public struct StatsView: View {
         }
     }
 
+    /// The ranked songs this screen resolved, as the Top Songs page queues them: a tapped row plays the list from there.
+    private var songQueue: [Track] {
+        items.visible(shownCandidates.filter { $0.kind == .song }).compactMap { items.tracks[$0.id] }
+    }
+
     private func songRow(rank: Int, entry: StatsEntry) -> some View {
         let track = currentItems.tracks[entry.id]
         return Button {
-            guard let track else { return }
-            nowPlayingVM.play(tracks: [track])
+            let queue = songQueue
+            guard let track, let index = queue.firstIndex(where: { $0.id == track.id }) else { return }
+            nowPlayingVM.play(tracks: queue, startingAt: index)
         } label: {
             StatsRankedRowLabel(
                 rank: rank, entry: entry, items: currentItems, movement: movement(entry, rank), period: viewModel.period,
@@ -359,8 +371,8 @@ struct StatsRangeControls: View {
 }
 
 extension View {
-    /// Pins the period stepper under the navigation bar while the content scrolls beneath it. The pages below Stats
-    /// pass `indicatesSourceFilter`: they have no Sources menu, so the bar says when one source is chosen.
+    /// Pins the period stepper under the navigation bar while the content scrolls beneath it. `indicatesSourceFilter`
+    /// has the bar say when one source is chosen.
     func statsPeriodBar(_ viewModel: StatsViewModel, indicatesSourceFilter: Bool = false) -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
             StatsPeriodBar(viewModel: viewModel, indicatesSourceFilter: indicatesSourceFilter)
@@ -393,6 +405,18 @@ struct StatsPeriodBar: View {
                     currentButton
                 }
                 stepper
+            }
+            if viewModel.phase == .failed, viewModel.snapshot != nil {
+                // The numbers below are from the last load that worked, so say this one did not.
+                HStack(spacing: EnsembleDesign.Spacing.sm) {
+                    Label("Couldn't load this period", systemImage: EnsembleDesign.Icon.error)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
+                    Button("Try Again") { Task { await viewModel.reload() } }
+                }
+                .font(EnsembleDesign.Typography.cardMetadata)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(StatsIdentifiers.refreshFailed)
             }
             if indicatesSourceFilter, let key = viewModel.sourceCompositeKey {
                 Label("Filtered to \(viewModel.sourceLabels[key] ?? "one source")", systemImage: EnsembleDesign.Icon.filterCircle)
@@ -497,6 +521,7 @@ private struct StatsBarChart: View {
             )
             .foregroundStyle(EnsembleDesign.Color.accent.opacity(bucket.start == current ? 0.4 : 1))
             .cornerRadius(3)
+            .accessibilityLabel(StatsFormat.barName(bucket.start, unit: range.barUnit))
             .accessibilityValue(bucket.start == current ? "\(minutes) so far" : minutes)
         }
         .chartXAxis {

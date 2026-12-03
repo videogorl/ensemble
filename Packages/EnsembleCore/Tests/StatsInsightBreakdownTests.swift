@@ -154,16 +154,13 @@ extension StatsInsightsTests {
         XCTAssertEqual(found.rows[0].section, "Songs on Big")
     }
 
-    func testListeningTimeListsEachPeriodAndGivesTheCalendar() async throws {
+    func testListeningTimeGivesTheCalendarAndNoThirdCopyOfTheBars() async throws {
         let found = try await breakdown(.listeningTime, [
             listen("a", at: "2026-11-28T09:00", seconds: 600),
             listen("b", track: "t2", at: "2026-11-29T09:00", seconds: 120),
             listen("c", track: "t3", at: "2026-11-30T09:00", seconds: 120),
         ])
-        XCTAssertEqual(found.rows.count, 7)
-        XCTAssertEqual(found.rows.first?.section, "By Day")
-        XCTAssertEqual(found.rows.last?.title, "Mon, Nov 30")
-        XCTAssertEqual(found.rows.last?.detail, "2 min")
+        XCTAssertTrue(found.rows.isEmpty)
         let calendar = try XCTUnwrap(found.calendar)
         XCTAssertEqual(calendar.minutes.count, 3)
         XCTAssertEqual(calendar.currentStreak, 3)

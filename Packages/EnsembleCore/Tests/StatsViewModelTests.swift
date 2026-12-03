@@ -8,7 +8,10 @@ final class StatsViewModelTests: XCTestCase {
     private let plex = "plex:acct:srv:3"
     private let apple = "appleMusic:device:system:library"
 
-    private func makeModel(connected: @escaping @MainActor () -> Set<String>) async throws -> StatsViewModel {
+    private func makeModel(
+        connected: @escaping @MainActor () -> Set<String>,
+        failing: FailingTotalsReader.Failure? = nil
+    ) async throws -> StatsViewModel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -23,8 +26,9 @@ final class StatsViewModelTests: XCTestCase {
             ))
         }
         let suite = UserDefaults(suiteName: UUID().uuidString)!
+        failing?.wrapped = repository
         return StatsViewModel(
-            service: StatsService(reader: repository),
+            service: StatsService(reader: failing.map { FailingTotalsReader(failure: $0) } ?? repository),
             libraryRepository: EmptyLibraryRepository(),
             hiddenMediaStore: HiddenMediaStore(defaults: suite),
             connectedSources: connected
@@ -76,5 +80,96 @@ final class StatsViewModelTests: XCTestCase {
         let revision = model.revision
         await model.reloadIfNeeded()
         XCTAssertEqual(model.revision, revision)
+    }
+
+    /// A failed read is never shown as "no listening": loading, failure and empty stay three states, a retry
+    /// recovers, and a failure after the snapshot landed keeps it on screen and fails only the insight cards.
+    func testAFailedLoadIsNeitherEmptyNorStuckAndKeepsWhatLoaded() async throws {
+        let failure = FailingTotalsReader.Failure()
+        let model = try await makeModel(connected: { [self.plex, self.apple] }, failing: failure)
+        XCTAssertEqual(model.phase, .loading)
+
+        failure.everything = true
+        await model.reload(includingInsights: true)
+        XCTAssertEqual(model.phase, .failed)
+        XCTAssertNil(model.hasListens, "a failed read must not read as an empty log")
+        XCTAssertNil(model.snapshot)
+        XCTAssertEqual(model.insightsPhase, .failed)
+
+        failure.everything = false
+        await model.reload()
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(model.insightsPhase, .loaded)
+        XCTAssertEqual(model.snapshot?.totalSeconds, 240)
+        let cards = model.insights.count
+        XCTAssertGreaterThan(cards, 0)
+
+        failure.insightsOnly = true
+        await model.select(range: .month)
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertNotNil(model.snapshot)
+        XCTAssertEqual(model.insightsPhase, .failed)
+        XCTAssertEqual(model.insights.count, cards, "the earlier cards stay rather than flash empty")
+    }
+}
+
+/// Reads through to a real repository, throwing on demand: every read, or only the time profile the insight
+/// cards need (the snapshot never reads it).
+private struct FailingTotalsReader: ListeningTotalsReading {
+    final class Failure: @unchecked Sendable {
+        var everything = false
+        var insightsOnly = false
+        var wrapped: ListeningTotalsReading?
+    }
+
+    struct ReadError: Error {}
+
+    let failure: Failure
+    private var base: ListeningTotalsReading { failure.wrapped! }
+
+    private func check() throws { if failure.everything { throw ReadError() } }
+
+    var changeGeneration: Int { base.changeGeneration }
+
+    func trackTotals(in interval: DateInterval, sources: Set<String>?) async throws -> [ListenTrackTotal] {
+        try check()
+        return try await base.trackTotals(in: interval, sources: sources)
+    }
+
+    func secondsTotals(in intervals: [DateInterval], sources: Set<String>?) async throws -> [TimeInterval] {
+        try check()
+        return try await base.secondsTotals(in: intervals, sources: sources)
+    }
+
+    func earliestListen(sources: Set<String>?) async throws -> Date? {
+        try check()
+        return try await base.earliestListen(sources: sources)
+    }
+
+    func groups(by keys: [String], matching filter: ListenFilter, in interval: DateInterval, sources: Set<String>?) async throws -> [ListenGroup] {
+        try check()
+        return try await base.groups(by: keys, matching: filter, in: interval, sources: sources)
+    }
+
+    func firstListens(before end: Date, sources: Set<String>?) async throws -> [String: Date] {
+        try check()
+        return try await base.firstListens(before: end, sources: sources)
+    }
+
+    func timeProfile(in interval: DateInterval, sources: Set<String>?, calendar: Calendar) async throws -> ListenTimeProfile {
+        try check()
+        if failure.insightsOnly { throw ReadError() }
+        return try await base.timeProfile(in: interval, sources: sources, calendar: calendar)
+    }
+
+    func reduceCompletedDays<State: Sendable>(
+        in interval: DateInterval,
+        sources: Set<String>?,
+        calendar: Calendar,
+        initial: State,
+        _ step: @escaping @Sendable (inout State, Date, [CompletedSongCount]) -> Void
+    ) async throws -> State {
+        try check()
+        return try await base.reduceCompletedDays(in: interval, sources: sources, calendar: calendar, initial: initial, step)
     }
 }

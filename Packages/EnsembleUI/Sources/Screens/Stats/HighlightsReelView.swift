@@ -859,7 +859,9 @@ private struct HighlightsPageView: View {
         switch page {
         case .total:
             eyebrow(periodTitle).modifier(piece(0))
-            CountingNumber(value: shownCount, target: minutesCount, width: width, base: 104).modifier(numberPiece)
+            // Inset from the page's sides, where the first viewing's chevrons appear, so a long total never meets them.
+            CountingNumber(value: shownCount, target: minutesCount, width: max(width - 2 * Self.edgeHintInset, 0), base: 104)
+                .modifier(numberPiece)
             Text("\(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period))")
                 .font(.title2.weight(.bold))
                 .modifier(piece(2))
@@ -950,6 +952,9 @@ private struct HighlightsPageView: View {
         .padding(.horizontal, EnsembleDesign.Spacing.lg)
     }
 
+    /// Room kept clear on each side of the first page's number, for the chevrons at the screen edges.
+    private static let edgeHintInset: CGFloat = 28
+
     /// "2,145 songs · 252 artists", for the first page when there is no comparison to show.
     private var breadth: String? {
         guard snapshot.songCount > 0 else { return nil }
@@ -964,20 +969,8 @@ private struct HighlightsPageView: View {
     /// The line under an insight's number: the card's own reel line, else its headline unless that says the number
     /// again ("5 PM", then "Your peak hour is 5 PM on Wednesdays.").
     static func payoff(of card: InsightCard) -> String? {
-        if let line = card.reelLine { return line }
-        return mentions(card.number, in: card.headline) ? nil : card.headline
-    }
-
-    /// Whether `number` appears in `text` on its own, not as part of a longer number.
-    static func mentions(_ number: String, in text: String) -> Bool {
-        var rest = text.startIndex..<text.endIndex
-        while !number.isEmpty, let found = text.range(of: number, range: rest) {
-            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : " "
-            let after = found.upperBound < text.endIndex ? text[found.upperBound] : " "
-            if !before.isNumber && !after.isNumber { return true }
-            rest = found.upperBound..<text.endIndex
-        }
-        return false
+        if let line = card.reelLine { return line.isEmpty ? nil : line }
+        return StatsFormat.mentions(card.number, in: card.headline) ? nil : card.headline
     }
 
     /// True when the caption's notable words all appear in the line.

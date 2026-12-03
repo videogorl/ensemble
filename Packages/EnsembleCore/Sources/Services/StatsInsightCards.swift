@@ -153,7 +153,9 @@ extension StatsService {
                     splitIndex: split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
                 )
                 : .series(points: points, unit: unit, valueName: "Minutes"),
-            trend: change.map { $0 > 0 ? .up : .down }
+            trend: change.map { $0 > 0 ? .up : .down },
+            // The reel's first page already says the total; this page adds the average and, when there is one, the trend.
+            reelLine: change == nil ? "" : headline
         )
     }
 
@@ -282,14 +284,14 @@ extension StatsService {
 
     private func devices(interval: DateInterval, sources: Set<String>?, total: TimeInterval) async throws -> InsightCard? {
         let groups = try await reader.groups(by: ["devicePlatform", "deviceName"], matching: .all, in: interval, sources: sources)
-        var byDevice: [String: TimeInterval] = [:]
+        var byKind: [String: TimeInterval] = [:]
         for group in groups {
-            guard let label = group.values["deviceName"] ?? group.values["devicePlatform"], !label.isEmpty else { continue }
-            byDevice[label, default: 0] += group.seconds
+            guard let kind = Self.deviceKind(platform: group.values["devicePlatform"], name: group.values["deviceName"]) else { continue }
+            byKind[kind, default: 0] += group.seconds
         }
-        let known = byDevice.values.reduce(0, +)
-        guard known > 0, let top = byDevice.max(by: { $0.value < $1.value }) else { return nil }
-        let shares = byDevice.sorted { $0.value > $1.value }.prefix(6).map {
+        let known = byKind.values.reduce(0, +)
+        guard known > 0, let top = byKind.max(by: { $0.value < $1.value }) else { return nil }
+        let shares = byKind.sorted { $0.value > $1.value }.prefix(6).map {
             InsightShare(label: $0.key, value: $0.value / 60, fraction: $0.value / known)
         }
         let coverage = min(known / max(total, 1), 1)
@@ -299,11 +301,46 @@ extension StatsService {
             : []
         return InsightCard(
             kind: .devices,
-            headline: "\(Self.percent(top.value / known)) of your listening was on \(top.key).",
-            number: "\(byDevice.count)", numberCaption: byDevice.count == 1 ? "device" : "devices",
+            headline: "\(Self.percent(top.value / known)) of \(Self.whole(known: known, overall: total, qualifier: "with a known device")) was on \(Self.deviceKindInSentence(top.key)).",
+            number: "\(byKind.count)", numberCaption: byKind.count == 1 ? "kind of device" : "kinds of device",
             facts: facts,
             chart: .shares(valueName: "Minutes", Array(shares))
         )
+    }
+
+    /// The kind of device a listen was heard on (iPhone, iPad, Mac, Apple TV, Apple Watch, Web), from the platform a
+    /// source recorded; device names, which can be a person's or a host's, are left to the breakdown. Nil when
+    /// neither is known.
+    static func deviceKind(platform: String?, name: String?) -> String? {
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let platform = platform?.trimmingCharacters(in: .whitespacesAndNewlines), !platform.isEmpty else {
+            return name.isEmpty ? nil : "Other"
+        }
+        switch platform.lowercased().replacingOccurrences(of: " ", with: "") {
+        // Plex reports iPads as iOS too; their names usually say so.
+        case "ios": return name.localizedCaseInsensitiveContains("iPad") ? "iPad" : "iPhone"
+        case "ipados": return "iPad"
+        case "macos", "macosx", "osx": return "Mac"
+        case "tvos": return "Apple TV"
+        case "watchos": return "Apple Watch"
+        case "chrome", "safari", "firefox", "edge", "microsoftedge", "opera", "web": return "Web"
+        default: return platform
+        }
+    }
+
+    /// A device kind as a sentence names it: "on iPhone", "on the web", "on other devices".
+    private static func deviceKindInSentence(_ kind: String) -> String {
+        switch kind {
+        case "Web": return "the web"
+        case "Other": return "other devices"
+        default: return kind
+        }
+    }
+
+    /// What a share is a share of: all listening when the attribute covers it, else only the listening that has it,
+    /// so "80% of your listening" is never said of a part.
+    static func whole(known: TimeInterval, overall: TimeInterval?, qualifier: String) -> String {
+        overall.map { known < $0 * 0.995 } == true ? "your listening \(qualifier)" : "your listening time"
     }
 
     private func genres(interval: DateInterval, sources: Set<String>?, overall: TimeInterval) async throws -> InsightCard? {
@@ -314,7 +351,7 @@ extension StatsService {
             // A listen with several genres splits its time between them.
             for name in names { byGenre[name, default: 0] += group.seconds / Double(names.count) }
         }
-        return shareCard(.genres, from: byGenre, noun: "genre", overall: overall, qualifier: "with a genre", sentence: { "\($0) made up \($1) of your listening time." })
+        return shareCard(.genres, from: byGenre, noun: "genre", overall: overall, qualifier: "with a known genre", sentence: { "\($0) made up \($1) of \($2)." })
     }
 
     private func decades(interval: DateInterval, sources: Set<String>?, overall: TimeInterval) async throws -> InsightCard? {
@@ -326,7 +363,7 @@ extension StatsService {
         }
         let labelled = Dictionary(uniqueKeysWithValues: byDecade.map { ("\($0.key)s", $0.value) })
         return shareCard(.decades, from: labelled, noun: "decade", chronological: true, maxRows: 12, overall: overall, qualifier: "with a known year",
-                         sentence: { "Music from the \($0) made up \($1) of your listening time." })
+                         sentence: { "Music from the \($0) made up \($1) of \($2)." })
     }
 
     /// Needs two or more of the sources in scope to have listening.
@@ -344,7 +381,7 @@ extension StatsService {
             keys.insert(key)
         }
         guard bySource.count >= 2 else { return nil }
-        var card = shareCard(.sources, from: bySource, noun: "source", sentence: { "\($0) accounted for \($1) of your listening time." })
+        var card = shareCard(.sources, from: bySource, noun: "source", sentence: { "\($0) accounted for \($1) of \($2)." })
         let appleMusic = MusicSourceIdentifier.appleMusic.compositeKey
         card?.mixesAppleMusicAndPlex = keys.contains(appleMusic) && keys.contains { $0 != appleMusic }
         return card
@@ -359,7 +396,7 @@ extension StatsService {
         maxRows: Int = 6,
         overall: TimeInterval? = nil,
         qualifier: String = "",
-        sentence: (String, String) -> String
+        sentence: (_ top: String, _ percent: String, _ whole: String) -> String
     ) -> InsightCard? {
         let total = values.values.reduce(0, +)
         guard total > 0, let top = values.max(by: { $0.value < $1.value }) else { return nil }
@@ -367,7 +404,7 @@ extension StatsService {
         if chronological { ranked.sort { $0.key < $1.key } }
         return InsightCard(
             kind: kind,
-            headline: sentence(top.key, Self.percent(top.value / total)),
+            headline: sentence(top.key, Self.percent(top.value / total), Self.whole(known: total, overall: overall, qualifier: qualifier)),
             number: "\(values.count.formatted())", numberCaption: values.count == 1 ? noun : "\(noun)s",
             // Say so when only part of the listening has this attribute, so the total agrees with the others.
             facts: ["\(top.key) led with \(Self.minutes(top.value)) of \(Self.minutes(total))\(overall.map { total < $0 * 0.995 } == true ? " \(qualifier)" : "")."],

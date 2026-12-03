@@ -73,18 +73,9 @@ extension StatsService {
         sources: Set<String>?,
         now: Date
     ) async throws -> InsightBreakdown {
+        // No list of the bars: the chart above already gives each one (select a bar for its minutes), and the calendar
+        // gives the days.
         let profile = try await reader.timeProfile(in: interval, sources: sources, calendar: calendar)
-        let unit = snapshot.period.range.barUnit
-        let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
-        let (section, format): (String, (Date) -> String) = switch unit {
-        case .day: ("By Day", { $0.formatted(style.weekday(.abbreviated).month(.abbreviated).day()) })
-        case .weekOfYear: ("By Week", { "Week of \($0.formatted(style.month(.abbreviated).day()))" })
-        case .month: ("By Month", { $0.formatted(style.month(.wide)) })
-        default: ("By Year", { $0.formatted(style.year()) })
-        }
-        let rows = snapshot.buckets.enumerated().map { index, bucket in
-            InsightRow(title: format(bucket.start), detail: Self.minutes(bucket.seconds), section: index == 0 ? section : nil)
-        }
 
         // The grid stops at today, and all time shows only the last 53 weeks.
         let today = calendar.startOfDay(for: now)
@@ -98,7 +89,6 @@ extension StatsService {
         }
         let streak = streakSummary(interval: interval, profile: profile, now: now)
         return InsightBreakdown(
-            rows: rows,
             calendar: InsightCalendar(
                 minutes: profile.daySeconds.filter { $0.value > 0 }.mapValues { $0 / 60 },
                 span: span,
@@ -210,10 +200,14 @@ extension StatsService {
 
     /// One section per group (a device, genre, decade or source) headed by its minutes, plays and share, listing
     /// its most-heard artists with their minutes in it: the level below the card's bars, which already name the groups.
+    ///
+    /// `members` names what a group gathers (the devices of one kind), listed above its artists when it says more
+    /// than the group's own name.
     private func artistSections(
         _ groups: [(title: String, tally: BreakdownTally)],
         total: TimeInterval,
         showsPlays: Bool,
+        members: [String: [String: TimeInterval]] = [:],
         snapshot: StatsSnapshot,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async -> InsightBreakdown {
@@ -226,14 +220,24 @@ extension StatsService {
             let measures = ([Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
                 + [Self.percent(tally.seconds / max(total, 1))]).joined(separator: " · ")
             let artists = tally.topArtists(Self.artistsPerSection, excluding: hidden)
-            if artists.isEmpty {
+            let named = (members[title] ?? [:]).sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+            let listsMembers = named.count > 1 || named.first.map { $0.key != title } == true
+            if artists.isEmpty && !listsMembers {
                 rows.append(InsightRow(title: title, detail: measures, group: title))
                 continue
+            }
+            let header = "\(title) · \(measures)"
+            if listsMembers {
+                for (index, member) in named.enumerated() {
+                    rows.append(InsightRow(
+                        title: member.key, detail: Self.minutes(member.value), section: index == 0 ? header : nil, group: title
+                    ))
+                }
             }
             for (index, artist) in artists.enumerated() {
                 rows.append(InsightRow(
                     title: artist.name, detail: Self.minutes(artist.seconds), entryID: artist.id,
-                    section: index == 0 ? "\(title) · \(measures)" : nil, group: title
+                    section: index == 0 && !listsMembers ? header : nil, group: title
                 ))
                 if let entry = byID[artist.id], listed.insert(artist.id).inserted { entries.append(entry) }
             }
@@ -250,14 +254,20 @@ extension StatsService {
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> InsightBreakdown {
         let groups = try await resolvedGroups(snapshot, by: ["devicePlatform", "deviceName", "artistName"], matching: .all, in: interval, sources: sources)
-        var byDevice: [String: BreakdownTally] = [:]
+        // Grouped by kind of device, as the card's bars are; each kind lists the devices it gathers.
+        var byKind: [String: BreakdownTally] = [:]
+        var devices: [String: [String: TimeInterval]] = [:]
         for group in groups {
-            guard let label = group.values["deviceName"] ?? group.values["devicePlatform"], !label.isEmpty else { continue }
-            byDevice[label, default: BreakdownTally()].add(group)
+            let name = group.values["deviceName"]
+            guard let kind = Self.deviceKind(platform: group.values["devicePlatform"], name: name) else { continue }
+            byKind[kind, default: BreakdownTally()].add(group)
+            if let name, !name.isEmpty { devices[kind, default: [:]][name, default: 0] += group.seconds }
         }
-        let total = byDevice.values.reduce(0) { $0 + $1.seconds }
-        let ranked = byDevice.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
-        return await artistSections(ranked.map { ($0.key, $0.value) }, total: total, showsPlays: true, snapshot: snapshot, hiddenIDs: hiddenIDs)
+        let total = byKind.values.reduce(0) { $0 + $1.seconds }
+        let ranked = byKind.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
+        return await artistSections(
+            ranked.map { ($0.key, $0.value) }, total: total, showsPlays: true, members: devices, snapshot: snapshot, hiddenIDs: hiddenIDs
+        )
     }
 
     private func genresBreakdown(
@@ -291,8 +301,10 @@ extension StatsService {
             byDecade[year / 10 * 10, default: BreakdownTally()].add(group)
         }
         let total = byDecade.values.reduce(0) { $0 + $1.seconds }
+        // Largest first, like the other breakdowns: the card's bars stay chronological, but the list leads with the
+        // decade the headline names, not the 1950s at under 1%.
         return await artistSections(
-            byDecade.sorted { $0.key < $1.key }.map { ("\($0.key)s", $0.value) },
+            byDecade.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.map { ("\($0.key)s", $0.value) },
             total: total, showsPlays: false, snapshot: snapshot, hiddenIDs: hiddenIDs
         )
     }
