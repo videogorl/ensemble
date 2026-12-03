@@ -137,11 +137,18 @@ struct TVTrackRow: View {
     let track: Track
     var showsArtwork = true
     var number: Int?
+    /// A Shared Playlist row stays selectable when its song is unavailable, so selecting it can say why, and has no
+    /// long-press actions, which would queue the copy shown instead of choosing again.
+    var isInSharedPlaylist = false
+    /// Whether this row is the one playing, where the list decides it rather than the song.
+    var isPlaying: Bool?
     let action: () -> Void
 
     @Environment(TVShell.self) private var shell
 
     var body: some View {
+        let availability = availability
+        let reason = track.unavailableReason ?? track.platformUnplayableReason ?? availability?.userMessage
         Button(action: action) {
             HStack(spacing: 24) {
                 if showsArtwork {
@@ -155,12 +162,12 @@ struct TVTrackRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.callout).lineLimit(1)
-                    if showsArtwork || unplayableReason != nil {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if showsArtwork || reason != nil {
+                        Text(subtitle(reason: reason)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 24)
-                if shell.nowPlaying.currentTrack?.playbackIdentity == track.playbackIdentity {
+                if isPlaying ?? (shell.nowPlaying.currentTrack?.playbackIdentity == track.playbackIdentity) {
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.tint)
                 }
                 if shell.nowPlaying.isTrackFavorited(track) {
@@ -174,16 +181,22 @@ struct TVTrackRow: View {
             .frame(minHeight: TVMetrics.rowHeight)
         }
         .buttonStyle(TVRowButtonStyle())
-        .contextMenu { if track.isPlayable { TVTrackActions(track: track) } }
-        .disabled(!track.isPlayable)
+        .contextMenu { if track.isPlayable && !isInSharedPlaylist { TVTrackActions(track: track) } }
+        .disabled(!track.isPlayable && !isInSharedPlaylist)
+        .opacity(track.isPlayable && availability?.canPlay != false ? 1 : 0.5)
         .accessibilityIdentifier("tv.track.\(track.title)")
     }
 
-    private var unplayableReason: String? { track.unavailableReason ?? track.platformUnplayableReason }
+    private var availability: TrackAvailability? {
+        guard isInSharedPlaylist else { return nil }
+        let resolver = shell.dependencies.trackAvailabilityResolver
+        _ = resolver.availabilityGeneration
+        return resolver.availability(for: track)
+    }
 
-    private var subtitle: String {
+    private func subtitle(reason: String?) -> String {
         let detail = showsArtwork ? [track.artistName, track.albumName].compactMap { $0 }.joined(separator: " · ") : ""
-        return [detail, unplayableReason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return [detail, reason].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private static func clock(_ seconds: TimeInterval) -> String {

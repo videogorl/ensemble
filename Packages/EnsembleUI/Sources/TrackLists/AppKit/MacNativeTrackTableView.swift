@@ -11,9 +11,9 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     let configuration: NativeTrackListConfiguration
     let tableHeaderContent: AnyView?
     let tableFooterContent: AnyView?
-    let onRemoveFromPlaylist: ((Track, Int) -> Void)?
+    let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
-    let onTrackTap: (Track, Int) -> Void
+    let onTrackTap: (Track, Int, String?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
@@ -173,8 +173,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         var toastCenter: ToastCenter
         var trackAvailabilityResolver: TrackAvailabilityResolver
         var settingsManager: SettingsManager
-        var onRemoveFromPlaylist: ((Track, Int) -> Void)?
-        var onTrackTap: (Track, Int) -> Void
+        var onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
+        var onTrackTap: (Track, Int, String?) -> Void
         weak var tableView: NSTableView?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?
@@ -195,8 +195,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             toastCenter: ToastCenter,
             trackAvailabilityResolver: TrackAvailabilityResolver,
             settingsManager: SettingsManager,
-            onRemoveFromPlaylist: ((Track, Int) -> Void)?,
-            onTrackTap: @escaping (Track, Int) -> Void
+            onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
+            onTrackTap: @escaping (Track, Int, String?) -> Void
         ) {
             self.state = state
             self.configuration = configuration
@@ -238,7 +238,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         /// The track shown in a flat row and its global index.
-        private func indexedTrack(atRow row: Int) -> (track: Track, index: Int)? {
+        private func indexedTrack(atRow row: Int) -> TrackListRows.IndexedTrack? {
             guard rows.indices.contains(row),
                   case let .track(section, sectionRow) = rows[row] else { return nil }
             return state.rows.track(section: section, row: sectionRow)
@@ -355,7 +355,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            guard case let (track, _)? = indexedTrack(atRow: row) else { return nil }
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return nil }
             return MediaDragPayload.trackPasteboardWriter(for: track, shareService: shareService)
         }
 
@@ -402,12 +402,13 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
         func configure(view: NSView?, row: Int) {
             guard let view = view as? MacNativeTrackTableCell,
-                  case let (track, globalIndex)? = indexedTrack(atRow: row) else { return }
+                  case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return }
 
             view.configure(
                 track: track,
                 content: TrackRowContent(
                     track: track,
+                    rowID: rowID,
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
@@ -417,6 +418,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                     return self.makeMenu(
                         for: track,
                         globalIndex: globalIndex,
+                        rowID: rowID,
                         resolvedActions: self.configuration.interactionModel.resolve(for: track, in: self.state.rows.tracks)
                     )
                 }
@@ -440,8 +442,12 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
 
         @objc func tableDoubleClicked(_ sender: NSTableView) {
-            guard case let (track, globalIndex)? = indexedTrack(atRow: sender.clickedRow) else { return }
-            onTrackTap(track, globalIndex)
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: sender.clickedRow) else { return }
+            if configuration.rechecksPlaybackOnTap, !track.isLibraryAvailable {
+                toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: .unavailableLibraryNotSynced))
+                return
+            }
+            onTrackTap(track, globalIndex, rowID)
         }
 
         func tableView(
@@ -449,7 +455,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             rowActionsForRow row: Int,
             edge: NSTableView.RowActionEdge
         ) -> [NSTableViewRowAction] {
-            guard case let (track, _)? = indexedTrack(atRow: row) else { return [] }
+            guard case let (track, _, _)? = indexedTrack(atRow: row) else { return [] }
             let layout = settingsManager.trackSwipeLayout
             let configured = edge == .leading ? layout.leading : layout.trailing
             let slots = MacNativeTrackTableView.appKitRowActionSlots(for: configured, edge: edge)
@@ -493,6 +499,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         private func makeMenu(
             for track: Track,
             globalIndex: Int,
+            rowID: String?,
             resolvedActions: TrackRowInteractionModel.ResolvedActions
         ) -> NSMenu? {
             let canRemove = configuration.interactionModel.allowsRemovalFromPlaylist(track)
@@ -501,16 +508,17 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                 resolvedActions: resolvedActions,
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
                 onRemoveFromPlaylist: canRemove ? onRemoveFromPlaylist.map { handler in
-                    { handler(track, globalIndex) }
+                    { handler(track, globalIndex, rowID) }
                 } : nil
             )
         }
 
         func contextMenu(forRow row: Int) -> NSMenu? {
-            guard case let (track, globalIndex)? = indexedTrack(atRow: row) else { return nil }
+            guard case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return nil }
             return makeMenu(
                 for: track,
                 globalIndex: globalIndex,
+                rowID: rowID,
                 resolvedActions: configuration.interactionModel.resolve(for: track, in: state.rows.tracks)
             )
         }

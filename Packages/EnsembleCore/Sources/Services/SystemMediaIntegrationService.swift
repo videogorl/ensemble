@@ -61,11 +61,40 @@ public enum PlaybackStartSource: String, Codable, Sendable, Equatable {
 }
 
 public struct PlaybackStartContext: Sendable, Equatable {
+    enum Request: Sendable, Equatable {
+        case recorded
+        case sharedPlaylist(revision: UInt64, generation: Int, service: CloudPlaylistService)
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case (.recorded, .recorded):
+                return true
+            case let (.sharedPlaylist(leftRevision, leftGeneration, leftService),
+                      .sharedPlaylist(rightRevision, rightGeneration, rightService)):
+                return leftRevision == rightRevision && leftGeneration == rightGeneration && leftService === rightService
+            default:
+                return false
+            }
+        }
+
+        @MainActor
+        func isCurrent(playbackRevision: UInt64) -> Bool {
+            guard case let .sharedPlaylist(revision, generation, service) = self else { return true }
+            // The service also checks the store's generation before its account event is delivered.
+            return revision == playbackRevision && generation == service.generation
+        }
+    }
+
+    /// Set when the UI recorded the request before scheduling playback work.
+    var request: Request?
+
     public let origin: PlaybackStartOrigin
     public let source: PlaybackStartSource
     public let reference: SystemMediaReference?
     /// The playlist entries behind the songs being started, when they came from a playlist.
     public let playlistOrigins: PlaylistQueueOrigins
+    /// When supplied, one queue item ID per input track, assigned before the queue is filtered or shuffled.
+    var queueItemIDs: [String]?
 
     public init(
         origin: PlaybackStartOrigin = .appUI,

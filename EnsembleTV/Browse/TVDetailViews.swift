@@ -1,4 +1,6 @@
+import EnsembleCloud
 import EnsembleCore
+import EnsembleDesignTokens
 import EnsembleUI
 import SwiftUI
 
@@ -31,7 +33,8 @@ private struct TVDestinationView: View {
                 // The list model may not have loaded yet when a pin or search result opens this route.
                 await models.playlists.loadPlaylistsIfNeeded()
                 return models.playlists.displayPlaylists.first {
-                    DisplayPlaylist.normalizedTitle($0.title) == DisplayPlaylist.normalizedTitle(title) && $0.isSmart == isSmart
+                    $0.cloudPlaylistID == nil
+                        && DisplayPlaylist.normalizedTitle($0.title) == DisplayPlaylist.normalizedTitle(title) && $0.isSmart == isSmart
                 }
             } content: { TVPlaylistDetail(playlist: $0) }
         case .playlist(let id, let sourceKey):
@@ -56,6 +59,8 @@ private struct TVDestinationView: View {
                 await models.library.loadLibraryIfNeeded()
                 return models.library.genreBrowse.snapshot.displayGenres.first { $0.id == id }
             } content: { TVGenreDetail(genre: $0, library: models.library) }
+        case .cloudPlaylist(let id):
+            TVSharedPlaylistDetail(playlistID: id, dependencies: container)
         case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view:
             EnsembleStateScaffold(kind: .empty, title: "Not Available", message: "This screen isn't part of the TV app.")
         }
@@ -89,19 +94,64 @@ private struct TVLoaded<Value, Content: View>: View {
 
 // MARK: - Album and playlist
 
+/// What the shared detail layout's buttons and rows do. An album or playlist queues the songs it shows;
+/// a Shared Playlist hands each action to its own page, which chooses the copies at that moment.
+struct TVMediaPlayback {
+    var canPlay: Bool
+    var play: () -> Void
+    var shuffle: () -> Void
+    var playNext: () -> Void
+    var playLast: () -> Void
+    /// Nil leaves Add to Playlist out of the menu.
+    var addToPlaylist: (() -> Void)?
+    /// Starts playback from the row at this index of the rows shown.
+    var select: (Int) -> Void
+
+    /// The songs this TV can queue: ones from libraries that are not synced, or that tvOS cannot play, are listed but left out.
+    @MainActor
+    init(tracks: [Track], shell: TVShell) {
+        let playable = shell.playable(tracks)
+        canPlay = !playable.isEmpty
+        play = { shell.play(playable) }
+        shuffle = { shell.shuffle(playable) }
+        playNext = { shell.playNext(playable) }
+        playLast = { shell.playLast(playable) }
+        addToPlaylist = { shell.addToPlaylist(playable) }
+        select = { index in
+            guard tracks.indices.contains(index) else { return }
+            shell.play(playable, startingAt: playable.firstIndex(of: tracks[index]) ?? 0)
+        }
+    }
+
+    init(
+        canPlay: Bool, play: @escaping () -> Void, shuffle: @escaping () -> Void, playNext: @escaping () -> Void,
+        playLast: @escaping () -> Void, select: @escaping (Int) -> Void
+    ) {
+        self.canPlay = canPlay
+        self.play = play
+        self.shuffle = shuffle
+        self.playNext = playNext
+        self.playLast = playLast
+        addToPlaylist = nil
+        self.select = select
+    }
+}
+
 /// The shared detail layout: a header column with Play first in focus, and the tracks on the right.
-private struct TVMediaDetail<Header: View>: View {
-    let artwork: ArtworkView
+private struct TVMediaDetail<Artwork: View, Header: View>: View {
+    let artwork: Artwork
     let tracks: [Track]
     let isLoading: Bool
     let showsTrackArtwork: Bool
+    let playback: TVMediaPlayback
+    /// One ID per row, for lists that can hold a song twice. Rows are identified by their track otherwise.
+    var rowIDs: [String]?
+    /// The row playing now, when the list decides it rather than the song.
+    var playingRowID: String?
+    var isSharedPlaylist = false
     @ViewBuilder let header: Header
 
-    @Environment(TVShell.self) private var shell
     @FocusState private var isPlayFocused: Bool
-
-    /// Songs from libraries that are not synced, or that tvOS cannot play, are listed but left out of the queue.
-    private var playable: [Track] { shell.playable(tracks) }
 
     var body: some View {
         HStack(alignment: .top, spacing: TVMetrics.gutter) {
@@ -110,22 +160,24 @@ private struct TVMediaDetail<Header: View>: View {
                     .frame(width: TVMetrics.detailArtwork, height: TVMetrics.detailArtwork)
                 header
                 HStack(spacing: 24) {
-                    Button { shell.play(playable) } label: { Label("Play", systemImage: "play.fill") }
+                    Button(action: playback.play) { Label("Play", systemImage: "play.fill") }
                         .focused($isPlayFocused)
                         .accessibilityIdentifier("detail.play")
-                    Button { shell.shuffle(playable) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button(action: playback.shuffle) { Label("Shuffle", systemImage: "shuffle") }
                         .accessibilityIdentifier("detail.shuffle")
                     Menu {
-                        Button("Play Next", systemImage: "text.insert") { shell.playNext(playable) }
-                        Button("Play Last", systemImage: "text.append") { shell.playLast(playable) }
-                        Button("Add to Playlist…", systemImage: "text.badge.plus") { shell.addToPlaylist(playable) }
+                        Button("Play Next", systemImage: "text.insert", action: playback.playNext)
+                        Button("Play Last", systemImage: "text.append", action: playback.playLast)
+                        if let addToPlaylist = playback.addToPlaylist {
+                            Button("Add to Playlist…", systemImage: "text.badge.plus", action: addToPlaylist)
+                        }
                     } label: {
                         Image(systemName: "ellipsis")
                     }
                     .accessibilityLabel("More")
                     .accessibilityIdentifier("detail.more")
                 }
-                .disabled(playable.isEmpty)
+                .disabled(!playback.canPlay)
                 .lineLimit(1)
                 .fixedSize()
             }
@@ -140,12 +192,14 @@ private struct TVMediaDetail<Header: View>: View {
                         message: isLoading ? nil : "There are no songs to show."
                     )
                 } else {
+                    let ids = rowIDs ?? tracks.map(\.id)
                     ScrollView {
                         LazyVStack(spacing: 4) {
-                            ForEach(tracks) { track in
-                                TVTrackRow(track: track, showsArtwork: showsTrackArtwork, number: track.trackNumber) {
-                                    shell.play(playable, startingAt: playable.firstIndex(of: track) ?? 0)
-                                }
+                            ForEach(Array(zip(ids, tracks).enumerated()), id: \.element.0) { index, row in
+                                TVTrackRow(
+                                    track: row.1, showsArtwork: showsTrackArtwork, number: row.1.trackNumber,
+                                    isInSharedPlaylist: isSharedPlaylist, isPlaying: isSharedPlaylist ? row.0 == playingRowID : nil
+                                ) { playback.select(index) }
                             }
                         }
                         .padding(.vertical, 16)
@@ -170,7 +224,7 @@ struct TVAlbumDetail: View {
                 album: album.primaryAlbum, size: .large,
                 cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
-            tracks: tracks, isLoading: isLoading, showsTrackArtwork: false
+            tracks: tracks, isLoading: isLoading, showsTrackArtwork: false, playback: TVMediaPlayback(tracks: tracks, shell: shell)
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(album.title).font(.title2.weight(.bold)).lineLimit(2)
@@ -206,7 +260,7 @@ struct TVPlaylistDetail: View {
                 playlist: playlist.primaryPlaylist, size: .large,
                 cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
-            tracks: tracks, isLoading: isLoading, showsTrackArtwork: true
+            tracks: tracks, isLoading: isLoading, showsTrackArtwork: true, playback: TVMediaPlayback(tracks: tracks, shell: shell)
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(playlist.title).font(.title2.weight(.bold)).lineLimit(2)
@@ -218,6 +272,130 @@ struct TVPlaylistDetail: View {
             tracks = await shell.tracks(of: playlist)
             isLoading = false
         }
+    }
+}
+
+/// A Shared Playlist's page, opened by its ID. Rows come from `CloudPlaylistDetailViewModel` in date-added order and
+/// every action goes through `NowPlayingViewModel.playSharedPlaylist`, which chooses each song's copy at that moment.
+/// A song no library has is dimmed, and selecting it says why instead of playing. Read-only on this TV.
+struct TVSharedPlaylistDetail: View {
+    @State private var model: CloudPlaylistDetailViewModel
+    @State private var unavailable: (title: String, reason: String)?
+    @Environment(TVShell.self) private var shell
+
+    init(playlistID: CloudPlaylistID, dependencies: DependencyContainer) {
+        _model = State(initialValue: CloudPlaylistDetailViewModel(
+            playlistID: playlistID,
+            service: dependencies.cloudPlaylistService,
+            context: dependencies.cloudPlaylistResolverContext,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
+            settingsManager: dependencies.settingsManager,
+            availabilityResolver: dependencies.trackAvailabilityResolver,
+            libraryChanges: dependencies.libraryChanges
+        ))
+    }
+
+    var body: some View {
+        content
+            .task { await model.appeared() }
+            .onChange(of: model.service.revision) { model.savedCopyChanged() }
+            .onDisappear { model.disappeared() }
+            .onChange(of: shell.nowPlaying.queueProjection.queue, initial: true) { updatePlayingRow() }
+            .onChange(of: shell.nowPlaying.queueProjection.currentQueueIndex) { updatePlayingRow() }
+            .alert(
+                unavailable?.title ?? "", isPresented: Binding(get: { unavailable != nil }, set: { if !$0 { unavailable = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(unavailable?.reason ?? "")
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if model.state == .failed {
+            EnsembleStateScaffold(
+                kind: .error, title: "Couldn't Load Playlist", message: "This Shared Playlist isn't available right now."
+            )
+            .accessibilityIdentifier("cloudPlaylist.detail.failed")
+        } else {
+            let tracks = model.filteredTracks
+            let rowIDs = model.filteredRowIDs
+            let resolver = shell.dependencies.trackAvailabilityResolver
+            let _ = resolver.availabilityGeneration
+            TVMediaDetail(
+                artwork: Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                    .font(.system(size: 160))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.quaternary, in: RoundedRectangle(
+                        cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), style: .continuous
+                    ))
+                    .accessibilityHidden(true),
+                tracks: tracks, isLoading: model.isLoading, showsTrackArtwork: true,
+                playback: TVMediaPlayback(
+                    canPlay: shell.playable(tracks).contains { resolver.availability(for: $0).canPlay },
+                    play: { start(.play) },
+                    shuffle: { start(.shuffle) },
+                    playNext: { shell.nowPlaying.playSharedPlaylist(model, action: .playNext) },
+                    playLast: { shell.nowPlaying.playSharedPlaylist(model, action: .playLast) },
+                    select: { index in select(index, tracks: tracks, rowIDs: rowIDs) }
+                ),
+                rowIDs: rowIDs, playingRowID: model.playingRow.rowID, isSharedPlaylist: true
+            ) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.title).font(.title2.weight(.bold)).lineLimit(2)
+                        .accessibilityIdentifier("cloudPlaylist.detail.title")
+                    Text("Shared Playlist · \(model.tracks.count) songs · \(model.totalDuration)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// The tapped row names the copy that starts; a song nothing here can play explains itself instead.
+    private func select(_ index: Int, tracks: [Track], rowIDs: [String]) {
+        guard tracks.indices.contains(index), rowIDs.indices.contains(index) else { return }
+        let track = tracks[index]
+        let availability = shell.dependencies.trackAvailabilityResolver.availability(for: track)
+        guard !shell.playable([track]).isEmpty else {
+            showUnavailable(track, availability)
+            return
+        }
+        let rowID = rowIDs[index]
+        if availability.canPlay {
+            start(.play, track: track, rowID: rowID)
+            return
+        }
+        // A dimmed copy can still have a newly available alternative when tapped.
+        guard let resolution = shell.nowPlaying.playSharedPlaylist(
+            model, action: .play, track: track, rowID: rowID, onUnavailable: showUnavailable
+        ) else { return }
+        Task {
+            await resolution.value
+            updatePlayingRow()
+            if unavailable == nil,
+               model.playingRow.rowID == rowID || shell.nowPlaying.isQueueReplacementConfirmationPresented {
+                shell.selectedTab = .nowPlaying
+            }
+        }
+    }
+
+    private func showUnavailable(_ track: Track, _ availability: TrackAvailability) {
+        let reason = track.unavailableReason ?? track.platformUnplayableReason ?? availability.userMessage
+        unavailable = (track.title, reason ?? "This song isn't available right now.")
+    }
+
+    /// Starts playback and shows Now Playing, as the shell's own Play does.
+    private func start(_ action: NowPlayingViewModel.SharedPlaylistPlaybackAction, track: Track? = nil, rowID: String? = nil) {
+        shell.nowPlaying.playSharedPlaylist(model, action: action, track: track, rowID: rowID)
+        shell.selectedTab = .nowPlaying
+    }
+
+    private func updatePlayingRow() {
+        let playback = shell.dependencies.playbackService
+        model.playingRow.queueChanged(playback.queue, currentIndex: playback.currentQueueIndex)
     }
 }
 

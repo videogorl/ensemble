@@ -22,30 +22,36 @@ public struct TrackListHost: View {
     private let tableHeaderRevision: String?
     private let tableFooterContent: AnyView?
     private let onRefresh: (() async -> Void)?
-    private let onRemoveFromPlaylist: ((Track, Int) -> Void)?
+    /// Gets the track, its global index and its row ID when the section supplies one.
+    private let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     private let onTrackTap: (Track, Int) -> Void
+    /// Used instead of `onTrackTap` when set; also gets the tapped row's ID.
+    private let onRowTap: ((Track, Int, String?) -> Void)?
 
     @State private var sectionScrollRequestID = 0
     @State private var sectionScrollRequest: TrackSectionScrollRequest?
 
     public init(
         tracks: [Track],
+        rowIDs: [String]? = nil,
         configuration: NativeTrackListConfiguration,
         tableHeaderContent: AnyView? = nil,
         tableHeaderRevision: String? = nil,
         tableFooterContent: AnyView? = nil,
         onRefresh: (() async -> Void)? = nil,
-        onRemoveFromPlaylist: ((Track, Int) -> Void)? = nil,
+        onRemoveFromPlaylist: ((Track, Int, String?) -> Void)? = nil,
+        onRowTap: ((Track, Int, String?) -> Void)? = nil,
         onTrackTap: @escaping (Track, Int) -> Void
     ) {
         self.init(
-            sections: [NativeTrackListSection(id: "all", title: "", tracks: tracks)],
+            sections: [NativeTrackListSection(id: "all", title: "", tracks: tracks, rowIDs: rowIDs)],
             configuration: configuration,
             tableHeaderContent: tableHeaderContent,
             tableHeaderRevision: tableHeaderRevision,
             tableFooterContent: tableFooterContent,
             onRefresh: onRefresh,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
+            onRowTap: onRowTap,
             onTrackTap: onTrackTap
         )
     }
@@ -57,7 +63,8 @@ public struct TrackListHost: View {
         tableHeaderRevision: String? = nil,
         tableFooterContent: AnyView? = nil,
         onRefresh: (() async -> Void)? = nil,
-        onRemoveFromPlaylist: ((Track, Int) -> Void)? = nil,
+        onRemoveFromPlaylist: ((Track, Int, String?) -> Void)? = nil,
+        onRowTap: ((Track, Int, String?) -> Void)? = nil,
         onTrackTap: @escaping (Track, Int) -> Void
     ) {
         self.sections = sections
@@ -67,6 +74,7 @@ public struct TrackListHost: View {
         self.tableFooterContent = tableFooterContent
         self.onRefresh = onRefresh
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
+        self.onRowTap = onRowTap
         self.onTrackTap = onTrackTap
     }
 
@@ -100,10 +108,16 @@ public struct TrackListHost: View {
         #if os(iOS)
         // iOS shows section headers only together with the section index.
         if !configuration.showsSectionIndex {
-            return [NativeTrackListSection(id: "all", title: "", tracks: sections.allTracks)]
+            return [NativeTrackListSection(id: "all", title: "", tracks: sections.allTracks, rowIDs: sections.allRowIDs)]
         }
         #endif
         return sections
+    }
+
+    private var tableTap: (Track, Int, String?) -> Void {
+        { track, index, rowID in
+            if let onRowTap { onRowTap(track, index, rowID) } else { onTrackTap(track, index) }
+        }
     }
 
     #if os(iOS)
@@ -117,7 +131,7 @@ public struct TrackListHost: View {
             onRefresh: onRefresh,
             sectionScrollRequest: sectionScrollRequest,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
-            onTrackTap: onTrackTap
+            onTrackTap: tableTap
         )
     }
     #elseif os(macOS)
@@ -129,7 +143,7 @@ public struct TrackListHost: View {
             tableFooterContent: tableFooterContent,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             sectionScrollRequest: sectionScrollRequest,
-            onTrackTap: onTrackTap
+            onTrackTap: tableTap
         )
     }
     #endif

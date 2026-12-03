@@ -51,37 +51,99 @@ extension LibraryRepository {
         _ transform: @escaping @Sendable (CDTrack) -> Value?
     ) async throws -> [Value] {
         let context = coreDataStack.newBackgroundContext()
-        let keys = Array(sourceCompositeKeys)
-        let ids: [NSManagedObjectID] = try await context.perform {
+        let ids = try await trackIDs(in: context) {
+            NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
+        }
+        return try await mapTracks(ids, in: context, batchSize: batchSize, transform)
+    }
+
+    public func mapTrackCandidates<Value: Sendable>(
+        for requests: [TrackCandidateRequest],
+        inSources sourceCompositeKeys: Set<String>,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack, Range<Int>) -> Value?
+    ) async throws -> [Value] {
+        guard !requests.isEmpty, !sourceCompositeKeys.isEmpty else { return [] }
+        let idContext = coreDataStack.newBackgroundContext()
+        let hydrationContext = coreDataStack.newBackgroundContext()
+        // Page over a stable set of IDs while still dropping rows deleted before hydration.
+        try await idContext.perform { try idContext.setQueryGenerationFrom(.current) }
+        let pageSize = max(batchSize, 1)
+        var values: [Value] = []
+        for chunk in TrackCandidateRequest.chunks(of: requests) {
+            let candidates = Array(requests[chunk])
+            var offset = 0
+            while true {
+                try Task.checkCancellation()
+                let ids = try await trackIDs(in: idContext, limit: pageSize, offset: offset) {
+                    TrackCandidateRequest.predicate(for: candidates, inSources: sourceCompositeKeys)
+                }
+                if ids.isEmpty { break }
+                values += try await mapTrackBatch(ids, in: hydrationContext) { transform($0, chunk) }
+                if ids.count < pageSize { break }
+                offset += ids.count
+            }
+        }
+        return values
+    }
+
+    /// The IDs of the rows `predicate` matches, or none when it returns nil.
+    private func trackIDs(
+        in context: NSManagedObjectContext,
+        limit: Int = 0,
+        offset: Int = 0,
+        matching predicate: @escaping @Sendable () -> NSPredicate?
+    ) async throws -> [NSManagedObjectID] {
+        try await context.perform {
+            guard let predicate = predicate() else { return [] }
             let request = CDTrack.fetchRequest() as! NSFetchRequest<NSFetchRequestResult>
             request.resultType = .managedObjectIDResultType
-            request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", keys)
+            request.includesPropertyValues = false
+            request.predicate = predicate
+            request.fetchLimit = limit
+            request.fetchOffset = offset
             request.sortDescriptors = [
                 NSSortDescriptor(key: "sourceCompositeKey", ascending: true),
                 NSSortDescriptor(key: "ratingKey", ascending: true)
             ]
             return try context.fetch(request) as? [NSManagedObjectID] ?? []
         }
+    }
 
+    private func mapTracks<Value: Sendable>(
+        _ ids: [NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        batchSize: Int,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
         var values: [Value] = []
         values.reserveCapacity(ids.count)
-        for start in stride(from: 0, to: ids.count, by: max(batchSize, 1)) {
-            try Task.checkCancellation()
-            let batch = Array(ids[start..<min(start + max(batchSize, 1), ids.count)])
-            values += try await context.perform {
-                let request = CDTrack.fetchRequest()
-                request.predicate = NSPredicate(format: "SELF IN %@", batch)
-                request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
-                let rowsByID = Dictionary(
-                    try context.fetch(request).map { ($0.objectID, $0) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-                let mapped = batch.compactMap { rowsByID[$0] }.compactMap(transform)
-                context.reset()
-                return mapped
-            }
+        let batchSize = max(batchSize, 1)
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let batch = Array(ids[start..<min(start + batchSize, ids.count)])
+            values += try await mapTrackBatch(batch, in: context, transform)
         }
         return values
+    }
+
+    /// Release the hydrated rows after mapping so only the returned values accumulate.
+    private func mapTrackBatch<Value: Sendable>(
+        _ ids: [NSManagedObjectID],
+        in context: NSManagedObjectContext,
+        _ transform: @escaping @Sendable (CDTrack) -> Value?
+    ) async throws -> [Value] {
+        try Task.checkCancellation()
+        return try await context.perform {
+            defer { context.reset() }
+            let request = CDTrack.fetchRequest()
+            request.predicate = NSPredicate(format: "SELF IN %@", ids)
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist"]
+            let rowsByID = Dictionary(
+                try context.fetch(request).map { ($0.objectID, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return ids.compactMap { rowsByID[$0].flatMap(transform) }
+        }
     }
 
     public func fetchTracksBatch(forReferences references: [OfflineTrackReference]) async throws -> [String: CDTrack] {

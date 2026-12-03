@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleSiriShared
 import SwiftUI
 import Combine
@@ -8,7 +9,7 @@ import Combine
 public final class NavigationCoordinator {
     private static weak var activeAuxiliaryCommandCoordinator: NavigationCoordinator?
     private static weak var activeSceneCoordinator: NavigationCoordinator?
-    private static var pendingExternalSearchDestination: Destination?
+    private static var pendingExternalSearch: (destination: Destination, isCurrent: () -> Bool)?
 
     public enum AuxiliaryPresentation: String, Identifiable {
         case profile
@@ -49,6 +50,8 @@ public final class NavigationCoordinator {
         case playlistDetail(Playlist, includesHidden: Bool = false)
         case hidden
         case mergedPlaylist(title: String, isSmart: Bool)
+        /// A Shared Playlist, owned or joined.
+        case cloudPlaylist(id: CloudPlaylistID)
         case moodTracks(mood: Mood)
         case searchResults(section: SearchSection)
         case view(TabItem) // For pushing library views from the More menu
@@ -60,7 +63,8 @@ public final class NavigationCoordinator {
 
         /// Merged playlists open by title; a single playlist opens its concrete model.
         public static func playlist(for displayPlaylist: DisplayPlaylist) -> Destination {
-            displayPlaylist.isMerged
+            if let id = displayPlaylist.primaryPlaylist.cloudPlaylistID { return .cloudPlaylist(id: id) }
+            return displayPlaylist.isMerged
                 ? .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
                 : .playlistDetail(displayPlaylist.primaryPlaylist)
         }
@@ -75,6 +79,8 @@ public final class NavigationCoordinator {
                 return "album"
             case .playlist, .playlistDetail:
                 return "playlist"
+            case .cloudPlaylist:
+                return "cloudPlaylist"
             case .mergedPlaylist(_, let isSmart):
                 return isSmart ? "smartPlaylist" : "playlist"
             case .moodTracks:
@@ -174,7 +180,7 @@ public final class NavigationCoordinator {
             return .artists
         case .album, .albumDetail, .song:
             return .albums
-        case .playlist, .playlistDetail, .mergedPlaylist:
+        case .playlist, .playlistDetail, .mergedPlaylist, .cloudPlaylist:
             return .playlists
         case .moodTracks:
             return .home
@@ -218,9 +224,10 @@ public final class NavigationCoordinator {
     public static func setActiveSceneCoordinator(_ coordinator: NavigationCoordinator) {
         activeSceneCoordinator = coordinator
 
-        guard let destination = pendingExternalSearchDestination else { return }
-        pendingExternalSearchDestination = nil
-        coordinator.navigateFromExternalSearch(to: destination)
+        guard let pending = pendingExternalSearch else { return }
+        pendingExternalSearch = nil
+        guard pending.isCurrent() else { return }
+        coordinator.navigateFromExternalSearch(to: pending.destination)
         EnsembleLogger.info("SPOTLIGHT_APP: Applied pending Spotlight route to active scene")
     }
 
@@ -244,9 +251,12 @@ public final class NavigationCoordinator {
     }
 
     @discardableResult
-    public static func routeExternalSearchInActiveScene(to destination: Destination) -> Bool {
+    public static func routeExternalSearchInActiveScene(
+        to destination: Destination, ifCurrent isCurrent: @escaping () -> Bool = { true }
+    ) -> Bool {
+        guard isCurrent() else { return false }
         guard let coordinator = activeSceneCoordinator ?? activeAuxiliaryCommandCoordinator else {
-            pendingExternalSearchDestination = destination
+            pendingExternalSearch = (destination, isCurrent)
             return false
         }
 
@@ -328,6 +338,18 @@ public final class NavigationCoordinator {
         )
     }
     
+    /// Drops Shared Playlist pages whose playlist is gone: deleted elsewhere, or its account was left.
+    public func removeCloudPlaylistRoutes(except available: Set<CloudPlaylistID>) {
+        for tab in TabItem.allCases {
+            let path = path(for: tab)
+            let kept = path.filter {
+                if case .cloudPlaylist(let id) = $0 { return available.contains(id) }
+                return true
+            }
+            setPath(kept, for: tab)
+        }
+    }
+
     /// Pop to root for a specific tab
     public func popToRoot(tab: TabItem) {
         let previousDepth = path(for: tab).count

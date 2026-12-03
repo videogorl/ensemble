@@ -16,6 +16,10 @@
 	<array>
 		<string>CloudKit</string>
 	</array>
+	<key>com.apple.developer.icloud-extended-share-access</key>
+	<array>
+		<string>InProcessShareOwnerParticipantInfo</string>
+	</array>
 	<key>com.apple.developer.user-management</key>
 	<array>
 		<string>runs-as-current-user-with-user-independent-keychain</string>

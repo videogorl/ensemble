@@ -957,6 +957,14 @@ public final class AccountManager {
         return sources
     }
 
+    /// Whether Apple Music is enabled and neither the visibility profile nor a Focus filter hides it.
+    /// Search and Shared Playlists both ask this before offering an Apple Music copy.
+    public func isAppleMusicVisible(in visibilityStore: LibraryVisibilityStore) -> Bool {
+        let sourceKey = MusicSourceIdentifier.appleMusic.compositeKey
+        return isAppleMusicEnabled &&
+            !visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: [sourceKey]).contains(sourceKey)
+    }
+
     /// Returns all disabled MusicSourceIdentifiers across all accounts.
     public func disabledSources() -> [MusicSourceIdentifier] {
         var sources: [MusicSourceIdentifier] = []

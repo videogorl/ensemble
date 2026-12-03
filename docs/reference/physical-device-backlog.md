@@ -1799,6 +1799,244 @@ Still owed:
 - iPhone: the same hide and show steps with real Apple Music results, and with a Focus filter that leaves out Apple Music.
 - Apple TV: the search scopes disappear and return the same way.
 
+## Shared Playlists: compact to wide on an iPad, 2026-12-01
+
+No simulator tool can put an iPad in Split View or Slide Over, so the compact-to-wide step of the Shared Playlist rows
+is unrun. Unit tests cover the routes and the compact destination.
+
+Still owed:
+
+- iPad: open a Shared Playlist in Slide Over or Split View (compact), widen to full screen, and the same playlist stays
+  selected in the sidebar and in the detail.
+- iPad with a test iCloud account: select a Shared Playlist in the browse column, switch sections, and change the iCloud
+  account before returning to Playlists. Verify the saved browse selection clears even if the same rows return read-only.
+
+## Shared Playlists: playback of mixed queues, 2026-12-01 (slice 4b)
+
+The simulator ran Plex copies only (a seeded playlist with a missing song and a wrong rating-key hint: the queue skipped the
+missing song and the hint check chose the right copy). Not provable there:
+
+- iPhone: a Shared Playlist queue mixing Plex and Apple Music songs keeps playing with the app in the background.
+- iPhone: a Plex server offline (or Wi-Fi off, cellular streaming disabled): songs on it are skipped, a copy on another
+  server or in Apple Music plays instead, and the rows dim.
+- iPhone with an Apple Music test account: Apple Music hidden, disabled, unauthorized (Settings > Privacy) and unsubscribed
+  each remove Apple copies, including a library-only song, with the page choosing again on return to the app; catalog-only
+  copies need a current subscription.
+- Mac: double-click a Shared Playlist song labeled “Not in your libraries” and confirm the toast repeats the reason.
+  The desktop interaction still needs a runtime check.
+
+## Shared Playlists: editing, 2026-12-02 (slice 5)
+
+The simulator ran every edit against the Debug in-memory cloud (two users, hold, sign-out), with songs from the synced Plex
+library. Real iCloud timing and conflicts are not provable there:
+
+- iPhone and Mac signed in to one iCloud test account, both editing the same Shared Playlist at once: add, remove, rename
+  and delete each show on the other device, and a rename racing a delete leaves no half-deleted page.
+- iPhone with a poor connection (Network Link Conditioner, then Airplane Mode mid-edit): an edit that can't be confirmed
+  shows "Couldn’t confirm the change", the rows refresh to what iCloud holds, and nothing retries by itself.
+- iPhone with a real iCloud account switch (Settings > Apple Account) while a rename alert or the New Playlist sheet is
+  open: nothing lands in the new account's list.
+- iPhone: sign out of iCloud, then confirm every Shared Playlist edit control is off and the saved playlists stay readable.
+- iPad: the Shared Playlist row menus, swipe delete and the sidebar rows (the scripted tests ran on a phone only).
+- Mac: the live iCloud Development run (debug links: create, add, rename, remove, delete on a `ZZ Test` playlist) passed, but
+  the window checks did not run because another thread held `mac-gui`. Still owed: the New Playlist sheet's Shared Playlist
+  choice, the Add to Playlist picker's Shared rows and "Add new Shared Playlist", Rename and Delete in the page's cloud menu,
+  and Remove from Playlist on the right copy of a repeated song in the Mac table.
+
+- Slice 5 review fixes `67f6246b`, `b207e0ea`, `b888e9c6`, and `9f0122d9`: the Mac window checks still need
+  the `mac-gui` lock. Switch iCloud accounts with New Playlist and the picker open, including Save Queue as Playlist.
+  Verify the picker hides the old rows, Shared creation stays off until reopening, and an open row menu removes its
+  original record after a list refresh. With a disposable playback source, confirm Play and Shuffle highlight one
+  repeated row and Stop clears it. Double-click a library song whose server is offline and confirm the toast gives
+  the availability reason when no copy can play.
+
+## Shared Playlists: Apple Music lookups, 2026-12-02 (slice 6)
+
+Package tests cover the rules with fake clients. Apple Music does not work on the simulator, so none of this ran against
+MusicKit. On an iPhone with an Apple Music test account and a Shared Playlist of songs that are not in the Plex library:
+
+- A library song from `MusicLibraryRequest<Song>` (exact title, one page) reports `albumTitle`, `trackNumber` and
+  `discNumber`. If any is nil for real library songs, the exact-key match never accepts them. Check this first.
+- Library lookup hit rate: songs that are in the Apple Music library but missing from the synced rows (added in the last
+  day, or before the first full read) resolve to an Apple Music copy and play; songs that differ only in case or accents
+  stay "Not in your libraries" until sync.
+- Catalog search hit rate (iOS 18+): songs in no library but in the catalog resolve and play; a catalog song with no disc
+  number is not accepted; a miss shows "Not in your libraries". Confirm it never runs for a song with any copy, even one
+  on an offline server.
+- A saved catalog match survives relaunch, loses to a Plex or library copy that appears later, and is dropped when the song
+  is removed from the playlist or Apple Music is turned off in Sources.
+- Apple Music hidden (Focus), disabled, unauthorized (Settings > Privacy) and unsubscribed: no lookup starts, saved
+  matches and library-only copies follow 3.2's eligibility, and the page chooses again on return to the app.
+- Play and Shuffle from a row while lookups are running start at once and never wait for a lookup.
+- Leaving the page mid-lookup stops it; a timeout (Airplane Mode) is retried the next time the page opens, not cached as a
+  miss.
+- Apple TV: no library lookup runs; catalog search resolves and plays a catalog-only song.
+
+## Shared Playlists on Apple TV (slice 7)
+
+The simulator ran the seeded library (generated tones) and the in-memory iCloud stand-in, so these remain:
+
+- A real Apple TV signed in to the same iCloud account as the phone: the playlists grid shows the phone's Shared Playlists
+  with the share icon, a playlist made or renamed on the phone appears after returning to the app (foreground fetch), and a
+  deleted one leaves a "Couldn't Load Playlist" page rather than a stale one.
+- Play, Shuffle and a row on real Plex songs (direct and transcoded streams): the first available copy plays, Next skips a
+  song nothing here can play, and selecting the second copy of a repeated song starts that copy.
+- A song whose cached file was purged, or a Plex server that is offline: it is dimmed with its reason, not queued.
+- Account change: signing out of iCloud, or switching Apple TV profiles, closes an open Shared Playlist page and the grid
+  shows only the current account's rows. The simulator could not switch iCloud accounts (the debug route needs a URL, and
+  opening one relaunches the tvOS app).
+- Apple Music: a library-only song stays "Not playable on Apple TV" inside a Shared Playlist.
+
+## Shared Playlist create menu and filter rows
+
+The iPhone run drove the menu, the name prompt and the filter rows on the simulator. Still owed:
+
+- Mac window: the Playlists toolbar's New Playlist menu (New Playlist… and New Shared Playlist…), the name alert, and the
+  filter rows when nothing matches (`Create Playlist "…"`, `Create Shared Playlist "…"`). Signed out of iCloud, or with
+  iCloud Sync off, the button opens the New Playlist sheet directly.
+- iPad sidebar (selection column): the same filter rows under the Playlists filter, and the toolbar menu.
+- A real iCloud account: a Shared Playlist made from the menu and from the filter row appears after iCloud confirms, and
+  signing out of iCloud with the prompt open closes it with the "Reopen New Shared Playlist…" notice.
+
+## Shared Playlists: whole-branch regression fixes, 2026-12-02
+
+- Mac: start resolving a large Shared Playlist in one window and start a source
+  playlist in another. Repeat after confirming a protected queue replacement.
+  Verify the newer queue stays in place and no stale prompt appears.
+- iPhone and Mac: open Remove on a Plex playlist row, then refresh so another
+  server's track with the same rating key occupies its place. Confirm the menu
+  removes only the original membership if it still exists.
+- iPhone and Mac: delay iCloud during foreground activation and pull-to-refresh.
+  Verify Plex refresh, Spotlight on iPhone, and the Mac sync timer proceed while
+  the Shared Playlist pass is still pending.
+- iPhone: while a large Shared Playlist resolves, start another queue from Siri
+  or a Watch request. Verify the later choice stays in place.
+- iPhone with a large library: tap the first song in Songs and resolve a Shared
+  Playlist with common track numbers and durations. Check start responsiveness
+  and peak memory during candidate lookup.
+
+## Shared Playlists stage 2, slice B: live two-account run
+
+Needs Development iCloud, the Mac or iPad on Felicity's account as owner and the iPhone SE on the second
+account as participant (then the reverse). Use `ZZ Test…` playlists and the Debug route
+(`ensemble://debug/cloud-playlists`); log lines carry counts only.
+
+1. Owner: `create`, then `add`, then `share&zone=` and paste the pasteboard link where the participant can open it.
+2. Participant: `accept&url=<link>`. The playlist lists with its own zone and the owner's name, `access` edit or view.
+3. Participant `add`; the owner's next fetch (or push) shows the song.
+4. Rename from both sides at once; the later save wins and both converge.
+5. Share a second playlist view-only: the participant's `add` and `rename` refuse locally with no request, and the
+   picker omits it. Lower an edit participant to view in the system controller, then `add`: `permissionFailure`
+   is reported and a refresh follows.
+6. With two participants, remove one in the system controller: only that one loses the playlist ("No longer
+   shared with you"). This also checks the assumption that removing one participant leaves the other.
+7. Stop sharing: the participant's row disappears on the next fetch; the owner's zone and songs stay.
+8. Participant `leave`: only the participant loses it. Confirm the owner's share still lists the others.
+9. Owner `delete` of a shared playlist: participants lose it the same way.
+10. Join a 2,000-song playlist: record the time from `accept` to the list showing it, and peak memory.
+11. Confirm a push reaches the participant's app (`scheduleRefresh(.push)` logs `refresh reason=push`).
+12. Owner's own zone stays intact after an accept (forum 822937).
+13. With the Stage 2 review fixes based on `922419f7`, deliver an invite during an account change and
+    confirm it cannot open in the next account's scene. Stop and re-share the same playlist, rejoin on
+    the participant account, then Leave from a device with the old share cached and verify membership.
+
+## Shared Playlists stage 2: sharing screens and invites (slices C and D)
+
+Simulators cannot sign in to iCloud, so none of this has run. Needs two Apple Accounts on real devices,
+on one iCloud environment (a Debug build's link is a Development share).
+
+1. Owner, iPhone then Mac: Share on a playlist's menu opens the system sharing sheet. It offers invited
+   people and anyone with the link, each view-only or can-edit. Sending an invite works; reopening Share
+   shows the participants; Stop Sharing works. Sharing a playlist that already has songs shares all of them.
+2. A link share with edit access (not covered by the two-account spike): a second account joins by the
+   link and can add a song.
+3. Participant, iPhone, iPad and Mac: open the invite from Messages with Ensemble running, and again with
+   it not running. "Joining “Title”…" shows, then the playlist's page opens.
+4. The owner opens their own link: their own playlist opens and nothing is joined. The check accepts
+   CloudKit's placeholder owner name for the user's own records; that reading is unconfirmed.
+5. Open an invite with iCloud Sync off, then with no connection: "Turn on iCloud Sync to join Shared
+   Playlists." and "Couldn't join “Title”. Check your connection and open the link again." Nothing is joined.
+6. Joined rows read "From <owner> · N songs" and the page "Shared by <owner>". A view-only playlist has
+   no Rename, Delete or Share, and is missing from Add to Playlist. Leave asks first.
+7. While a participant has the page open, the owner stops sharing: the page closes, the row goes, and
+   "“Title” is no longer shared with you." shows once.
+8. iPad: the sidebar lists joined playlists and their menus match the iPhone's.
+9. Apple TV on the participant's account lists and plays a joined playlist, and offers no Leave.
+
+### Two-account run, 2026-12-03 (iPhone 16 Pro as owner, iPhone SE on another Apple Account)
+
+Build `c4be5094`, Development iCloud, driven through Device MCP. The test playlist was deleted afterwards.
+
+Checked:
+
+- Item 1, iPhone only: Share opened the system sheet (after the fix in `c4be5094`; before it the app crashed
+  as soon as the sheet opened). Anyone with the Link, edit and view-only, Copy Link and Stop Sharing all worked.
+  Reopening Share listed the participant. Not run: inviting a person, and the Mac.
+- Item 2: the SE joined by the link with edit access, renamed the playlist and added a song. The song showed
+  on the owner's open page about 8 seconds later.
+- Item 6, in part: an editor's menu had Rename and Leave, with no Share or Delete. With view-only access
+  it had only Leave. Leave asked first, removed the playlist from the SE with no notice, and the owner kept
+  both songs. Rejoining by the same link showed the row in under 2 seconds.
+- Item 7: with the page open on the SE, the owner stopped sharing. The page closed, the row went, and the
+  notice showed 2.7 seconds later. No crash.
+
+- Item 3, iPhone only: the invite link was handed to iOS's own share handler on the SE
+  (`xcrun devicectl device process launch --payload-url <link> com.apple.CloudKit.ShareBear`; Device MCP's
+  `open_url` loads icloud.com in Safari instead). With Ensemble not running, iOS launched it, "Joining
+  “ZZ Test Invite”…" showed and the page opened. With Ensemble running, the page opened about 4 seconds later.
+  Not run: a link tapped in Messages, and iPad and Mac.
+- Item 4: the owner's own link, opened the same way on the 16 Pro, opened their own playlist. The list still
+  had one row for it, owned, so nothing was joined.
+- Item 7 again by deleting: the owner deleted a playlist the SE had open. The SE's page closed and the notice
+  showed 3.3 seconds later.
+
+### Second run, 2026-12-03 (iPhone SE, iPad Pro, Mac, Apple TV; Production on the SE)
+
+Build `bb184233` (the extended share access entitlement), Development iCloud unless noted. The SE is on
+the second Apple Account; the iPad, Mac and Apple TV are on the first. All test playlists were deleted.
+
+Checked:
+
+- Item 6, owner line: with the entitlement, a joined row reads "From <owner> · N songs" and the page
+  "Shared by <owner>", for an invited person (SE, iPad, Mac) and for a join by link (iPad). Without it
+  the name was always empty.
+- Item 1: inviting a person from the iPhone's sharing sheet through Messages worked in both directions.
+  On the iPad and the Mac, Share opened the system sheet for an owned playlist and listed both
+  participants. Not run on the iPad or Mac: sending an invite, and Stop Sharing.
+- Item 3, iPhone: the invite bubble tapped in Messages on the SE. With Ensemble not running, iOS
+  launched it and the page opened; with it running, the page opened within 6 seconds.
+- Item 3, iPad: the invite handed to iPadOS's share handler (the `ShareBear` launch above) with Ensemble
+  running: the system asked to open it, "Open" joined, and the page opened. Not run: the bubble tapped
+  in Messages on the iPad (its Messages window was floating and Device MCP's taps missed it), Ensemble
+  not running, and the Mac.
+- Item 5, in part: the owner lowered a link share to view-only for everyone. The participant's menu
+  then had only Leave, and Add to Playlist left the playlist out while still listing the one it can
+  edit. Not run: iCloud Sync off, no connection, and an `add` refused by the server.
+- Item 8: the iPad's sidebar lists joined playlists, with "From <owner>" on the selected row. The page
+  menu matches the iPhone's: Rename and Leave with edit access, Leave only with view-only access, and
+  Rename, Share Playlist and Delete Playlist for the owner. The sidebar row has no long-press menu.
+- Item 9: the Living Room Apple TV listed the joined playlist in the Playlists grid, marked Shared
+  Playlist. Its page opened, Play started the first song and queued the second, and the More menu had
+  two items (Play Next and Play Last in the code; their labels are not exposed) and no Leave.
+- Item 9 of the stage 1 list (owner delete): with the page open on the iPad, the SE deleted the
+  playlist. The iPad's page closed and the notice showed 2.9 seconds later.
+- A song the device does not have: the iPad's library had neither of the playlist's songs. Play and
+  Shuffle were off, and tapping a song showed "Not in your libraries". The Mac and Apple TV had both.
+- Mac: the joined playlist showed in the sidebar and the Playlists list with "From <owner>", its page
+  said "Shared by <owner>" with Play available (not pressed), and its menu had Rename and Leave only.
+- Production, one account: a Debug build pointed at Production on the SE created a Shared Playlist,
+  added a Plex song and an Apple Music song, renamed it, shared it by link, stopped sharing and deleted
+  it. The log has no Shared Playlist error and each fetch read the change back.
+
+Still owed:
+
+- On Production with two accounts (the first TestFlight build): accept from Messages, edit both ways,
+  rename at once, leave.
+- Item 3: the bubble tapped in Messages on the iPad, and the Mac.
+- Item 5: an invite opened with iCloud Sync off and with no connection.
+- Item 6 of the stage 1 list: two participants, one removed.
+- Playback of a joined playlist on an iPhone (played on the Apple TV only).
+
 ## Stats: Deep Cuts and Taste vs the Charts
 
 Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account

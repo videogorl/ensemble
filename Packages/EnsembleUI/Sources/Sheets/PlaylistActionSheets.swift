@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -16,6 +17,9 @@ public struct PlaylistPickerSheet: View {
     @State private var isSubmitting = false
     @State private var searchText = ""
     @State private var pendingMissingPlaylist: DisplayPlaylist?
+    /// The Shared Playlists and generation shown when the sheet opened. An add or create goes out under that
+    /// generation, so it is refused if the account changed meanwhile.
+    @State private var sharedSnapshot: (generation: Int?, playlists: [Playlist])?
     private var settingsManager: SettingsManager { deps.settingsManager }
     @State private var playlistsContainingSelection = Set<String>()
 
@@ -34,6 +38,10 @@ public struct PlaylistPickerSheet: View {
     public var body: some View {
         platformBody
             .task {
+                if sharedSnapshot == nil {
+                    let service = deps.cloudPlaylistService
+                    sharedSnapshot = (service.generation, service.playlistRows)
+                }
                 if inferredServerSourceKey == nil {
                     inferredServerSourceKey = await nowPlayingVM.resolveDefaultPlaylistServerSourceKey(for: tracks)
                 }
@@ -141,7 +149,7 @@ public struct PlaylistPickerSheet: View {
             Section("Playlists") {
                 if isLoading {
                     ProgressView("Loading playlists...")
-                } else if compatibleTrackCountForSelectedServer == 0 {
+                } else if compatibleTrackCountForSelectedServer == 0 && sharedPlaylists.isEmpty {
                     Text("No compatible tracks are available for playlist updates.")
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 } else if filteredPlaylists.isEmpty {
@@ -151,6 +159,18 @@ public struct PlaylistPickerSheet: View {
                     ForEach(filteredPlaylists) { playlist in
                         playlistRow(for: playlist)
                     }
+                }
+            }
+
+            if canCreateShared && !newPlaylistName.isEmpty {
+                Section {
+                    Button {
+                        Task { await createSharedPlaylist(named: newPlaylistName) }
+                    } label: {
+                        Label("Add new Shared Playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+                    }
+                    .disabled(isSubmitting)
+                    .accessibilityIdentifier("playlistPicker.createShared")
                 }
             }
 
@@ -170,7 +190,40 @@ public struct PlaylistPickerSheet: View {
         }
     }
 
+    @ViewBuilder
     private func playlistRow(for playlist: DisplayPlaylist) -> some View {
+        if let cloudID = playlist.cloudPlaylistID {
+            sharedPlaylistRow(playlist, id: cloudID)
+        } else {
+            sourcePlaylistRow(for: playlist)
+        }
+    }
+
+    /// A Shared Playlist takes any song from any source, so none of the source checks apply.
+    private func sharedPlaylistRow(_ playlist: DisplayPlaylist, id: CloudPlaylistID) -> some View {
+        let reason = deps.cloudPlaylistService.editBlockedReason(forPlaylist: id)
+        return Button {
+            Task { await addToSharedPlaylist(playlist.primaryPlaylist, id: id) }
+        } label: {
+            HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                    .accessibilityLabel("Shared Playlist")
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
+                    Text(playlist.title)
+                    Text(reason ?? "\(playlist.trackCount) songs")
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                }
+                Spacer()
+            }
+        }
+        .disabled(isSubmitting || reason != nil || sharedGeneration == nil)
+        .accessibilityHint(reason ?? "")
+        .accessibilityIdentifier("playlistPicker.shared.\(playlist.title)")
+    }
+
+    private func sourcePlaylistRow(for playlist: DisplayPlaylist) -> some View {
         let target = targetPlaylist(for: playlist)
         let availability = target?.actionAvailability(for: .addItems)
         let alreadyAdded = target.map(playlistContainsSelection) == true && !createsPlaylistAcrossSources
@@ -205,10 +258,49 @@ public struct PlaylistPickerSheet: View {
 
     private var filteredPlaylists: [DisplayPlaylist] {
         let preferences = settingsManager.mergingPreferences
-        let grouped = DisplayPlaylist.group(playlists,
+        let grouped = DisplayPlaylist.group(playlists + sharedPlaylists,
             merge: preferences.isEnabled && preferences.mergePlaylists, preferences: preferences)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var sharedGeneration: Int? {
+        guard let generation = sharedSnapshot?.generation,
+              generation == deps.cloudPlaylistService.generation else { return nil }
+        return generation
+    }
+
+    private var sharedPlaylists: [Playlist] {
+        guard sharedGeneration != nil else { return [] }
+        let editableIDs = Set(deps.cloudPlaylistService.playlists.lazy.filter { $0.access != .view }.map(\.id))
+        return (sharedSnapshot?.playlists ?? []).filter { playlist in
+            playlist.cloudPlaylistID.map { editableIDs.contains($0) } ?? false
+        }
+    }
+
+    private var canCreateShared: Bool {
+        sharedGeneration != nil && deps.cloudPlaylistService.editBlockedReason() == nil
+    }
+
+    private func addToSharedPlaylist(_ playlist: Playlist, id: CloudPlaylistID) async {
+        guard let generation = sharedGeneration, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let added = await deps.mutationCoordinator.addToCloudPlaylist(
+            tracks, id: id, title: playlist.title,
+            service: deps.cloudPlaylistService, generation: generation
+        )
+        if added { dismiss() }
+    }
+
+    private func createSharedPlaylist(named name: String) async {
+        guard let generation = sharedGeneration, canCreateShared, !isSubmitting else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        let created = await deps.mutationCoordinator.createCloudPlaylist(
+            title: name, tracks: tracks, service: deps.cloudPlaylistService, generation: generation
+        )
+        if created { dismiss() }
     }
 
     private var compatibleServerOptions: [PlaylistServerOption] {

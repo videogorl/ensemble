@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -27,6 +28,42 @@ struct PlaylistDetailTrackDerivation: Equatable {
         MediaFilterEngine.filterTracks(tracks, with: options, configuration: .playlistDetail)
     }
 
+    /// The filtered tracks keep playlist order. Match each to its own membership, including repeated songs.
+    static func rowIDs(for filteredTracks: [Track], in items: [PlaylistItem]) -> [String]? {
+        let allIDs = rowIDs(of: items)
+        var rows = filteredTracks.makeIterator()
+        var next = rows.next()
+        let ids = zip(items, allIDs).compactMap { item, id -> String? in
+            guard item.track == next else { return nil }
+            next = rows.next()
+            return id
+        }
+        return next == nil ? ids : nil
+    }
+
+    static func removalIndex(for track: Track, rowID: String?, in items: [PlaylistItem]) -> Int? {
+        let copies = items.indices.filter { items[$0].track.sourceScopedID == track.sourceScopedID }
+        guard let rowID else { return copies.count == 1 ? copies[0] : nil }
+        let ids = rowIDs(of: items)
+        return copies.first { ids[$0] == rowID }
+    }
+
+    /// One ID per entry: its playlist entry ID where the source gives one. Otherwise the song, which copy it is and
+    /// how many copies there are, so a row captured before a copy came or went matches nothing afterwards.
+    private static func rowIDs(of items: [PlaylistItem]) -> [String] {
+        let unkeyedTotals = Dictionary(
+            items.lazy.filter { $0.playlistItemID == nil }.map { ($0.track.sourceScopedID, 1) }, uniquingKeysWith: +
+        )
+        var unkeyedCopies: [String: Int] = [:]
+        return items.map { item in
+            let source = item.track.sourceScopedID
+            if let membership = item.playlistItemID { return "item:\(source)|\(membership)" }
+            let copy = unkeyedCopies[source, default: 0]
+            unkeyedCopies[source] = copy + 1
+            return "track:\(source)#\(copy)/\(unkeyedTotals[source] ?? 1)"
+        }
+    }
+
     func publishChanges(
         filteredTracks currentFilteredTracks: inout [Track],
         totalDuration currentTotalDuration: inout String
@@ -41,6 +78,7 @@ struct PlaylistDetailTrackDerivation: Equatable {
 }
 
 private struct PlaylistPresentationSnapshot: Equatable {
+    let searchText: String
     let displayPlaylists: [DisplayPlaylist]
     let sortedDisplayPlaylists: [DisplayPlaylist]
     let nameCollisionTitles: Set<String>
@@ -81,6 +119,13 @@ public final class PlaylistViewModel {
     }
     /// Merge-aware playlist list for the UI — groups same-named playlists when merge is on
     public private(set) var displayPlaylists: [DisplayPlaylist] = []
+    /// Whether the displayed list has caught up to the typed filter and the latest Shared Playlist read.
+    public var hasCurrentSearchProjection: Bool {
+        presentedSearchText == filterOptions.searchText &&
+            cloudPlaylistService?.isRefreshing != true &&
+            cloudPlaylistService?.revision == cloudPresentationRevision &&
+            cloudPlaylistService?.generation == cloudGeneration
+    }
     /// Merge-aware sorted list for the macOS sidebar
     public private(set) var sortedDisplayPlaylists: [DisplayPlaylist] = []
     /// Titles that appear on 2+ servers (used for showing server name chips when merge is off)
@@ -99,6 +144,14 @@ public final class PlaylistViewModel {
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private let observesExternalChanges: Bool
     private var allPlaylists: [Playlist] = []
+    /// Shared Playlist rows. They stay apart from source playlists, `allPlaylists`, the last-good
+    /// snapshot and optimistic state, and join only the input of the presentation snapshot.
+    private var cloudPlaylists: [Playlist] = []
+    private let cloudPlaylistService: CloudPlaylistService?
+    /// The account generation the Shared Playlist rows were read under; edits pass it back.
+    private(set) var cloudGeneration: Int?
+    private var cloudPresentationRevision: Int?
+    private var presentedSearchText: String
     private var playlistPresentationGeneration: UInt64 = 0
     private var playlistPresentationTask: Task<Void, Never>?
     private var coalescedReloadTask: Task<Void, Never>?
@@ -129,9 +182,11 @@ public final class PlaylistViewModel {
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
         observesExternalChanges: Bool = true,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.cloudPlaylistService = cloudPlaylistService
         let settingsManager = settingsManager ?? SettingsManager()
         self.settingsManager = settingsManager
         self.playlistRepository = playlistRepository
@@ -148,6 +203,7 @@ public final class PlaylistViewModel {
         self.isMergeEnabled = mergingPreferences.isEnabled && mergingPreferences.mergePlaylists
         let savedFilters = FilterPersistence.load(for: "Playlists")
         self.filterOptions = savedFilters
+        self.presentedSearchText = savedFilters.searchText
 
         // Load sort option from filters
         if let savedSort = PlaylistSortOption(rawValue: savedFilters.sortBy) {
@@ -156,6 +212,7 @@ public final class PlaylistViewModel {
 
         seedFromLastGoodSnapshotIfAvailable()
         seedFromPersistentCacheIfAvailable()
+        updateCloudPlaylists()
     }
 
     /// Starts visibility, merge-preference, and external-change observation.
@@ -165,6 +222,8 @@ public final class PlaylistViewModel {
         isStarted = true
         setupVisibilityObservation()
         setupPlaylistMergePreferenceObservation()
+        updateCloudPlaylists()
+        observeCloudPlaylists()
 
         if observesExternalChanges {
             observeExternalChanges()
@@ -236,8 +295,9 @@ public final class PlaylistViewModel {
         await reloadPlaylists(showLoading: playlists.isEmpty)
     }
 
-    /// Sync playlists from server, then reload from cache
+    /// Sync playlists from server, then reload from cache. Shared Playlists refresh alongside.
     public func refreshFromServer() async {
+        cloudPlaylistService?.scheduleRefresh(.pullToRefresh)
         // Check if offline
         if syncCoordinator.isOffline {
             EnsembleLogger.debug("📴 Offline - loading playlists from cache only")
@@ -418,7 +478,7 @@ public final class PlaylistViewModel {
     private func schedulePlaylistPresentation() {
         playlistPresentationGeneration &+= 1
         let generation = playlistPresentationGeneration
-        let playlists = playlists
+        let playlists = playlists + cloudPlaylists
         let preferences = mergingPreferences
         let sortOption = playlistSortOption
         let filterOptions = filterOptions
@@ -469,6 +529,7 @@ public final class PlaylistViewModel {
             displayPlaylists = sortDisplayPlaylists(matchingGroups, by: sortOption, ascending: ascending)
         }
         return PlaylistPresentationSnapshot(
+            searchText: filterOptions.searchText,
             displayPlaylists: displayPlaylists,
             sortedDisplayPlaylists: sortedDisplayPlaylists,
             nameCollisionTitles: DisplayPlaylist.detectNameCollisions(playlists)
@@ -476,6 +537,7 @@ public final class PlaylistViewModel {
     }
 
     private func publishPlaylistPresentationSnapshot(_ snapshot: PlaylistPresentationSnapshot) {
+        if presentedSearchText != snapshot.searchText { presentedSearchText = snapshot.searchText }
         if displayPlaylists != snapshot.displayPlaylists { displayPlaylists = snapshot.displayPlaylists }
         if sortedDisplayPlaylists != snapshot.sortedDisplayPlaylists {
             sortedDisplayPlaylists = snapshot.sortedDisplayPlaylists
@@ -590,9 +652,7 @@ public final class PlaylistViewModel {
         optimisticRenamedPlaylistTitlesByIdentity = [:]
         optimisticDeletedPlaylistIdentities = []
         publishPlaylistsIfChanged([])
-        displayPlaylists = []
-        sortedDisplayPlaylists = []
-        nameCollisionTitles = []
+        publishPresentation()
         isShowingStaleSnapshot = false
     }
 
@@ -619,16 +679,47 @@ public final class PlaylistViewModel {
             )
         }
         guard playlists != visiblePlaylists else { return }
-        playlistPresentationGeneration &+= 1
         playlists = visiblePlaylists
+        publishPresentation()
+    }
+
+    /// Publishes the presentation of source playlists and Shared Playlists now, superseding any pending one.
+    private func publishPresentation() {
+        playlistPresentationGeneration &+= 1
         publishPlaylistPresentationSnapshot(
             Self.makePlaylistPresentationSnapshot(
-                playlists: visiblePlaylists,
+                playlists: playlists + cloudPlaylists,
                 preferences: mergingPreferences,
                 sortOption: playlistSortOption,
                 filterOptions: filterOptions
             )
         )
+    }
+
+    // MARK: - Shared Playlists
+
+    /// Follows the service's list. An account change empties it at once, which removes the rows.
+    private func observeCloudPlaylists() {
+        guard let cloudPlaylistService else { return }
+        withObservationTracking {
+            _ = cloudPlaylistService.revision
+            _ = cloudPlaylistService.playlists
+            _ = cloudPlaylistService.generation
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.updateCloudPlaylists()
+                self?.observeCloudPlaylists()
+            }
+        }
+    }
+
+    private func updateCloudPlaylists() {
+        let next = (cloudPlaylistService?.playlists ?? []).compactMap(Playlist.init(cloudPlaylist:))
+        cloudGeneration = cloudPlaylistService?.generation
+        cloudPresentationRevision = cloudPlaylistService?.revision
+        guard next != cloudPlaylists else { return }
+        cloudPlaylists = next
+        publishPresentation()
     }
 
     private func filterOptimisticallyDeletedPlaylists(_ playlists: [Playlist]) -> [Playlist] {
@@ -868,6 +959,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         didSet { updateDerivedTrackState(refreshGenres: true) }
     }
     public private(set) var playlistItems: [PlaylistItem] = []
+    public private(set) var filteredRowIDs: [String]?
     public private(set) var availableGenres: [String] = []
     public private(set) var filteredTracks: [Track] = []
     public private(set) var totalDuration: String = "0 min"
@@ -1028,8 +1120,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                     hasUnavailableTracks = cachedPlaylist.hasUnavailableTracks
                 }
                 if shouldPublishTrackSnapshot(nextTracks, cachedTrackCount: Int(cachedPlaylist.trackCount)) {
-                    if playlistItems != loadedItems { playlistItems = loadedItems }
-                    if tracks != nextTracks { tracks = nextTracks }
+                    publishLoadedItems(loadedItems, tracks: nextTracks)
                 } else {
                     EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': preserving \(self.tracks.count) tracks during empty intermediate reload")
                 }
@@ -1047,8 +1138,7 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                     let catalogItems = catalogTracks.enumerated().map { index, track in
                         PlaylistItem(id: "catalog:\(index):\(track.sourceScopedID)", playlistItemID: nil, track: track)
                     }
-                    if playlistItems != catalogItems { playlistItems = catalogItems }
-                    if tracks != catalogTracks { tracks = catalogTracks }
+                    publishLoadedItems(catalogItems, tracks: catalogTracks)
                 } else if !tracks.isEmpty {
                     EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': preserving \(self.tracks.count) tracks while cached playlist is temporarily unavailable")
                 }
@@ -1087,6 +1177,16 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     // MARK: - Filtered Collections
 
+    private func publishLoadedItems(_ items: [PlaylistItem], tracks newTracks: [Track]) {
+        let itemsChanged = playlistItems != items
+        if itemsChanged { playlistItems = items }
+        if tracks != newTracks {
+            tracks = newTracks
+        } else if itemsChanged {
+            updateFilteredRowIDs()
+        }
+    }
+
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
         let visibleTracks = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
         if refreshGenres {
@@ -1098,6 +1198,12 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 filteredTracks: &filteredTracks,
                 totalDuration: &totalDuration
             )
+        updateFilteredRowIDs()
+    }
+
+    private func updateFilteredRowIDs() {
+        let ids = PlaylistDetailTrackDerivation.rowIDs(for: filteredTracks, in: playlistItems)
+        if filteredRowIDs != ids { filteredRowIDs = ids }
     }
 
     private func shouldPublishTrackSnapshot(_ nextTracks: [Track], cachedTrackCount: Int) -> Bool {
@@ -1185,17 +1291,12 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     @discardableResult
-    public func removeTrackFromPlaylist(_ track: Track, displayIndex: Int? = nil) async -> Bool {
+    public func removeTrackFromPlaylist(_ track: Track, displayIndex _: Int? = nil, rowID: String? = nil) async -> Bool {
         guard playlist.supportsPlaylistEditing else {
             error = PlaylistMutationError.smartPlaylistReadOnly.localizedDescription
             return false
         }
-        guard let removalIndex = playlistTrackIndex(for: track, displayIndex: displayIndex) else {
-            error = "Track is no longer in this playlist."
-            return false
-        }
-
-        guard playlistItems.indices.contains(removalIndex) else {
+        guard let removalIndex = PlaylistDetailTrackDerivation.removalIndex(for: track, rowID: rowID, in: playlistItems) else {
             error = "Track is no longer in this playlist."
             return false
         }
@@ -1224,29 +1325,6 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
             self.error = error.localizedDescription
             return false
         }
-    }
-
-    private func playlistTrackIndex(for track: Track, displayIndex: Int?) -> Int? {
-        if let displayIndex,
-           filteredTracks.indices.contains(displayIndex),
-           sameTrackIdentity(filteredTracks[displayIndex], track) {
-            let precedingVisibleMatches = filteredTracks[..<displayIndex]
-                .filter { sameTrackIdentity($0, track) }
-                .count
-            var seenMatches = 0
-            for (index, candidate) in tracks.enumerated() where sameTrackIdentity(candidate, track) {
-                if seenMatches == precedingVisibleMatches {
-                    return index
-                }
-                seenMatches += 1
-            }
-        }
-
-        return tracks.firstIndex(where: { sameTrackIdentity($0, track) })
-    }
-
-    private func sameTrackIdentity(_ lhs: Track, _ rhs: Track) -> Bool {
-        lhs.playbackIdentity == rhs.playbackIdentity
     }
 
     private func applyTrackSnapshot(_ editedTracks: [Track], skipNextLoadAfterLocalEdit: Bool) {

@@ -24,21 +24,31 @@ private enum PlaylistMutationEvent {
     }
 }
 
+/// What the New Playlist controls offer. The Shared Playlist options are hidden when iCloud can't hold them
+/// (signed out, iCloud Sync off, no CloudKit) and disabled while the account check is unfinished.
+private struct PlaylistCreateOptions {
+    /// Offer a source playlist. Without sources it is hidden, unless Shared Playlists are hidden too (the sheet then explains).
+    let offersSource: Bool
+    let offersShared: Bool
+    /// The account generation under which the Shared Playlist control was shown.
+    let sharedGeneration: Int?
+
+    @MainActor
+    init(hasSources: Bool, service: CloudPlaylistService) {
+        offersShared = service.editBlockedReason() == nil
+        sharedGeneration = offersShared ? service.generation : nil
+        offersSource = hasSources || !offersShared
+    }
+}
+
 struct PlaylistBrowseControls: View {
     @Bindable var viewModel: PlaylistViewModel
-    let nowPlayingVM: NowPlayingViewModel
-    @Environment(DependencyContainer.self) private var deps
-    @State private var showsCreatePlaylist = false
+    fileprivate let options: PlaylistCreateOptions
+    let onNewPlaylist: () -> Void
+    let onNewShared: (Int) -> Void
 
     var body: some View {
-        PlaylistsNewButton { showsCreatePlaylist = true }
-            .sheet(isPresented: $showsCreatePlaylist) {
-                CreatePlaylistView(
-                    serverOptions: playlistServerOptionsForDisplay(),
-                    isMergeEnabled: viewModel.isMergeEnabled,
-                    onCreate: createPlaylistOnServers
-                )
-            }
+        PlaylistsNewButton(options: options, onNewPlaylist: onNewPlaylist, onNewShared: onNewShared)
         EnsembleBrowseSortMenu(
             model: viewModel,
             options: PlaylistSortOption.allCases,
@@ -46,34 +56,6 @@ struct PlaylistBrowseControls: View {
             filterOptions: \.filterOptions
         )
         .accessibilityLabel("Sort Playlists")
-    }
-
-    private func playlistServerOptionsForDisplay() -> [PlaylistServerOption] {
-        nowPlayingVM.playlistServerOptions().map { option in
-            PlaylistServerOption(
-                id: option.id,
-                name: DemoModeRedaction.serverName(option.name, isEnabled: deps.settingsManager.demoModeEnabled)
-            )
-        }
-    }
-
-    /// Creates a playlist on one or more sources with a single aggregate toast.
-    /// When merge is enabled, the callback may pass multiple source keys.
-    private func createPlaylistOnServers(named title: String, serverSourceKeys: [String]) {
-        let creatingToast = ToastPayload(
-            style: .info,
-            iconSystemName: EnsembleDesign.Icon.addCircleOutline,
-            title: "Creating \(title)...",
-            isPersistent: true,
-            dedupeKey: "playlist-create-pending-\(title.lowercased())",
-            showsActivityIndicator: true
-        )
-        deps.toastCenter.show(creatingToast)
-
-        Task {
-            defer { deps.toastCenter.dismiss(id: creatingToast.id) }
-            _ = await viewModel.createPlaylists(title: title, serverSourceKeys: serverSourceKeys)
-        }
     }
 }
 
@@ -88,12 +70,23 @@ public struct PlaylistsView: View {
     private let presentationMode: PresentationMode
     private let externalSelectedPlaylist: Binding<DisplayPlaylist?>?
     @State private var localSelectedPlaylist: DisplayPlaylist?
+    @State private var cloudSurfaceID = UUID()
+    /// Whether a pushed page or another tab covers this list, and the Shared Playlist account generation it saw then.
+    @State private var isCovered = false
+    @State private var coveredGeneration: Int?
     @State private var pendingDeletionPlaylistIdentities: Set<String> = []
     @State private var playlistPendingSwipeDelete: Playlist?
     @State private var playlistForEditSheet: Playlist?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var renamePushPlaylists: [Playlist] = []
     @State private var renamePushPlaylistTitle = ""
+    @State private var sharedRenaming: SharedPlaylistActionTarget?
+    @State private var sharedDeleting: SharedPlaylistActionTarget?
+    @State private var sharedLeaving: SharedPlaylistActionTarget?
+    @State private var sourceCreate: SourceCreateRequest?
+    @State private var sharedCreate: SharedCreateRequest?
+    @State private var sharedCreateName = ""
+    @State private var isCreatingShared = false
     // Frozen during a server refresh so partial projections can't drop rows or clear the selection.
     @State private var cachedDisplayedPlaylists: [DisplayPlaylist]?
     private var isRestoringCloudSources: Bool { deps.accountManager.isAwaitingCloudSources }
@@ -194,7 +187,7 @@ public struct PlaylistsView: View {
     public var body: some View {
         LibraryBrowseScreen(
             title: "Playlists",
-            state: LibraryBrowseState(isLoading: viewModel.isLoading, hasContent: !effectivePlaylists.isEmpty),
+            state: LibraryBrowseState(isLoading: viewModel.isLoading, hasContent: !effectivePlaylists.isEmpty || showsFilterCreateRows),
             empty: LibraryBrowseEmptyState(
                 title: "No Playlists",
                 icon: EnsembleDesign.Icon.playlist,
@@ -203,7 +196,9 @@ public struct PlaylistsView: View {
                     hasAnySources: accountManager.hasAnySources,
                     isSyncing: syncCoordinator.isSyncing,
                     hasEnabledLibraries: hasEnabledLibraries,
-                    emptyMessage: "Create playlists in your music sources to see them here"
+                    emptyMessage: createOptions.offersShared
+                        ? "Create a Shared Playlist to get started."
+                        : "Create playlists in your music sources to see them here"
                 )
             ),
             search: LibraryBrowseSearch(
@@ -215,7 +210,14 @@ public struct PlaylistsView: View {
             controlsVisible: !isStageFlowActive,
             refresh: { await viewModel.refreshFromServer() },
             loading: { loadingView },
-            controls: { PlaylistBrowseControls(viewModel: viewModel, nowPlayingVM: nowPlayingVM) },
+            controls: {
+                PlaylistBrowseControls(
+                    viewModel: viewModel,
+                    options: createOptions,
+                    onNewPlaylist: { sourceCreate = SourceCreateRequest(name: "") },
+                    onNewShared: presentSharedCreate
+                )
+            },
             content: {
                 if presentationMode == .compactRoot && isStageFlowActive {
                     landscapeStageFlowView
@@ -252,17 +254,68 @@ public struct PlaylistsView: View {
                 .nativeSheetNavigationContainer()
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
+            .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
+            .sheet(item: $sourceCreate) { request in
+                CreatePlaylistView(
+                    initialName: request.name,
+                    serverOptions: playlistServerOptionsForDisplay(),
+                    isMergeEnabled: viewModel.isMergeEnabled,
+                    onCreate: createPlaylistOnServers
+                )
+            }
+            .alert("New Shared Playlist", isPresented: Binding(
+                get: { sharedCreate != nil },
+                set: { if !$0 { sharedCreate = nil } }
+            ), presenting: sharedCreate) { request in
+                TextField("Playlist name", text: $sharedCreateName)
+                Button("Cancel", role: .cancel) {}
+                Button("Create") { createSharedPlaylist(named: sharedCreateName, generation: request.generation) }
+                    .disabled(sharedCreateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: { _ in
+                Text("Kept in iCloud on all your devices, with songs from any source.")
+            }
+            // An open alert can't redraw, so a prompt from another account closes and says why.
+            .onChange(of: deps.cloudPlaylistService.generation) { _, generation in
+                guard let request = sharedCreate, request.generation != generation else { return }
+                sharedCreate = nil
+                deps.toastCenter.show(ToastPayload(
+                    style: .warning,
+                    iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+                    title: "Reopen New Shared Playlist to use the current iCloud account."
+                ))
+            }
             .task {
                 viewModel.start()
                 await viewModel.loadPlaylistsIfNeeded()
             }
+            // A covered list takes no row changes, or a Shared Playlist its owner stopped sharing would be removed
+            // from the list as the page above it closes, which crashes SwiftUI's List. It catches up when shown.
+            .onAppear {
+                isCovered = false
+                if !viewModel.isRefreshingFromServer { refreshCachedDisplayedPlaylists() }
+            }
+            .onDisappear {
+                isCovered = true
+                coveredGeneration = deps.cloudPlaylistService.generation
+            }
+            #if !os(tvOS)
+            .onAppear { deps.cloudPlaylistService.setSurface(.list, visible: true, id: cloudSurfaceID) }
+            .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false, id: cloudSurfaceID) }
+            .task { await deps.cloudPlaylistService.refresh(.listOpened) }
+            #endif
             // Keep cached displayed playlists in sync (avoids recomputing grouping on every body eval)
             .onChange(of: viewModel.displayPlaylists, initial: true) { _, displayPlaylists in
+                // A covered list waits to catch up, except for an account change.
+                if isCovered, coveredGeneration == deps.cloudPlaylistService.generation { return }
                 // During pull-to-refresh, freeze the cached list so intermediate
                 // CoreData states (partial data while sync rebuilds records) can't
                 // clobber the display. The ViewModel does its own loadPlaylists()
                 // after sync finishes, which emits the final correct data.
-                guard !viewModel.isRefreshingFromServer else { return }
+                // An account change is the exception: the old account's rows must go at once.
+                let leftCloudRows = cachedDisplayedPlaylists?.contains { cached in
+                    cached.cloudPlaylistID != nil && !displayPlaylists.contains { $0.id == cached.id }
+                } ?? false
+                guard !viewModel.isRefreshingFromServer || leftCloudRows else { return }
 
                 let next = filteredDisplayedPlaylists(displayPlaylists)
                 updateDisplayedPlaylists(next)
@@ -296,6 +349,109 @@ public struct PlaylistsView: View {
             } message: {
                 Text("Choose a new playlist name.")
             }
+    }
+
+    private struct SourceCreateRequest: Identifiable {
+        let id = UUID()
+        let name: String
+    }
+
+    /// The iCloud account generation the tapped create control showed.
+    private struct SharedCreateRequest: Equatable {
+        let generation: Int
+    }
+
+    private var hasPlaylistSources: Bool { !nowPlayingVM.playlistServerOptions().isEmpty }
+
+    private var createOptions: PlaylistCreateOptions {
+        PlaylistCreateOptions(hasSources: hasPlaylistSources, service: deps.cloudPlaylistService)
+    }
+
+    private func presentSharedCreate(generation: Int) {
+        sharedCreateName = ""
+        sharedCreate = SharedCreateRequest(generation: generation)
+    }
+
+    /// The filter text, when it matches no playlist: the New Playlist controls then become rows.
+    private var filterCreateName: String? {
+        let text = viewModel.filterOptions.searchText
+        guard !text.isEmpty, text == text.trimmingCharacters(in: .whitespacesAndNewlines),
+              !viewModel.isLoading, !viewModel.isRefreshingFromServer, effectivePlaylists.isEmpty,
+              viewModel.hasCurrentSearchProjection, filteredDisplayedPlaylists(viewModel.displayPlaylists).isEmpty else { return nil }
+        return text
+    }
+
+    private var showsFilterCreateRows: Bool {
+        filterCreateName != nil && (hasPlaylistSources || createOptions.offersShared)
+    }
+
+    @ViewBuilder
+    private var filterCreateRows: some View {
+        if let name = filterCreateName {
+            let options = createOptions
+            // Offline, these rows are off like the New Playlist button.
+            let isOffline = deps.syncCoordinator.isOffline
+            if hasPlaylistSources {
+                Button {
+                    guard filterCreateName == name, hasPlaylistSources, !deps.syncCoordinator.isOffline else { return }
+                    sourceCreate = SourceCreateRequest(name: name)
+                } label: {
+                    Label("Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add)
+                }
+                .disabled(isOffline)
+                .accessibilityIdentifier("playlists.createFromFilter.source")
+            }
+            if options.offersShared {
+                Button {
+                    guard filterCreateName == name, !deps.syncCoordinator.isOffline,
+                          let generation = options.sharedGeneration else { return }
+                    createSharedPlaylist(named: name, generation: generation)
+                } label: {
+                    Label("Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+                }
+                .disabled(options.sharedGeneration == nil || isOffline || isCreatingShared)
+                .accessibilityIdentifier("playlists.createFromFilter.shared")
+            }
+        }
+    }
+
+    private func playlistServerOptionsForDisplay() -> [PlaylistServerOption] {
+        nowPlayingVM.playlistServerOptions().map { option in
+            PlaylistServerOption(
+                id: option.id,
+                name: DemoModeRedaction.serverName(option.name, isEnabled: deps.settingsManager.demoModeEnabled)
+            )
+        }
+    }
+
+    private func createSharedPlaylist(named title: String, generation: Int) {
+        guard !isCreatingShared else { return }
+        isCreatingShared = true
+        Task {
+            defer { isCreatingShared = false }
+            _ = await deps.mutationCoordinator.createCloudPlaylist(
+                title: title, tracks: [], service: deps.cloudPlaylistService, generation: generation
+            )
+        }
+    }
+
+    /// Creates a playlist on one or more sources with a single aggregate toast.
+    /// When merge is enabled, the callback may pass multiple source keys.
+    private func createPlaylistOnServers(named title: String, serverSourceKeys: [String]) {
+        let creatingToast = ToastPayload(
+            style: .info,
+            iconSystemName: EnsembleDesign.Icon.addCircleOutline,
+            title: "Creating \(title)...",
+            isPersistent: true,
+            dedupeKey: "playlist-create-pending-\(title.lowercased())",
+            showsActivityIndicator: true
+        )
+        deps.toastCenter.show(creatingToast)
+
+        Task {
+            defer { deps.toastCenter.dismiss(id: creatingToast.id) }
+            _ = await viewModel.createPlaylists(title: title, serverSourceKeys: serverSourceKeys)
+        }
     }
 
     /// StageFlow carousel for landscape mode. MainTabView owns rotation and
@@ -332,6 +488,9 @@ public struct PlaylistsView: View {
                         .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
                         .id(playlist.id)
                 }
+                filterCreateRows
+                    .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
+                    .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
                 playlistCountFooter(count: effectivePlaylists.count)
             }
             .accessibilityIdentifier("browse.playlists")
@@ -359,13 +518,30 @@ public struct PlaylistsView: View {
 
     private func playlistSelectionRow(_ playlist: DisplayPlaylist) -> some View {
         let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(playlist)
+        let sharedTarget = sharedActionTarget(for: playlist)
         return PlaylistRow(
             displayPlaylist: playlist,
             chipStyle: chipStyle(for: playlist),
             onTap: isPendingCreation ? nil : { setSelectedPlaylist(playlist) },
             isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : nil
+            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
+        .if(sharedTarget != nil) { row in
+            row.contextMenu { sharedEditButtons(for: sharedTarget) }
+        }
+    }
+
+    private func sharedActionTarget(for playlist: DisplayPlaylist) -> SharedPlaylistActionTarget? {
+        playlist.cloudPlaylistID.flatMap { SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService) }
+    }
+
+    @ViewBuilder
+    private func sharedEditButtons(for target: SharedPlaylistActionTarget?) -> some View {
+        if let target {
+            SharedPlaylistEditButtons(
+                target: target, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+            )
+        }
     }
 
     private var playlistListView: some View {
@@ -374,15 +550,18 @@ public struct PlaylistsView: View {
         return List {
             ForEach(displayedPlaylists) { dp in
                 let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
+                let sharedTarget = sharedActionTarget(for: dp)
                 PlaylistRow(
                     displayPlaylist: dp,
                     chipStyle: chipStyle(for: dp),
                     onTap: isPendingCreation ? nil : { openPlaylist(dp) },
                     isDisabled: isPendingCreation,
-                    statusText: isPendingCreation ? "Creating..." : nil
+                    statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
                 )
                     .contextMenu {
-                        if !isPendingCreation {
+                        if dp.cloudPlaylistID != nil {
+                            sharedEditButtons(for: sharedTarget)
+                        } else if !isPendingCreation {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents
                                 MergedPlaylistActionsContextMenu(
@@ -410,7 +589,11 @@ public struct PlaylistsView: View {
                             }
                         }
                     }
-                    .prefetchingMenuStats { .playlists(dp.playlists, deps: $0) }
+                    // A Shared Playlist's menu has no Stats, so there is nothing to load for it.
+                    .prefetchingMenuStats { dp.cloudPlaylistID == nil ? .playlists(dp.playlists, deps: $0) : nil }
+                    .if(sharedTarget?.canDelete == true) { row in
+                        row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
+                    }
                     .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
                         row.standardDeleteSwipeAction {
                             if dp.isMerged {
@@ -432,6 +615,7 @@ public struct PlaylistsView: View {
                 }
             }
 
+            filterCreateRows
             playlistCountFooter(count: displayedPlaylists.count)
         }
         .listStyle(.plain)
@@ -462,7 +646,7 @@ public struct PlaylistsView: View {
     
     private var stageFlowView: some View {
         StageFlowView(
-            items: effectivePlaylists,
+            items: effectivePlaylists.filter { $0.cloudPlaylistID == nil },
             nowPlayingVM: nowPlayingVM,
             itemView: { dp in
                 StageFlowItemView(displayPlaylist: dp)
@@ -501,6 +685,7 @@ public struct PlaylistsView: View {
 
     /// Determines the chip style for a DisplayPlaylist row
     private func chipStyle(for dp: DisplayPlaylist) -> PlaylistRowChip.Style? {
+        if dp.cloudPlaylistID != nil { return nil }
         if dp.isMerged { return .merged }
         if viewModel.hasNameCollision(dp.title) {
             let name = accountManager.serverName(for: dp.primaryPlaylist.sourceCompositeKey ?? "") ?? "Unknown"
@@ -609,16 +794,41 @@ public struct PlaylistsView: View {
 /// not the entire PlaylistsView list.
 private struct PlaylistsNewButton: View {
     @Environment(DependencyContainer.self) private var dependencies
-    let action: () -> Void
+    fileprivate let options: PlaylistCreateOptions
+    let onNewPlaylist: () -> Void
+    let onNewShared: (Int) -> Void
     private var syncCoordinator: SyncCoordinator { dependencies.syncCoordinator }
 
     var body: some View {
-        Button {
-            action()
-        } label: {
-            Label("New Playlist", systemImage: EnsembleDesign.Icon.add)
+        Group {
+            if options.offersSource && options.offersShared {
+                Menu {
+                    Button(action: onNewPlaylist) { Label("New Playlist…", systemImage: EnsembleDesign.Icon.add) }
+                        .accessibilityIdentifier("playlists.new.source")
+                    sharedButton
+                } label: {
+                    Label("New Playlist", systemImage: EnsembleDesign.Icon.add)
+                }
+                .accessibilityIdentifier("playlists.new")
+            } else if options.offersShared {
+                sharedButton
+            } else {
+                Button(action: onNewPlaylist) { Label("New Playlist", systemImage: EnsembleDesign.Icon.add) }
+                    .accessibilityIdentifier("playlists.new")
+            }
         }
         .disabled(syncCoordinator.isOffline)
+    }
+
+    private var sharedButton: some View {
+        Button {
+            guard let generation = options.sharedGeneration else { return }
+            onNewShared(generation)
+        } label: {
+            Label("New Shared Playlist…", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+        }
+        .disabled(options.sharedGeneration == nil)
+        .accessibilityIdentifier("playlists.new.shared")
     }
 }
 
@@ -1091,7 +1301,20 @@ private struct CreatePlaylistView: View {
     let isMergeEnabled: Bool
     let onCreate: (String, [String]) -> Void
 
-    @State private var playlistName = ""
+    @State private var playlistName: String
+
+    init(
+        initialName: String,
+        serverOptions: [PlaylistServerOption],
+        isMergeEnabled: Bool,
+        onCreate: @escaping (String, [String]) -> Void
+    ) {
+        _playlistName = State(initialValue: initialName)
+        self.serverOptions = serverOptions
+        self.isMergeEnabled = isMergeEnabled
+        self.onCreate = onCreate
+    }
+
     @State private var selectedServerIDs: Set<String> = []
     @FocusState private var isFocused: Bool
     @Environment(\.dismiss) private var dismiss
@@ -1099,6 +1322,7 @@ private struct CreatePlaylistView: View {
     private var isCreateDisabled: Bool {
         let trimmed = playlistName.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return true }
+        if serverOptions.isEmpty { return true }
         if serverOptions.count > 1 && selectedServerIDs.isEmpty { return true }
         return false
     }
@@ -1106,9 +1330,7 @@ private struct CreatePlaylistView: View {
     var body: some View {
         formContent
             .nativeSheetNavigationContainer()
-            .onAppear {
-                initializeSelection()
-            }
+            .onAppear { initializeSelection() }
     }
 
     private var formContent: some View {
@@ -1188,7 +1410,7 @@ private struct CreatePlaylistView: View {
             .focused($isFocused)
             .submitLabel(serverOptions.count <= 1 ? .done : .next)
             .onSubmit {
-                if serverOptions.count <= 1 { submit() }
+                if serverOptions.count <= 1 && !isCreateDisabled { submit() }
             }
             #if os(macOS)
             .textFieldStyle(.roundedBorder)

@@ -403,8 +403,11 @@ extension PlaybackService {
     }
 
     /// Creates a QueueItem stamped with the current streaming quality
-    func makeQueueItem(track: Track, source: QueueItemSource, playlistOrigin: PlaylistQueueOrigin? = nil) -> QueueItem {
+    func makeQueueItem(
+        track: Track, source: QueueItemSource, playlistOrigin: PlaylistQueueOrigin? = nil, id: String? = nil
+    ) -> QueueItem {
         QueueItem(
+            id: id ?? UUID().uuidString,
             track: track,
             source: source,
             streamingQuality: currentQueueQuality(for: track),
@@ -416,14 +419,22 @@ extension PlaybackService {
     func makeQueueItems(
         tracks: [Track],
         source: QueueItemSource,
-        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
+        ids: [String]? = nil,
+        inputIndices: [Int]? = nil
     ) -> [QueueItem] {
-        tracks.map { makeQueueItem(track: $0, source: source, playlistOrigin: playlistOrigins.origin(for: $0)) }
+        tracks.enumerated().map { index, track in
+            // A caller whose IDs don't line up gets fresh IDs, never an out-of-range read.
+            let inputIndex = inputIndices.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? index
+            let id = ids.flatMap { $0.indices.contains(inputIndex) ? $0[inputIndex] : nil }
+            return makeQueueItem(track: track, source: source, playlistOrigin: playlistOrigins.origin(for: track), id: id)
+        }
     }
 
     @MainActor
     public func next() {
         guard !queue.isEmpty else { return }
+        beginPlaybackRequest()
 
         let currentTrackTitle = currentTrack?.title ?? "nil"
         let currentState = playbackState
@@ -546,6 +557,7 @@ extension PlaybackService {
 
     @MainActor
     public func previous() {
+        if !queue.isEmpty { beginPlaybackRequest() }
         cancelStreamRecovery()
         applyPendingShuffleReorder()
         let target = queueController.previousNavigationTarget(
@@ -781,7 +793,10 @@ extension PlaybackService {
     /// queue, even a paused one, they only edit it.
     func startPlaybackIfNoCurrentItem(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) -> Bool {
         guard !queue.indices.contains(currentQueueIndex) else { return false }
-        Task { await play(tracks: tracks, startingAt: 0, context: PlaybackStartContext(playlistOrigins: playlistOrigins)) }
+        beginPlaybackRequest()
+        var context = PlaybackStartContext(playlistOrigins: playlistOrigins)
+        context.request = .recorded
+        Task { await play(tracks: tracks, startingAt: 0, context: context) }
         return true
     }
 
@@ -1257,6 +1272,10 @@ extension PlaybackService {
     }
 
     public func enableRadio(tracks: [Track]) async {
+        await enableRadio(tracks: tracks, context: .userInitiated)
+    }
+
+    public func enableRadio(tracks: [Track], context: PlaybackStartContext) async {
         EnsembleLogger.debug("🎙️ PlaybackService.enableRadio() called")
         EnsembleLogger.debug("  - Input tracks: \(tracks.count)")
 
@@ -1264,6 +1283,8 @@ extension PlaybackService {
             EnsembleLogger.debug("❌ No tracks to queue for radio")
             return
         }
+
+        if context.request == nil { beginPlaybackRequest() }
 
         // Create queue items as continuePlaying and shuffle
         EnsembleLogger.debug("🔄 Creating and shuffling queue...")

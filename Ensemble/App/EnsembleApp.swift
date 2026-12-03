@@ -8,6 +8,7 @@ import Intents
 import SwiftUI
 #if os(macOS)
 import AppKit
+import CloudKit
 #endif
 #if os(iOS)
 import BackgroundTasks
@@ -69,7 +70,7 @@ struct EnsembleApp: App {
 
     var body: some Scene {
         WindowGroup {
-            rootContent
+            sceneContent
                 .installGlobalToastWindow(toastCenter: AppRoot.container.toastCenter)
                 // After the toast installer, so its window host also gets the container.
                 .environment(AppRoot.container)
@@ -94,7 +95,9 @@ struct EnsembleApp: App {
                     #endif
                 }
                 .onOpenURL { url in
-                    AppLogger.info("SIRI_APP: onOpenURL called with: \(url.absoluteString)")
+                    // Debug routes can carry a share link in their query: log only where they point.
+                    let logged = url.scheme == "ensemble" && url.host == "debug" ? "ensemble://debug\(url.path)" : url.absoluteString
+                    AppLogger.info("SIRI_APP: onOpenURL called with: \(logged)")
                     handleIncomingURL(url)
                 }
                 .onContinueUserActivity(SystemMediaSpotlightRouter.activityType) { userActivity in
@@ -218,9 +221,28 @@ struct EnsembleApp: App {
         #endif
     }
 
+    @ViewBuilder
+    private var sceneContent: some View {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator) && ENSEMBLE_HOT_RELOAD
+        if ProcessInfo.processInfo.environment["ENSEMBLE_HOT_RELOAD_DIR"] != nil {
+            SimulatorHotReload { rootContent }
+        } else {
+            rootContent
+        }
+        #else
+        rootContent
+        #endif
+    }
+
     private func handleIncomingURL(_ url: URL) {
         #if DEBUG && os(iOS)
         if SiriPlayMediaDebugRoute.handle(url) { return }
+        #endif
+        #if DEBUG
+        if CloudPlaylistDebugRoute.handleLibrarySeed(url, container: AppRoot.container) { return }
+        if CloudPlaylistDebugRoute.handle(
+            url, service: AppRoot.container.cloudPlaylistService
+        ) { return }
         #endif
         guard let permalink = EnsemblePermalink(url: url) else {
             _ = NavigationCoordinator.handleDeepLinkInActiveScene(
@@ -387,6 +409,7 @@ struct EnsembleApp: App {
                 await AppRoot.container.offlineDownloadService.resumeDerivedArtifacts()
                 WatchCompanionBridge.shared.refresh()
                 if !isInitialActivation {
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                     if AppRoot.container.syncCoordinator.hasPendingBackgroundRefresh {
                         await AppRoot.container.syncCoordinator.resumePendingBackgroundRefresh()
                     }
@@ -439,6 +462,7 @@ struct EnsembleApp: App {
                 startPersistentLogSessionIfNeeded()
 
                 // Start monitoring when app becomes active (macOS)
+                AppRoot.container.cloudPlaylistService.setActive(true)
                 AppRoot.container.networkMonitor.startMonitoring()
                 AppRoot.container.webSocketCoordinator.start()
                 AppRoot.container.offlineBackgroundExecutionCoordinator.register()
@@ -447,6 +471,7 @@ struct EnsembleApp: App {
                 } else {
                     await AppRoot.container.syncCoordinator.handleAppWillEnterForeground()
                     await AppRoot.container.reconcileSyncOnForeground()
+                    AppRoot.container.cloudPlaylistService.scheduleRefresh(.foreground)
                 }
 
                 // Start periodic sync timer
@@ -533,6 +558,7 @@ struct EnsembleApp: App {
                 }
             case .background:
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 // Flush log session to disk but keep the file handle open so
                 // logs continue capturing during background activity.
                 AppRoot.container.persistentLogService.flushSession()
@@ -545,6 +571,7 @@ struct EnsembleApp: App {
                 AppRoot.container.syncCoordinator.stopPeriodicSync()
             case .inactive:
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 break
             @unknown default:
                 break
@@ -785,6 +812,10 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         AppLogger.info("Remote notifications: received a push")
         Task { _ = await AppRoot.container.cloudSyncService.handleRemoteNotification(userInfo: userInfo) }
+    }
+
+    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        handleAcceptedCloudPlaylistShare(metadata)
     }
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {

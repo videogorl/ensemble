@@ -69,6 +69,14 @@ final class TVShell {
         searchPath = []
     }
 
+    /// Closes open Shared Playlist pages, which belong to the iCloud account that was just left.
+    func closeSharedPlaylists() {
+        let isNotShared: (TVDestination) -> Bool = { if case .cloudPlaylist = $0 { false } else { true } }
+        homePath = homePath.filter(isNotShared)
+        libraryPath = libraryPath.filter(isNotShared)
+        searchPath = searchPath.filter(isNotShared)
+    }
+
     /// Play, Shuffle and a track row switch to Now Playing. Play Next and Play Last do not.
     func play(_ tracks: [Track], startingAt index: Int = 0) {
         let playable = playable(tracks)
@@ -168,6 +176,7 @@ struct TVRootView: View {
     @State private var shell: TVShell
     @State private var topShelf: TVTopShelfPublisher
     @Environment(NavigationCoordinator.self) private var coordinator
+    @Environment(\.scenePhase) private var scenePhase
 
     init(container: DependencyContainer, models: TVScreenModels, nowPlaying: NowPlayingViewModel) {
         self.container = container
@@ -204,6 +213,12 @@ struct TVRootView: View {
         }
         .tint(container.settingsManager.accentColor.color)
         .environment(shell)
+        .overlay(alignment: .bottom) {
+            if container.toastCenter.currentToast?.dedupeKey == ToastPayload.sharedPlaylistPlaybackUnavailableKey {
+                ToastHostView(toastCenter: container.toastCenter)
+                    .allowsHitTesting(false)
+            }
+        }
         .playlistActionPresentation(request: $shell.playlistRequest, nowPlayingVM: shell.nowPlaying)
         // "Go to Album" and "Go to Artist" in the Now Playing menu ask the coordinator to navigate.
         .onChange(of: coordinator.pendingNavigation?.destination) { _, destination in
@@ -224,6 +239,12 @@ struct TVRootView: View {
         }
         // The library loads when the Library tab opens, not at launch.
         .onChange(of: container.accountManager.enabledSources().map(\.compositeKey)) { shell.resetNavigation() }
+        // A different iCloud account has different Shared Playlists; the grid already shows only the current one.
+        .onChange(of: container.cloudPlaylistService.generation) { shell.closeSharedPlaylists() }
+        // Coming back to the app fetches again; there is no periodic fetch on this platform.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await container.cloudPlaylistService.refresh(.foreground) } }
+        }
         .task { models.home.start() }
         .task { topShelf.start() }
         .onOpenURL { url in Task { await shell.handle(url) } }

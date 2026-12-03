@@ -21,6 +21,8 @@ public struct MediaHeaderData {
     let ratingKey: String?
     let artistRatingKey: String? // Added for cross-navigation
     let trackSourceLabels: [String: String]
+    /// Lets UI tests find the header's title text.
+    let titleIdentifier: String?
 
     public init(
         title: String,
@@ -30,7 +32,8 @@ public struct MediaHeaderData {
         sourceKey: String?,
         ratingKey: String? = nil,
         artistRatingKey: String? = nil,
-        trackSourceLabels: [String: String] = [:]
+        trackSourceLabels: [String: String] = [:],
+        titleIdentifier: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -40,6 +43,7 @@ public struct MediaHeaderData {
         self.ratingKey = ratingKey
         self.artistRatingKey = artistRatingKey
         self.trackSourceLabels = trackSourceLabels
+        self.titleIdentifier = titleIdentifier
     }
 }
 
@@ -96,6 +100,12 @@ public struct PlaylistDetailMenuActions {
     let onDelete: () -> Void
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+}
+
+public struct CloudDetailMenuActions {
+    let onPlayNext: () -> Void
+    let onPlayLast: () -> Void
+    let editing: SharedPlaylistEditButtons?
 }
 
 public struct AlbumDetailMenuActions {
@@ -248,6 +258,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         if case .playlist(let actions) = configuration.menu { return actions }
         return nil
     }
+    private var cloudMenuActions: CloudDetailMenuActions? {
+        if case .cloud(let actions) = configuration.menu { return actions }
+        return nil
+    }
     private var albumMenuActions: AlbumDetailMenuActions? {
         if case .album(let actions) = configuration.menu { return actions }
         return nil
@@ -275,6 +289,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private var pinManager: PinManager { deps.pinManager }
     // Targeted observation: only re-evaluate when these specific values change
     private var activeDownloadTrackIdentities: Set<String> { deps.offlineDownloadService.activeDownloadTrackIdentities }
+    private var cloudViewModel: CloudPlaylistDetailViewModel? { viewModel as? CloudPlaylistDetailViewModel }
     private var availabilityGeneration: UInt64 { deps.trackAvailabilityResolver.availabilityGeneration }
 
     init(
@@ -830,6 +845,33 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
+    /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
+    private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
+        Menu {
+            Button {
+                actions.onPlayNext()
+            } label: {
+                MediaActionLabel(kind: .playNext)
+            }
+            .disabled(playableTracks.isEmpty)
+
+            Button {
+                actions.onPlayLast()
+            } label: {
+                MediaActionLabel(kind: .playLast)
+            }
+            .disabled(playableTracks.isEmpty)
+
+            if let editing = actions.editing {
+                Divider()
+                editing
+            }
+        } label: {
+            Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
+        }
+        .accessibilityIdentifier("cloudPlaylist.detail.menu")
+    }
+
     private var hasHiddenMediaAction: Bool {
         hiddenIdentity != nil || !hiddenCandidates.isEmpty
     }
@@ -904,20 +946,24 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
-    private var playlistTrackRemovalHandler: ((Track, Int) -> Void)? {
+    private var playlistTrackRemovalHandler: ((Track, Int, String?) -> Void)? {
+        if let cloudViewModel {
+            return cloudTrackRemovalHandler(cloudViewModel)
+        }
+
         if let playlistViewModel = viewModel as? PlaylistDetailViewModel,
            playlistViewModel.playlist.supportsPlaylistEditing {
-            return { track, displayIndex in
-                removeTrackFromPlaylist(track, displayIndex: displayIndex, playlistViewModel: playlistViewModel)
+            return { track, _, rowID in
+                removeTrackFromPlaylist(track, rowID: rowID, playlistViewModel: playlistViewModel)
             }
         }
 
         if let mergedPlaylistViewModel = viewModel as? MergedPlaylistDetailViewModel,
            !mergedPlaylistViewModel.displayPlaylist.editablePlaylists.isEmpty {
-            return { track, displayIndex in
+            return { track, _, rowID in
                 removeTrackFromMergedPlaylist(
                     track,
-                    displayIndex: displayIndex,
+                    rowID: rowID,
                     playlistViewModel: mergedPlaylistViewModel
                 )
             }
@@ -926,9 +972,26 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         return nil
     }
 
+    /// A Shared Playlist removes the song its row's record ID names, under the generation its rows were published under.
+    /// Nil, so the menu offers no removal, while edits are off.
+    private func cloudTrackRemovalHandler(_ cloudViewModel: CloudPlaylistDetailViewModel) -> ((Track, Int, String?) -> Void)? {
+        let service = deps.cloudPlaylistService
+        guard let generation = cloudViewModel.generation,
+              let target = service.editTarget(id: cloudViewModel.playlistID), target.generation == generation else { return nil }
+        let id = target.id
+        return { track, _, recordName in
+            guard let recordName else { return }
+            Task { @MainActor in
+                await deps.mutationCoordinator.removeFromCloudPlaylist(
+                    recordName: recordName, trackTitle: track.title, id: id, service: service, generation: generation
+                )
+            }
+        }
+    }
+
     private func removeTrackFromPlaylist(
         _ track: Track,
-        displayIndex: Int,
+        rowID: String?,
         playlistViewModel: PlaylistDetailViewModel
     ) {
         Task { @MainActor in
@@ -936,7 +999,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 trackTitle: track.title,
                 dedupeSuffix: "\(playlistViewModel.playlist.id)-\(track.sourceScopedID)"
             ) {
-                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                await playlistViewModel.removeTrackFromPlaylist(track, rowID: rowID)
                     ? nil
                     : playlistViewModel.error
             }
@@ -945,7 +1008,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     private func removeTrackFromMergedPlaylist(
         _ track: Track,
-        displayIndex: Int,
+        rowID: String?,
         playlistViewModel: MergedPlaylistDetailViewModel
     ) {
         Task { @MainActor in
@@ -953,7 +1016,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 trackTitle: track.title,
                 dedupeSuffix: "merged-\(playlistViewModel.displayPlaylist.id)-\(track.sourceScopedID)"
             ) {
-                await playlistViewModel.removeTrackFromPlaylist(track, displayIndex: displayIndex)
+                await playlistViewModel.removeTrackFromPlaylist(track, rowID: rowID)
                     ? nil
                     : playlistViewModel.error
             }
@@ -988,6 +1051,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             if let mediaType = mediaType,
                let ratingKey = headerData.ratingKey {
                 pinMenuButton(ratingKey: ratingKey, mediaType: mediaType)
+            } else if let cloudMenuActions {
+                cloudMenuButton(cloudMenuActions)
             }
         } content: {
             detailContent
@@ -1281,6 +1346,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 .font(EnsembleDesign.Typography.sectionTitle)
                 .multilineTextAlignment(textAlignment)
                 .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
+                .if(headerData.titleIdentifier != nil) { $0.accessibilityIdentifier(headerData.titleIdentifier ?? "") }
 
             subtitleView(alignment: textAlignment)
 
@@ -1296,12 +1362,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
             bottomPadding: EnsembleDesign.Spacing.lg,
             isDisabled: playableTracks.isEmpty,
-            play: {
-                nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
-            },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
-            }
+            play: { playDetail(shuffle: false) },
+            shuffle: { playDetail(shuffle: true) }
         ) {
             // Radio button (for Artist or Album views)
             radioButton
@@ -1314,14 +1376,20 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             availableWidth: availableWidth,
             isDisabled: playableTracks.isEmpty,
             includesExtraActions: hasRadioButton,
-            play: {
-                nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
-            },
-            shuffle: {
-                nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
-            }
+            play: { playDetail(shuffle: false) },
+            shuffle: { playDetail(shuffle: true) }
         ) {
             radioButton
+        }
+    }
+
+    private func playDetail(shuffle: Bool) {
+        if let cloud = cloudViewModel {
+            nowPlayingVM.playSharedPlaylist(cloud, action: shuffle ? .shuffle : .play)
+        } else if shuffle {
+            nowPlayingVM.shufflePlay(tracks: playableTracks, context: playbackStartContext)
+        } else {
+            nowPlayingVM.play(tracks: playableTracks, context: playbackStartContext)
         }
     }
 
@@ -1392,15 +1460,33 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     /// Keeps track-row actions aligned between UIKit and SwiftUI list paths.
     private var trackInteractionModel: TrackRowInteractionModel {
         TrackRowInteractionModel(
-            onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
-            onShuffleFromTrack: {
-                nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: viewModel.playlistOrigins)
+            onStartTrackRadio: { track in
+                if let cloud = cloudViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .trackRadio, track: track)
+                } else {
+                    nowPlayingVM.startTrackRadio(track)
+                }
+            },
+            onShuffleFromTrack: { track, tracks in
+                if let cloud = cloudViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .shuffleFromTrack, track: track)
+                } else {
+                    nowPlayingVM.shuffleFromTrack(track, in: tracks, playlistOrigins: viewModel.playlistOrigins)
+                }
             },
             onPlayNext: { track in
-                nowPlayingVM.playNext(track)
+                if let cloud = cloudViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .playNext, track: track)
+                } else {
+                    nowPlayingVM.playNext(track)
+                }
             },
             onPlayLast: { track in
-                nowPlayingVM.playLast(track)
+                if let cloud = cloudViewModel {
+                    nowPlayingVM.playSharedPlaylist(cloud, action: .playLast, track: track)
+                } else {
+                    nowPlayingVM.playLast(track)
+                }
             },
             onAddToLibrary: { track in
                 Task { await nowPlayingVM.addTrackToLibrary(track) }
@@ -1505,6 +1591,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private var tracksSection: some View {
         TrackListHost(
             tracks: viewModel.filteredTracks,
+            rowIDs: cloudViewModel?.filteredRowIDs
+                ?? (viewModel as? PlaylistDetailViewModel)?.filteredRowIDs
+                ?? (viewModel as? MergedPlaylistDetailViewModel)?.filteredRowIDs,
             configuration: NativeTrackListConfiguration(
                 showArtwork: showArtwork,
                 showTrackNumbers: showTrackNumbers,
@@ -1514,10 +1603,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 trackSourceLabels: headerData.trackSourceLabels,
                 currentTrackId: currentTrackId,
+                currentRowID: cloudViewModel?.playingRow.rowID,
                 selectedTrackId: selectedTrackId,
                 availabilityGeneration: availabilityGeneration,
                 activeDownloadTrackIdentities: activeDownloadTrackIdentities,
-                interactionModel: trackInteractionModel
+                interactionModel: trackInteractionModel,
+                rechecksPlaybackOnTap: cloudViewModel != nil
             ),
             tableHeaderContent: AnyView(tableHeaderForTrackList),
             tableHeaderRevision: tableHeaderRevision,
@@ -1525,13 +1616,21 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 emptyStateFooter
                 if let additionalFooterContent { additionalFooterContent }
             }),
-            onRemoveFromPlaylist: playlistTrackRemovalHandler
+            onRemoveFromPlaylist: playlistTrackRemovalHandler,
+            onRowTap: cloudViewModel.map { cloud in
+                // The tapped row starts, not the first row holding the same song.
+                { track, _, rowID in nowPlayingVM.playSharedPlaylist(cloud, action: .play, track: track, rowID: rowID) }
+            }
         ) { track, _ in
             playTrack(track)
         }
     }
 
     private func playTrack(_ track: Track) {
+        if let cloud = cloudViewModel {
+            nowPlayingVM.playSharedPlaylist(cloud, action: .play, track: track)
+            return
+        }
         guard let selection = viewModel.playbackSelection(for: track) else { return }
         nowPlayingVM.play(
             tracks: selection.tracks,

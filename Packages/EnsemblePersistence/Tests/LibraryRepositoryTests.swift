@@ -111,6 +111,48 @@ final class LibraryRepositoryTests: XCTestCase {
         }
     }
 
+    func testTrackCandidatePagesUseOneSetOfIDsWhileTheStoreChanges() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stack = CoreDataStack.onDisk(at: directory.appendingPathComponent("Ensemble.sqlite"))
+        let repository = LibraryRepository(coreDataStack: stack)
+        let enabled = "plex:account:server:enabled"
+        let originalIDs = (1...5).map { "t\($0)" }
+        try await repository.batchUpsertTracks(originalIDs.map { makeTrackInput(ratingKey: $0) }, sourceCompositeKey: enabled)
+        try await repository.batchUpsertTracks([makeTrackInput(ratingKey: "too-long", duration: 200_000)], sourceCompositeKey: enabled)
+        try await repository.batchUpsertTracks([makeTrackInput(ratingKey: "hidden")], sourceCompositeKey: "plex:account:server:hidden")
+        let request = TrackCandidateRequest(trackNumber: 1, discNumber: 1, durationRange: 179_000...181_000)
+        let writer = stack.newBackgroundContext()
+
+        let keys = try await repository.mapTrackCandidates(for: [request], inSources: [enabled], batchSize: 2) { row, chunk in
+            XCTAssertEqual(chunk, 0..<1)
+            if row.ratingKey == "t1" {
+                writer.performAndWait {
+                    let inserted = CDTrack(context: writer)
+                    inserted.ratingKey = "t0"
+                    inserted.key = "/library/metadata/t0"
+                    inserted.title = "Inserted during the read"
+                    inserted.sourceCompositeKey = enabled
+                    inserted.trackNumber = 1
+                    inserted.discNumber = 1
+                    inserted.duration = 180_000
+                    do {
+                        try writer.save()
+                    } catch {
+                        XCTFail("Could not insert the concurrent candidate: \(error)")
+                    }
+                }
+            }
+            return row.ratingKey
+        }
+        XCTAssertEqual(keys, originalIDs)
+        let nextKeys = try await repository.mapTrackCandidates(for: [request], inSources: [enabled], batchSize: 2) { row, _ in
+            row.ratingKey
+        }
+        XCTAssertEqual(nextKeys, ["t0"] + originalIDs)
+    }
+
     func testBoundedNameSearchReadsAtMostTheLimitBestMatchesFirst() async throws {
         let repository = LibraryRepository(coreDataStack: .inMemory())
         let source = "plex:account:server:library"

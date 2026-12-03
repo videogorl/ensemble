@@ -209,6 +209,7 @@ public class TrackTableViewCell: UITableViewCell {
         overflowButton.setImage(UIImage(systemName: EnsembleDesign.Icon.trackActions, withConfiguration: overflowSymbolConfiguration), for: .normal)
         overflowButton.tintColor = .secondaryLabel
         overflowButton.showsMenuAsPrimaryAction = true
+        setUpMenu()
         overflowButton.setContentHuggingPriority(.required, for: .horizontal)
         overflowButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         overflowButton.accessibilityLabel = "Track Actions"
@@ -302,17 +303,33 @@ public class TrackTableViewCell: UITableViewCell {
     /// The interaction showing the row button's menu.
     var menuInteraction: UIContextMenuInteraction? { overflowButton.contextMenuInteraction }
 
+    typealias MenuSource = (_ completion: @escaping ([UIMenuElement]) -> Void) -> Void
+
+    /// Builds the menu's items each time it opens. The button keeps one menu for the cell's life: replacing it while
+    /// it is open (a reload hands the cell to another row) makes UIKit rebuild the open menu with that row's actions,
+    /// so a tap would act on the wrong row. Now the open menu keeps the row it was opened for.
+    private var menuSource: MenuSource?
+
+    private func setUpMenu() {
+        overflowButton.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let source = self?.menuSource else { return completion([]) }
+                source(completion)
+            }
+        ])
+    }
+
     func configure(
         with track: Track,
         content: TrackRowContent,
-        menu: UIMenu?,
+        menuSource source: MenuSource?,
         rowHeight: CGFloat,
         artworkLoader: ArtworkLoaderProtocol
     ) {
         applyLayoutMetrics(for: rowHeight)
         titleLabel.text = content.title
-        overflowButton.menu = menu
-        overflowButton.isHidden = menu == nil
+        menuSource = source
+        overflowButton.isHidden = source == nil
 
         // Show/hide favorite heart (positioned in existing margin, no content shift)
         favoriteHeartView.isHidden = !content.isFavorited
@@ -346,6 +363,7 @@ public class TrackTableViewCell: UITableViewCell {
         durationLabel.text = content.duration
         durationLabel.isHidden = content.isPlaying
         playingIndicator.isHidden = !content.isPlaying
+        accessibilityValue = content.isPlaying ? "Playing" : nil
 
         // Show spinner while downloading, download icon when complete, hide both otherwise
         downloadIcon.isHidden = content.downloadState != .downloaded
@@ -458,8 +476,8 @@ struct MediaTrackList: UIViewRepresentable {
     let tableFooterContent: AnyView?
     let onRefresh: (() async -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
-    let onRemoveFromPlaylist: ((Track, Int) -> Void)?
-    let onTrackTap: (Track, Int) -> Void
+    let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
+    let onTrackTap: (Track, Int, String?) -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
 
@@ -471,8 +489,8 @@ struct MediaTrackList: UIViewRepresentable {
         tableFooterContent: AnyView?,
         onRefresh: (() async -> Void)?,
         sectionScrollRequest: TrackSectionScrollRequest?,
-        onRemoveFromPlaylist: ((Track, Int) -> Void)?,
-        onTrackTap: @escaping (Track, Int) -> Void
+        onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
+        onTrackTap: @escaping (Track, Int, String?) -> Void
     ) {
         self.sections = sections
         self.configuration = configuration
@@ -688,8 +706,8 @@ struct MediaTrackList: UIViewRepresentable {
     public class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSource, UITableViewDragDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
-        var onTrackTap: (Track, Int) -> Void
-        var onRemoveFromPlaylist: ((Track, Int) -> Void)?
+        var onTrackTap: (Track, Int, String?) -> Void
+        var onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
         var consumedSectionScrollRequestID: Int?
         var consumedSelectedTrackId: String?
         var artworkLoader: ArtworkLoaderProtocol
@@ -707,8 +725,8 @@ struct MediaTrackList: UIViewRepresentable {
         fileprivate init(
             state: TrackListChange.State,
             configuration: NativeTrackListConfiguration,
-            onTrackTap: @escaping (Track, Int) -> Void,
-            onRemoveFromPlaylist: ((Track, Int) -> Void)?,
+            onTrackTap: @escaping (Track, Int, String?) -> Void,
+            onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
             artworkLoader: ArtworkLoaderProtocol,
             shareService: ShareService,
             toastCenter: ToastCenter,
@@ -776,10 +794,11 @@ struct MediaTrackList: UIViewRepresentable {
                 with: track,
                 content: TrackRowContent(
                     track: track,
+                    rowID: indexedTrack(at: indexPath)?.rowID,
                     configuration: configuration,
                     isDimmed: trackAvailabilityResolver.availability(for: track).shouldDim
                 ),
-                menu: makeDeferredContextMenu(
+                menuSource: makeMenuSource(
                     for: track,
                     at: indexPath,
                     interaction: { [weak cell] in cell?.menuInteraction }
@@ -789,7 +808,7 @@ struct MediaTrackList: UIViewRepresentable {
             )
         }
 
-        private func indexedTrack(at indexPath: IndexPath) -> (track: Track, index: Int)? {
+        private func indexedTrack(at indexPath: IndexPath) -> TrackListRows.IndexedTrack? {
             rows.track(section: indexPath.section - headerSectionCount, row: indexPath.row)
         }
 
@@ -930,22 +949,14 @@ struct MediaTrackList: UIViewRepresentable {
             let track = indexed.track
 
             let availability = trackAvailabilityResolver.availability(for: track)
-            if !availability.canPlay {
+            if !availability.canPlay && !(configuration.rechecksPlaybackOnTap && track.isLibraryAvailable) {
                 Task { @MainActor in
-                    toastCenter.show(
-                        ToastPayload(
-                            style: .warning,
-                            iconSystemName: "wifi.slash",
-                            title: availability.userMessage ?? "Not available offline",
-                            message: "Download this track before going offline.",
-                            dedupeKey: "table-offline-track-blocked-\(track.sourceScopedID)"
-                        )
-                    )
+                    toastCenter.show(ToastPayload.unavailablePlayback(for: track, availability: availability))
                 }
                 return
             }
 
-            onTrackTap(track, indexed.index)
+            onTrackTap(track, indexed.index, indexed.rowID)
         }
 
         public func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -981,37 +992,37 @@ struct MediaTrackList: UIViewRepresentable {
                 context: onRemoveFromPlaylist == nil ? .library : .playlistTrack(canRemove: canRemove),
                 interaction: interaction,
                 onRemoveFromPlaylist: canRemove ? indexed.flatMap { indexed in
-                    onRemoveFromPlaylist.map { callback in
-                        { callback(indexed.track, indexed.index) }
+                    // The ID is read now, with the track, not when the action runs.
+                    let rowID = indexed.rowID
+                    return onRemoveFromPlaylist.map { callback in
+                        { callback(indexed.track, indexed.index, rowID) }
                     }
                 } : nil
             )
         }
 
-        func makeDeferredContextMenu(
+        func makeMenuSource(
             for track: Track,
             at indexPath: IndexPath,
             interaction: @escaping () -> UIContextMenuInteraction?
-        ) -> UIMenu? {
+        ) -> TrackTableViewCell.MenuSource? {
             guard configuration.interactionModel.hasContextMenu(for: track) || onRemoveFromPlaylist != nil else { return nil }
 
-            return UIMenu(children: [
-                UIDeferredMenuElement.uncached { [weak self] completion in
-                    guard let self else {
-                        completion([])
-                        return
-                    }
-
-                    let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
-                    let menu = self.makeContextMenu(
-                        for: track,
-                        at: indexPath,
-                        resolvedActions: resolvedActions,
-                        interaction: interaction
-                    )
-                    completion(menu?.children ?? [])
+            return { [weak self] completion in
+                guard let self else {
+                    completion([])
+                    return
                 }
-            ])
+
+                let resolvedActions = self.configuration.interactionModel.resolve(for: track, in: self.rows.tracks)
+                let menu = self.makeContextMenu(
+                    for: track,
+                    at: indexPath,
+                    resolvedActions: resolvedActions,
+                    interaction: interaction
+                )
+                completion(menu?.children ?? [])
+            }
         }
 
         // MARK: - Drag Delegate (iPad drag-and-drop for media references)
