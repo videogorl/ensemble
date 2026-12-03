@@ -1818,12 +1818,14 @@ Built and unit-tested with a fake catalog; not run against Apple Music. Owed on 
 interruption, a device route change): the reel goes silent, lets go of the audio session and gives up its resume.
 Backgrounding the app is the exception: the reel's audio ends and the queue it paused resumes. Owed on the iPhone:
 
-- Queue playing, open the reel, close it: the queue resumes at the same spot. Queue paused, open and close: it stays paused.
+- Queue playing, open the reel: it keeps playing and the speaker shows muted. Tap the speaker: the queue pauses and
+  the reel's song plays (over the silent switch). Close: the queue resumes at the same spot. Queue paused, open and
+  close: it stays paused.
 - Lock-screen or AirPods play mid-reel, then close: the queue keeps sounding and its controls work.
 - Mute and unmute; with the silent switch on, the reel starts quiet and one volume-up press or unmute makes it audible.
 - After the reel, normal play and pause work.
-- Leave the app (home, lock) mid-reel with the queue playing at open: the music carries on; coming back, the reel is
-  silent with the speaker disabled.
+- Leave the app (home, lock) mid-reel after tapping the speaker: the music carries on; coming back, the reel is
+  silent, the speaker shows muted and enabled, and a tap pauses the queue and plays the reel again.
 - Open the reel with a song within a few seconds of its end and keep it open past that: closing still resumes the queue.
 - The Share button on the summary page shows its icon and "Share" legibly on any backdrop.
 
@@ -1873,3 +1875,21 @@ Owed on the iPhone:
   hero's comparison show only when notable (10% or more over 7+ comparable days).
 - The hero chart's current bar (today, this month) is lighter; VoiceOver reads "N minutes so far".
 - Listening Time is not among the two Insights cards on Stats; on Insights it names real date spans.
+
+## Highlights reel, design fixes batch 2 (feat/highlights-reel-critique)
+
+Built (iOS, macOS, tvOS) and unit-tested (ReelAudioTests, HighlightReelTests); never run on a simulator or device.
+Owed on the iPhone:
+
+- The backdrop reaches the screen's edges on every page: no black bands under the status bar or the home indicator.
+- With the silent switch on, the first tap on the speaker (bell icon) makes it audible within a moment; taps just
+  beside the small Pause, Sound and Close circles still hit them, never the page underneath.
+- Speaker icons: wave (playing), crossed out (muted, or opened over music), bell (silent switch), plain speaker (no
+  song for this page), dimmed (an interruption took over; the label says so).
+- Pause stops the page and the clip and dims the bars; Play resumes. Holding still pauses.
+- First reel ever: chevrons flash at the sides of page 1, then never again.
+- Summary: the card shown is the picture Share sends (save it and compare); Share shows progress first, never stays
+  disabled. Play Top Songs starts the top songs and closes the reel; a tap on the left half goes back.
+- The first page's cover mosaic drifts slowly and the number stays legible over it; it holds still with Reduce Motion.
+- At an accessibility text size: no shrunken text, pages scroll, Previous and Next buttons page, nothing auto-advances.
+- VoiceOver: "Page 3 of 7, Top Song" on each change; Next Page and Previous Page in the actions rotor.

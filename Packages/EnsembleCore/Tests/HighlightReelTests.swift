@@ -20,14 +20,40 @@ final class HighlightReelTests: XCTestCase {
 
     private func names(_ reel: HighlightReel?) -> [String]? { reel?.pages.map(\.name) }
 
-    func testPagesFollowTheDataAndInsightPreference() {
+    func testInsightPagesFollowTheUsersCardsWithMixedSourcesFirst() {
+        var mixed = card(.sources)
+        mixed.mixesAppleMusicAndPlex = true
+        let base = ["total", "artist", "song", "album"]
+        let cases: [(String, [InsightCard], [String])] = [
+            ("the first two cards in the user's order", [card(.genres), card(.discovery), card(.listeningClock)],
+             ["insight.genres", "insight.discovery"]),
+            ("Sources leads when Apple Music and Plex both had listening", [card(.genres), card(.discovery), mixed],
+             ["insight.sources", "insight.genres"]),
+            ("Sources from two Plex libraries keeps its place", [card(.genres), card(.discovery), card(.sources)],
+             ["insight.genres", "insight.discovery"]),
+            ("Top Album is said by the album page", [card(.topAlbum), card(.onRepeat)], ["insight.onRepeat"]),
+            ("no cards, no insight pages", [], []),
+        ]
         let candidates = [entry(.artist, "a1"), entry(.song, "s1"), entry(.album, "b1")]
-        let insights = [card(.genres), card(.discovery), card(.listeningTime), card(.listeningClock), card(.onRepeat)]
-        let reel = HighlightReel.make(snapshot: snapshot(), candidates: candidates, items: StatsLibraryItems(), insights: insights)
-        XCTAssertEqual(
-            names(reel),
-            ["total", "artist", "song", "album", "insight.listeningClock", "insight.onRepeat", "summary"]
-        )
+        for (name, insights, expected) in cases {
+            let reel = HighlightReel.make(snapshot: snapshot(), candidates: candidates, items: StatsLibraryItems(), insights: insights)
+            XCTAssertEqual(names(reel), base + expected + ["summary"], name)
+        }
+    }
+
+    func testEachPageGetsItsOwnSongWhateverInsightsAreChosen() {
+        var items = StatsLibraryItems()
+        for id in ["s1", "s2", "s3", "s4", "s5", "s6", "s7"] { items.tracks[id] = Track(id: id, key: id, title: id) }
+        let songs = items.tracks.keys.sorted().map { entry(.song, $0) }
+        // Both insights feature the top song, which the song page also wants.
+        var repeatCard = card(.onRepeat)
+        repeatCard.featuredEntry = songs[0]
+        var skipped = card(.mostSkipped)
+        skipped.featuredEntry = songs[0]
+        let reel = HighlightReel.make(snapshot: snapshot(), candidates: songs, items: items, insights: [repeatCard, skipped])
+        let picks = reel.map { ReelClipPlanner.plan(for: $0).compactMap { $0.first?.id } } ?? []
+        XCTAssertEqual(picks.count, reel?.pages.count)
+        XCTAssertEqual(Set(picks).count, picks.count, "no song repeats while others remain: \(picks)")
     }
 
     func testHiddenEntriesNeverAppearAndNeedingThreePagesDropsTheReel() {
