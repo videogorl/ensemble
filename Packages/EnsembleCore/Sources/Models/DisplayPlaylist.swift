@@ -198,6 +198,9 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         try await Self.resolvedTracksWithOrigins(for: playlists, title: title, using: playlistRepository)
     }
 
+    // The bodies belong to the main-queue context, so they are read on the main actor here and in the two below.
+    // Read on another thread they crash, which the Stats menu preload did on the Playlists list.
+    @MainActor
     public static func resolvedTracksWithOrigins(
         for playlists: [Playlist],
         title: String,
@@ -232,6 +235,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Resolves cached tracks for playlists with proven source ownership, batching
     /// source-scoped lookups before interleaving. Legacy unscoped entries are skipped
     /// because a provider-local playlist ID is not globally unique.
+    @MainActor
     public static func resolvedTracks(
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
@@ -242,6 +246,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
 
     /// For the tvOS playlist screen only: like `resolvedTracks`, but keeps memberships whose track is outside the
     /// synced libraries (as unavailable placeholders), so a playlist shows all of its songs.
+    @MainActor
     public static func resolvedItems(
         for playlists: [Playlist],
         using playlistRepository: PlaylistRepositoryProtocol
