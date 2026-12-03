@@ -5,18 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: the album and artist Stats readers may read Core Data off the main thread (2026-12-03)
-
-- Evidence: `MenuStatsPrefetch` crashed on the Playlists list because `DisplayPlaylist`'s readers mapped main-queue
-  objects on a background thread (`Ensemble-2026-12-03-060641.ips`); commit `30f5da42` moved them onto the main
-  actor. Not checked: whether `DisplayAlbum.resolvedTracks` and the artist figures read the same way.
-- Measured cost of the playlist preload after the fix, on Minibar with an on-disk store: about 1 ms for 100 songs,
-  5 ms for 500 and 18 ms for 2,000, per row, the fetch included. Not measured on a phone; an iPhone SE is likely
-  three to four times slower, so only playlists of a few thousand songs could cost a frame or more.
-- Impact: the same crash on Albums or Artists lists if they share the pattern.
-- Next step: read the album and artist readers. Time the playlist preload on the iPhone SE only if scrolling the
-  Playlists list stutters there.
-
 ## Confirmed: a joined Shared Playlist shows no owner name after a link join (2026-12-03)
 
 - Evidence: iPhone SE joined a playlist the iPhone 16 Pro shared with Anyone with the Link (build `c4be5094`).
