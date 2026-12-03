@@ -123,10 +123,10 @@ extension ShareSheetPresenter {
                 guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
                 let controller = PlaylistCloudSharingController(share: share, container: .default())
                 controller.availablePermissions = [.allowPrivate, .allowPublic, .allowReadOnly, .allowReadWrite]
-                controller.playlistTitle = target.title
-                controller.refresh = refresh
-                controller.onFailure = { reportFailure(nil) }
-                controller.delegate = controller
+                controller.events.playlistTitle = target.title
+                controller.events.refresh = refresh
+                controller.events.onFailure = { reportFailure(nil) }
+                controller.delegate = controller.events
                 controller.modalPresentationStyle = .formSheet
                 presentIOS(controller, from: presenter)
                 #else
@@ -159,15 +159,21 @@ extension ShareSheetPresenter {
 #endif
 
 #if os(iOS)
-private final class PlaylistCloudSharingController: UICloudSharingController, UICloudSharingControllerDelegate {
-    var playlistTitle: String?
-    var refresh: (() -> Void)?
-    var onFailure: (() -> Void)?
+private final class PlaylistCloudSharingController: UICloudSharingController {
+    /// The delegate is a separate object the controller keeps alive. A controller that is its own delegate
+    /// forwards UIKit's private delegate calls to itself without end and overflows the stack.
+    let events = PlaylistCloudSharingEvents()
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil { refresh?() }
+        if isBeingDismissed || presentingViewController == nil { events.refresh?() }
     }
+}
+
+private final class PlaylistCloudSharingEvents: NSObject, UICloudSharingControllerDelegate {
+    var playlistTitle: String?
+    var refresh: (() -> Void)?
+    var onFailure: (() -> Void)?
 
     func itemTitle(for csc: UICloudSharingController) -> String? { playlistTitle }
 
