@@ -11,6 +11,8 @@ Listening history is personal data about what the user plays.
   records a device-local "cleared at" time. Imports from every source, including one added or re-added later, ignore
   plays at or before that time and never ask a source for older ones; the source cursors are left alone. The switch
   being turned off and on does not change it. Stats update at once through the repository change counter.
+- Stats, Insights, the reel and Your Week count only the sources that are enabled and not hidden by the active
+  visibility profile or Focus filter; a hidden library's listens return when it is shown again. They are never deleted.
 - Removing a source or clearing library data does not delete history, and history is never removed by a sync or import.
 - A failed, partial, or empty import never deletes rows and never moves its cursor past data that was not fetched.
 - A listen keeps its own snapshot of title, artist, album, and genres, so it outlives the library item.

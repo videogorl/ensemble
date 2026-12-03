@@ -2,11 +2,11 @@ import EnsemblePersistence
 import Foundation
 
 #if DEBUG && targetEnvironment(simulator)
-/// A seeded, in-memory data set for simulator runs: `-EnsembleAutomationFixture stats` (or `stats-empty`,
+/// A seeded data set for simulator runs: `-EnsembleAutomationFixture stats` (or `stats-empty`,
 /// `stats-sparse`) opens Stats, Insights and the reel within seconds of launch, with no account, network or secret.
 ///
 /// Safe by construction: it exists only in DEBUG builds for the Simulator (the whole file is compiled out
-/// otherwise), the library and listening log live in an in-memory Core Data store (see `CoreDataStack.shared`), the
+/// otherwise), the library and listening log live in a throwaway temporary SQLite store (see `CoreDataStack.shared`), the
 /// network is simulated offline, CloudKit and listening iCloud sync are off for the process, scrobbling is off, and
 /// the single fake Plex account it adds lives in memory only and points at a server that does not exist.
 /// It never touches a real store, a real account or a real server.
@@ -171,7 +171,7 @@ public enum AutomationFixture {
         )
     }
 
-    /// Fills the in-memory store and switches the app into its offline, no-sync state. Called once at launch,
+    /// Fills the throwaway store and switches the app into its offline, no-sync state. Called once at launch,
     /// after accounts load.
     @MainActor
     public static func seed(into dependencies: DependencyContainer) async {

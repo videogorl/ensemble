@@ -44,6 +44,21 @@ final class StatsViewModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.totalSeconds, 120)
     }
 
+    func testAHiddenSourcesListensLeaveTheSnapshotAndReturnWhenItIsShown() async throws {
+        var counted: Set<String> = [plex, apple]
+        let model = try await makeModel { counted }
+        await model.reload()
+        XCTAssertEqual(model.snapshot?.totalSeconds, 240)
+
+        counted = [plex]   // the visibility profile or Focus hides Apple Music
+        await model.reloadIfNeeded()
+        XCTAssertEqual(model.snapshot?.totalSeconds, 120)
+
+        counted = [plex, apple]
+        await model.reloadIfNeeded()
+        XCTAssertEqual(model.snapshot?.totalSeconds, 240)
+    }
+
     func testRowsResolvedForAnEarlierSnapshotAreNotCurrent() async throws {
         let model = try await makeModel { [self.plex, self.apple] }
         await model.reload()

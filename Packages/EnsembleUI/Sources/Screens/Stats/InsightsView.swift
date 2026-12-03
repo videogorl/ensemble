@@ -395,7 +395,7 @@ struct InsightRowsList: View {
         guard let id = row.entryID, let entry = artwork?.entries[id] else { return nil }
         let items = artwork?.items
         switch entry.kind {
-        case .artist: return items?.artists[id].map { .open(.artistDetail($0, includesHidden: true)) }
+        case .artist: return items?.artists[id].map { .open(.artistDetail($0)) }
         case .album: return items?.tracks[id].flatMap(NavigationCoordinator.Destination.albumPage(of:)).map { .open($0) }
         case .song: return items?.tracks[id].map { .play($0) }
         }

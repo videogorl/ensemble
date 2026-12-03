@@ -1089,3 +1089,19 @@ public final class DependencyContainer: @unchecked Sendable {
 
 
 }
+
+extension DependencyContainer {
+    /// The sources Stats counts: enabled, and not hidden by the active visibility profile or Focus filter.
+    /// Stats follows library visibility, so a hidden library's listens return when it is shown again.
+    @MainActor
+    public func statsSources() -> [MusicSourceIdentifier] {
+        let configuration = accountManager.sourceConfigurationSnapshot
+        let hidden = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: configuration.enabledSourceKeys)
+        return accountManager.enabledSources().filter {
+            !LibraryVisibilityFiltering.isHiddenSourceKey($0.compositeKey, hiddenSourceCompositeKeys: hidden, sourceConfiguration: configuration)
+        }
+    }
+
+    @MainActor
+    public func statsSourceKeys() -> Set<String> { Set(statsSources().map(\.compositeKey)) }
+}

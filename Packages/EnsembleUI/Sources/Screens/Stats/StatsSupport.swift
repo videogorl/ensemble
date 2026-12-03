@@ -393,7 +393,7 @@ struct StatsSourceMenu: View {
     /// The enabled sources with the names the app shows for them.
     @MainActor
     static func sources(in deps: DependencyContainer) -> [(key: String, label: String)] {
-        deps.accountManager.enabledSources().compactMap { source in
+        deps.statsSources().compactMap { source in
             let key = source.compositeKey
             guard let presentation = deps.accountManager.sourcePresentation(for: key) else { return nil }
             return (key, mediaDetailSourceLabel(
@@ -410,7 +410,7 @@ struct StatsSourceMenu: View {
     /// of its own under no server.
     private var serverSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
         var sections: [(id: String, title: String?, libraries: [(key: String, name: String)])] = []
-        for source in deps.accountManager.enabledSources() {
+        for source in deps.statsSources() {
             let key = source.compositeKey
             guard let presentation = deps.accountManager.sourcePresentation(for: key) else { continue }
             let isAppleMusic = source.type == .appleMusic
