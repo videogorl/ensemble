@@ -179,7 +179,13 @@ public struct StatsService: Sendable {
         try Task.checkCancellation()
         let fetched = try await reader.trackTotals(in: interval, sources: sources)
         try Task.checkCancellation()
-        let bars = buckets(for: period.range, in: interval)
+        // All time shows at least five yearly bars, empty ones included, so one year of history
+        // does not stand alone as a single bar.
+        var barInterval = interval
+        if period.range == .allTime, let floor = shifted(interval.end, .year, -Self.minimumAllTimeYears), floor < interval.start {
+            barInterval = DateInterval(start: floor, end: interval.end)
+        }
+        let bars = buckets(for: period.range, in: barInterval)
         let barSeconds = try await reader.secondsTotals(in: bars, sources: sources)
 
         var previousSeconds: TimeInterval?
@@ -215,6 +221,8 @@ public struct StatsService: Sendable {
     }
 
     // MARK: - Periods
+
+    static let minimumAllTimeYears = 5
 
     /// The span a period covers. A week is the seven days ending with the current day; the other
     /// ranges follow the calendar: month, the six months ending with this one, and year. All time

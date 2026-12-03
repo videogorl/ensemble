@@ -66,7 +66,10 @@ extension StatsService {
     // MARK: - Cards
 
     private func listeningTime(_ snapshot: StatsSnapshot, profile: ListenTimeProfile, interval: DateInterval, now: Date) -> InsightCard? {
-        let bars = snapshot.buckets
+        // All time pads its chart with empty earlier years; those are drawn but not averaged.
+        let drawn = snapshot.buckets
+        let padding = drawn.prefix { $0.start < interval.start }.count
+        let bars = Array(drawn.dropFirst(padding))
         guard !bars.isEmpty else { return nil }
         // One bar (all time over a single year) has nothing to compare: it keeps the streak and the calendar.
         let split = bars.count / 2
@@ -122,10 +125,10 @@ extension StatsService {
             numberCaption: "minutes a \(noun), on average",
             facts: facts,
             chart: bars.count == 1
-                ? .series(points: bars.map { InsightPoint(date: $0.start, value: $0.minutes) }, unit: unit, valueName: "Minutes")
+                ? .series(points: drawn.map { InsightPoint(date: $0.start, value: $0.minutes) }, unit: unit, valueName: "Minutes")
                 : .trend(
-                    points: bars.map { InsightPoint(date: $0.start, value: $0.minutes) },
-                    splitIndex: split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
+                    points: drawn.map { InsightPoint(date: $0.start, value: $0.minutes) },
+                    splitIndex: padding + split, earlierAverage: earlierAverage, recentAverage: recentAverage, unit: unit
                 ),
             trend: trend
         )
