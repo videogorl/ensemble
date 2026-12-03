@@ -171,6 +171,42 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertEqual(Set(after), ["me:new", "other:after"])
     }
 
+    func testTheCutoffNeverMovesBackWhateverTheClockOrTheMarker() async throws {
+        let defaults = makeDefaults()
+        let (service, store, repository, _) = makeService(defaults: defaults)
+        await service.start()
+        SettingsManager.setListeningHistoryClearedAt(Date(timeIntervalSince1970: 5_000), in: defaults)
+
+        // A Clear on a device whose clock was set back.
+        let recorder = ListeningRecorder(
+            repository: repository, device: .init(name: "Test", platform: "iOS"), sync: service,
+            defaults: defaults, now: { Date(timeIntervalSince1970: 1_000) }
+        )
+        try await recorder.clearHistory()
+        XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), Date(timeIntervalSince1970: 5_000))
+        XCTAssertEqual(store.savedMarkers, [Date(timeIntervalSince1970: 5_000)], "the marker carries the cutoff that stands")
+
+        // An older marker from another device.
+        _ = await store.marker?(Date(timeIntervalSince1970: 2_000))
+        XCTAssertEqual(SettingsManager.listeningHistoryClearedAt(in: defaults), Date(timeIntervalSince1970: 5_000))
+    }
+
+    func testAClearIsPublishedBeforeTheLocalRowsAreDeleted() async throws {
+        let defaults = makeDefaults()
+        let (service, store, repository, _) = makeService(defaults: defaults)
+        try await repository.record(listen("me:1", at: 100))
+        let rowsWhenSaved = LockedBox<Int?>(nil)
+        store.onSaveMarker = { rowsWhenSaved.value = try? await repository.count() }
+        let recorder = ListeningRecorder(
+            repository: repository, device: .init(name: "Test", platform: "iOS"), sync: service,
+            defaults: defaults, now: { Date(timeIntervalSince1970: 1_000) }
+        )
+        try await recorder.clearHistory()
+        XCTAssertEqual(rowsWhenSaved.value, 1, "a quit between the two still leaves the marker queued")
+        let after = try await repository.count()
+        XCTAssertEqual(after, 0)
+    }
+
     func testAMarkerInTheFutureCountsAsNow() async throws {
         let (service, store, repository, defaults) = makeService()
         try await repository.record(listen("me:old", at: 100))
@@ -401,6 +437,7 @@ private final class FakeCloudStore: ListeningCloudStoring, @unchecked Sendable {
     private var _sends = 0
     private(set) var reset: (@Sendable () async -> Void)?
     private(set) var marker: ListeningCloudStore.MarkerHandler?
+    var onSaveMarker: (@Sendable () async -> Void)?
 
     var markedDays: [String] {
         get { lock.withLock { _marked } }
@@ -422,8 +459,21 @@ private final class FakeCloudStore: ListeningCloudStoring, @unchecked Sendable {
     }
 
     func markDirty(days: [String]) async { lock.withLock { _marked += days } }
-    func saveMarker(_ date: Date) async { lock.withLock { _markers.append(date) } }
+    func saveMarker(_ date: Date) async {
+        lock.withLock { _markers.append(date) }
+        await onSaveMarker?()
+    }
     func sendPending() async { lock.withLock { _sends += 1 } }
     func start() async { lock.withLock { _starts += 1 } }
     func fetchChanges() async throws {}
+}
+
+private final class LockedBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
 }

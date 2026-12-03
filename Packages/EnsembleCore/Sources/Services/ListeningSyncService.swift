@@ -242,9 +242,7 @@ public final class ListeningSyncService: ListeningSyncing, @unchecked Sendable {
     /// Another device cleared the log at `date`: the same Clear here. The cutoff moves first, so
     /// nothing from before it is written meanwhile; a date in the future counts as now.
     func clearLocally(through date: Date) async -> Bool {
-        let cutoff = min(date, Date())
-        let known = SettingsManager.listeningHistoryClearedAt(in: defaults)
-        SettingsManager.setListeningHistoryClearedAt(max(known ?? cutoff, cutoff), in: defaults)
+        let cutoff = SettingsManager.setListeningHistoryClearedAt(min(date, Date()), in: defaults)
         do {
             try await repository.deleteListens(startedThrough: cutoff)
             return true

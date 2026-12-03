@@ -10,16 +10,27 @@ An entry does not authorize the work; Felicity picks what gets done.
 Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
 (see `stats-plan.md` 4.4). Not fixed, by decision or because it needs real CloudKit:
 
-- A synced upsert keeps an old name on another device: that device's later correction is applied, but its older copy
-  can restore an old name until the next library sync. Left as is.
-- A device whose clock is far ahead can Clear "now" for everyone: a marker later than a reader's clock counts as that
-  reader's now, so later plays are safe, but plays made between the two clocks are removed. Next step: only if a
-  wrong-clock device shows up.
+- A synced upsert keeps an old name on another device: that device's later correction is applied, but its older
+  copy can restore an old name until the next library sync. Left as is.
+- A device whose clock is far ahead can Clear "now" for everyone, and a future-dated marker gives devices different
+  boundaries (each reads it as its own now). Only if a wrong-clock device shows up.
 - The `ListeningCleared` and `ListeningDay` record types exist only in the development schema until the first save
   creates them; deploy the schema to production in the CloudKit dashboard before a TestFlight or release build.
-- A marker the server refuses for a reason a retry will not fix (not a conflict, network or zone error) is parked
-  until the next start, in memory only. Next step: none unless the log shows it.
+- A marker the server refuses for a reason a retry will not fix is parked until the next start, in memory only.
 - Never run against CloudKit; the two-device checks are in the physical-device backlog.
+
+## Suspected: Listening iCloud sync: rare cases left open (2026-12-02)
+
+Left on purpose (Felicity: too in the weeds for the first release); each is a scenario, not a seen failure.
+
+- A direct read or a batch can commit across an account or zone reset that happens in the middle of one write.
+- A restored install with a copied author id can pair a stale payload with a fresh change tag.
+- Dedupe of an incoming play can delete a nearby imported row (existing double-count behaviour).
+- Plex `viewedAt` versus the start time at the Clear boundary may keep or drop one play (hypothesis).
+- Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
+  ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
+- Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
+- `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 

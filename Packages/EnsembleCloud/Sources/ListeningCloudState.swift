@@ -154,15 +154,11 @@ struct ListeningCloudState: Codable, Equatable {
 
     /// This state belongs to another iCloud account, or to none that is known: nothing derived from
     /// it (tokens, record tags, the marker, an unsent marker) is trusted or sent. Local rows and the
-    /// local cutoff are untouched, and the device's own days still wait to upload. A state that
-    /// belonged to no known account only ever holds a Clear made here, so that one is kept and sent.
+    /// local cutoff are untouched, and the device's own days still wait to upload.
     mutating func resetForAccount(_ id: String?) {
-        let keepsMarker = accountID == nil
         forgetServerState()
-        if !keepsMarker {
-            marker = nil
-            markerPending = false
-        }
+        marker = nil
+        markerPending = false
         accountID = id
     }
 }

@@ -162,7 +162,11 @@ hundred records per device instead of ten thousand. Other devices' days are upse
   is registered with the engine). A different or unknown account resets the change token, record tags and the
   known marker, without touching local rows or the local cutoff and without sending anything derived from the old
   state, and queues this device's days. Until the account is known nothing is sent, applied or read; the direct
-  read checks the state's epoch before it commits rows. A state that never had an account keeps a marker made here.
+  read checks the state's epoch before it commits rows. A Clear made while the account is unknown stays local: its
+  marker is never queued or adopted into the account that turns up later. The local cutoff only moves forward
+  (`max(existing, new)`), Clear is published before the local rows are deleted, a marker whose local clear failed is
+  read again (the direct read's token stays behind it), only the canonical marker record is read, and a deleted
+  marker record is sent again.
 - An older `listening-cloud.json` with queued deletes loads; they are ignored, and deletes queued on the shared
   engine for this zone are removed when the zone joins.
 

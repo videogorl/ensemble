@@ -383,8 +383,13 @@ public final class SettingsManager {
         (defaults.object(forKey: listeningHistoryDisabledAtKey) as? Double).map(Date.init(timeIntervalSince1970:))
     }
 
-    nonisolated static func setListeningHistoryClearedAt(_ date: Date, in defaults: UserDefaults = .standard) {
-        defaults.set(date.timeIntervalSince1970, forKey: listeningHistoryClearedAtKey)
+    /// Moves the cutoff forward and returns it. It never goes back, so a clock set back cannot let
+    /// cleared plays return.
+    @discardableResult
+    nonisolated static func setListeningHistoryClearedAt(_ date: Date, in defaults: UserDefaults = .standard) -> Date {
+        let effective = max(date, listeningHistoryClearedAt(in: defaults) ?? date)
+        defaults.set(effective.timeIntervalSince1970, forKey: listeningHistoryClearedAtKey)
+        return effective
     }
 
     nonisolated public static func effectiveScrobblingEnabled(in defaults: UserDefaults = .standard) -> Bool {

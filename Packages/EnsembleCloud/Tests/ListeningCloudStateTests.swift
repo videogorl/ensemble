@@ -1,3 +1,4 @@
+import CloudKit
 import XCTest
 @testable import EnsembleCloud
 
@@ -94,12 +95,30 @@ final class ListeningCloudStateTests: XCTestCase {
         XCTAssertNotNil(state.pendingSaves["d.1"], "this device's own days still upload")
     }
 
-    func testAnUnknownAccountKeepsAClearMadeHere() {
+    func testAMarkerNeverCrossesIntoAnAccountItWasNotMadeFor() {
         var state = ListeningCloudState()
-        state.clear(at: date(100)) // no account was known yet
+        state.clear(at: date(100)) // a state with no account
         state.resetForAccount("first")
-        XCTAssertEqual(state.marker, date(100))
-        XCTAssertTrue(state.markerPending)
+        XCTAssertNil(state.marker)
+        XCTAssertFalse(state.markerPending)
+    }
+
+    func testOnlyTheCanonicalMarkerRecordIsRead() {
+        let zone = ListeningCloudStore.zoneID
+        func record(type: String = ListeningCloudRecord.markerType, name: String = ListeningCloudRecord.markerName,
+                    zone: CKRecordZone.ID = zone, schema: Int64? = nil, clearedAt: Any? = Date(timeIntervalSince1970: 100)) -> CKRecord {
+            let record = CKRecord(recordType: type, recordID: CKRecord.ID(recordName: name, zoneID: zone))
+            record["clearedAt"] = clearedAt as? CKRecordValue
+            if let schema { record["schemaVersion"] = schema }
+            return record
+        }
+        XCTAssertEqual(ListeningCloudStore.clearedAt(in: record()), date(100))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(type: "Other")))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(name: "someone.2026-12-01")))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(zone: CKRecordZone.ID(zoneName: "Elsewhere", ownerName: CKCurrentUserDefaultName))))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(schema: ListeningCloudRecord.schemaVersion + 1)))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(clearedAt: "not a date")))
+        XCTAssertNil(ListeningCloudStore.clearedAt(in: record(clearedAt: nil)))
     }
 
     func testAStateFileFromAnOlderBuildStillLoadsWithoutQueuedDeletes() throws {

@@ -115,7 +115,13 @@ public actor ListeningCloudStore: CloudZoneHandler {
 
     /// A Clear on this device: records the time as the shared marker and queues it. Nothing is
     /// deleted; this device's uploaded days are queued again, to upload without the cleared plays.
+    /// Only while the iCloud account is verified: a Clear made before that stays local, and is never
+    /// adopted into whatever account turns up later.
     public func saveMarker(_ date: Date) {
+        guard verified else {
+            EnsembleCloudLogger.info("Listening cloud: Clear kept on this device; the iCloud account is not known")
+            return
+        }
         state.clear(at: date)
         markKnownDaysDirty()
         engine?.state.add(pendingRecordZoneChanges: [.saveRecord(Self.markerRecordID)])
@@ -201,9 +207,12 @@ public actor ListeningCloudStore: CloudZoneHandler {
             }
             // A Clear is read before the days of its page, so the days are applied above it.
             for record in records where record.recordType == ListeningCloudRecord.markerType {
-                await learnMarker(from: record)
+                // A Clear that could not be applied here must be read again: the token stays behind it.
+                if !(await learnMarker(from: record)) { complete = false }
             }
             guard epoch == epochAtStart else { return }
+            if page.deletions.contains(where: { $0.recordID == Self.markerRecordID }) { markerRecordLost() }
+            guard complete else { break }
             var days: [IncomingListeningDay] = []
             for record in records {
                 if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
@@ -254,7 +263,15 @@ public actor ListeningCloudStore: CloudZoneHandler {
             if let engine { rejoin(engine) }
             await resetHandler?()
         }
+        // Every verification, including the same account after a sign-out and in again, makes sure
+        // the engine routes this zone here and queues its pending work.
+        await registerWithHost()
         return true
+    }
+
+    private func registerWithHost() async {
+        guard payloadProvider != nil else { return }
+        await host.register(self)
     }
 
     // MARK: - CloudZoneHandler
@@ -292,6 +309,7 @@ public actor ListeningCloudStore: CloudZoneHandler {
         for record in modifications where record.recordType == ListeningCloudRecord.markerType {
             await learnMarker(from: record)
         }
+        if deletions.contains(Self.markerRecordID) { markerRecordLost() }
         var days: [IncomingListeningDay] = []
         for record in modifications {
             if ListeningCloudRecord.day(ofRecordNamed: record.recordID.recordName, deviceID: deviceID) != nil {
@@ -389,8 +407,10 @@ public actor ListeningCloudStore: CloudZoneHandler {
                 EnsembleCloudLogger.info("Listening cloud: a day is not ready to upload; will retry")
                 continue
             }
-            // A change of account while the payload was built resets the state.
-            guard verified, let current = state.pendingSaves[name] else { continue }
+            // A change of account, a Clear or a newer edit while the payload was built makes it stale:
+            // the day stays queued and is built again.
+            guard verified, state.pendingSaves[name] == version else { continue }
+            let current = version
             // A day with no rows empties a record the server holds; with none held there is nothing to send.
             guard let body = payload ?? (state.systemFields[name] != nil ? emptyPayload : nil) else {
                 if current == version {
@@ -428,27 +448,53 @@ public actor ListeningCloudStore: CloudZoneHandler {
         CKRecord.ID(recordName: name, zoneID: zoneID)
     }
 
+    /// The date of a canonical marker record (this zone, the fixed name and type, a supported schema);
+    /// nil for anything else.
+    static func clearedAt(in record: CKRecord) -> Date? {
+        guard record.recordID == markerRecordID,
+              record.recordType == ListeningCloudRecord.markerType,
+              (record["schemaVersion"] as? Int64 ?? 1) <= ListeningCloudRecord.schemaVersion else { return nil }
+        return record["clearedAt"] as? Date
+    }
+
     /// Learns the shared Clear time from a fetched marker record. A later date than any seen makes
     /// the local log clear up to it first and is remembered after, so an interrupted clear is
-    /// repeated by the next read. This device's uploaded days are queued again either way.
-    private func learnMarker(from record: CKRecord) async {
-        guard record.recordType == ListeningCloudRecord.markerType,
-              let date = record["clearedAt"] as? Date, let markerHandler else { return }
+    /// repeated by the next read. This device's uploaded days are queued again either way. False
+    /// when a Clear could not be applied here, so a reader must not move past this record.
+    @discardableResult
+    private func learnMarker(from record: CKRecord) async -> Bool {
+        guard let date = Self.clearedAt(in: record) else {
+            EnsembleCloudLogger.info("Listening cloud: ignored a marker record that is not the Clear marker")
+            return true
+        }
+        guard let markerHandler else { return false }
         let epochAtStart = epoch
         if date > (state.marker ?? .distantPast) {
             EnsembleCloudLogger.info("Listening cloud: another device cleared the listening history")
-            guard await markerHandler(date), epoch == epochAtStart else { return }
+            guard await markerHandler(date) else { return false }
+            guard epoch == epochAtStart else { return true }
             markKnownDaysDirty()
         }
         state.receiveMarker(date, systemFields: CloudKitSupport.systemFields(of: record))
         persist()
         if state.markerPending { engine?.state.add(pendingRecordZoneChanges: [.saveRecord(Self.markerRecordID)]) }
+        return true
     }
 
-    /// Queues every day record of this device's that the server holds, to upload without rows that
-    /// were cleared. Days still holding rows are among them; days left empty upload an empty record.
+    /// The marker record is gone from the server while this device still knows it: send it again.
+    private func markerRecordLost() {
+        guard state.marker != nil else { return }
+        state.systemFields[ListeningCloudRecord.markerName] = nil
+        state.markerPending = true
+        persist()
+        engine?.state.add(pendingRecordZoneChanges: [.saveRecord(Self.markerRecordID)])
+    }
+
+    /// Queues every day of this device's that the server holds or that still waits to upload, so a
+    /// Clear is followed by uploads without the cleared plays: a save already built or in flight is
+    /// replaced by a newer edit number, and an emptied day uploads an empty record.
     private func markKnownDaysDirty() {
-        let names = state.systemFields.keys.filter {
+        let names = Set(state.systemFields.keys).union(state.pendingSaves.keys).filter {
             ListeningCloudRecord.day(ofRecordNamed: $0, deviceID: deviceID) != nil
         }
         names.forEach { state.markDirty($0) }
