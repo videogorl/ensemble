@@ -20,9 +20,9 @@ public enum CloudPlaylistServiceError: Error, Equatable {
 /// app can show each row's message. Nothing here carries the link, names or emails.
 public enum CloudPlaylistJoinOutcome: Equatable, Sendable {
     /// Joined: open this playlist. Also when the first read after joining failed and it is still loading.
-    case joined(CloudPlaylistID)
+    case joined(CloudPlaylistID, generation: Int)
     /// The user opened their own link: open their playlist, nothing was accepted.
-    case alreadyOwner(CloudPlaylistID)
+    case alreadyOwner(CloudPlaylistID, generation: Int)
     case notASharedPlaylist
     case syncOff
     case cloudUnavailable
@@ -86,6 +86,8 @@ public final class CloudPlaylistService {
     public var isSignedOut: Bool { visibleList?.isSignedOut ?? false }
     /// Capture with the rows or when presenting Create. Pass it back with the action.
     public var generation: Int? { visibleList?.generation }
+    public func isCurrent(generation: Int) -> Bool { store?.isCurrent(generation: generation) == true }
+
     public var isRefreshing: Bool { refreshTask != nil }
     /// Advances each time the saved copy is reread. An open page reloads on it, because another
     /// device can change a playlist's songs without changing its title or count.
@@ -293,8 +295,9 @@ public final class CloudPlaylistService {
         if let refreshTask {
             if let generation, let pass, generation != pass.generation {
                 followUp = .account
-            } else if Self.refetchesWhenJoined.contains(reason) && pass?.fetching == true && followUp == nil {
-                // The running pass may have read its feeds before this change: run one more after it.
+            } else if Self.refetchesWhenJoined.contains(reason), followUp == nil,
+                      pass?.fetching == true || Self.waitsForBackoff.contains(reason) && isBackingOff {
+                // The current pass can miss this change, especially if it could not fetch during backoff.
                 followUp = reason
             }
             return refreshTask
@@ -302,6 +305,13 @@ public final class CloudPlaylistService {
         let task = Task {
             var next: RefreshReason? = reason
             while let reason = next {
+                if Self.waitsForBackoff.contains(reason) {
+                    while availability == .available, let retryAfter, retryAfter > Date() {
+                        do { try await Task.sleep(for: .seconds(max(0, retryAfter.timeIntervalSinceNow))) }
+                        catch { break }
+                    }
+                }
+                guard !Task.isCancelled else { break }
                 followUp = nil
                 let generation = store.accountGeneration
                 pass = (generation, false)
@@ -317,7 +327,10 @@ public final class CloudPlaylistService {
 
     private static let refetchesWhenJoined: Set<RefreshReason> = [.unconfirmedEdit, .push, .shareChanged]
 
-    private var canRequest: Bool { availability == .available && (retryAfter.map { $0 <= Date() } ?? true) }
+    private static let waitsForBackoff: Set<RefreshReason> = [.push, .shareChanged]
+
+    private var isBackingOff: Bool { retryAfter.map { $0 > Date() } ?? false }
+    private var canRequest: Bool { availability == .available && !isBackingOff }
 
     private func performRefresh(_ reason: RefreshReason, store: CloudPlaylistStore, generation: Int) async {
         EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) availability=\(String(describing: availability))")
@@ -403,7 +416,9 @@ public final class CloudPlaylistService {
     }
 
     public func add(_ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistAddResult {
-        try await edit(generation: generation) { try await $0.add(items, to: id, generation: generation) }
+        let result = try await edit(generation: generation) { try await $0.add(items, to: id, generation: generation) }
+        if result.accessDenied { scheduleRefresh(.shareChanged) }
+        return result
     }
 
     public func remove(_ recordNames: [String], from id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistRemoveResult {
@@ -443,15 +458,23 @@ public final class CloudPlaylistService {
         case .available: break
         }
         guard let store else { return .cloudUnavailable }
+        let calledAt = store.accountGeneration
+        let settled = generation
         start()
-        // A link can arrive while launch is still checking the account: wait for that, never drop it.
-        if generation == nil { await refresh(.launch) }
-        guard let generation else { return .retryable }
+        // Only the first settlement can finish a join delivered during an unresolved launch.
+        if settled == nil { await refresh(.launch) }
+        let current = store.accountGeneration
+        guard current == calledAt || (settled == nil && current == calledAt + 1 && generation == current) else {
+            return .accountChanged
+        }
+        guard let generation = settled ?? generation, generation == current else { return .retryable }
         if isSignedOut { return .signedOut }
         do {
             let id = try await accepting(store, generation)
             await reload()
-            return id.isOwned ? .alreadyOwner(id) : .joined(id)
+            guard isCurrent(generation: generation) else { throw CloudPlaylistStoreError.accountChanged }
+            if !id.isOwned, !playlists.contains(where: { $0.id == id }) { scheduleRefresh(.shareChanged) }
+            return id.isOwned ? .alreadyOwner(id, generation: generation) : .joined(id, generation: generation)
         } catch {
             recordRetryDelay(error)
             await reload()

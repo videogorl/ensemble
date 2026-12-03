@@ -207,7 +207,8 @@ public enum CloudPlaylistDebugRoute {
                 throw CloudPlaylistStoreError.notAPlaylistZone
             }
             switch try await service.acceptForDebug(url: url, titlePrefix: titlePrefix) {
-            case let .joined(joined), let .alreadyOwner(joined):
+            case let .joined(joined, generation), let .alreadyOwner(joined, generation):
+                guard service.isCurrent(generation: generation) else { throw CloudPlaylistStoreError.accountChanged }
                 id = joined
                 EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG accepted a share")
             case let outcome:

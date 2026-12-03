@@ -1924,4 +1924,6 @@ account as participant (then the reverse). Use `ZZ Test…` playlists and the De
 10. Join a 2,000-song playlist: record the time from `accept` to the list showing it, and peak memory.
 11. Confirm a push reaches the participant's app (`scheduleRefresh(.push)` logs `refresh reason=push`).
 12. Owner's own zone stays intact after an accept (forum 822937).
-
+13. With the Stage 2 review fixes based on `922419f7`, deliver an invite during an account change and
+    confirm it cannot open in the next account's scene. Stop and re-share the same playlist, rejoin on
+    the participant account, then Leave from a device with the old share cached and verify membership.
