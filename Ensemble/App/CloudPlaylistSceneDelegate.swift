@@ -37,14 +37,17 @@ func handleAcceptedCloudPlaylistShare(_ metadata: CKShare.Metadata) {
         )
         dependencies.toastCenter.show(progress)
 
-        let outcome = await dependencies.cloudPlaylistService.join(metadata)
+        let service = dependencies.cloudPlaylistService
+        let outcome = await service.join(metadata)
         dependencies.toastCenter.dismiss(id: progress.id)
 
         let message: String
         var detail: String?
         switch outcome {
-        case let .joined(id), let .alreadyOwner(id):
-            NavigationCoordinator.routeExternalSearchInActiveScene(to: .cloudPlaylist(id: id))
+        case let .joined(id, generation), let .alreadyOwner(id, generation):
+            NavigationCoordinator.routeExternalSearchInActiveScene(to: .cloudPlaylist(id: id)) {
+                service.isCurrent(generation: generation)
+            }
             return
         case .notASharedPlaylist:
             message = "This link isn't for an Ensemble Shared Playlist."

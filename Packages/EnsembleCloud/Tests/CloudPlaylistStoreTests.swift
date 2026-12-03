@@ -170,7 +170,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
             case createSaved, createRejected, createUnknown, createZoneUnknown
             case addRejected, addUnknown, addRecovered, addLosesRoot, addOffline
             case renameConflict, renameConflictRejected, renameConflictMissing, renameSaveFails, removePartial, removeOffline
-            case delete, deleteMissing, deleteWrongAccount, staleEdit, accountChangeDuringModify
+            case delete, deleteMissing, deleteWrongAccount, deleteNewerRoot, staleEdit, accountChangeDuringModify
         }
         for scenario in Scenario.allCases {
             let fixture = try Fixture(itemCount: scenario == .removePartial ? 201 : scenario == .removeOffline ? 1 : 0)
@@ -200,13 +200,16 @@ final class CloudPlaylistStoreTests: XCTestCase {
                     XCTAssertEqual(id, zone.zoneID)
                 }
                 await calls.count("deleteZone")
-                if scenario == .deleteWrongAccount { throw CKError(.zoneNotFound) }
                 if scenario == .deleteMissing { throw CKError(.userDeletedZone) }
             }
             transport.record = { _ in
                 if [.addOffline, .removeOffline].contains(scenario) { throw CKError(.networkUnavailable) }
                 if await calls.count("root") == 2, scenario == .addLosesRoot { throw CKError(.unknownItem) }
-                return Fixture.root(zone)
+                let root = Fixture.root(zone)
+                if scenario == .deleteNewerRoot {
+                    root[CloudPlaylistRecord.Field.schemaVersion] = CloudPlaylistRecord.schemaVersion + 1
+                }
+                return root
             }
             transport.modify = { saves, deletes, _ in
                 let attempt = await calls.count("modify")
@@ -322,16 +325,20 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 XCTAssertEqual(result.failed, 0)
                 XCTAssertEqual(fixture.file(zone)?.items.count, 1)
                 XCTAssertEqual(fixture.index.work[zone.key], .fetch)
-            case .delete, .deleteMissing, .deleteWrongAccount:
+            case .delete, .deleteMissing, .deleteWrongAccount, .deleteNewerRoot:
+                let expected: CloudPlaylistStoreError? = scenario == .deleteWrongAccount ? .accountChanged
+                    : scenario == .deleteNewerRoot ? .notEditable : nil
                 do {
                     try await store.delete(id: zone, generation: generation)
-                    XCTAssertNotEqual(scenario, .deleteWrongAccount)
+                    XCTAssertNil(expected)
                 } catch {
-                    XCTAssertEqual(scenario, .deleteWrongAccount)
-                    XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
+                    XCTAssertNotNil(expected)
+                    XCTAssertEqual(error as? CloudPlaylistStoreError, expected)
                 }
-                XCTAssertEqual(fixture.file(zone) == nil, scenario != .deleteWrongAccount)
-                XCTAssertEqual(fixture.index.zones[zone.key] == nil, scenario != .deleteWrongAccount)
+                let deletes = await calls.total("deleteZone")
+                XCTAssertEqual(deletes, expected == nil ? 1 : 0)
+                XCTAssertEqual(fixture.file(zone) == nil, expected == nil)
+                XCTAssertEqual(fixture.index.zones[zone.key] == nil, expected == nil)
             case .staleEdit:
                 store.accountDidChange()
                 _ = try await store.checkAccount()
@@ -582,7 +589,18 @@ private struct Fixture {
     }
 
     static func page(_ records: [CKRecord], token: Data, more: Bool = false, share: CloudPlaylistShareInfo? = nil) -> CloudPlaylistTransport.ZonePage {
-        .init(records: Dictionary(uniqueKeysWithValues: records.map { ($0.recordID, .success($0)) }), token: token, moreComing: more, share: share)
+        var page = CloudPlaylistTransport.ZonePage(
+            records: Dictionary(uniqueKeysWithValues: records.map { ($0.recordID, .success($0)) }),
+            token: token, moreComing: more
+        )
+        if var info = share, let root = records.first(where: { $0.recordType == CloudPlaylistRecord.rootType }) {
+            let shareID = CKRecord.ID(recordName: info.recordName ?? "Share-Test", zoneID: root.recordID.zoneID)
+            let record = CKShare(rootRecord: root, shareID: shareID)
+            info.recordName = shareID.recordName
+            page.records[shareID] = .success(record)
+            page.shares[shareID] = info
+        }
+        return page
     }
 }
 
@@ -846,7 +864,12 @@ extension CloudPlaylistStoreTests {
             shared.databaseChanges = { _ in ([], [], Data([2]), false) }
             shared.zoneChanges = { _, cursor in
                 XCTAssertNil(cursor, "The refresh rereads the zone from nil")
-                return Fixture.page([Fixture.root(id)], token: Data([8]), share: .init(access: .view, ownerName: "Alex"))
+                let song = Fixture.item(id)
+                let shareID = CKRecord.ID(recordName: UUID().uuidString, zoneID: id.zoneID)
+                var page = Fixture.page([Fixture.root(id), song], token: Data([8]),
+                                        share: .init(access: .edit, recordName: shareID.recordName))
+                page.records[shareID] = .failure(CKError(.networkFailure))
+                return page
             }
             let store = fixture.store(fixture.transport, shared: shared)
             let generation = await store.summaries().generation
@@ -854,6 +877,7 @@ extension CloudPlaylistStoreTests {
             case .addBatch, .addRecord:
                 let result = try await store.add([CloudPlaylistItem(addedAt: Date(), title: "New")], to: id, generation: generation)
                 XCTAssertEqual([result.failed, result.unknown, result.saved.count], [1, 0, 0], "\(edit)")
+                XCTAssertTrue(result.accessDenied, "\(edit)")
             case .removeRecord:
                 let result = try await store.remove([itemName], from: id, generation: generation)
                 XCTAssertEqual([result.failed, result.unknown, result.removed.count], [1, 0, 0], "\(edit)")
@@ -866,136 +890,211 @@ extension CloudPlaylistStoreTests {
             let title = await store.playlist(id: id).value?.summary.title
             XCTAssertEqual(title, "Cached", "A rejected edit keeps the cache")
             _ = try await store.fetch()
-            let after = await store.playlist(id: id).value?.summary.access
-            XCTAssertEqual(after, .view, "\(edit)")
+            let after = await store.playlist(id: id).value
+            XCTAssertEqual(after?.summary.access, .view, "\(edit)")
+            XCTAssertEqual(after?.items.count, 1, "A failed share read keeps songs visible")
+            XCTAssertEqual(fixture.sharedIndex.work[id.key], .fetch, "The share read can recover")
         }
     }
 
     func testAcceptAndLeaveOutcomes() async throws {
-        let a = Self.sharedA
-        let shareName = "Share-\(UUID().uuidString)"
+        let id = Self.sharedA
         enum Case: CaseIterable {
-            case accepted, alreadyAccepted, removedParticipant, zoneReadFailsAfterAccept, ownerOpensOwnLink, notAPlaylistZone, notTheRoot
-            case rejected, zoneNeverListed, listingFailsAfterAccept, accountChangesWhileAccepting
-            case left, alreadyLeft, leftZoneGone, leaveUnclear, leaveOwned, leaveAccountChanges, deleteJoined
+            case pending, alreadyAccepted, removed, rejected, notAPlaylistZone, notTheRoot
+            case incrementalEmpty, authoritativeAbsence, acceptedLoading, acceptedZoneBusy, alreadyAcceptedOffline
+            case owner, wrongOwner, accountChangesWhileAccepting
         }
-        let leaving: Set<Case> = [.left, .alreadyLeft, .leftZoneGone, .leaveUnclear, .leaveOwned, .leaveAccountChanges, .deleteJoined]
         for scenario in Case.allCases {
             let fixture = try Fixture()
             defer { fixture.remove() }
-            if leaving.contains(scenario) { try fixture.cacheShared(a, share: .init(access: .view, recordName: shareName)) }
+            let calls = Calls()
+            if scenario == .incrementalEmpty {
+                var index = CloudPlaylistIndex()
+                index.databaseToken = Fixture.databaseToken
+                try fixture.files.saveIndex(index, folder: Fixture.user, database: .shared)
+            }
+            var privateTransport = fixture.transport
+            privateTransport.userName = {
+                if scenario == .accountChangesWhileAccepting, await calls.total("accept") > 0 { return "_other" }
+                return Fixture.user
+            }
+            var shared = fixture.transport
+            let isOffline = scenario == .acceptedLoading || scenario == .alreadyAcceptedOffline
+            shared.record = { recordID in
+                XCTAssertEqual(recordID, id.rootID)
+                if isOffline { throw CKError(.networkFailure) }
+                if scenario == .authoritativeAbsence { throw CKError(.zoneNotFound) }
+                if scenario != .alreadyAccepted {
+                    let accepts = await calls.total("accept")
+                    XCTAssertEqual(accepts, 1, "The join established membership")
+                }
+                return Fixture.root(id)
+            }
+            shared.databaseChanges = { cursor in
+                if isOffline { throw CKError(.networkFailure) }
+                if scenario == .incrementalEmpty {
+                    XCTAssertNotNil(cursor)
+                    return ([], [], Data([2]), false)
+                }
+                return (scenario == .authoritativeAbsence ? [] : [id.zoneID], [], Data([2]), false)
+            }
+            shared.zoneChanges = { _, _ in
+                if scenario == .acceptedZoneBusy { throw CKError(.zoneBusy) }
+                return Fixture.page([Fixture.root(id)], token: Data([8]), share: .init(access: .edit))
+            }
+            let store = fixture.store(privateTransport, shared: shared)
+            let generation = store.accountGeneration
+            let ownerLink = scenario == .owner || scenario == .wrongOwner
+            let invitedRoot: CKRecord.ID = switch scenario {
+            case .owner, .wrongOwner: fixture.zone.rootID
+            case .notTheRoot: CKRecord.ID(recordName: UUID().uuidString, zoneID: id.zoneID)
+            case .notAPlaylistZone: CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: .init(zoneName: "Settings", ownerName: "_ownerB"))
+            default: id.rootID
+            }
+            let status: CKShare.ParticipantAcceptanceStatus = switch scenario {
+            case .removed: .removed
+            case .owner, .wrongOwner, .alreadyAccepted, .alreadyAcceptedOffline: .accepted
+            default: .pending
+            }
+            let expectedError: CloudPlaylistStoreError? = switch scenario {
+            case .removed, .authoritativeAbsence: .playlistMissing
+            case .notAPlaylistZone, .notTheRoot: .notAPlaylistZone
+            case .wrongOwner, .accountChangesWhileAccepting: .accountChanged
+            default: nil
+            }
+            let expectedCloudError: CKError.Code? = switch scenario {
+            case .alreadyAcceptedOffline: .networkFailure
+            case .rejected: .unknownItem
+            default: nil
+            }
+            do {
+                let joined = try await store.accept(
+                    root: invitedRoot, role: ownerLink ? .owner : .privateUser, status: status,
+                    owner: scenario == .owner ? Fixture.user : "_ownerB", generation: generation
+                ) {
+                    await calls.count("accept")
+                    if scenario == .rejected { throw CKError(.unknownItem) }
+                }
+                XCTAssertNil(expectedError, "\(scenario)")
+                XCTAssertNil(expectedCloudError, "\(scenario)")
+                XCTAssertEqual(joined, ownerLink ? fixture.zone : id)
+                let detail = await store.playlist(id: joined).value
+                if scenario == .acceptedLoading || scenario == .acceptedZoneBusy {
+                    XCTAssertNil(detail)
+                    XCTAssertEqual(fixture.sharedIndex.work[id.key], .fetch)
+                } else {
+                    XCTAssertEqual(detail?.summary.access, ownerLink ? .owner : .edit)
+                }
+            } catch {
+                XCTAssertTrue(expectedError != nil || expectedCloudError != nil, "\(scenario)")
+                XCTAssertEqual(error as? CloudPlaylistStoreError, expectedError, "\(scenario)")
+                XCTAssertEqual((error as? CKError)?.code, expectedCloudError, "\(scenario)")
+            }
+            let accepts = await calls.total("accept")
+            let shouldAccept = status == .pending && scenario != .notAPlaylistZone && scenario != .notTheRoot
+            XCTAssertEqual(accepts, shouldAccept ? 1 : 0, "\(scenario)")
+        }
+
+        enum LeaveCase: CaseIterable { case left, replaced, replacedDuringDelete, goneInFeed, unclear, wrongAccount, owner, deleteJoined }
+        for scenario in LeaveCase.allCases {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let old = CKShare(rootRecord: Fixture.root(id))
+            let root = Fixture.root(id)
+            let current = CKShare(rootRecord: root)
+            try fixture.cacheShared(id, share: .init(access: .view, recordName: old.recordID.recordName))
             let calls = Calls()
             var privateTransport = fixture.transport
-            var sharedTransport = fixture.transport
             privateTransport.userName = {
-                let count = await calls.count("account")
-                return [.accountChangesWhileAccepting, .leaveAccountChanges].contains(scenario) && count > 1 ? "_other" : Fixture.user
+                if scenario == .wrongAccount, await calls.total("modify") > 0 { return "_other" }
+                return Fixture.user
             }
-            sharedTransport.databaseChanges = { _ in
-                await calls.count("listing")
-                if scenario == .listingFailsAfterAccept { throw CKError(.networkFailure) }
-                return (scenario == .zoneNeverListed ? [] : [a.zoneID], [], Data([2]), false)
+            var shared = fixture.transport
+            shared.record = { _ in
+                if scenario == .goneInFeed { throw CKError(.zoneNotFound) }
+                return root
             }
-            sharedTransport.zoneChanges = { _, _ in
-                if scenario == .zoneReadFailsAfterAccept { throw CKError(.zoneBusy) }
-                return Fixture.page([Fixture.root(a, title: "Joined")], token: Data([8]),
-                                    share: .init(access: .edit, ownerName: "Alex", recordName: shareName))
-            }
-            let shareID = CKRecord.ID(recordName: shareName, zoneID: a.zoneID)
-            sharedTransport.modify = { _, deletes, _ in
+            shared.modify = { _, deletes, _ in
                 await calls.count("modify")
-                XCTAssertEqual(deletes, [shareID], "Leaving deletes the playlist's share record, by its cached name")
+                XCTAssertEqual(deletes, [current.recordID], "Leave resolves the root's current share")
                 switch scenario {
-                case .alreadyLeft: return ([:], [shareID: .failure(CKError(.unknownItem))])
-                case .leftZoneGone: throw CKError(.zoneNotFound)
-                case .leaveUnclear: throw CKError(.networkFailure)
-                default: return ([:], [shareID: .success(())])
+                case .replacedDuringDelete: return ([:], [current.recordID: .failure(CKError(.unknownItem))])
+                case .unclear: throw CKError(.networkFailure)
+                default: return ([:], [current.recordID: .success(())])
                 }
             }
-            let store = fixture.store(privateTransport, shared: sharedTransport)
-            let generation = await store.summaries().generation
-            let accepting: @Sendable () async throws -> Void = {
-                await calls.count("accept")
-                if scenario == .rejected { throw CKError(.unknownItem) }
+            shared.databaseChanges = { _ in ([], scenario == .goneInFeed ? [id.zoneID] : [], Data([2]), false) }
+            shared.zoneChanges = { _, _ in
+                // The zone's inventory can contain more than one share. The root names the only one that counts.
+                let live = Fixture.root(id)
+                var page = Fixture.page([live], token: Data([8]), share: .init(access: .edit, recordName: "Share-Replacement"))
+                page.records[current.recordID] = .success(current)
+                page.shares[current.recordID] = .init(access: .view, recordName: current.recordID.recordName)
+                return page
             }
-            let joined = CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: CKRecordZone.ID(zoneName: a.zoneName, ownerName: "_ownerB"))
-            var failure: Error?
+            let store = fixture.store(privateTransport, shared: shared)
+            let generation = store.accountGeneration
             do {
                 switch scenario {
-                case .accepted, .alreadyAccepted, .removedParticipant, .zoneReadFailsAfterAccept, .rejected, .zoneNeverListed,
-                     .listingFailsAfterAccept, .accountChangesWhileAccepting:
-                    let status: CKShare.ParticipantAcceptanceStatus = scenario == .alreadyAccepted ? .accepted
-                        : scenario == .removedParticipant ? .removed : .pending
-                    let id = try await store.accept(root: joined, role: .privateUser, status: status, generation: generation, accepting: accepting)
-                    XCTAssertEqual(id, a)
-                    let summary = await store.playlist(id: a).value?.summary
-                    if scenario == .listingFailsAfterAccept {
-                        XCTAssertNil(summary, "Joined and still loading")
-                    } else if scenario == .zoneReadFailsAfterAccept {
-                        XCTAssertNil(summary, "Joined and still loading")
-                        XCTAssertEqual(fixture.sharedIndex.work[a.key], .fetch)
-                    } else {
-                        XCTAssertEqual([summary?.title, summary?.access.rawValue], ["Joined", "edit"])
-                    }
-                case .ownerOpensOwnLink:
-                    let id = try await store.accept(root: joined, role: .owner, status: .accepted, generation: generation, accepting: accepting)
-                    XCTAssertEqual(id, CloudPlaylistID(uuid: a.uuid))
-                case .notAPlaylistZone:
-                    _ = try await store.accept(
-                        root: CKRecord.ID(recordName: CloudPlaylistRecord.rootName, zoneID: CKRecordZone.ID(zoneName: "EnsembleSettings", ownerName: "_ownerB")),
-                        role: .privateUser, status: .pending, generation: generation, accepting: accepting)
-                case .notTheRoot:
-                    _ = try await store.accept(
-                        root: CKRecord.ID(recordName: UUID().uuidString, zoneID: joined.zoneID),
-                        role: .privateUser, status: .pending, generation: generation, accepting: accepting)
-                case .left, .alreadyLeft, .leftZoneGone, .leaveUnclear, .leaveAccountChanges:
-                    try await store.leave(a, generation: generation)
-                case .leaveOwned:
-                    try await store.leave(fixture.zone, generation: generation)
-                case .deleteJoined:
-                    try await store.delete(id: a, generation: generation)
+                case .owner: try await store.leave(fixture.zone, generation: generation)
+                case .deleteJoined: try await store.delete(id: id, generation: generation)
+                default: try await store.leave(id, generation: generation)
                 }
-            } catch { failure = error }
-
-            let accepts = await calls.total("accept")
-            let requests = await [accepts, calls.total("listing"), calls.total("modify")]
-            switch scenario {
-            case .accepted, .zoneReadFailsAfterAccept, .listingFailsAfterAccept:
-                XCTAssertNil(failure, "The ID comes back even when the first read failed")
-                XCTAssertEqual(requests, [1, 1, 0])
-            case .alreadyAccepted:
-                XCTAssertNil(failure)
-                XCTAssertEqual(requests, [0, 1, 0], "An accepted invitation is not accepted again, only read")
-            case .removedParticipant:
-                XCTAssertEqual(failure as? CloudPlaylistStoreError, .playlistMissing)
-                XCTAssertEqual(requests, [0, 0, 0])
-            case .ownerOpensOwnLink:
-                XCTAssertNil(failure)
-                XCTAssertEqual(requests, [0, 0, 0], "Nothing is accepted or read")
-            case .notAPlaylistZone, .notTheRoot:
-                XCTAssertEqual(failure as? CloudPlaylistStoreError, .notAPlaylistZone)
-                XCTAssertEqual(requests, [0, 0, 0])
-            case .rejected:
-                XCTAssertEqual((failure as? CKError)?.code, .unknownItem)
-                XCTAssertEqual(requests, [1, 0, 0], "A definite rejection is not followed by a read")
-            case .zoneNeverListed:
-                XCTAssertEqual(failure as? CloudPlaylistStoreError, .playlistMissing)
-            case .accountChangesWhileAccepting, .leaveAccountChanges:
-                XCTAssertEqual(failure as? CloudPlaylistStoreError, .accountChanged)
-                if scenario == .leaveAccountChanges { XCTAssertNotNil(fixture.file(a), "The cache stays until iCloud and the account agree") }
-            case .left, .alreadyLeft, .leftZoneGone:
-                XCTAssertNil(failure)
-                XCTAssertNil(fixture.file(a))
-                XCTAssertNil(fixture.sharedIndex.zones[a.key])
-            case .leaveUnclear:
-                XCTAssertEqual((failure as? CKError)?.code, .networkFailure)
-                XCTAssertNotNil(fixture.file(a), "The cache stays until iCloud confirms")
-                XCTAssertEqual(fixture.sharedIndex.work[a.key], .fetch)
-            case .leaveOwned, .deleteJoined:
-                XCTAssertEqual(failure as? CloudPlaylistStoreError, .notEditable)
-                XCTAssertEqual(requests, [0, 0, 0], "Refused locally")
-                XCTAssertNotNil(fixture.file(a))
+                XCTAssertTrue([.left, .replaced, .goneInFeed].contains(scenario))
+            } catch {
+                switch scenario {
+                case .replacedDuringDelete: XCTAssertEqual(error as? CloudPlaylistStoreError, .unexpectedResponse)
+                case .unclear: XCTAssertEqual((error as? CKError)?.code, .networkFailure)
+                case .wrongAccount: XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
+                case .owner, .deleteJoined: XCTAssertEqual(error as? CloudPlaylistStoreError, .notEditable)
+                default: XCTFail("Leave failed: \(scenario)")
+                }
             }
+            let leavesCache = ![.left, .replaced, .goneInFeed].contains(scenario)
+            XCTAssertEqual(fixture.file(id) != nil, leavesCache, "\(scenario)")
+            XCTAssertEqual(fixture.sharedIndex.zones[id.key] != nil, leavesCache, "\(scenario)")
+            if scenario == .replacedDuringDelete {
+                XCTAssertEqual(fixture.file(id)?.share?.recordName, "Share-Replacement")
+                XCTAssertEqual(fixture.file(id)?.summary?.access, .edit)
+            }
+        }
+    }
+
+    func testSharedRenameChecksTheLiveAccountBeforeBothSavesAndCachePublication() async throws {
+        enum ChangePoint: CaseIterable { case rootRead, conflict, saved }
+        for change in ChangePoint.allCases {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let id = Self.sharedA
+            try fixture.cacheShared(id, share: .init(access: .edit))
+            let calls = Calls()
+            var account = fixture.transport
+            account.userName = {
+                await calls.total("switched") > 0 ? "_other" : Fixture.user
+            }
+            var shared = fixture.transport
+            shared.record = { _ in
+                if change == .rootRead { await calls.count("switched") }
+                return Fixture.root(id)
+            }
+            shared.modify = { saves, _, _ in
+                await calls.count("modify")
+                await calls.count("switched")
+                if change == .conflict {
+                    throw CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: Fixture.root(id)])
+                }
+                return ([id.rootID: .success(saves[0])], [:])
+            }
+            let store = fixture.store(account, shared: shared)
+            do {
+                try await store.rename(id: id, title: "New", generation: store.accountGeneration)
+                XCTFail("Rename succeeded under a different account")
+            } catch {
+                XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
+            }
+            let saves = await calls.total("modify")
+            XCTAssertEqual(saves, change == .rootRead ? 0 : 1)
+            XCTAssertEqual(fixture.file(id)?.summary?.title, "Cached")
         }
     }
 
@@ -1149,6 +1248,84 @@ extension CloudPlaylistStoreTests {
         catch { XCTAssertEqual(error as? CloudPlaylistStoreError, .notEditable) }
     }
 
+    func testFirstShareRequiresACompleteSongInventoryAndEveryReparentSave() async throws {
+        enum Case: CaseIterable { case failedRead, missingSave, unrelatedUUID }
+        for scenario in Case.allCases {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let id = fixture.zone
+            let song = Fixture.item(id)
+            let unrelated = CKRecord(recordType: "Other", recordID: .init(recordName: UUID().uuidString, zoneID: id.zoneID))
+            let calls = Calls()
+            var transport = fixture.transport
+            transport.record = { _ in Fixture.root(id) }
+            transport.zoneChanges = { _, _ in
+                var page = Fixture.page([song, unrelated], token: Data([8]))
+                if scenario == .failedRead { page.records[song.recordID] = .failure(CKError(.networkFailure)) }
+                return page
+            }
+            transport.modify = { saves, _, atomic in
+                if atomic { await calls.count("share") }
+                else {
+                    XCTAssertEqual(saves.map(\.recordID), [song.recordID], "Only songs are parented")
+                    if scenario == .missingSave { return ([:], [:]) }
+                }
+                return (Dictionary(uniqueKeysWithValues: saves.map { ($0.recordID, .success($0)) }), [:])
+            }
+            let store = fixture.store(transport)
+            do {
+                _ = try await store.prepareShare(id, generation: store.accountGeneration)
+                XCTAssertEqual(scenario, .unrelatedUUID)
+            } catch {
+                switch scenario {
+                case .failedRead: XCTAssertEqual((error as? CKError)?.code, .networkFailure)
+                case .missingSave: XCTAssertEqual(error as? CloudPlaylistStoreError, .unexpectedResponse)
+                case .unrelatedUUID: XCTFail("Unrelated record prevented sharing")
+                }
+            }
+            let shareSaves = await calls.total("share")
+            XCTAssertEqual(shareSaves, scenario == .unrelatedUUID ? 1 : 0)
+        }
+    }
+
+    func testAtomicShareConflictOnRootRetriesOrReusesTheWinningShare() async throws {
+        for partial in [false, true] {
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            let id = fixture.zone
+            let calls = Calls()
+            let winningRoot = Fixture.root(id)
+            let winningShare = CKShare(rootRecord: winningRoot)
+            winningShare[CKShare.SystemFieldKey.title] = "Cached"
+            var transport = fixture.transport
+            transport.record = { recordID in
+                if recordID == winningShare.recordID { return winningShare }
+                let attempts = await calls.total("atomic")
+                return partial && attempts == 1 ? winningRoot : Fixture.root(id)
+            }
+            transport.zoneChanges = { _, _ in Fixture.page([], token: Data([8])) }
+            transport.modify = { saves, _, atomic in
+                XCTAssertTrue(atomic)
+                let shareID = saves[0].recordID
+                if await calls.count("atomic") == 1 {
+                    let rootError = CKError(.serverRecordChanged)
+                    let shareError = CKError(.batchRequestFailed)
+                    if partial {
+                        let errors = [id.rootID: rootError, shareID: shareError]
+                        throw CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: errors])
+                    }
+                    return ([id.rootID: .failure(rootError), shareID: .failure(shareError)], [:])
+                }
+                return (Dictionary(uniqueKeysWithValues: saves.map { ($0.recordID, .success($0)) }), [:])
+            }
+            let store = fixture.store(transport)
+            let share = try await store.prepareShare(id, generation: store.accountGeneration)
+            let attempts = await calls.total("atomic")
+            XCTAssertEqual(attempts, partial ? 1 : 2)
+            if partial { XCTAssertEqual(share.recordID, winningShare.recordID) }
+        }
+    }
+
     /// The cache never serves a recorded deletion, and one database failing never stops the other's pass.
     func testARecordedDeletionIsNeverServedAndOneDatabaseFailureDoesNotBlockTheOther() async throws {
         let a = Self.sharedA
@@ -1239,6 +1416,12 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(id.owner, "_a")
         let generation = await store.summaries().generation
         _ = try await store.add([song], to: id, generation: generation)
+        let shared = cloud.transport(shared: true)
+        let wrongParent = Fixture.item(id)
+        wrongParent.setParent(Fixture.item(id).recordID)
+        let rejected = try await shared.modify([wrongParent], [], false)
+        do { _ = try rejected.saveResults[wrongParent.recordID]?.get(); XCTFail("A song escaped the shared hierarchy") }
+        catch { XCTAssertEqual((error as? CKError)?.code, .permissionFailure) }
 
         do { try await cloud.add(user: "_c", to: "Mix", items: [song]); XCTFail("A viewer wrote") }
         catch { XCTAssertEqual((error as? CKError)?.code, .permissionFailure) }
@@ -1266,10 +1449,31 @@ extension CloudPlaylistStoreTests {
         let renamed = await store.playlist(id: joinedID).value?.summary.title
         XCTAssertEqual(renamed, "Renamed")
 
-        // A participant never deletes the playlist record, whatever the access.
-        for member in ["_b"] {
-            do { try await cloud.deletePlaylistRecord(user: member, titled: "Renamed"); XCTFail("A participant deleted the playlist record") }
-            catch { XCTAssertEqual((error as? CKError)?.code, .referenceViolation, "As CloudKit refuses a root with songs") }
+        let empty = await cloud.seed(user: "_a", title: "Empty", items: [])
+        await cloud.switchUser("_a")
+        let privateDB = cloud.transport(shared: false)
+        let stale = try await privateDB.record(empty.rootID)
+        try await cloud.add(user: "_a", to: "Empty", items: [song])
+        let candidate = CKShare(rootRecord: stale)
+        let conflicting = try await privateDB.modify([candidate, stale], [], true)
+        let expectedErrors = [(stale.recordID, CKError.Code.serverRecordChanged), (candidate.recordID, .batchRequestFailed)]
+        for (recordID, expected) in expectedErrors {
+            let response = try XCTUnwrap(conflicting.saveResults[recordID])
+            do { _ = try response.get(); XCTFail("The failed batch saved a record") }
+            catch { XCTAssertEqual((error as? CKError)?.code, expected) }
+        }
+        let live = try await privateDB.record(empty.rootID)
+        XCTAssertNil(live.share)
+        do { _ = try await privateDB.record(candidate.recordID); XCTFail("A failed batch left a share") }
+        catch { XCTAssertEqual((error as? CKError)?.code, .unknownItem) }
+        try await cloud.removeFirstSong(user: "_a", from: "Empty")
+        await cloud.share(title: "Empty", with: "_b", access: .edit)
+        await cloud.share(title: "Empty", with: "_c", access: .view)
+        for member in ["_b", "_c"] {
+            for (title, expected) in [("Renamed", CKError.Code.referenceViolation), ("Empty", .permissionFailure)] {
+                do { try await cloud.deletePlaylistRecord(user: member, titled: title); XCTFail("A participant deleted the root") }
+                catch { XCTAssertEqual((error as? CKError)?.code, expected) }
+            }
         }
     }
 }

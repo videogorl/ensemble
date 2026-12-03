@@ -105,6 +105,11 @@ extension MutationCoordinator {
                 return false
             }
             let added = result.saved.count
+            guard added > 0 else {
+                let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
+                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                return false
+            }
             let notAdded = items.count - added
             let heading = created ? "Created \(title)" : "Added to \(title)"
             let count = added == 1 ? "1 song added." : "\(added) songs added."

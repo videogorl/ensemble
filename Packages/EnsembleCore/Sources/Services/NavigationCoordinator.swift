@@ -9,7 +9,7 @@ import Combine
 public final class NavigationCoordinator {
     private static weak var activeAuxiliaryCommandCoordinator: NavigationCoordinator?
     private static weak var activeSceneCoordinator: NavigationCoordinator?
-    private static var pendingExternalSearchDestination: Destination?
+    private static var pendingExternalSearch: (destination: Destination, isCurrent: () -> Bool)?
 
     public enum AuxiliaryPresentation: String, Identifiable {
         case profile
@@ -224,9 +224,10 @@ public final class NavigationCoordinator {
     public static func setActiveSceneCoordinator(_ coordinator: NavigationCoordinator) {
         activeSceneCoordinator = coordinator
 
-        guard let destination = pendingExternalSearchDestination else { return }
-        pendingExternalSearchDestination = nil
-        coordinator.navigateFromExternalSearch(to: destination)
+        guard let pending = pendingExternalSearch else { return }
+        pendingExternalSearch = nil
+        guard pending.isCurrent() else { return }
+        coordinator.navigateFromExternalSearch(to: pending.destination)
         EnsembleLogger.info("SPOTLIGHT_APP: Applied pending Spotlight route to active scene")
     }
 
@@ -250,9 +251,12 @@ public final class NavigationCoordinator {
     }
 
     @discardableResult
-    public static func routeExternalSearchInActiveScene(to destination: Destination) -> Bool {
+    public static func routeExternalSearchInActiveScene(
+        to destination: Destination, ifCurrent isCurrent: @escaping () -> Bool = { true }
+    ) -> Bool {
+        guard isCurrent() else { return false }
         guard let coordinator = activeSceneCoordinator ?? activeAuxiliaryCommandCoordinator else {
-            pendingExternalSearchDestination = destination
+            pendingExternalSearch = (destination, isCurrent)
             return false
         }
 

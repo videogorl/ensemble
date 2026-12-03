@@ -1,7 +1,9 @@
 import CloudKit
+import EnsemblePersistence
 @testable import EnsembleCore
 @testable import EnsembleCloud
 import XCTest
+import os
 
 @MainActor
 final class CloudPlaylistEditTests: XCTestCase {
@@ -81,9 +83,7 @@ final class CloudPlaylistEditTests: XCTestCase {
             let item = CloudPlaylistItem(addedAt: Date(), title: "Song", artist: "Artist", album: "Album", trackNumber: 1, discNumber: 1, durationMs: 1)
             let own = await cloud.seed(user: "user-a", title: "Mine", items: [item])
             let theirs = await cloud.seed(user: "user-b", title: "Theirs", items: [item])
-            await cloud.switchUser("user-b")
-            await cloud.share(title: "Theirs", with: "user-a", access: .edit)
-            await cloud.switchUser(scenario == .signedOut ? nil : "user-a")
+            if scenario == .signedOut { await cloud.switchUser(nil) }
             let service = scenario == .cloudUnavailable
                 ? CloudPlaylistService(store: nil, syncSettings: syncSettings)
                 : CloudPlaylistService(store: cloud.makeStore(directory: folder, isSyncAllowed: { true }), syncSettings: syncSettings)
@@ -104,14 +104,16 @@ final class CloudPlaylistEditTests: XCTestCase {
                         case .offline: throw CKError(.networkFailure)
                         case .removedShare: throw CKError(.unknownItem)
                         case .accountChangesMidJoin: await cloud.switchUser("user-c")
+                        case .joined: await cloud.share(title: "Theirs", with: "user-a", access: .edit, as: "user-b")
                         default: break
                         }
                     }
                 }
             }
+            let generation = service.generation ?? -1
             let expected: CloudPlaylistJoinOutcome = switch scenario {
-            case .joined: .joined(CloudPlaylistID(uuid: theirs.uuid, owner: "user-b"))
-            case .ownerOpensOwnLink: .alreadyOwner(CloudPlaylistID(uuid: own.uuid))
+            case .joined: .joined(CloudPlaylistID(uuid: theirs.uuid, owner: "user-b"), generation: generation)
+            case .ownerOpensOwnLink: .alreadyOwner(own, generation: generation)
             case .notAPlaylistZone: .notASharedPlaylist
             case .syncOff: .syncOff
             case .cloudUnavailable: .cloudUnavailable
@@ -123,6 +125,46 @@ final class CloudPlaylistEditTests: XCTestCase {
             XCTAssertEqual(outcome, expected, "\(scenario)")
             if scenario == .joined { XCTAssertEqual(service.playlists.count, 2, "The joined playlist is listed with the owned one") }
         }
+    }
+
+    func testDeniedAddReportsFailureAndRefreshesAccess() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let syncSettings = SyncSettingsManager()
+        let previous = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previous
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let cloud = CloudPlaylistMemoryCloud(user: "user-a")
+        let service = CloudPlaylistService(store: cloud.makeStore(directory: folder, isSyncAllowed: { true }), syncSettings: syncSettings)
+        let own = await cloud.seed(user: "user-a", title: "Mix", items: [])
+        await cloud.share(title: "Mix", with: "user-b", access: .edit)
+        await cloud.switchUser("user-b")
+        await service.refresh(.launch)
+        let id = CloudPlaylistID(uuid: own.uuid, owner: "user-a")
+        let generation = try XCTUnwrap(service.generation)
+        XCTAssertNotNil(service.editTarget(id: id))
+
+        let stack = CoreDataStack.inMemory()
+        let toasts = ToastCenter()
+        let network = NetworkMonitor()
+        let accounts = AccountManager(keychain: TestKeychain())
+        let sync = SyncCoordinator(
+            accountManager: accounts, libraryRepository: EmptyLibraryRepository(), playlistRepository: EmptyPlaylistRepository(),
+            artworkDownloadManager: EmptyArtworkDownloadManager(), networkMonitor: network,
+            serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: network)
+        )
+        let mutations = MutationCoordinator(
+            repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: toasts,
+            networkMonitor: network, syncCoordinator: sync
+        )
+        await cloud.share(title: "Mix", with: "user-b", access: .view, as: "user-a")
+        let added = await mutations.addToCloudPlaylist([plex("1")], id: id, title: "Mix", service: service, generation: generation)
+        XCTAssertFalse(added)
+        XCTAssertEqual(toasts.currentToast?.style, .error)
+        if service.isRefreshing { await service.refresh(.listOpened) }
+        XCTAssertTrue(service.isViewOnly(id))
     }
 
     /// A joined playlist that its owner stops sharing is announced once, by its title. Leaving it on this device
@@ -161,6 +203,101 @@ final class CloudPlaylistEditTests: XCTestCase {
         XCTAssertEqual(announced, ["Stopped"], "Announced once")
     }
     #endif
+
+    func testJoinCannotAdoptAnAccountThatChangesDuringLaunchOrBeforeRouting() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let syncSettings = SyncSettingsManager()
+        let previous = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previous
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let probing = expectation(description: "Initial account check started")
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        let account = OSAllocatedUnfairLock(initialState: "_accountA")
+        var transport = emptyTransport
+        transport.userName = { account.withLock { $0 } }
+        transport.accountStatus = {
+            if case .terminated = release.yield(()) { return .available }
+            probing.fulfill()
+            for await _ in released {}
+            return .available
+        }
+        let store = CloudPlaylistStore(transport: transport, sharedTransport: emptyTransport, directory: folder)
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
+        let id = CloudPlaylistID(uuid: UUID())
+        let join = Task {
+            await service.join { _, _ in
+                XCTFail("The invite reached a different account")
+                return id
+            }
+        }
+        await fulfillment(of: [probing], timeout: 5)
+        account.withLock { $0 = "_accountB" }
+        store.accountDidChange()
+        release.finish()
+        let outcome = await join.value
+        XCTAssertEqual(outcome, .accountChanged)
+        await service.refresh(.launch)
+
+        let generation = try XCTUnwrap(service.generation)
+        let destination = NavigationCoordinator.Destination.cloudPlaylist(id: id)
+        let routed = NavigationCoordinator.routeExternalSearchInActiveScene(to: destination) {
+            service.isCurrent(generation: generation)
+        }
+        XCTAssertFalse(routed, "The route waits for activation")
+        store.accountDidChange()
+        let scene = NavigationCoordinator()
+        NavigationCoordinator.setActiveSceneCoordinator(scene)
+        defer { NavigationCoordinator.clearActiveSceneCoordinator(scene) }
+        XCTAssertEqual(scene.externalRouteSequence, 0)
+    }
+
+    func testPushDuringThrottledPassRunsAfterBackoff() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let syncSettings = SyncSettingsManager()
+        let previous = syncSettings.isMasterSyncEnabled
+        syncSettings.isMasterSyncEnabled = true
+        defer {
+            syncSettings.isMasterSyncEnabled = previous
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let first = expectation(description: "First fetch is in progress")
+        let second = expectation(description: "Push fetch ran after backoff")
+        let (released, release) = AsyncStream.makeStream(of: Void.self)
+        var transport = emptyTransport
+        transport.databaseChanges = { _ in
+            switch release.yield(()) {
+            case .terminated:
+                second.fulfill()
+                return ([], [], Data([1]), false)
+            default:
+                first.fulfill()
+                for await _ in released {}
+                throw CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 0.15])
+            }
+        }
+        let store = CloudPlaylistStore(transport: transport, sharedTransport: emptyTransport, directory: folder)
+        let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
+        let refresh = Task { await service.refresh(.launch) }
+        await fulfillment(of: [first], timeout: 5)
+        service.scheduleRefresh(.push)
+        release.finish()
+        await fulfillment(of: [second], timeout: 5)
+        await refresh.value
+    }
+
+    private var emptyTransport: CloudPlaylistTransport {
+        CloudPlaylistTransport(
+            accountStatus: { .available }, userName: { "_user" },
+            databaseChanges: { _ in ([], [], Data([1]), false) },
+            zoneChanges: { _, _ in .init(records: [:], token: Data([1])) },
+            record: { _ in throw CKError(.unknownItem) },
+            saveZone: { _ in }, deleteZone: { _ in }, modify: { _, _, _ in ([:], [:]) },
+            acceptShare: { _ in }, saveSubscription: {}
+        )
+    }
 
     private func plex(_ id: String, title: String = "Song", album: String = "Album", server: String = "srv") -> Track {
         Track(id: id, key: "/library/metadata/\(id)", title: title, artistName: "Artist", albumName: album,
