@@ -165,6 +165,8 @@ protocol ReelPlaybackHosting: AnyObject {
 protocol ReelAudioSessionManaging: AnyObject {
     /// `onDisturbed` fires when anything unusual happens to the session: an interruption begins or the route changes.
     func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void)
+    /// Whether the ring/silent switch is on silent; nil when it cannot be told (not iOS, or the probe failed).
+    func silentSwitchIsOn() async -> Bool?
     /// Plays even with the silent switch on, without taking over Now Playing.
     func allowOverSilentSwitch()
     /// Stops overriding the session. `restorePrevious` puts back the category the app had before the reel; it is
@@ -185,6 +187,8 @@ public final class ReelAudioController {
     /// app left the screen): the reel is silent for the rest of the viewing, forgets its resume and leaves the
     /// queue and its audio session alone.
     public private(set) var queueTookOver = false
+    /// The silent switch is on and the reel has not been told to play over it, so nothing can be heard.
+    public private(set) var isSilencedBySwitch = false
     /// Whether the speaker can do anything.
     public var canPlaySound: Bool { phase == .active && !queueTookOver }
 
@@ -211,6 +215,7 @@ public final class ReelAudioController {
     /// The app is inactive (Control Center, a call banner): the clip waits, and the reel goes on when it is back.
     @ObservationIgnored private var isSuspended = false
     @ObservationIgnored private var sessionReleased = false
+    @ObservationIgnored private var playsOverSwitch = false
     @ObservationIgnored private var previewToken: UUID?
     @ObservationIgnored private var pending: ReelClipPlaying?
     @ObservationIgnored private var clipLimit: Task<Void, Never>?
@@ -240,6 +245,7 @@ public final class ReelAudioController {
         summary.queueWasPlaying = previewToken != nil
         session.begin(onVolumeUp: { [weak self] in self?.volumeUp() }, onDisturbed: { [weak self] in self?.abandon() })
         watchQueue()
+        checkSilentSwitch()
     }
 
     /// The songs to try for the page now showing, in order: the first that can be played plays. None fades the
@@ -270,6 +276,8 @@ public final class ReelAudioController {
     public func setSuspended(_ suspended: Bool) {
         isSuspended = suspended
         applyPause()
+        // The switch may have been flipped while the app was away.
+        if !suspended { checkSilentSwitch() }
     }
 
     private func applyPause() {
@@ -284,8 +292,18 @@ public final class ReelAudioController {
 
     public func toggleMute() {
         guard canPlaySound else { return }
+        // With the switch on silent the speaker shows as off; tapping it plays over the switch.
+        if isSilencedBySwitch {
+            isSilencedBySwitch = false
+            playsOverSwitch = true
+            session.allowOverSilentSwitch()
+            return
+        }
         isMuted.toggle()
-        if !isMuted { session.allowOverSilentSwitch() }
+        if !isMuted {
+            playsOverSwitch = true
+            session.allowOverSilentSwitch()
+        }
         applyVolume(over: 0.15)
     }
 
@@ -405,8 +423,20 @@ public final class ReelAudioController {
 
     // MARK: - The queue and the volume buttons
 
+    /// One probe, at the start and when the app comes back: not while the reel is already playing over the switch.
+    private func checkSilentSwitch() {
+        guard canPlaySound, !playsOverSwitch else { return }
+        Task { [weak self, session] in
+            let silent = await session.silentSwitchIsOn()
+            guard let self, self.canPlaySound, !self.playsOverSwitch, let silent else { return }
+            self.isSilencedBySwitch = silent
+        }
+    }
+
     private func volumeUp() {
         guard canPlaySound else { return }
+        isSilencedBySwitch = false
+        playsOverSwitch = true
         session.allowOverSilentSwitch()
         if isMuted {
             isMuted = false
@@ -604,6 +634,54 @@ final class ReelAudioSession: ReelAudioSessionManaging {
         ]
     }
 
+    /// Times a short silent system sound. System sounds follow the ring/silent switch (they are muted on silent and
+    /// then complete at once) and play outside the app's audio session, so the probe neither ducks nor interrupts
+    /// the queue or a clip, and a sound of zeros is inaudible on a switch that is off. About 0.15 s of sound that
+    /// finishes in under half that is taken as silent; the cut-off sits well between "immediately" and "0.15 s".
+    func silentSwitchIsOn() async -> Bool? {
+        guard let url = Self.silentSoundURL() else { return nil }
+        var soundID: SystemSoundID = 0
+        guard AudioServicesCreateSystemSoundID(url as CFURL, &soundID) == kAudioServicesNoError else { return nil }
+        defer { AudioServicesDisposeSystemSoundID(soundID) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        let finished = await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await withCheckedContinuation { continuation in
+                AudioServicesPlaySystemSoundWithCompletion(soundID) { continuation.resume(returning: true) }
+            } }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(1))
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        guard finished else { return nil }
+        let elapsed = start.duration(to: clock.now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        let silent = seconds < Self.silentSoundLength / 2
+        EnsembleLogger.info("Reel audio: silent switch probe took \(String(format: "%.3f", seconds)) s, switch is \(silent ? "on silent" : "off")")
+        return silent
+    }
+
+    private static let silentSoundLength = 0.15
+
+    /// A tiny mono 8 kHz PCM WAV of zeros, written once to the temporary directory.
+    private static func silentSoundURL() -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ensemble-reel-silence.wav")
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        let samples = Int(8000 * silentSoundLength)
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + samples * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
+        append(UInt32(8000)); append(UInt32(16000)); append(UInt16(2)); append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); append(UInt32(samples * 2))
+        data.append(Data(count: samples * 2))
+        return (try? data.write(to: url, options: .atomic)) != nil ? url : nil
+    }
+
     func allowOverSilentSwitch() {
         guard !overridesSwitch else { return }
         overridesSwitch = true
@@ -629,6 +707,7 @@ final class ReelAudioSession: ReelAudioSessionManaging {
 @MainActor
 final class ReelAudioSession: ReelAudioSessionManaging {
     func begin(onVolumeUp: @escaping @MainActor () -> Void, onDisturbed: @escaping @MainActor () -> Void) {}
+    func silentSwitchIsOn() async -> Bool? { nil }
     func allowOverSilentSwitch() {}
     func end(restorePrevious: Bool) {}
 }

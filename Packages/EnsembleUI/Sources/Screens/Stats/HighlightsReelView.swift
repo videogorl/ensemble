@@ -377,13 +377,13 @@ struct HighlightsReelView: View {
                     Spacer()
                     if let audio {
                         Button { audio.toggleMute() } label: {
-                            Image(systemName: audio.canPlaySound && !audio.isMuted ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            Image(systemName: audio.canPlaySound && !audio.isMuted && !audio.isSilencedBySwitch ? "speaker.wave.2.fill" : "speaker.slash.fill")
                                 .font(.body.weight(.semibold))
                                 .foregroundColor(.white.opacity(audio.canPlaySound ? 1 : 0.5))
                         }
                         .reelToolbarButtonStyle()
                         .disabled(!audio.canPlaySound)
-                        .accessibilityLabel(!audio.canPlaySound ? "Sound off" : audio.isMuted ? "Unmute" : "Mute")
+                        .accessibilityLabel(!audio.canPlaySound ? "Sound off" : (audio.isMuted || audio.isSilencedBySwitch) ? "Unmute" : "Mute")
                         .accessibilityIdentifier(StatsIdentifiers.highlightsSound)
                     }
                     Button { dismiss() } label: {
