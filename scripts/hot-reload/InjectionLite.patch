@@ -1,0 +1,279 @@
+diff --git a/Package.swift b/Package.swift
+index 78f32af..cd5abcf 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -13,0 +14 @@ let package = Package(
++            type: .dynamic,
+diff --git a/Sources/InjectionImplC/InjectionBoot.mm b/Sources/InjectionImplC/InjectionBoot.mm
+index b78644b..f7cc432 100644
+--- a/Sources/InjectionImplC/InjectionBoot.mm
++++ b/Sources/InjectionImplC/InjectionBoot.mm
+@@ -23,0 +24 @@ const char *_insetting(NSString *name);
++void ensemble_hot_reload_start(void);
+@@ -75,5 +76 @@ const char *_insetting(NSString *name) {
+-    // If InjectionLite class present, start it up.
+-    static NSObject *singleton;
+-    if (objc_getClass("InjectionNext")) return;
+-    if (Class InjectionLite = objc_getClass("InjectionLite"))
+-        singleton = [[InjectionLite alloc] init];
++    ensemble_hot_reload_start();
+diff --git a/Sources/InjectionLite/FileWatcher.swift b/Sources/InjectionLite/FileWatcher.swift
+index 52c96ca..09c921f 100644
+--- a/Sources/InjectionLite/FileWatcher.swift
++++ b/Sources/InjectionLite/FileWatcher.swift
+@@ -20,2 +19,0 @@ public class FileWatcher: NSObject {
+-    public static var INJECTABLE_PATTERN = try! NSRegularExpression(
+-        pattern: "[^~]\\.(mm?|cpp|swift|storyboard|xib|o)$")
+@@ -24,15 +22,2 @@ public class FileWatcher: NSObject {
+-    static let logsPref = "HotReloadingBuildLogsDir", basePref = "appObjectBase"
+-    static let defaultLog = UserDefaults.standard.string(forKey: logsPref)
+-    static var derivedLog = defaultLog {
+-        didSet {
+-            UserDefaults.standard.set(derivedLog, forKey: logsPref)
+-        }
+-    }
+-    static let defaultBase = UserDefaults.standard.string(forKey: basePref)
+-    static var objectsBase = defaultBase {
+-        didSet {
+-            UserDefaults.standard.set(objectsBase, forKey: basePref)
+-            print(APP_PREFIX+" Received objectsBase: "+objectsBase!)
+-        }
+-    }
+-    static var objectBases = Set<String>([defaultBase ?? "nil"])
++    static var derivedLog: String?
++    static var objectBases = Set<String>()
+@@ -43,5 +27,0 @@ public class FileWatcher: NSObject {
+-    #if SWIFT_PACKAGE
+-    var eventsToBackdate: UInt64 = 10_000
+-    #else
+-    var eventsToBackdate: UInt64 = 50_000
+-    #endif
+@@ -82 +62,2 @@ public class FileWatcher: NSObject {
+-                     if (flag & (kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified)) != 0 {
++                     if (flag & (kFSEventStreamEventFlagItemRenamed | kFSEventStreamEventFlagItemModified |
++                                kFSEventStreamEventFlagItemInodeMetaMod)) != 0 {
+@@ -108,6 +88,0 @@ public class FileWatcher: NSObject {
+-    func restart() {
+-        //eventsStart = FSEventStreamEventId(kFSEventStreamEventIdSinceNow)
+-        FSEventStreamStop(fileEvents)
+-        initStream(eventsStart)
+-    }
+-
+@@ -115,55 +90,2 @@ public class FileWatcher: NSObject {
+-        #if !INJECTION_III_APP
+-        let eventId = FSEventStreamGetLatestEventId(fileEvents)
+-        if eventId != kFSEventStreamEventIdSinceNow &&
+-            eventsStart == kFSEventStreamEventIdSinceNow {
+-            eventsStart = eventId
+-            FSEventStreamStop(fileEvents)
+-            initStream(max(0, eventsStart-eventsToBackdate))
+-            return
+-        }
+-        #endif
+-
+-        var changed = Set<String>()
+-        for path in changes {
+-            guard let path = path as? String else { continue }
+-            if path.hasSuffix(".o") {
+-                let base = URL(fileURLWithPath: path)
+-                    .deletingLastPathComponent()
+-                if base.lastPathComponent == Reloader.arch,
+-                   strstr(path, APP_NAME) == nil {
+-                    if Self.objectsBase != base.path {
+-                        Self.objectsBase = base.path
+-                    }
+-                    if !Self.objectBases.contains(base.path) {
+-                        Self.objectBases.insert(base.path)
+-                    }
+-                }
+-                continue
+-            }
+-            #if !INJECTION_III_APP
+-            if path.hasSuffix(".xcactivitylog") &&
+-                strstr(path, "/Logs/Build/") != nil &&
+-                strstr(path, APP_NAME) == nil {
+-                // New custom DerivedData takes precedence
+-                if (strstr(path, "/Xcode/DerivedData/") == nil ||
+-                    Self.derivedLog == Self.defaultLog ||
+-                    Self.derivedLog?.contains("/Xcode/DerivedData/") != false) {
+-                    print(APP_PREFIX+" Setting derivedLog: "+path)
+-                    Self.derivedLog = path
+-                }
+-            }
+-            if eventId <= eventsStart { continue }
+-            #endif
+-
+-            if Self.INJECTABLE_PATTERN.firstMatch(in: path, range:
+-                        NSMakeRange(0, path.utf16.count)) != nil  &&
+-                path.range(of: "DerivedData/|InjectionProject/|.DocumentRevisions-|@__swiftmacro_|main.mm?$",
+-                            options: .regularExpression) == nil &&
+-                FileManager.default.fileExists(atPath: path as String) {
+-                changed.insert(path)
+-            }
+-        }
+-
+-        if changed.count != 0 {
+-            callback(Array(changed))
+-        }
++        let changed = Set(changes.compactMap { $0 as? String })
++        callback(Array(changed))
+@@ -212,0 +135 @@ func FSEventStreamStart(_ streamRef: FSEventStreamRef) -> Bool
++let kFSEventStreamEventFlagItemInodeMetaMod = 0x400
+diff --git a/Sources/InjectionLite/InjectionBase.swift b/Sources/InjectionLite/InjectionBase.swift
+index 8620c64..ffac239 100644
+--- a/Sources/InjectionLite/InjectionBase.swift
++++ b/Sources/InjectionLite/InjectionBase.swift
+@@ -29,30 +29,3 @@ open class InjectionBase: NSObject {
+-        #if !targetEnvironment(simulator) && !os(macOS)
+-        log(APP_NAME+": can only be used in the simulator or unsandboxed macOS")
+-        #endif
+-        let home = NSHomeDirectory()
+-            .replacingOccurrences(of: #"(/Users/[^/]+).*"#, with: "$1",
+-                                  options: .regularExpression)
+-        var dirs = [home]
+-        if let bazelWorkspace = getenv(BUILD_WORKSPACE_DIRECTORY) {
+-            dirs = [String(cString: bazelWorkspace)]
+-        }
+-        if let extra = getenv(INJECTION_DIRECTORIES) ??
+-                       getenv(INJECTION_PROJECT_ROOT) {
+-            let library = home+"/Library"
+-            dirs = String(cString: extra).components(separatedBy: ",")
+-                .map { $0.replacingOccurrences(of: #"^~"#,
+-                   with: home, options: .regularExpression) } // expand ~ in paths
+-            if FileWatcher.derivedLog == nil &&
+-                dirs.allSatisfy({ $0 != home && !$0.hasPrefix(library) }) {
+-                log("⚠️ \(INJECTION_DIRECTORIES) should contain ~/Library")
+-                dirs.append(library)
+-            }
+-        }
+-
+-        fileWatch(dirs: dirs)
+-    }
+-
+-    func fileWatch(dirs: [String]) {
+-        let isVapor = Reloader.injectionQueue != .main
+-        watcher = FileWatcher(roots: dirs, callback: { filesChanged in
+-            for file in filesChanged where !file.hasSuffix(".lock") {
++        guard let session = HotReloadSession.shared else { return }
++        watcher = FileWatcher(roots: [session.root.path], callback: { filesChanged in
++            for file in filesChanged.sorted() where session.shouldInject(file) {
+@@ -61,6 +34,2 @@ open class InjectionBase: NSObject {
+-        }, runLoop: isVapor ? CFRunLoopGetCurrent() : nil)
+-        log(APP_NAME+": Watching for source changes under " +
+-            dirs.map { $0+"/..." }.joined(separator: ", "))
+-        if isVapor {
+-            CFRunLoopRun()
+-        }
++        })
++        session.emit("watching")
+diff --git a/Sources/InjectionLite/InjectionLite.swift b/Sources/InjectionLite/InjectionLite.swift
+index 937b41d..6e9ef80 100644
+--- a/Sources/InjectionLite/InjectionLite.swift
++++ b/Sources/InjectionLite/InjectionLite.swift
+@@ -18 +17,0 @@ open class InjectionLite: InjectionBase {
+-    static var cacheLock = os_unfair_lock()
+@@ -23,10 +22,11 @@ open class InjectionLite: InjectionBase {
+-        _ = Self.cacheLock
+-        os_unfair_lock_lock(&Self.cacheLock)
+-        let usingCached = recompiler.longTermCache[source] != nil
+-        if let dylib = recompiler.recompile(source: source, dylink: true),
+-           let (image, classes) = reloader.loadAndPatch(in: dylib) {
+-            reloader.sweeper.sweepAndRunTests(image: image, classes: classes)
+-        } else if usingCached { // Try again once, after reparsing logs.
+-            recompiler.writeToCache(removing: source)
+-            os_unfair_lock_unlock(&Self.cacheLock)
+-            return inject(source: source)
++        guard let session = HotReloadSession.shared,
++              let attempt = session.begin(source) else { return }
++        var compiled = false
++        var diagnostics: String?
++        Recompiler.onCompilationEvent = { _, status, detail in
++            if status == "compiled" {
++                compiled = true
++                session.emit("compiled", attempt: attempt)
++            } else if status == "failed" {
++                diagnostics = detail
++            }
+@@ -34 +34,14 @@ open class InjectionLite: InjectionBase {
+-        os_unfair_lock_unlock(&Self.cacheLock)
++        defer { Recompiler.onCompilationEvent = nil }
++
++        guard let dylib = recompiler.recompile(source: source, dylink: true) else {
++            session.emit(compiled ? "load_failed" : "compile_failed", attempt: attempt,
++                         diagnostics: diagnostics ?? (compiled ? "Linking the reload dylib failed." :
++                             "No usable compiler command. Rebuild in hot reload mode."))
++            return
++        }
++        guard let (image, classes) = reloader.loadAndPatch(in: dylib) else {
++            session.emit("load_failed", attempt: attempt, diagnostics: "Loading the reload dylib failed.")
++            return
++        }
++        reloader.sweeper.sweepAndRunTests(image: image, classes: classes)
++        session.emit("reloaded", attempt: attempt)
+diff --git a/Sources/InjectionLite/LogParser.swift b/Sources/InjectionLite/LogParser.swift
+index 240e4f5..a2c6be2 100644
+--- a/Sources/InjectionLite/LogParser.swift
++++ b/Sources/InjectionLite/LogParser.swift
+@@ -23,51 +23,2 @@ struct LogParser: LiteParser {
+-        guard let logsDir = FileWatcher.derivedLog.flatMap({
+-            URL(fileURLWithPath: $0)
+-                .deletingLastPathComponent().path
+-                .replacingOccurrences(of: "$", with: "\\$")
+-        }) else {
+-            log("⚠️ Logs dir not initialised. Edit a file and build your project.")
+-            return nil
+-        }
+-        // Escape "difficult" characters for shell.
+-        let isSwift = source.hasSuffix(".swift")
+-        let triplesc = #"\\\\\\$1"#, escaped = source
+-            .replacingOccurrences(of: #"([ '(){}])"#, with: triplesc,
+-                                  options: .regularExpression)
+-            .replacingOccurrences(of: #"([$*&])"#, with: #"\\\\"#+triplesc,
+-                                  options: .regularExpression)
+-        let option = isSwift ? "-primary-file" : "-c"
+-        let platformRestrict = isSwift && platformFilter != "" ?
+-            "| /usr/bin/grep \(platformFilter)" : "",
+-            scanner = """
+-            cd "\(logsDir)" && for log in `/bin/ls -t *.xcactivitylog`; do \
+-                if /usr/bin/gunzip <$log | /usr/bin/tr '\\r' '\\n' | \
+-                    /usr/bin/grep -v builtin-ScanDependencies | /usr/bin/grep -v llvmcas:// | \
+-                    /usr/bin/grep " \(option) \(escaped) " \(platformRestrict); \
+-                then echo $log && exit; fi; done
+-            """,
+-            xCode26_3 = """
+-            cd "\(logsDir)" && for log in `/bin/ls -t *.xcactivitylog`; do \
+-                if /usr/bin/gunzip <$log | /usr/bin/tr '\\r' '\\n' | \
+-                    /usr/bin/grep "\(Self.builtinSwiftCompile)" | \
+-                    /usr/bin/grep " -module-name \(Reloader.appName) " \(platformRestrict); \
+-                then exit; fi; exit; done
+-            """
+-
+-        let scanning = Popen(cmd: scanner)
+-        guard let command = scanning?.readLine() ?? (getenv("NO_BUILTIN") == nil ?
+-               Popen(cmd: xCode26_3)?.readLine() : nil) else {
+-            log("Log scanning failed: "+scanner)
+-            if !logsDir.contains(Reloader.appName) {
+-                log("⚠️ logsDir seems to be incorrect. Modify a file and rebuild.")
+-            }
+-            log("ℹ️ With Xcode 16.3+, have you tried adding build setting \(EMIT_FRONTEND_COMMAND_LINES)?")
+-            return nil
+-        }
+-
+-        found = (logsDir, scanning)
+-        if command.contains(Self.builtinSwiftCompile) {
+-            return command
+-        }
+-
+-        return makeSinglePrimary(source: source, command) +
+-            (isSwift ? "" : " -Xclang -fno-validate-pch")
++        guard let command = HotReloadSession.shared?.command(for: source) else { return nil }
++        return makeSinglePrimary(source: source, command)
+diff --git a/Sources/InjectionLite/Recompiler.swift b/Sources/InjectionLite/Recompiler.swift
+index aa08f53..6c8fb53 100644
+--- a/Sources/InjectionLite/Recompiler.swift
++++ b/Sources/InjectionLite/Recompiler.swift
+@@ -172 +172 @@ public struct Recompiler {
+-            Self.onCompilationEvent?(fileName, "failed", "compilation error")
++            Self.onCompilationEvent?(fileName, "failed", errors)
+@@ -291,0 +292 @@ public struct Recompiler {
++            Self.onCompilationEvent?(objectFile, "failed", errors)

@@ -91,6 +91,30 @@ Keep architecture in `architecture`, UI mechanics in `ui-conventions`, test
 selection in `testing`, active limitations in `known-issues`, and investigations
 in `docs/investigations/`.
 
+## iOS Simulator Hot Reload
+
+Use a dedicated simulator and a trusted Git worktree. On the Mac hosting that
+simulator, prepare once with `python3 scripts/hot_reload.py prepare --udid <UUID>`.
+With the simulator booted, run `python3 scripts/hot_reload.py launch --run-dir <run-dir>`
+using the directory printed by prepare. With Device MCP running, add
+`--device-mcp`. From a Device MCP client, run `install`, pass the raw
+`launch-env.json` values as `launch_app.environment` with `relaunch: true`, then
+run `warmup` with that same run directory.
+Wait for “Warmup complete” before making the first edit.
+
+Save an existing Swift file, then run
+`python3 scripts/wait_for_hot_reload.py --run-dir <run-dir> <file.swift>`.
+It reports reload timing, compiler locations, or a timeout. The run directory
+contains `events.jsonl`, `build.log`, and `Build.xcresult`. Confirm the changed
+UI in the simulator after a successful event. Refresh recreates the SwiftUI
+scene content, so transient navigation and view state can reset.
+
+Hot reload layout and styling edits that keep view types compatible, existing
+method bodies, and logic that runs on the next call. Rebuild for stored
+properties, enum cases, function signatures, generics or changed view types,
+assets, `Package.swift`, macros, and final PR verification. The separately
+built InjectionLite dylib runs only in the explicit simulator launch mode.
+
 ## Verification
 
 Search existing coverage first. Add no test by default. Add one focused

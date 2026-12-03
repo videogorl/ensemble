@@ -18,6 +18,7 @@
 		E0F200000000000000000265 /* TVSharedPlaylistUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F200000000000000000165 /* TVSharedPlaylistUITests.swift */; };
 		9926CB082F43A106004A19A3 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9926CB072F43A106004A19A3 /* AppIcon.icon */; };
 		E0001001 /* EnsembleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001000 /* EnsembleApp.swift */; };
+		E00010F1 /* SimulatorHotReload.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00010F0 /* SimulatorHotReload.swift */; };
 		E0001003 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001002 /* AppDelegate.swift */; };
 		E0001005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E0001004 /* Assets.xcassets */; };
 		E0001007 /* IntentHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001010 /* IntentHandler.swift */; };
@@ -175,6 +176,7 @@
 		E0000003 /* EnsembleSiriIntentsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = EnsembleSiriIntentsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0000004 /* EnsembleUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EnsembleUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E0001000 /* EnsembleApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnsembleApp.swift; sourceTree = "<group>"; };
+		E00010F0 /* SimulatorHotReload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorHotReload.swift; sourceTree = "<group>"; };
 		E0001002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		E0001004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E0001006 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -424,6 +426,7 @@
 			isa = PBXGroup;
 			children = (
 				E0001000 /* EnsembleApp.swift */,
+				E00010F0 /* SimulatorHotReload.swift */,
 				E0001050 /* AppLogger.swift */,
 				E0001002 /* AppDelegate.swift */,
 				E0001040 /* AppDelegate+LaunchPipeline.swift */,
@@ -900,6 +903,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E0001001 /* EnsembleApp.swift in Sources */,
+				E00010F1 /* SimulatorHotReload.swift in Sources */,
 				E0001051 /* AppLogger.swift in Sources */,
 				E0001003 /* AppDelegate.swift in Sources */,
 				E0001041 /* AppDelegate+LaunchPipeline.swift in Sources */,

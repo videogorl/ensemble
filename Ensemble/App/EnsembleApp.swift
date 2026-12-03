@@ -70,7 +70,7 @@ struct EnsembleApp: App {
 
     var body: some Scene {
         WindowGroup {
-            rootContent
+            sceneContent
                 .installGlobalToastWindow(toastCenter: AppRoot.container.toastCenter)
                 // After the toast installer, so its window host also gets the container.
                 .environment(AppRoot.container)
@@ -218,6 +218,19 @@ struct EnsembleApp: App {
             height: EnsembleScaffold.AuxiliaryWindow.Configuration.downloads.idealHeight
         )
         .windowResizability(.contentSize)
+        #endif
+    }
+
+    @ViewBuilder
+    private var sceneContent: some View {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator) && ENSEMBLE_HOT_RELOAD
+        if ProcessInfo.processInfo.environment["ENSEMBLE_HOT_RELOAD_DIR"] != nil {
+            SimulatorHotReload { rootContent }
+        } else {
+            rootContent
+        }
+        #else
+        rootContent
         #endif
     }
 
