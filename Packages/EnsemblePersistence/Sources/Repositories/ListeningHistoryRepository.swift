@@ -167,7 +167,7 @@ public protocol ListeningHistoryRepositoryProtocol: Sendable {
     func count() async throws -> Int
     /// Stores the listens for plays a running play count gained in each window (see `CountDelta`):
     /// one row per added play, less the completed Ensemble plays that finished in that window, counted
-    /// in the same write. Rows dated at or before `clearedAt` are dropped. Returns how many rows were added.
+    /// in the same write. A window that starts before `clearedAt`, or a play dated at or before it, writes nothing. Returns how many rows were added.
     func importCountDeltas(
         sourceCompositeKey: String,
         _ deltas: [CountDelta],
@@ -554,7 +554,8 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             )
             let plays = Dictionary(grouping: try context.fetch(request), by: \.trackKey)
             var records: [ListenRecord] = []
-            for delta in deltas where cutoff.map({ delta.playedAt > $0 }) ?? true {
+            // A window that starts before the cutoff mixes cleared and later plays: it writes nothing.
+            for delta in deltas where cutoff.map({ delta.since >= $0 && delta.playedAt > $0 }) ?? true {
                 let own = (plays[delta.trackKey] ?? []).filter { play in
                     let finished = play.startedAt.addingTimeInterval(max(play.secondsListened, 0))
                     return finished >= delta.since && finished <= delta.until

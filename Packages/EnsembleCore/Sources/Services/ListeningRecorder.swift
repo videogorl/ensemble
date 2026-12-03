@@ -112,12 +112,12 @@ final class ListeningRecorder {
     func clearHistory() async throws {
         // The cutoff and the dropped listen change together, before the first suspension, so no play
         // that began before the cutoff can be recorded after it: the writer refuses those too.
-        let cutoff = now()
-        SettingsManager.setListeningHistoryClearedAt(cutoff, in: defaults)
+        let cutoff = SettingsManager.setListeningHistoryClearedAt(now(), in: defaults)
         active = nil
         await lastWrite?.value
+        // Published before the rows go, so a quit in between still tells the other devices.
+        await sync?.cleared(at: cutoff)
         try await repository.deleteListens(startedThrough: cutoff)
-        await sync?.cleared()
     }
 
     /// The listen ended: the track stopped, finished, or was replaced.

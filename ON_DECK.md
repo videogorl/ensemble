@@ -27,22 +27,32 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: keep the existing pause reason when already paused; add a coordinator test.
 
 ## Confirmed: Listening iCloud sync is switched off pending a Clear redesign (2026-12-02)
+## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
-`ListeningSyncService.isAvailable = false` stops `CloudSyncService` from making the listening service or store, so
-nothing touches the `EnsembleListening` zone. An existing zone, its records, the persisted `listening-cloud.json` and
-any pending `EnsembleListening` changes in the settings engine state are left as they are. Redesign Clear around a
-per-device cleared-at marker before switching it on, and decide what to do with that file. Open review findings
-(from the re-review, not fixed):
+Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
+(see `stats-plan.md` 4.4). Not fixed, by decision or because it needs real CloudKit:
 
-- A stale pre-Clear payload can be handed to CloudKit when a Clear lands while a batch is being built (the batch's
-  rows are read before the Clear and sent after it).
-- A queued delete can be consumed by, or applied to, another iCloud account after an account change.
-- A restored app-data snapshot can delete the original phone's records: `listening-cloud.json` and the author id
-  are not scoped to the account or the install.
-- Same-day delete then save ordering in the engine state is not proven.
-- A direct zone read (`fetchChanges`) can commit rows across an account or zone reset.
-- A synced upsert keeps old names on another device: another device's later correction is applied, but its older
-  copy can restore an old name until the next library sync.
+- A synced upsert keeps an old name on another device: that device's later correction is applied, but its older
+  copy can restore an old name until the next library sync. Left as is.
+- A device whose clock is far ahead can Clear "now" for everyone, and a future-dated marker gives devices different
+  boundaries (each reads it as its own now). Only if a wrong-clock device shows up.
+- The `ListeningCleared` and `ListeningDay` record types exist only in the development schema until the first save
+  creates them; deploy the schema to production in the CloudKit dashboard before a TestFlight or release build.
+- A marker the server refuses for a reason a retry will not fix is parked until the next start, in memory only.
+- Never run against CloudKit; the two-device checks are in the physical-device backlog.
+
+## Suspected: Listening iCloud sync: rare cases left open (2026-12-02)
+
+Left on purpose (Felicity: too in the weeds for the first release); each is a scenario, not a seen failure.
+
+- A direct read or a batch can commit across an account or zone reset that happens in the middle of one write.
+- A restored install with a copied author id can pair a stale payload with a fresh change tag.
+- Dedupe of an incoming play can delete a nearby imported row (existing double-count behaviour).
+- Plex `viewedAt` versus the start time at the Clear boundary may keep or drop one play (hypothesis).
+- Mixed versions: an older sync-enabled development build still installed somewhere can delete day records and
+  ignores the marker. Only Felicity's own devices ever ran one; update them all before relying on sync.
+- Request and record byte-size limits for very large days are only partly handled (900 KB payload cap, 4 MB batch).
+- `.userDeletedZone` and encrypted-data resets of the account's CloudKit data are not handled specially.
 
 ## Confirmed: the EnsembleCore tests don't compile for iOS (2026-11-30)
 
@@ -1427,13 +1437,8 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   (a background launch creates the audio engine and publishes a paused state before any foreground scene).
   Could be an iOS 27 bug.
 
-## Suspected: queued Clear deletes can be spent on another account (listening sync)
+## Suspected: listening sync waits for a readable author id (listening sync)
 
-- Evidence: deletes queued before an account switch are kept so signing back in finishes them, but on the new
-  account the same record names fail with `zoneNotFound` (or succeed on a same-named record) and are then counted as
-  done. Impact: the old account's records for those days can stay after switching back; the new account is
-  unaffected unless it holds records under this device's id. Next step: key the queued deletes by account (the
-  engine does not expose the user record ID cheaply) if two-account use shows up.
 - Listening sync stays off for a launch when the Keychain cannot be read before first unlock and no id is known;
   it starts on the next launch. Fine unless launches before first unlock are common.
 
