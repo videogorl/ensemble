@@ -1764,3 +1764,19 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   the log after Pause and appeared only once the next track started. Impact: a play followed by Pause and quit
   may never be recorded, and it reaches other devices late. Next step: check whether quit, background and a
   long pause flush the open play; if not, flush on pause after the same threshold a track change uses.
+
+## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
+
+- Evidence: the seeded Stats fixture test (`EnsembleUITests/StatsFixtureUITests.swift`) picked All, opened a top
+  album or artist, went back, and found Stats on Week; the test works around it. Not seen in today's phone check,
+  which did not look for it.
+- Impact: the chosen range is lost on a common path. Next step: launch with `-EnsembleAutomationFixture stats`,
+  pick Year, open and close a top album, and read the range; if it resets, check where `StatsViewModel` is
+  recreated on return.
+
+## Confirmed: the Stats fixture does not reach Insights (2026-12-03)
+
+- Evidence: under `-EnsembleAutomationFixture stats` the "See All" insights teaser was never found, so the
+  fixture test for Insights was removed. Unknown whether the fixture yields no insight cards or the list is slow.
+- Impact: Insights has no seeded coverage. Next step: log the insight card count at load under the fixture, or
+  add a debug route straight to Insights.
