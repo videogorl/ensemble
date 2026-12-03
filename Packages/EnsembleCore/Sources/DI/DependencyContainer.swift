@@ -47,11 +47,13 @@ public final class DependencyContainer: @unchecked Sendable {
     public let backgroundRefreshCoordinator: BackgroundRefreshCoordinator
     public let navigationCoordinator: NavigationCoordinator
     public let ensemblePermalinkResolver: EnsemblePermalinkResolver
+    public let sharedWithYouStore: SharedWithYouStore
     public let appReadinessCoordinator: AppReadinessCoordinator
     public let foregroundWorkScheduler: ForegroundWorkScheduler
     public let hubOrderManager: HubOrderManager
     public let pinManager: PinManager
     public let hiddenMediaStore: HiddenMediaStore
+    public let mediaItemStatsStore = MediaItemStatsStore()
     public let toastCenter: ToastCenter
     public let libraryChanges: LibraryChanges
     public let libraryVisibilityStore: LibraryVisibilityStore
@@ -222,7 +224,7 @@ public final class DependencyContainer: @unchecked Sendable {
         artworkDownloadManager = core.artworkDownloadManager
         settingsManager = core.settingsManager
         navigationCoordinator = core.navigationCoordinator
-        ensemblePermalinkResolver = MainActor.assumeIsolated {
+        let permalinkResolver = MainActor.assumeIsolated {
             EnsemblePermalinkResolver(
                 accountManager: network.accountManager,
                 settingsManager: core.settingsManager,
@@ -230,6 +232,10 @@ public final class DependencyContainer: @unchecked Sendable {
                 libraryRepository: core.libraryRepository,
                 playlistRepository: core.playlistRepository
             )
+        }
+        ensemblePermalinkResolver = permalinkResolver
+        sharedWithYouStore = MainActor.assumeIsolated {
+            SharedWithYouStore(resolver: permalinkResolver)
         }
         appReadinessCoordinator = builtAppReadinessCoordinator
         foregroundWorkScheduler = builtForegroundWorkScheduler

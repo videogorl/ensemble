@@ -410,6 +410,7 @@ public struct PlaylistsView: View {
                             }
                         }
                     }
+                    .prefetchingMenuStats { .playlists(dp.playlists, deps: $0) }
                     .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
                         row.standardDeleteSwipeAction {
                             if dp.isMerged {

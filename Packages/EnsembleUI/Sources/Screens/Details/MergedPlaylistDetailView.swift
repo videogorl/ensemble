@@ -280,9 +280,6 @@ public struct MergedPlaylistDetailView: View {
             metadataParts.append("\(viewModel.tracks.count) songs, \(viewModel.totalDuration)")
         }
 
-        let sourceCount = dp.playlists.count
-        metadataParts.append("\(sourceCount) source\(sourceCount == 1 ? "" : "s")")
-
         return MediaHeaderData(
             title: dp.title,
             subtitle: dp.primaryPlaylist.summary,

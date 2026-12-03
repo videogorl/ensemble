@@ -17,6 +17,8 @@ public final class HomeViewModel {
     }
 
     public private(set) var hubs: [Hub] = []
+    /// Shared with You links whose items pass the same visibility rules as the rest of the Feed.
+    public private(set) var sharedWithYouEntries: [SharedWithYouStore.Entry] = []
     public private(set) var isLoading = true
     public private(set) var error: String?
     public private(set) var hasConfiguredAccounts = false
@@ -40,6 +42,7 @@ public final class HomeViewModel {
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let appReadinessCoordinator: AppReadinessCoordinator?
+    @ObservationIgnored private let sharedWithYou: SharedWithYouStore?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -102,9 +105,11 @@ public final class HomeViewModel {
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         appReadinessCoordinator: AppReadinessCoordinator? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        sharedWithYou: SharedWithYouStore? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.sharedWithYou = sharedWithYou
         self.accountManager = accountManager
         self.syncCoordinator = syncCoordinator
         self.hubLoader = hubLoader
@@ -183,6 +188,61 @@ public final class HomeViewModel {
         subscriptions.append(ViewModelChangeObserver.observeSourceCleanupCompleted(from: syncCoordinator, for: self) { model in
             model.handleSourceCleanupCompleted()
         })
+
+        sharedWithYou?.refresh()
+        observeSharedWithYou()
+    }
+
+    private func observeSharedWithYou() {
+        guard let sharedWithYou else { return }
+        withObservationTracking {
+            _ = sharedWithYou.entries
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.hubs = self.withSharedWithYou(self.hubs)
+                self.observeSharedWithYou()
+            }
+        }
+    }
+
+    /// Places Shared with You third unless a saved Feed order already positions it.
+    private func withSharedWithYou(_ hubs: [Hub]) -> [Hub] {
+        let isVisible = visibleItemFilter()
+        sharedWithYouEntries = (sharedWithYou?.entries ?? []).compactMap {
+            $0.keeping($0.displayItem.items.filter(isVisible))
+        }
+        return Self.inserting(
+            SharedWithYouStore.hub(for: sharedWithYouEntries),
+            into: hubs,
+            savedOrder: hubOrderManager.loadOrder(for: HomeHubLoader.feedOrderKey)
+        )
+    }
+
+    private func visibleItemFilter() -> (HubItem) -> Bool {
+        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
+        return Self.visibleItemFilter(
+            hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+            ),
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMediaStore.snapshot
+        )
+    }
+
+    static func inserting(_ sharedHub: Hub?, into hubs: [Hub], savedOrder: [String]?) -> [Hub] {
+        var result = hubs.filter { $0.id != SharedWithYouStore.hubID }
+        guard let sharedHub else { return result }
+        let index: Int
+        if let savedOrder, let position = savedOrder.firstIndex(of: sharedHub.id) {
+            let preceding = Set(savedOrder[..<position])
+            index = result.firstIndex { !preceding.contains($0.id) } ?? result.count
+        } else {
+            index = min(2, result.count)
+        }
+        result.insert(sharedHub, at: index)
+        return result
     }
     
     deinit {
@@ -305,6 +365,7 @@ public final class HomeViewModel {
             guard generation == contentGeneration, !Task.isCancelled else { return }
 
             isLoading = false
+            sharedWithYou?.refresh()
             lastNetworkHubFetchTime = snapshot.metadata.networkFetchCompletedAt
             lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
             isFeedCacheStale = false
@@ -370,7 +431,7 @@ public final class HomeViewModel {
                 guard generation == contentGeneration, !Task.isCancelled else { return }
                 unfilteredHubs = availableHubs
                 let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-                hubs = withLocalSections(Self.filterHubsForVisibility(
+                hubs = withSharedWithYou(withLocalSections(Self.filterHubsForVisibility(
                     availableHubs,
                     hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                         enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -378,7 +439,7 @@ public final class HomeViewModel {
                     sourceConfiguration: sourceConfiguration,
                     preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
                     hiddenMedia: hiddenMediaStore.snapshot
-                ))
+                )))
                 EnsembleStartupTiming.logTTFMP(milestone: "Cached hubs visible (\(hubs.count) hubs)")
             } else {
                 appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: false)
@@ -522,7 +583,7 @@ public final class HomeViewModel {
         )
 
         EnsembleLogger.debug("🏠 Applying hub snapshot source=\(source) count=\(visibleSnapshot.count)")
-        hubs = withLocalSections(visibleSnapshot)
+        hubs = withSharedWithYou(withLocalSections(visibleSnapshot))
         // Don't overwrite editableHubs — user may be actively reordering
     }
 
@@ -538,7 +599,7 @@ public final class HomeViewModel {
             hiddenMedia: hiddenMediaStore.snapshot
         )
 
-        hubs = withLocalSections(visibleHubs)
+        hubs = withSharedWithYou(withLocalSections(visibleHubs))
         // Don't overwrite editableHubs — user may be actively reordering
     }
 
@@ -607,24 +668,14 @@ public final class HomeViewModel {
         preservesAuthoritativeEmptySourceSnapshot: Bool = true,
         hiddenMedia: HiddenMediaSnapshot = .empty
     ) -> [Hub] {
-        // A fully authoritative empty credential snapshot does not prove that
-        // last-good browse data was deleted. Explicit source cleanup owns that.
-        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
-            configuration.hasAnySources ||
-                !configuration.isAuthoritative ||
-                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
-        }
+        let isVisible = visibleItemFilter(
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            preservesAuthoritativeEmptySourceSnapshot: preservesAuthoritativeEmptySourceSnapshot,
+            hiddenMedia: hiddenMedia
+        )
         return hubs.compactMap { hub in
-            let visibleItems = hub.items.filter { item in
-                MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
-                    (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                    !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
-                    item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
-                    item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
-            }
-
+            let visibleItems = hub.items.filter(isVisible)
             guard !visibleItems.isEmpty else { return nil }
             return Hub(
                 id: hub.id,
@@ -635,6 +686,30 @@ public final class HomeViewModel {
                 semanticKind: hub.semanticKind,
                 sourceScope: hub.sourceScope
             )
+        }
+    }
+
+    private static func visibleItemFilter(
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        preservesAuthoritativeEmptySourceSnapshot: Bool,
+        hiddenMedia: HiddenMediaSnapshot
+    ) -> (HubItem) -> Bool {
+        // A fully authoritative empty credential snapshot does not prove that
+        // last-good browse data was deleted. Explicit source cleanup owns that.
+        let sourceConfiguration = sourceConfiguration.flatMap { configuration in
+            configuration.hasAnySources ||
+                !configuration.isAuthoritative ||
+                !preservesAuthoritativeEmptySourceSnapshot ? configuration : nil
+        }
+        return { item in
+            MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
+                (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
+                !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
+                item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&
+                item.playlist.map { !hiddenMedia.isHidden($0) } ?? true
         }
     }
 
@@ -999,7 +1074,10 @@ public final class HomeViewModel {
         // Save the new order and apply it to the displayed hubs
         Task {
             await saveHubOrder(editableHubs)
-            hubs = editableHubs
+            // Reorder the live hubs: content may have changed while the editor was open.
+            hubs = withSharedWithYou(
+                hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
+            )
             editableHubs = []
             isEditingOrder = false
         }

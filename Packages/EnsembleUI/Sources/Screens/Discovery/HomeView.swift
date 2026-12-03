@@ -248,6 +248,14 @@ public struct HomeView: View {
                     #if !os(tvOS)
                     if hub.id == HubOrderManager.yourWeekID {
                         YourWeekCard()
+                    } else if hub.id == SharedWithYouStore.hubID {
+                        SharedWithYouSection(
+                            title: hub.title,
+                            entries: viewModel.sharedWithYouEntries,
+                            nowPlayingVM: nowPlayingVM,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
                     } else {
                         hubSection(hub)
                     }

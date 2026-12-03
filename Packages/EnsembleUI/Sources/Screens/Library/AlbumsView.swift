@@ -516,10 +516,6 @@ public struct AlbumDetailView: View {
             metadataParts.append("\(viewModel.tracks.count) songs, \(viewModel.totalDuration)")
         }
 
-        if displayAlbum.isMerged {
-            metadataParts.append("\(displayAlbum.albums.count) sources")
-        }
-
         return MediaHeaderData(
             title: album.title,
             subtitle: album.artistName,

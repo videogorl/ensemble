@@ -29,6 +29,8 @@ public struct TrackRowInteractionModel {
         public let favoriteAvailability: MusicItemActionAvailability
         public let editMetadataAvailability: MusicItemActionAvailability
         public let deleteAvailability: MusicItemActionAvailability
+        /// The Stats and Sources sections shown after the actions.
+        var infoSections: [MediaMenuInfoSection] = []
 
         public var hasContextMenu: Bool {
             onStartTrackRadio != nil ||
@@ -78,6 +80,8 @@ public struct TrackRowInteractionModel {
     public let recentPlaylistTitleForTrack: ((Track) -> String?)?
     public let mutationCandidates: ((Track) -> [Track])?
     public let onSelectMutationSource: ((String, [Track], (([Track]) -> Void)?, @escaping (Track) -> Void) -> Void)?
+    /// Builds the menu's Stats and Sources sections from a song's copies, preferred first.
+    var menuInfo: (([Track]) -> [MediaMenuInfoSection])?
 
     public init(
         onStartTrackRadio: ((Track) -> Void)? = nil,
@@ -299,7 +303,8 @@ public struct TrackRowInteractionModel {
             }),
             deleteAvailability: .combined(candidates.map {
                 $0.actionAvailability(for: .delete)
-            })
+            }),
+            infoSections: menuInfo?(candidates) ?? []
         )
     }
 
@@ -442,5 +447,20 @@ extension TrackRowInteractionModel {
                 }
             }
         )
+        .withMenuInfo(deps: deps)
+    }
+
+    /// Adds the Stats and Sources sections to the rows' context menus.
+    @MainActor
+    func withMenuInfo(deps: DependencyContainer) -> TrackRowInteractionModel {
+        var model = self
+        model.menuInfo = { copies in
+            MediaMenuInfo.sections(
+                stats: .song(copies: copies),
+                sourceKeys: copies.map(\.sourceCompositeKey),
+                deps: deps
+            )
+        }
+        return model
     }
 }

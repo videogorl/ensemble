@@ -95,6 +95,14 @@ Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` ro
 - Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
   is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
 
+### Shared with You Feed hub, `feat/shared-with-you-hub`
+
+Signing, placement and the "From …" pills passed on the iPhone 16 Pro on 2026-12-02; see
+[`2026-12-02-shared-with-you-hub.md`](../investigations/2026-12-02-shared-with-you-hub.md). Still owed:
+
+- Tapping a pill offers the Messages actions (needs Felicity's phone; it opens her conversation).
+- The same section and pills on the Mac build (Messages › Settings › Shared with You must include Ensemble).
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three
@@ -1818,3 +1826,31 @@ Backgrounding the app is the exception: the reel's audio ends and the queue it p
   silent with the speaker disabled.
 - Open the reel with a song within a few seconds of its end and keep it open past that: closing still resumes the queue.
 - The Share button on the summary page shows its icon and "Share" legibly on any backdrop.
+
+## Context menu Stats and Sources, 2026-12-02
+
+On an iOS 27.0 simulator with one Plex library, the menus showed Stats and a Source section for an album card, an
+artist card, a playlist row (first open, after the row's prefetch), a Search album row and a track row in album
+detail. The album, artist and merged-playlist headers no longer list sources. The Mac app was only built. The
+commit is the one that adds `MediaItemStats`.
+
+Still owed:
+
+- A merged album with plays added across copies (no merged album turned up on the devices; the sum is covered by
+  `testMediaMenuInfoStatsRows`).
+
+On the iPad Pro M1 (build 202612021309.1728), sidebar pins showed Stats on first open, including a playlist merged
+from Minibar and Apple Music ("90 songs, 7 hr 11 min", "51 of 90 downloaded"). Preferred Libraries lists Minibar,
+Hiigel-Server, Christian Music, MattPlex, Apple Music, matching the order Sources used. On the Mac (build
+202612021647.1985) a pinned copy of a merged playlist showed no Stats on first open until its early load used the
+merged playlist's copies; it now does, and song-table menus show Stats and Source.
+
+On the iPhone 16 Pro (build 202612021147.9801), the merged Panic! At The Disco artist card's menu showed
+"14 albums, 116 songs, 6 hr 30 min", "408 plays", "7 of 116 downloaded", and Sources "Music · Minibar",
+"Music · Hiigel-Server", "Apple Music". The artist page header said "16 albums • 128 songs" because it counted every source's copy.
+
+On build 202612021309.1728 the same page's header said "14 albums • 116 songs", its ⋯ menu showed the same Stats and
+Sources, menu rows had no icons, and a Viva Las Vengeance album menu stayed where it was scrolled (it had jumped
+back to the top before, from a song-length total that changed with the songs' order).
+- iPad and Mac: sidebar pin menus show Stats on first open.
+- Mac: song table menus show the Stats and Source header items, and card menus show the rows with their subtitles.
