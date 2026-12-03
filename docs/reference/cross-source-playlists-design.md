@@ -582,9 +582,10 @@ on the device and is never written to a record.
      the four hint fields, and a Production save of a field the schema lacks fails. The file is
      the whole container schema, so export Development first and add any new type from another
      feature to the file first: an import may remove types the file leaves out (not checked).
-  2. In CloudKit Console, deploy the schema changes (`cktool` cannot deploy). On 2026-12-03
-     Production had only `HiddenMediaState`, `UserProfile` and `Users`, so the deploy also
-     carries `SyncedSetting`, `ListeningDay`, `ListeningCleared` and `cloudkit.share`.
+  2. In CloudKit Console, deploy the schema changes (`cktool` cannot deploy). Read the dialog's
+     Diff View first: it should add only what the file adds.
+  Done on 2026-12-03: the file was imported into Development and deployed, and Production's
+  export matched the file. The deploy added only `CloudPlaylist` and `CloudPlaylistItem`.
   3. On a TestFlight build with two accounts: create, add, share, accept from Messages,
      edit both ways, rename at once, stop sharing, leave and delete.
 - **Before TestFlight:** the schema is deployed (stage 1 needs this too); `CKSharingSupported`
