@@ -24,8 +24,13 @@ public struct MediaItemStats: Equatable, Sendable {
         )
     }
 
+    /// A collection whose songs aren't read yet, such as a Shared Playlist in a list.
+    public static func songCount(_ count: Int) -> MediaItemStats {
+        MediaItemStats(trackCount: count, albumCount: nil, duration: 0, playCount: nil, downloadedCount: 0)
+    }
+
     /// A collection: `songs` are the copies that play once merged, `allCopies` every source's copy.
-    static func collection(
+    public static func collection(
         songs: [Track],
         allCopies: [Track],
         albumCount: Int? = nil,

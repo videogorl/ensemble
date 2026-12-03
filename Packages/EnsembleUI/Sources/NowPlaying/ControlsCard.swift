@@ -550,6 +550,9 @@ public struct ControlsCard: View {
                     .accessibilityIdentifier("menu.removeFromPlaylist")
                 }
             }
+            if let track = playbackProjection.currentTrack {
+                MediaMenuInfoSections(sourceKeys: [track.sourceCompositeKey], stats: .song(copies: [track]))
+            }
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
                 .font(EnsembleDesign.Typography.detailSubtitle)

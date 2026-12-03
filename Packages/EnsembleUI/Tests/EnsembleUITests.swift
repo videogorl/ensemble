@@ -1548,7 +1548,8 @@ final class EnsembleUITests: XCTestCase {
             ), ["2 songs · 6 min", "5 plays", "1 of 2 downloaded"]),
             ("artist", .collection(songs: [song("a", plays: 1, downloaded: false)], allCopies: [song("a", plays: 1, downloaded: false)], albumCount: 1),
              ["1 album, 1 song · 3 min", "1 play"]),
-            ("playlist", .collection(songs: [], allCopies: [], countsPlays: false), ["0 songs"])
+            ("playlist", .collection(songs: [], allCopies: [], countsPlays: false), ["0 songs"]),
+            ("unread shared playlist", .songCount(12), ["12 songs"])
         ]
         for (name, stats, expected) in cases {
             let rows = MediaMenuInfo.rows(for: stats).map { [$0.title, $0.subtitle].compactMap { $0 }.joined(separator: " · ") }

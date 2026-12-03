@@ -126,6 +126,7 @@ public struct MergedPlaylistDetailView: View {
                     )
                 ),
                 hiddenCandidates: playlists.compactMap { $0.hiddenCandidate(deps: deps) },
+                menuInfo: .playlists(playlists, deps: deps),
                 // Pin/unpin ALL constituent playlists as a batch
                 pin: .init(
                 toggle: { isPinned in

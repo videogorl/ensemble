@@ -527,7 +527,10 @@ public struct PlaylistsView: View {
             statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
         .if(sharedTarget != nil) { row in
-            row.contextMenu { sharedEditButtons(for: sharedTarget) }
+            row.contextMenu {
+                sharedEditButtons(for: sharedTarget)
+                sharedTarget.map { MediaMenuInfoSections.sharedPlaylist($0.summary) }
+            }
         }
     }
 
@@ -983,7 +986,8 @@ public struct PlaylistDetailView: View {
                             )
                         ),
                         hiddenCandidates: viewModel.playlist.hiddenCandidate(deps: deps).map { [$0] } ?? [],
-                        hiddenIdentity: HiddenMediaIdentity(viewModel.playlist)
+                        hiddenIdentity: HiddenMediaIdentity(viewModel.playlist),
+                        menuInfo: .playlists([viewModel.playlist], deps: deps)
                     ),
                     initialArtworkImage: initialArtworkImage
                 )

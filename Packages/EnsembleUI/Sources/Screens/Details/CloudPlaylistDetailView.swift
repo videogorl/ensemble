@@ -77,7 +77,11 @@ struct CloudPlaylistDetailView: View {
                                 renaming: $renaming, deleting: $deleting, leaving: $leaving
                             )
                         }
-                    ))
+                    )),
+                    menuInfo: MediaMenuInfoSections(
+                        sourceKeys: viewModel.tracks.map(\.sourceCompositeKey),
+                        stats: .collection(songs: viewModel.tracks, allCopies: viewModel.tracks, countsPlays: false)
+                    )
                 )
             )
         }

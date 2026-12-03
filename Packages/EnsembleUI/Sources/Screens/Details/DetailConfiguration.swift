@@ -31,6 +31,8 @@ struct DetailConfiguration {
     var hiddenCandidates: [HiddenMediaCandidate] = []
     var hiddenIdentity: HiddenMediaIdentity?
     var includesHidden = false
+    /// The Stats and Sources sections at the end of the toolbar menu.
+    var menuInfo: MediaMenuInfoSections?
     var footerContent: AnyView?
     var supplementalLoad: (() async -> Void)?
     /// When nil, the default single-item pin behaviour is used.

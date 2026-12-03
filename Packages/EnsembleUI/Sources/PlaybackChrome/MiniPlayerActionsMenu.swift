@@ -44,6 +44,7 @@ struct MiniPlayerActionsMenuButton: View {
                 MiniPlayerActionsPopoverContent(
                     rating: ratingControl,
                     sections: menuSections,
+                    infoSections: infoSections,
                     state: menuState,
                     handlers: menuHandlers,
                     onAction: { showingActionsPopover = false }
@@ -53,6 +54,7 @@ struct MiniPlayerActionsMenuButton: View {
             NativeMiniPlayerActionsMenuButton(
                 isEnabled: playbackProjection.currentTrack != nil,
                 sections: menuSections,
+                infoSections: infoSections,
                 state: menuState,
                 handlers: menuHandlers
             )
@@ -114,6 +116,11 @@ struct MiniPlayerActionsMenuButton: View {
                 ]
             )
         )
+    }
+
+    private var infoSections: [MediaMenuInfoSection] {
+        guard let track = playbackProjection.currentTrack else { return [] }
+        return MediaMenuInfo.sections(stats: .song(copies: [track]), sourceKeys: [track.sourceCompositeKey], deps: deps)
     }
 
     private var menuState: MediaMenuState {
@@ -237,6 +244,7 @@ struct MiniPlayerActionsMenuButton: View {
     private struct MiniPlayerActionsPopoverContent: View {
         let rating: MediaRatingControl?
         let sections: [MediaMenuSection]
+        let infoSections: [MediaMenuInfoSection]
         let state: MediaMenuState
         let handlers: MediaMenuHandlers
         let onAction: () -> Void
@@ -274,6 +282,30 @@ struct MiniPlayerActionsMenuButton: View {
                         }
                     }
                 }
+
+                ForEach(infoSections, id: \.self) { section in
+                    Divider()
+                        .padding(.vertical, EnsembleScaffold.MiniPlayer.popoverDividerVerticalPadding)
+                    Text(section.title)
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .padding(.horizontal, EnsembleDesign.Spacing.popoverActionHorizontal)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(section.rows, id: \.self) { row in
+                        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                            Text(row.title)
+                                .font(EnsembleDesign.Typography.popoverAction)
+                            if let subtitle = row.subtitle {
+                                Text(subtitle)
+                                    .font(EnsembleDesign.Typography.rowSecondary)
+                                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                            }
+                        }
+                        .padding(.horizontal, EnsembleDesign.Spacing.popoverActionHorizontal)
+                        .padding(.vertical, EnsembleDesign.Spacing.popoverActionVertical)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
             .padding(.vertical, EnsembleDesign.Spacing.sm)
             .frame(width: EnsembleScaffold.MiniPlayer.popoverWidth, alignment: .leading)
@@ -292,6 +324,7 @@ struct MiniPlayerActionsMenuButton: View {
     private struct NativeMiniPlayerActionsMenuButton: NSViewRepresentable {
         let isEnabled: Bool
         let sections: [MediaMenuSection]
+        let infoSections: [MediaMenuInfoSection]
         let state: MediaMenuState
         let handlers: MediaMenuHandlers
 
@@ -329,7 +362,8 @@ struct MiniPlayerActionsMenuButton: View {
                 guard let menu = AppKitMediaMenuRenderer.contextMenu(
                     sections: parent.sections,
                     state: parent.state,
-                    handlers: parent.handlers
+                    handlers: parent.handlers,
+                    infoSections: parent.infoSections
                 ) else { return }
                 menu.popUp(
                     positioning: nil,

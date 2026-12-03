@@ -51,6 +51,7 @@ public struct PlaylistCard: View {
             view.contextMenu {
                 if let target {
                     SharedPlaylistEditButtons(target: target, renaming: $renaming, deleting: $deleting, leaving: $leaving)
+                    MediaMenuInfoSections.sharedPlaylist(target.summary)
                 }
             }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
