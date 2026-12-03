@@ -95,11 +95,12 @@ in `docs/investigations/`.
 
 Use a dedicated simulator and a trusted Git worktree. On the Mac hosting that
 simulator, prepare once with `python3 scripts/hot_reload.py prepare --udid <UUID>`.
-With the simulator booted, run `python3 scripts/hot_reload.py launch --run-dir <run-dir>`
-using the directory printed by prepare. With Device MCP running, add
-`--device-mcp`. From a Device MCP client, run `install`, pass the raw
-`launch-env.json` values as `launch_app.environment` with `relaunch: true`, then
-run `warmup` with that same run directory.
+With the simulator booted and Device MCP running, run
+`python3 scripts/hot_reload.py launch --run-dir <run-dir>` using the directory
+printed by prepare. The launcher defaults to Device MCP. The explicit `--simctl`
+option is available for manual launches. From a Device MCP client, run
+`install`, pass the raw `launch-env.json` values as `launch_app.environment`
+with `relaunch: true`, then run `warmup` with that same run directory.
 Wait for “Warmup complete” before making the first edit.
 
 Save an existing Swift file, then run

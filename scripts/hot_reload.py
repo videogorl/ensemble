@@ -188,10 +188,13 @@ def install(directory):
 
 
 def launch(directory, device_mcp):
+    if device_mcp:
+        cli = shutil.which("device-mcp-cli") or "/Applications/Device MCP.app/Contents/MacOS/device-mcp-cli"
+        if not os.access(cli, os.X_OK):
+            raise RuntimeError("Device MCP CLI is unavailable. Install Device MCP or put device-mcp-cli on PATH.")
     udid, environment = install(directory)
     log = directory / "launch.log"
     if device_mcp:
-        cli = shutil.which("device-mcp-cli") or "/Applications/Device MCP.app/Contents/MacOS/device-mcp-cli"
         launch_args = [argument for key, value in environment.items() for argument in ("--env", f"{key}={value}")]
         run(cli, "apps", "launch", BUNDLE, "--device", udid, "--relaunch", "--no-launch",
             *launch_args, log=log)
@@ -241,8 +244,12 @@ def main():
         stage = commands.add_parser(name, help=description)
         stage.add_argument("--run-dir", type=Path, required=True)
         if name == "launch":
-            stage.add_argument("--device-mcp", action="store_true",
-                               help="launch through the running Device MCP app")
+            launcher = stage.add_mutually_exclusive_group()
+            launcher.add_argument("--device-mcp", action="store_true",
+                                  help="launch through the running Device MCP app (default)")
+            launcher.add_argument("--simctl", dest="device_mcp", action="store_false",
+                                  help="explicitly launch through simctl")
+            stage.set_defaults(device_mcp=True)
     args = parser.parse_args()
 
     try:
