@@ -4,6 +4,28 @@ index 78f32af..cd5abcf 100644
 +++ b/Package.swift
 @@ -13,0 +14 @@ let package = Package(
 +            type: .dynamic,
+diff --git a/Sources/InjectionImpl/Reloader.swift b/Sources/InjectionImpl/Reloader.swift
+index 8eda86c..0a28a36 100644
+--- a/Sources/InjectionImpl/Reloader.swift
++++ b/Sources/InjectionImpl/Reloader.swift
+@@ -37,0 +38 @@ public struct Reloader {
++    public private(set) var lastLoadError: String?
+@@ -138 +138,0 @@ public struct Reloader {
+-            let sizeChangedAlready = Self.sizeChanged
+@@ -152,7 +152,2 @@ public struct Reloader {
+-                if !sizeChangedAlready {
+-                    log("⚠️ Size of a type changed over injection, this will likely fail and this injection is blocked. If you try to inject it again it will be attempted.\n\n")
+-                    Self.loadErrors.removeAll()
+-                    return nil
+-                } else {
+-                    log("⚠️ Size of a type changed over injection, this will likely fail but since you insist it will be attempted.\n\n")
+-                }
++                Self.loadErrors.append("A type’s stored layout changed. Rebuild before reloading.")
++                return nil
+@@ -180,0 +176 @@ public struct Reloader {
++        lastLoadError = nil
+@@ -182,0 +179 @@ public struct Reloader {
++            lastLoadError = Self.loadErrors.joined(separator: "\n")
 diff --git a/Sources/InjectionImplC/InjectionBoot.mm b/Sources/InjectionImplC/InjectionBoot.mm
 index b78644b..f7cc432 100644
 --- a/Sources/InjectionImplC/InjectionBoot.mm
@@ -167,7 +189,7 @@ index 8620c64..ffac239 100644
 +        })
 +        session.emit("watching")
 diff --git a/Sources/InjectionLite/InjectionLite.swift b/Sources/InjectionLite/InjectionLite.swift
-index 937b41d..6e9ef80 100644
+index 937b41d..3ce2423 100644
 --- a/Sources/InjectionLite/InjectionLite.swift
 +++ b/Sources/InjectionLite/InjectionLite.swift
 @@ -18 +17,0 @@ open class InjectionLite: InjectionBase {
@@ -194,7 +216,7 @@ index 937b41d..6e9ef80 100644
 +            } else if status == "failed" {
 +                diagnostics = detail
 +            }
-@@ -34 +34,14 @@ open class InjectionLite: InjectionBase {
+@@ -34 +34,15 @@ open class InjectionLite: InjectionBase {
 -        os_unfair_lock_unlock(&Self.cacheLock)
 +        defer { Recompiler.onCompilationEvent = nil }
 +
@@ -205,7 +227,8 @@ index 937b41d..6e9ef80 100644
 +            return
 +        }
 +        guard let (image, classes) = reloader.loadAndPatch(in: dylib) else {
-+            session.emit("load_failed", attempt: attempt, diagnostics: "Loading the reload dylib failed.")
++            session.emit("load_failed", attempt: attempt, diagnostics: reloader.lastLoadError.flatMap { $0.isEmpty ? nil : $0 }
++                             ?? "Loading the reload dylib failed. Rebuild before retrying.")
 +            return
 +        }
 +        reloader.sweeper.sweepAndRunTests(image: image, classes: classes)
@@ -269,11 +292,17 @@ index 240e4f5..a2c6be2 100644
 +        guard let command = HotReloadSession.shared?.command(for: source) else { return nil }
 +        return makeSinglePrimary(source: source, command)
 diff --git a/Sources/InjectionLite/Recompiler.swift b/Sources/InjectionLite/Recompiler.swift
-index aa08f53..6c8fb53 100644
+index aa08f53..8afbefa 100644
 --- a/Sources/InjectionLite/Recompiler.swift
 +++ b/Sources/InjectionLite/Recompiler.swift
 @@ -172 +172 @@ public struct Recompiler {
 -            Self.onCompilationEvent?(fileName, "failed", "compilation error")
 +            Self.onCompilationEvent?(fileName, "failed", errors)
-@@ -291,0 +292 @@ public struct Recompiler {
+@@ -182,5 +181,0 @@ public struct Recompiler {
+-        if let frameworksArg: String = command[
+-            " -F (\(Reloader.argumentRegex)/PackageFrameworks) "] {
+-            Unhider.packageFrameworks = frameworksArg[#"\\(.)"#, "$1"]
+-            Reloader.unhider = Unhider.startUnhide
+-        }
+@@ -291,0 +287 @@ public struct Recompiler {
 +            Self.onCompilationEvent?(objectFile, "failed", errors)

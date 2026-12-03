@@ -16,6 +16,7 @@ import tempfile
 import time
 from uuid import UUID
 
+from hot_reload_link import relink_command
 from wait_for_hot_reload import events
 
 
@@ -97,6 +98,20 @@ def index_commands(build_log, architecture):
     return {"files": files, "commands": commands}
 
 
+def prepare_app_link(directory, app):
+    binary = app / "Ensemble.debug.dylib"
+    inputs = directory / "SimulatorLink"
+    command, exported = relink_command(directory / "build.log", binary, inputs)
+    if not exported:
+        return
+    run(*command, log=directory / "simulator-link.log")
+    prepared = inputs / binary.name
+    run("codesign", "--force", "--sign", "-", str(prepared))
+    prepared.replace(binary)
+    run("codesign", "--force", "--sign", "-", "--preserve-metadata=entitlements,flags,requirements", str(app))
+    run("codesign", "--verify", "--deep", "--strict", str(app))
+
+
 def prepare(args):
     udid = str(UUID(args.udid)).upper()
     devices = json.loads(run(*SIMCTL, "list", "devices", "available", "-j"))["devices"]
@@ -123,12 +138,12 @@ def prepare(args):
         "OTHER_LDFLAGS=$(inherited) -Xlinker -interposable",
         "OTHER_SWIFT_FLAGS=$(inherited) -D ENSEMBLE_HOT_RELOAD",
         "EMIT_FRONTEND_COMMAND_LINES=YES", "COMPILATION_CACHE_ENABLE_CACHING=NO",
-        "SWIFT_ENABLE_EXPLICIT_MODULES=NO", "build", log=build_log, timeout=1800)
+        "SWIFT_ENABLE_EXPLICIT_MODULES=NO", "ENABLE_DEBUG_DYLIB=YES", "build", log=build_log, timeout=1800)
     index = index_commands(build_log, architecture)
     json_file(directory / "commands.json", index)
-    build_injector(directory, architecture)
-
     app = directory / "DerivedData/Build/Products/Debug-iphonesimulator/Ensemble.app"
+    prepare_app_link(directory, app)
+    build_injector(directory, architecture)
     json_file(directory / "session.json", {"root": str(ROOT), "udid": udid, "app": str(app)})
     print(f"Built simulator app and separate dylib. Indexed {len(index['files'])} Swift files.")
 
@@ -180,11 +195,14 @@ def launch(directory, device_mcp):
         launch_args = [argument for key, value in environment.items() for argument in ("--env", f"{key}={value}")]
         run(cli, "apps", "launch", BUNDLE, "--device", udid, "--relaunch", "--no-launch",
             *launch_args, log=log)
+        warmup(directory)
+        # Device MCP's environment launch can leave the app behind SpringBoard.
+        run(cli, "apps", "launch", BUNDLE, "--device", udid, "--no-launch", log=directory / "foreground.log")
     else:
         child_env = {f"SIMCTL_CHILD_{key}": value for key, value in environment.items()}
         run(*SIMCTL, "launch", "--terminate-running-process", udid, BUNDLE,
             env={**os.environ, **child_env}, log=log)
-    warmup(directory)
+        warmup(directory)
 
 
 def warmup(directory):
