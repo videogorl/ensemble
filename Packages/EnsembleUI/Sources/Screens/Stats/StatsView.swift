@@ -379,7 +379,6 @@ struct StatsPeriodBar: View {
             HStack(spacing: EnsembleDesign.Spacing.md) {
                 StatsRangeControls(viewModel: viewModel).fixedSize(horizontal: true, vertical: false)
                 stepper
-                Spacer(minLength: 0)
             }
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
                 StatsRangeControls(viewModel: viewModel)
@@ -414,6 +413,9 @@ struct StatsPeriodBar: View {
                         .foregroundColor(viewModel.period.offset == 0 ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                        // Fills the space the arrows leave, so they stay put as the dates change length.
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(viewModel.period.offset == 0 ? "" : "Returns to the current period")
