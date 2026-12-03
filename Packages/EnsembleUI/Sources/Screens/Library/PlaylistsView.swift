@@ -71,6 +71,9 @@ public struct PlaylistsView: View {
     private let externalSelectedPlaylist: Binding<DisplayPlaylist?>?
     @State private var localSelectedPlaylist: DisplayPlaylist?
     @State private var cloudSurfaceID = UUID()
+    /// Whether a pushed page or another tab covers this list, and the Shared Playlist account generation it saw then.
+    @State private var isCovered = false
+    @State private var coveredGeneration: Int?
     @State private var pendingDeletionPlaylistIdentities: Set<String> = []
     @State private var playlistPendingSwipeDelete: Playlist?
     @State private var playlistForEditSheet: Playlist?
@@ -285,6 +288,16 @@ public struct PlaylistsView: View {
                 viewModel.start()
                 await viewModel.loadPlaylistsIfNeeded()
             }
+            // A covered list takes no row changes, or a Shared Playlist its owner stopped sharing would be removed
+            // from the list as the page above it closes, which crashes SwiftUI's List. It catches up when shown.
+            .onAppear {
+                isCovered = false
+                if !viewModel.isRefreshingFromServer { refreshCachedDisplayedPlaylists() }
+            }
+            .onDisappear {
+                isCovered = true
+                coveredGeneration = deps.cloudPlaylistService.generation
+            }
             #if !os(tvOS)
             .onAppear { deps.cloudPlaylistService.setSurface(.list, visible: true, id: cloudSurfaceID) }
             .onDisappear { deps.cloudPlaylistService.setSurface(.list, visible: false, id: cloudSurfaceID) }
@@ -292,6 +305,8 @@ public struct PlaylistsView: View {
             #endif
             // Keep cached displayed playlists in sync (avoids recomputing grouping on every body eval)
             .onChange(of: viewModel.displayPlaylists, initial: true) { _, displayPlaylists in
+                // A covered list waits to catch up, except for an account change.
+                if isCovered, coveredGeneration == deps.cloudPlaylistService.generation { return }
                 // During pull-to-refresh, freeze the cached list so intermediate
                 // CoreData states (partial data while sync rebuilds records) can't
                 // clobber the display. The ViewModel does its own loadPlaylists()

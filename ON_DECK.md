@@ -5,6 +5,25 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: settings sync retries CloudKit with no delay when the daemon is unreachable (2026-12-02)
+
+- Evidence: on a simulator with no iCloud services, the existing settings sync logged `CloudKit fetchChanges error:
+  Error connecting to CloudKit daemon` 16 times within 150 ms at 19:17:23, then about 100 `XPC connection interrupted`
+  lines at 19:17:53. File: `/private/tmp/claude-501/-Users-felicity--t3-worktrees-projects-t3-0bad30e5-f436d566f3ecde68-ensemble/8e027cb8-79f6-4e94-8b66-953f86a6629b/scratchpad/repro1-app.log`
+  (may be cleared by a reboot).
+- Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
+- Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
+
+## Suspected: `testJoinedPlaylistAccessLeaveAndRevocation` fails early about one run in ten (2026-12-02)
+
+- Evidence: in about 20 runs it failed twice before the revocation step, both times on the picker step. Once the
+  picker's `playlistPicker.shared.<owned>` row never appeared within 15 s (`SharedPlaylistEditingUITests.swift:238`).
+  Once the "4 songs" header never appeared and the screen showed the Playlists list filtered to the joined playlist
+  (`:246`), as if the picker's search text went to the Playlists search field.
+- Impact: noise in the Shared Playlist UI run; a real picker or detail regression could hide in it.
+- Next step: record the screen when the picker row is missing to tell a sheet that never presented from a focus that went
+  to the page's search field.
+
 ## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
 
 - Evidence: the focused Core run (`--filter 'CloudPlaylist|PlaylistDetailViewModelTests|MergedPlaylist|NowPlayingViewModel|Playlist'`)

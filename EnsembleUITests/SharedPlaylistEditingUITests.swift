@@ -261,7 +261,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         openPlaylist(shared)
 
         // Requires memoryunshare to forward the acting owner to the memory cloud without switching accounts.
-        link("debug/cloud-playlists?action=memoryunshare&title=\(sharedTitle)&with=user-b&user=user-a")
+        link("debug/cloud-playlists?action=memoryunshare&title=\(sharedTitle)&with=user-b&user=user-a", confirmTimeout: 0)
         XCTAssertTrue(app.staticTexts["“\(shared)” is no longer shared with you."].waitForExistence(timeout: 10))
         XCTAssertTrue(waitFor { !detailTitle.exists })
         XCTAssertTrue(waitFor { !self.app.staticTexts[shared].exists })
@@ -462,10 +462,12 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         target.tap()
     }
 
-    private func link(_ route: String) {
+    /// `confirmTimeout` is how long to wait for the system's "Open" prompt. Pass 0 when the next check must
+    /// start at once, such as a toast that stays up for 2.6 seconds.
+    private func link(_ route: String, confirmTimeout: TimeInterval = 2) {
         XCUIDevice.shared.system.open(URL(string: "ensemble://\(route)")!)
         let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Open"]
-        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
+        if confirmTimeout > 0, confirm.waitForExistence(timeout: confirmTimeout) { confirm.tap() }
     }
 
     private func escaped(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? text }

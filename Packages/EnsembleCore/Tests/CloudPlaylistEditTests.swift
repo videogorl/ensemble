@@ -201,6 +201,17 @@ final class CloudPlaylistEditTests: XCTestCase {
         XCTAssertTrue(service.playlists.isEmpty)
         await service.refresh(.pullToRefresh)
         XCTAssertEqual(announced, ["Stopped"], "Announced once")
+
+        // A playlist left, re-shared from another account and joined again is announced when the owner stops sharing it.
+        await cloud.switchUser("user-a")
+        await service.refresh(.account)
+        await cloud.share(title: "Left", with: "user-b", access: .view)
+        await cloud.switchUser("user-b")
+        await service.refresh(.account)
+        XCTAssertEqual(service.playlists.map(\.title), ["Left"])
+        await cloud.unshare(title: "Left", with: "user-b", as: "user-a")
+        await service.refresh(.push)
+        XCTAssertEqual(announced, ["Stopped", "Left"])
     }
     #endif
 
