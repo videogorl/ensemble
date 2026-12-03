@@ -514,7 +514,7 @@ Generic detail view used by Album, Playlist, merged playlist, and similar media-
 - **Platform:** iOS, iPadOS, macOS, tvOS
 - **Definition status:** Draft
 
-A **Shared Playlist** is a private playlist in the user's own iCloud that mixes songs from any source. It is its own playlist type: it never merges with a source playlist, and code calls it `CloudPlaylist`. Each song plays from the copy chosen on this device when it is tapped.
+A **Shared Playlist** is a playlist in its owner's iCloud that mixes songs from any source. It is private until the owner shares it with other people. It is its own playlist type: it never merges with a source playlist, and code calls it `CloudPlaylist`. Each song plays from the copy chosen on this device when it is tapped.
 
 ### Elements
 
@@ -528,7 +528,16 @@ A **Shared Playlist** is a private playlist in the user's own iCloud that mixes 
 | Account generation | term | A counter that advances when the iCloud account changes; an edit carries the one captured when it began | `CloudPlaylistService.generation` |
 | Unavailable row | state | A song with no copy: dimmed, tapping shows "Not in your libraries", skipped when queued | `notInLibrariesReason` |
 | Read-only state | state | Edits off: iCloud signed out, or the playlist is from a newer Ensemble ("Update Ensemble to edit") | `editBlockedReason`, `isNewerSchema` |
-| Delete action | action | Confirms, then deletes the playlist from iCloud on all the user's devices | `Delete Playlist` |
+| Delete action | action | Owner only. Confirms, then deletes the playlist from iCloud on all the owner's devices and for everyone it is shared with | `Delete Playlist` |
+| Owner | term | The person whose iCloud holds the playlist. Only the owner shares, stops sharing and deletes | `CloudPlaylistAccess.owner` |
+| Participant | term | Someone the playlist is shared with: an editor (add, remove any song, rename) or view-only | `CloudPlaylistAccess.edit`, `.view` |
+| Joined playlist | term | A Shared Playlist someone else owns. Separate from the user's own playlists, even with the same name | `CloudPlaylistID.owner`, `isOwned` |
+| Owner line | indicator | "From Alex · 12 songs" on a joined row; "Shared by Alex" on its page. An owned page reads "Shared with 2 people" once shared | `joinedStatusText`, `sharingLine` |
+| Share action | action | Owner only. Opens the system sharing sheet for the playlist | `cloudPlaylist.menu.share`, `ShareSheetPresenter.prepareCloudPlaylistShare` |
+| Leave action | action | Participant only. Confirms, then removes the playlist from this person's devices; not on Apple TV | `cloudPlaylist.menu.leave` |
+| Join | action | Opening an invite link: "Joining “Title”…", then the playlist's page | `CloudPlaylistService.join`, `CloudPlaylistSceneDelegate` |
+| No longer shared notice | state | "“Title” is no longer shared with you." when the owner stops sharing, removes this person or deletes the playlist | `onNoLongerShared` |
+| View-only state | state | A participant who can view but not change: no Rename, Delete or Share, and absent from Add to Playlist | `viewOnlyMessage` |
 
 ---
 

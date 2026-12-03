@@ -399,7 +399,7 @@ crafted zone name stand in for another playlist.
 | `CloudPlaylistFiles` | Private paths don't change, so stage 1 caches stay valid. Joined playlists live under `<user>/Shared/`: an `index.json` with the database token, zones keyed by owner and zone name, work, and whether the subscription is saved; then one folder per owner |
 | `CloudPlaylistState` | `CloudPlaylistFile` keeps the share info. `CloudPlaylistIndex` keeps its shape, one per database. `CloudPlaylistAccountGate` doesn't change |
 | `CloudPlaylistSummary` | Adds optional `owner`, `access` (`owner`, `edit`, `view`), `sharedWith` (other accepted participants) and `ownerName`. Missing keys decode as today's private playlists |
-| `CloudPlaylistService` | Takes a `CloudPlaylistID` wherever it takes a UUID or zone, including `playlistIDs`, `editTarget(id:)` and `playlist(zone:)`. `editBlockedReason` adds view-only. Adds `prepareShare`, `accept`, `leave`, and the refresh reasons `push` and `shareChanged` |
+| `CloudPlaylistService` | Takes a `CloudPlaylistID` wherever it takes a UUID or zone, including `playlistIDs`, `editTarget(id:)` and `playlist(zone:)`. `editBlockedReason` adds view-only. Adds `prepareShare`, `join`, `leave`, and the refresh reasons `push` and `shareChanged` |
 | `Playlist`, `DisplayPlaylist` | `init?(cloudPlaylist:)` keeps `id` = the UUID for owned playlists and uses `<UUID>/<owner>` for joined ones. `cloudPlaylistID` returns a `CloudPlaylistID`. `single`'s row ID becomes `cloud:<Playlist.id>`, so owned row IDs don't change |
 | Routes | `.cloudPlaylist(id:)` in `NavigationCoordinator.Destination` and `SidebarSelection` carries a `CloudPlaylistID`. `removeCloudPlaylistRoutes(except:)` and `RootView` use sets of them |
 | Detail, picker, menus | `CloudPlaylistDetailViewModel.playlistID` becomes a `CloudPlaylistID`. `MutationCoordinator+CloudPlaylists` takes the ID, adds Leave, and maps `playlistMissing` on a joined playlist to "No longer shared with you" (today it falls to "Try again later"). Menus and the picker follow **Access** below |
@@ -450,7 +450,8 @@ crafted zone name stand in for another playlist.
 - **Mac:** `MacDockMenuAppDelegate` (`EnsembleApp.swift`), already the app's
   `NSApplicationDelegateAdaptor`, implements `application(_:userDidAcceptCloudKitShareWith:)`.
   **Check in slice D** that a cold launch delivers it.
-- Both hand the metadata to `CloudPlaylistService.accept`. It waits for the launch account
+- Both hand the metadata to `CloudPlaylistService.join`, which returns a
+  `CloudPlaylistJoinOutcome`. It waits for the launch account
   check, then carries that generation. The store requires this app's container,
   a playlist zone (`CloudPlaylistRecord.playlistID(ofZone:)`, from the metadata's
   `hierarchicalRootRecordID`) and the playlist record as the root. An **owner** opening

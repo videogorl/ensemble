@@ -1927,3 +1927,26 @@ account as participant (then the reverse). Use `ZZ Test…` playlists and the De
 13. With the Stage 2 review fixes based on `922419f7`, deliver an invite during an account change and
     confirm it cannot open in the next account's scene. Stop and re-share the same playlist, rejoin on
     the participant account, then Leave from a device with the old share cached and verify membership.
+
+## Shared Playlists stage 2: sharing screens and invites (slices C and D)
+
+Simulators cannot sign in to iCloud, so none of this has run. Needs two Apple Accounts on real devices,
+on one iCloud environment (a Debug build's link is a Development share).
+
+1. Owner, iPhone then Mac: Share on a playlist's menu opens the system sharing sheet. It offers invited
+   people and anyone with the link, each view-only or can-edit. Sending an invite works; reopening Share
+   shows the participants; Stop Sharing works. Sharing a playlist that already has songs shares all of them.
+2. A link share with edit access (not covered by the two-account spike): a second account joins by the
+   link and can add a song.
+3. Participant, iPhone, iPad and Mac: open the invite from Messages with Ensemble running, and again with
+   it not running. "Joining “Title”…" shows, then the playlist's page opens.
+4. The owner opens their own link: their own playlist opens and nothing is joined. The check accepts
+   CloudKit's placeholder owner name for the user's own records; that reading is unconfirmed.
+5. Open an invite with iCloud Sync off, then with no connection: "Turn on iCloud Sync to join Shared
+   Playlists." and "Couldn't join “Title”. Check your connection and open the link again." Nothing is joined.
+6. Joined rows read "From <owner> · N songs" and the page "Shared by <owner>". A view-only playlist has
+   no Rename, Delete or Share, and is missing from Add to Playlist. Leave asks first.
+7. While a participant has the page open, the owner stops sharing: the page closes, the row goes, and
+   "“Title” is no longer shared with you." shows once.
+8. iPad: the sidebar lists joined playlists and their menus match the iPhone's.
+9. Apple TV on the participant's account lists and plays a joined playlist, and offers no Leave.
