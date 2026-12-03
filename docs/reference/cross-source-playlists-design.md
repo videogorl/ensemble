@@ -260,11 +260,16 @@ generation or reconcile an unconfirmed edit.
 
 The playlist store coexists with Settings and Listening. Each ignores records and
 deletions it doesn't own. The settings engine fetches only the zones it hosts (Settings and
-Listening), so it never downloads playlist zones. Shared Playlists use
-`Playlists-Debug` for Debug and `Playlists` for other builds. Two processes of the same
-build type can still race on the same cache. A development-signed Release build could
-share TestFlight's cache. What happens then depends on how CloudKit handles the other
-environment's user ID and change token. That behavior is unproven.
+Listening), so it never downloads playlist zones. Everything `EnsembleCloud` saves
+(the settings and listening sync state and the Shared Playlists cache) lives in a folder
+per iCloud environment, `EnsembleCloud/Development` or `EnsembleCloud/Production`, so a
+device that moves between a development-signed build and a TestFlight build never sends
+one environment's tokens, record tags or unsent edits to the other. `CloudEnvironment`
+reads the environment from how the build was signed. Two processes on the same
+environment can still race on the same cache. Files that builds before 2026-12-03 saved
+at the `EnsembleCloud` root are left in place and never read: nothing says which
+environment wrote them, so each environment starts once from empty sync state. Local data
+(settings values, the listening log, hidden items) is still one copy per device.
 
 ## 5. UI
 

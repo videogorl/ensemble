@@ -44,8 +44,11 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         }
     }
 
+    /// One folder per iCloud environment, for every store in this package.
     public static var defaultDirectory: URL {
-        EnsembleDirectories.applicationSupport.appendingPathComponent("EnsembleCloud", isDirectory: true)
+        EnsembleDirectories.applicationSupport
+            .appendingPathComponent("EnsembleCloud", isDirectory: true)
+            .appendingPathComponent(CloudEnvironment.current.rawValue, isDirectory: true)
     }
 
     /// Called with the names whose local value changed from a fetch or a merge.

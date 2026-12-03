@@ -5,17 +5,28 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: saved iCloud sync state is not kept per environment (2026-12-03)
+## Confirmed: a Clear of listening history made under one iCloud environment still shapes the other (2026-12-03)
 
-- Evidence: iPhone SE, a Debug build switched from Development to Production iCloud on the same install
-  (build `202612030801.1842`). The first launch logged "Listening cloud: sent 0 saved, 1 failed saves" and
-  "Settings cloud: sent [], 1 failed", then sent one listening day two seconds later. The saved engine
-  state (`SettingsCloudStore` `engineState`, and the listening store's) has no environment in its key.
-- Impact: a device that moves between a Debug build and a TestFlight build carries one environment's sync
-  state and unsent records into the other. Felicity's own devices do this. An unsent "listening cleared"
-  record made in Development would reach Production.
-- Next step: key the saved state by container environment, or drop it when the environment changes. Until
-  then, do not point a Debug build at Production on a device with real data.
+- Evidence: code reading, raised by an independent review of the per-environment sync folders. The Clear
+  cutoff is one `UserDefaults` value (`SettingsManager.listeningHistoryClearedAt`) and the listening log is one
+  local database. `ListeningSyncService.payload(forDay:)` filters uploads by that cutoff and `apply` refuses
+  older rows. After a Clear in a development build, a TestFlight build re-sends this device's last three days
+  without the cleared plays, with a valid record tag, and refuses Production's older rows for good.
+- Impact: only a device that moves between development and TestFlight builds, and only after a Clear. The
+  Clear marker itself no longer crosses environments.
+- Next step: decide whether a Clear should hold across environments. If not, keep the cutoff used for iCloud
+  reconciliation per environment (`CloudEnvironment`).
+
+## Suspected: a listening upload can replace this device's own day with fewer plays after a reset (2026-12-03)
+
+- Evidence: code reading, same review. `ListeningCloudStore.fetchChanges` and `fetched` keep an own day's
+  record tag (`receiveOwn`) before its rows are applied locally, and a newer-schema record keeps its tag with
+  its rows skipped. A queued upload of that day then saves over the server's copy. It needs a local log that
+  lacks rows the server has: a reinstall (the author ID survives in the Keychain), a failed import, or the
+  Clear case above.
+- Impact: plays lost from iCloud for that device's days. Not seen in a run.
+- Next step: hold a fetched own day's upload until its rows are applied, and never write over a newer-schema
+  record. Add a store test with a fake transport first.
 
 ## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
 
