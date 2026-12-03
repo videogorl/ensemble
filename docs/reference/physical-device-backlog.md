@@ -95,6 +95,14 @@ Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` ro
 - Cold launch (Ensemble not running) then "Play <song> next in Ensemble": the saved queue is restored and the song
   is added after its current item, not played on its own (`Restoring the saved queue before adding to it`).
 
+### Shared with You Feed hub, `feat/shared-with-you-hub`
+
+Signing, placement and the "From …" pills passed on the iPhone 16 Pro on 2026-12-02; see
+[`2026-12-02-shared-with-you-hub.md`](../investigations/2026-12-02-shared-with-you-hub.md). Still owed:
+
+- Tapping a pill offers the Messages actions (needs Felicity's phone; it opens her conversation).
+- The same section and pills on the Mac build (Messages › Settings › Shared with You must include Ensemble).
+
 ### Skip cleanup of empty disabled libraries, `fix/skip-empty-disabled-library-cleanup`
 
 - Cold launch on the iPhone SE with three disabled Plex libraries: the session log shows three
