@@ -105,6 +105,8 @@ protocol ReelPlaybackHosting: AnyObject {
     func beginExternalPreview() -> UUID?
     /// Whether the queue was resumed; a stale claim does nothing.
     func endExternalPreview(_ token: UUID, resume: Bool) -> Bool
+    /// Whether the claim still describes the queue: same song and session, nothing has released it.
+    func isExternalPreviewLive(_ token: UUID) -> Bool
     /// The queue's playback state now and then each change.
     func playbackStates() -> AsyncStream<PlaybackState>
 }
@@ -354,6 +356,19 @@ public final class ReelAudioController {
         }
     }
 
+    /// The app left the screen: the reel's audio ends and the queue the reel paused carries on, as the user would
+    /// expect when leaving the app with music playing. The reel stays silent if the user comes back.
+    public func backgrounded() {
+        guard phase == .active, !queueTookOver else { return }
+        queueTookOver = true
+        silence()
+        var accepted = false
+        if let token = previewToken { accepted = host.endExternalPreview(token, resume: true) }
+        previewToken = nil
+        summary.queueResumed = accepted
+        releaseSession(restorePrevious: !accepted)
+    }
+
     /// One rule for anything unusual: the reel stops its clips, lets go of the audio session and gives up its
     /// resume, and stays silent for the rest of the viewing. No attempt to do the right thing per case.
     public func abandon() {
@@ -371,15 +386,17 @@ public final class ReelAudioController {
         fadeOutCurrent()
     }
 
-    /// The queue's state when the reel opened is the baseline (the reel has paused it by then); any later change,
-    /// whatever its cause, is unusual.
+    /// The queue taking over: it plays or loads again after the reel's pause, or the claim on its pause is gone
+    /// (another song, another session, or anything resumed, skipped, sought or cleared it). Paused and buffering
+    /// blips of the same song, which a queue near its end can show by itself, are not.
     private func watchQueue() {
         queueWatch = Task { [weak self, host] in
-            var baseline: PlaybackState?
+            var seenFirst = false
             for await state in host.playbackStates() {
                 guard let self, self.phase == .active else { return }
-                guard let first = baseline else { baseline = state; continue }
-                if state != first {
+                guard seenFirst else { seenFirst = true; continue }  // the state the reel's own pause left
+                let claimGone = self.previewToken.map { !host.isExternalPreviewLive($0) } ?? false
+                if state == .playing || state == .loading || claimGone {
                     self.abandon()
                     return
                 }
@@ -513,11 +530,11 @@ final class ReelAudioSession: ReelAudioSessionManaging {
                 onVolumeUp()
             }
         }
-        // A route change or an interruption is unusual; the reel's own category changes are not.
+        // A device coming or going, or an interruption, is unusual; the reel's own category changes are not.
         observers = [
             NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
                 let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-                guard reason != .categoryChange else { return }
+                guard reason == .oldDeviceUnavailable || reason == .newDeviceAvailable else { return }
                 MainActor.assumeIsolated { onDisturbed() }
             },
             NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { note in

@@ -1806,11 +1806,15 @@ Built and unit-tested with a fake catalog; not run against Apple Music. Owed on 
 - A hidden artist or song never shows and the hidden artist is not searched.
 ## Highlights reel music (built and unit-tested; never heard on a device)
 
-`ReelAudioController` plays clips outside the queue; one rule covers anything unusual (the queue changing, an
-interruption, a route change, the app going to the background): the reel goes silent, lets go of the audio session and
-gives up its resume. Owed on the iPhone:
+`ReelAudioController` plays clips outside the queue; one rule covers anything unusual (the queue taking over, an
+interruption, a device route change): the reel goes silent, lets go of the audio session and gives up its resume.
+Backgrounding the app is the exception: the reel's audio ends and the queue it paused resumes. Owed on the iPhone:
 
 - Queue playing, open the reel, close it: the queue resumes at the same spot. Queue paused, open and close: it stays paused.
 - Lock-screen or AirPods play mid-reel, then close: the queue keeps sounding and its controls work.
 - Mute and unmute; with the silent switch on, the reel starts quiet and one volume-up press or unmute makes it audible.
 - After the reel, normal play and pause work.
+- Leave the app (home, lock) mid-reel with the queue playing at open: the music carries on; coming back, the reel is
+  silent with the speaker disabled.
+- Open the reel with a song within a few seconds of its end and keep it open past that: closing still resumes the queue.
+- The Share button on the summary page shows its icon and "Share" legibly on any backdrop.

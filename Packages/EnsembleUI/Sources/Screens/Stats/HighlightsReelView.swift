@@ -235,8 +235,12 @@ struct HighlightsReelView: View {
                 )
                 .id(index)
                 .transition(.opacity)
+                if pages[index] == .total {
+                    HighlightsMosaic(reel: reel).id(index).transition(.opacity)
+                }
             }
             .ignoresSafeArea()
+            .clipped()
         }
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
@@ -276,11 +280,11 @@ struct HighlightsReelView: View {
                 audio?.setHolding(false)
             }
         }
-        // Inactive (Control Center, a call banner) only pauses the clip; the app leaving the screen is unusual, so
-        // the reel goes silent and gives up its resume.
+        // Inactive (Control Center, a call banner) only pauses the clip; the app leaving the screen ends the reel's
+        // audio and lets the queue it paused carry on.
         .onChange(of: scenePhase) {
             switch scenePhase {
-            case .background: audio?.abandon()
+            case .background: audio?.backgrounded()
             case .inactive: audio?.setSuspended(true)
             default: audio?.setSuspended(false)
             }
@@ -400,8 +404,11 @@ struct HighlightsReelView: View {
                     item: HighlightsShareImage(reel: reel, deps: deps),
                     preview: SharePreview("My Ensemble Highlights")
                 ) {
+                    // White, as the Close button's icon is: under the tinted glass the label took the tint and vanished.
                     Label("Share", systemImage: "square.and.arrow.up")
+                        .labelStyle(.titleAndIcon)
                         .font(.headline)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .statsActionButtonStyle(prominent: true)
@@ -466,6 +473,54 @@ private struct CountingNumber: View {
 /// numbers count up in place, lines slide in one after another, artwork scales in. Nothing moves while VoiceOver is
 /// on; with Reduce Motion the parts only fade and numbers do not count. A page is rebuilt each time it becomes
 /// current, so its entrance runs again when the user taps back to it.
+private func reelHasCover(_ kind: StatsRankingKind, _ entry: StatsEntry, in reel: HighlightReel) -> Bool {
+    let items = reel.items
+    guard !items.hidden.contains(entry.id) else { return false }
+    switch kind {
+    case .songs: return items.tracks[entry.id] != nil
+    case .artists: return items.artists[entry.id] != nil
+    case .albums: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
+    }
+}
+
+/// A faint mosaic of the period's covers behind the total page, under the same scrim as the text. It is a layer of
+/// the reel itself, not part of the page view: its rotated, scaled grid is wider than the screen by design, and
+/// anything inside the page's view hierarchy (even hidden from accessibility, even as a background) was reported
+/// as part of the page element's frame, 594 pt wide on a 402 pt screen. The reel's background is clipped.
+private struct HighlightsMosaic: View {
+    let reel: HighlightReel
+    @State private var revealed = false
+
+    var body: some View {
+        let covers = (reel.albums.map { (StatsRankingKind.albums, $0) } + reel.artists.map { (StatsRankingKind.artists, $0) })
+            .filter { reelHasCover($0.0, $0.1, in: reel) }
+            .prefix(6)
+        if covers.count >= 3 {
+            GeometryReader { proxy in
+                let tile = proxy.size.width / 2.6
+                VStack(spacing: 12) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 12) {
+                            ForEach(Array(covers.dropFirst(row * 3).prefix(3)), id: \.1.id) { cover in
+                                StatsEntryArtwork(kind: cover.0, entry: cover.1, items: reel.items, size: .card, dimension: tile)
+                            }
+                        }
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .rotationEffect(.degrees(-8))
+                .scaleEffect(1.15)
+                .opacity(revealed ? 0.14 : 0)
+                .blur(radius: 2)
+            }
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear { withAnimation(.easeOut(duration: 0.8)) { revealed = true } }
+        }
+    }
+}
+
 private struct HighlightsPageView: View {
     let page: HighlightReel.Page
     let reel: HighlightReel
@@ -513,13 +568,9 @@ private struct HighlightsPageView: View {
         .padding(.bottom, 84)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundColor(.white)
-        // The page's accessibility element is its content alone. The mosaic bleeds past the page on purpose
-        // (rotated and scaled, clipped to the page), and as part of the element it widened the element's frame to
-        // 593 pt on a 402 pt screen; behind the element, hidden, it adds nothing to it.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityIdentifier(StatsIdentifiers.highlightsPage(page.name))
-        .background { if page == .total { mosaic } }
         .onAppear(perform: reveal)
     }
 
@@ -664,13 +715,7 @@ private struct HighlightsPageView: View {
     // MARK: Covers
 
     private func hasCover(_ kind: StatsRankingKind, _ entry: StatsEntry) -> Bool {
-        let items = reel.items
-        guard !items.hidden.contains(entry.id) else { return false }
-        switch kind {
-        case .songs: return items.tracks[entry.id] != nil
-        case .artists: return items.artists[entry.id] != nil
-        case .albums: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
-        }
+        reelHasCover(kind, entry, in: reel)
     }
 
     private func featuredCoverKind(_ entry: StatsEntry) -> StatsRankingKind? {
@@ -680,36 +725,6 @@ private struct HighlightsPageView: View {
         case .album: .albums
         }
         return hasCover(kind, entry) ? kind : nil
-    }
-
-    /// A faint mosaic of the period's covers behind the total, under the same scrim as the text.
-    @ViewBuilder
-    private var mosaic: some View {
-        let covers = (reel.albums.map { (StatsRankingKind.albums, $0) } + reel.artists.map { (StatsRankingKind.artists, $0) })
-            .filter { hasCover($0.0, $0.1) }
-            .prefix(6)
-        if covers.count >= 3 {
-            GeometryReader { proxy in
-                let tile = proxy.size.width / 2.6
-                VStack(spacing: 12) {
-                    ForEach(0..<2, id: \.self) { row in
-                        HStack(spacing: 12) {
-                            ForEach(Array(covers.dropFirst(row * 3).prefix(3)), id: \.1.id) { cover in
-                                StatsEntryArtwork(kind: cover.0, entry: cover.1, items: reel.items, size: .card, dimension: tile)
-                            }
-                        }
-                    }
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .rotationEffect(.degrees(-8))
-                .scaleEffect(1.15)
-                .opacity(revealed ? 0.14 : 0)
-                .blur(radius: 2)
-                .animation(.easeOut(duration: 0.8), value: revealed)
-            }
-            .clipped()
-            .accessibilityHidden(true)
-        }
     }
 
     // MARK: Pieces

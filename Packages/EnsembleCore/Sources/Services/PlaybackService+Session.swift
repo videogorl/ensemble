@@ -1367,12 +1367,17 @@ extension PlaybackService {
         return true
     }
 
+    /// Whether `token` is still the live claim.
+    public func isExternalPreviewLive(_ token: UUID) -> Bool { liveExternalPreviewToken == token }
+
     /// The claim, only while it still describes the queue.
     var liveExternalPreviewToken: UUID? {
         guard let held = externalPreviewPause,
               sessionGeneration == held.generation,
               currentTrack?.playbackIdentity == held.trackIdentity,
-              playbackState == .paused else { return nil }
+              // A paused queue near its end can show a loading or buffering blip of its own; resuming from that is
+              // still right, and anything that really started it again has released the claim.
+              playbackState == .paused || playbackState == .buffering else { return nil }
         return held.token
     }
 

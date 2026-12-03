@@ -450,8 +450,9 @@ extension PlaybackService {
                 return
             }
 
-            // Anything unusual gives up the reel's claim, for either engine.
-            releaseExternalPreview()
+            // Headphones, AirPlay or a speaker coming or going gives up the reel's claim, for either engine. The
+            // category and configuration changes the reel makes to the session itself do not.
+            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable { releaseExternalPreview() }
 
             #if os(iOS) || os(tvOS)
                 if #available(iOS 18, *),

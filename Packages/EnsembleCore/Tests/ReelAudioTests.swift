@@ -12,10 +12,13 @@ final class ReelAudioTests: XCTestCase {
         /// `resume` for each `endExternalPreview`; a stale claim (`accepts` false) does nothing.
         var ended: [Bool] = []
         var accepts = true
+        /// Whether the claim still describes the queue.
+        var claimLive = true
         var log: [String] = []
         private var continuation: AsyncStream<PlaybackState>.Continuation?
         init(wasPlaying: Bool) { self.wasPlaying = wasPlaying }
         func beginExternalPreview() -> UUID? { began += 1; log.append("host.begin"); return wasPlaying ? UUID() : nil }
+        func isExternalPreviewLive(_ token: UUID) -> Bool { claimLive }
         func endExternalPreview(_ token: UUID, resume: Bool) -> Bool { ended.append(resume); return resume && accepts }
         func playbackStates() -> AsyncStream<PlaybackState> {
             AsyncStream { continuation in
@@ -182,8 +185,20 @@ final class ReelAudioTests: XCTestCase {
         XCTAssertEqual(rig.session.ended, [false])
     }
 
-    func testAnyChangeToTheQueueOrTheAppGoingToBackgroundIsUnusual() async {
-        for change in [PlaybackState.loading, .stopped, .failed("x")] {
+    func testOnlyARealTakeoverAbandonsTheReel() async {
+        // A queue near its end can blink on its own: paused, buffering, paused again. That is not a takeover.
+        let blink = rig(queuePlaying: true)
+        blink.controller.begin()
+        await settle()
+        blink.host.emit(.buffering)
+        blink.host.emit(.paused)
+        await settle()
+        XCTAssertTrue(blink.controller.canPlaySound, "paused and buffering blips of the same song change nothing")
+        await blink.controller.end()
+        XCTAssertEqual(blink.host.ended, [true], "so the queue still resumes")
+        XCTAssertTrue(blink.controller.summary.queueResumed)
+
+        for change in [PlaybackState.playing, .loading] {
             let rig = rig(queuePlaying: true)
             rig.controller.begin()
             await settle()
@@ -191,12 +206,37 @@ final class ReelAudioTests: XCTestCase {
             await settle()
             XCTAssertFalse(rig.controller.canPlaySound, "\(change)")
         }
-        let rig = rig(queuePlaying: true)
-        rig.controller.begin()
-        rig.controller.abandon()  // the view calls this when the app goes to the background
-        XCTAssertFalse(rig.controller.canPlaySound)
-        await rig.controller.end()
-        XCTAssertEqual(rig.host.ended, [false])
+
+        // The claim going (another song or session, a skip, a seek, Clear Queue) is a takeover too.
+        let gone = rig(queuePlaying: true)
+        gone.controller.begin()
+        await settle()
+        gone.host.claimLive = false
+        gone.host.emit(.paused)
+        await settle()
+        XCTAssertFalse(gone.controller.canPlaySound)
+    }
+
+    func testBackgroundingEndsTheAudioAndResumesTheQueue() async {
+        let r = rig(queuePlaying: true)
+        r.controller.begin()
+        r.controller.show(track("a"))
+        await settle()
+        r.controller.backgrounded()
+        await settle()
+        XCTAssertFalse(r.controller.canPlaySound, "silent, with the speaker disabled, when the user returns")
+        XCTAssertEqual(r.players().first?.volume, 0)
+        XCTAssertEqual(r.host.ended, [true], "the queue carries on")
+        XCTAssertEqual(r.session.ended, [false], "the resumed queue configures the session itself")
+        await r.controller.end()
+        XCTAssertEqual(r.host.ended, [true], "closing later resumes nothing more")
+        XCTAssertEqual(r.session.ended, [false])
+
+        let idle = rig(queuePlaying: false)
+        idle.controller.begin()
+        idle.controller.backgrounded()
+        XCTAssertEqual(idle.host.ended, [], "a queue that was not playing stays as it was")
+        XCTAssertEqual(idle.session.ended, [true])
     }
 
     func testNothingPlaysAfterTheReelIsTornDownMidLoad() async {
