@@ -57,6 +57,7 @@
 		E00010B1 /* SharedPlaylistEditingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00010B0 /* SharedPlaylistEditingUITests.swift */; };
 		E0001093 /* ListeningLogUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001092 /* ListeningLogUITests.swift */; };
 		E0001095 /* StatsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001094 /* StatsUITests.swift */; };
+		E0001097 /* StatsFixtureUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0001096 /* StatsFixtureUITests.swift */; };
 		E0002001 /* EnsembleWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0002000 /* EnsembleWatchApp.swift */; };
 		E0002003 /* WatchRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0002002 /* WatchRootView.swift */; };
 		E0002005 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E0002004 /* Assets.xcassets */; };
@@ -217,6 +218,7 @@
 		E00010B0 /* SharedPlaylistEditingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPlaylistEditingUITests.swift; sourceTree = "<group>"; };
 		E0001092 /* ListeningLogUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningLogUITests.swift; sourceTree = "<group>"; };
 		E0001094 /* StatsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsUITests.swift; sourceTree = "<group>"; };
+		E0001096 /* StatsFixtureUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatsFixtureUITests.swift; sourceTree = "<group>"; };
 		E0002000 /* EnsembleWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnsembleWatchApp.swift; sourceTree = "<group>"; };
 		E0002002 /* WatchRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRootView.swift; sourceTree = "<group>"; };
 		E0002004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -418,6 +420,7 @@
 				E00010B0 /* SharedPlaylistEditingUITests.swift */,
 				E0001092 /* ListeningLogUITests.swift */,
 				E0001094 /* StatsUITests.swift */,
+				E0001096 /* StatsFixtureUITests.swift */,
 			);
 			path = EnsembleUITests;
 			sourceTree = "<group>";
@@ -964,6 +967,7 @@
 				E00010B1 /* SharedPlaylistEditingUITests.swift in Sources */,
 				E0001093 /* ListeningLogUITests.swift in Sources */,
 				E0001095 /* StatsUITests.swift in Sources */,
+				E0001097 /* StatsFixtureUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

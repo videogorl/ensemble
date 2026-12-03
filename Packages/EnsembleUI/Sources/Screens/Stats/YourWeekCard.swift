@@ -32,7 +32,7 @@ struct YourWeekCard: View {
                 service: deps.statsService,
                 libraryRepository: deps.libraryRepository,
                 hiddenMediaStore: deps.hiddenMediaStore,
-                connectedSources: { Set(deps.accountManager.enabledSources().map(\.compositeKey)) }
+                connectedSources: { deps.statsSourceKeys() }
             )
             viewModel = model
             await model.reloadIfNeeded()
@@ -40,7 +40,7 @@ struct YourWeekCard: View {
         .onChange(of: viewModel?.hiddenSnapshot) {
             Task { await viewModel?.reload() }
         }
-        .onChange(of: Set(deps.accountManager.enabledSources().map(\.compositeKey))) {
+        .onChange(of: deps.statsSourceKeys()) {
             Task { await viewModel?.reloadIfNeeded() }
         }
         // Listens arrive while Home is on screen (a history import, a finished song), so the card

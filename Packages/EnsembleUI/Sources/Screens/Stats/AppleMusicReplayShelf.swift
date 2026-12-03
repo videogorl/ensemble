@@ -13,7 +13,7 @@ struct AppleMusicReplayLoading: ViewModifier {
     @State private var loaded: AppleMusicReplay?
 
     private var appleKey: String? {
-        deps.accountManager.enabledSources().first { $0.type == .appleMusic }?.compositeKey
+        deps.statsSources().first { $0.type == .appleMusic }?.compositeKey
     }
 
     private var isShown: Bool {

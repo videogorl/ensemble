@@ -152,7 +152,7 @@ private struct StatsEntryList: View {
     private func destination(for entry: StatsEntry) -> NavigationCoordinator.Destination? {
         switch kind {
         case .artists:
-            return items.artists[entry.id].map { .artistDetail($0, includesHidden: true) }
+            return items.artists[entry.id].map { .artistDetail($0) }
         case .albums:
             return items.tracks[entry.id].flatMap { NavigationCoordinator.Destination.albumPage(of: $0) }
         case .songs:

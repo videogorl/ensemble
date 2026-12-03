@@ -680,6 +680,17 @@ public final class AccountManager {
         saveAccounts()
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    /// The fixture's sources, in memory only: nothing is written to the Keychain or the defaults, so a later
+    /// launch of this simulator does not find them (see `AutomationFixture`).
+    func installFixtureSources(plex account: PlexAccountConfig) {
+        credentialLoadState = .loaded
+        plexAccounts = [account]
+        isAppleMusicEnabled = true
+        isAppleMusicInitialSyncPending = false
+    }
+    #endif
+
     public func removePlexAccount(id: String) {
         cancelPendingAccountLoad()
         credentialLoadState = .loaded

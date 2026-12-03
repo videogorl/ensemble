@@ -419,6 +419,15 @@ public final class DependencyContainer: @unchecked Sendable {
 
     // MARK: - Bootstrap Builders
 
+    /// A simulator fixture launch keeps CloudKit and listening sync off for the whole process.
+    private static var automationFixtureIsActive: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        AutomationFixture.isActive
+        #else
+        false
+        #endif
+    }
+
     private static func buildCoreBootstrap() -> CoreBootstrap {
         let keychain = KeychainService.shared
         let coreDataStack = CoreDataStack.shared
@@ -454,7 +463,9 @@ public final class DependencyContainer: @unchecked Sendable {
             powerStateMonitor: MainActor.assumeIsolated { PowerStateMonitor() },
             persistentLogService: MainActor.assumeIsolated { PersistentLogService() },
             userProfileStore: MainActor.assumeIsolated { UserProfileStore() },
-            cloudSyncService: CloudSyncService(listeningHistory: listeningHistoryRepository),
+            cloudSyncService: CloudSyncService(
+                isCloudKitAvailable: Self.automationFixtureIsActive ? false : nil, listeningHistory: listeningHistoryRepository
+            ),
             syncSettingsManager: MainActor.assumeIsolated { SyncSettingsManager() },
             kvsSyncService: MainActor.assumeIsolated { KVSSyncService() }
         )
@@ -1101,4 +1112,20 @@ public final class DependencyContainer: @unchecked Sendable {
     }
 
 
+}
+
+extension DependencyContainer {
+    /// The sources Stats counts: enabled, and not hidden by the active visibility profile or Focus filter.
+    /// Stats follows library visibility, so a hidden library's listens return when it is shown again.
+    @MainActor
+    public func statsSources() -> [MusicSourceIdentifier] {
+        let configuration = accountManager.sourceConfigurationSnapshot
+        let hidden = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: configuration.enabledSourceKeys)
+        return accountManager.enabledSources().filter {
+            !LibraryVisibilityFiltering.isHiddenSourceKey($0.compositeKey, hiddenSourceCompositeKeys: hidden, sourceConfiguration: configuration)
+        }
+    }
+
+    @MainActor
+    public func statsSourceKeys() -> Set<String> { Set(statsSources().map(\.compositeKey)) }
 }

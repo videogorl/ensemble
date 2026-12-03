@@ -93,8 +93,8 @@ public struct StatsView: View {
         .onChange(of: viewModel.hiddenSnapshot) {
             Task { await viewModel.reload() }
         }
-        // Enabling, disabling, adding or removing a source (on iPad or Mac, Settings can be beside this screen).
-        .onChange(of: Set(deps.accountManager.enabledSources().map(\.compositeKey))) {
+        // Enabling, disabling, adding, removing or hiding a source, by profile or Focus (on iPad or Mac, Settings can be beside this screen).
+        .onChange(of: deps.statsSourceKeys()) {
             Task { await viewModel.reloadIfNeeded(includingInsights: true) }
         }
         .task(id: itemsKey) { await loadItems() }
@@ -246,7 +246,7 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
         if let artist = currentItems.artists[entry.id] {
-            navigationCoordinator.routeLink(to: .artistDetail(artist, includesHidden: true)) { card }
+            navigationCoordinator.routeLink(to: .artistDetail(artist)) { card }
                 .buttonStyle(.plain)
         } else {
             card

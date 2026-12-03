@@ -30,7 +30,7 @@ final class RootScreenModels: ObservableObject {
     lazy var downloads = DownloadsViewModel(dependencies: dependencies)
     lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository, hiddenMediaStore: dependencies.hiddenMediaStore,
         playlistRepository: dependencies.playlistRepository,
-        connectedSources: { [dependencies] in Set(dependencies.accountManager.enabledSources().map(\.compositeKey)) },
+        connectedSources: { [dependencies] in dependencies.statsSourceKeys() },
         catalogInsights: dependencies.appleMusicCatalogInsights
     )
 
