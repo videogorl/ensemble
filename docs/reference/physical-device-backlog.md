@@ -2136,3 +2136,34 @@ Owed on the iPhone:
   Background an audible reel over Plex: no clip under the resumed song. Edited queue playing, unmute, Play Top
   Songs: Replace Queue is asked over the reel (also on iPad and Mac); Cancel leaves the reel playing. Open the reel
   during a track change: silent until the speaker is tapped after the track starts.
+
+## Stats design fixes, batch 3: states, honest shares, clarity (feat/stats-critique-batch3)
+
+Built for the iOS Simulator and macOS and unit-tested (load states, share wording, device kinds, decades order);
+never run on a simulator or device. Owed on the iPhone:
+
+- States: with the listening store unreadable (no debug hook exists yet; a fixture that fails reads would prove it),
+  Stats shows "Couldn't Load Stats" with Try Again, not "Nothing to Show Yet"; first open shows a spinner, not a blank
+  page. Switching period never blanks Insights or the Stats teaser; a failed refresh shows "Couldn't load this
+  period · Try Again" in the pinned bar over the last numbers. A detail page whose breakdown fails offers Try Again.
+- Artist Orbit: tap a ring circle; the songs list empties to a spinner, then lists only the new artist's songs. Ring
+  circles are easy to hit (44 pt) while turning.
+- Insight details: Genres, Devices, Decades and Sources open with the sentence as the headline (no "28 genres" hero),
+  the note "The bars show the top 6 of 28 genres."; tapping a bar row lists only that group's artists; Decades starts
+  on the largest decade. Listening Time has no "By Month" list; touching a bar shows its minutes. Listening Clock and
+  On Repeat lead with their sentence (the number is in it).
+- Devices: bars read iPhone, iPad, Mac and so on; device names appear only in the list under each kind. A Plex iPad
+  that reports "iOS" is called iPad only when its name says iPad; check how Felicity's devices group.
+- Wording: "… of your listening with a known genre/device/year" when some listening lacks it, on the cards and the reel.
+- Apple Music Replay appears on Year for Replay's year and on All Time only.
+- A top song on Stats plays the ranked songs from that one (the queue continues), with Replace Queue asked when the
+  queue was edited.
+- The info button on Stats opens "How Stats Are Counted".
+- Sources: an icon (filled when filtered) in the toolbar; Apple Music at the top level, Plex libraries in a Plex
+  submenu (a single Plex library is one "Plex" row); Stats' bar says "Filtered to …".
+- VoiceOver: hero bars on All Time read "2024", not a date range; calendar days and Listening Clock cells read their
+  day or hour with minutes.
+- Reel: page 1's total keeps clear of the first-run chevrons on a 402 pt phone; Listening Time's page shows the
+  average and a trend line only (no total). Share card: a long song title wraps to two lines or shrinks; check three
+  long titles with a long artist name for overlap with the album block.
+

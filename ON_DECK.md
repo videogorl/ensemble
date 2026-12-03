@@ -34,12 +34,22 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Chosen for now: the first read's P1 and P2 findings and the second read's P1 findings. Left here: the first
   read's 17 P3 findings (units and time-format copy, hold-to-pause cue, first-run tap hint, poster-style layout for
   the total and clock slides, a next milestone, Top Album's near-empty bars, wrapped breakdown headers, the
-  top-N note parsing a display string, per-cell values for heatmaps) and the second read's P2 findings (jump to a
-  month, exact values on the hero chart, disclosure cues on insight cards and the Your Week card, calendar opening
-  on its last months, "Completed Plays" wording, Edit Cards grouping, unavailable rows, reel on Mac, share card
-  truncation and the missing-album block, white text on light accents).
+  top-N note parsing a display string) and the second read's P2 findings (jump to a month, exact values on the hero
+  chart, disclosure cues on insight cards and the Your Week card, calendar opening on its last months, "Completed
+  Plays" wording, Edit Cards grouping, unavailable rows, reel on Mac, the share card's missing-album block, white
+  text on light accents). Batch 3 (`feat/stats-critique-batch3`) gave heatmap cells their own values and let share
+  card song titles wrap; it left F19 (Stats discoverability) as a recommendation for Felicity.
 - Impact: polish and clarity; none blocks a task. Next step: pick from the two lists after the chosen fixes land,
   then rerun `/impeccable critique` to see what the score does.
+
+## Confirmed: song rows on insight pages play one song alone (2026-12-03)
+
+- Evidence: `InsightRowsList` (`InsightsView.swift`, `RowAction.play`) calls `nowPlayingVM.play(tracks: [track])`,
+  so a song row on On Repeat, Most Skipped or an orbit artist's list plays just that song. Ranked song rows on Stats
+  and Top Songs now play their list from the tapped song (batch 3), as album and playlist rows do.
+- Impact: a third queue behaviour for song rows inside Stats; after the song the queue ends.
+- Next step: decide whether an insight's song list is a list to play through (pass the page's playable rows and the
+  index) or a set of single picks; the first matches the rest of the app.
 
 ## Confirmed: 6-month Listening Time averages count a partial first week as a whole one (2026-12-03)
 
