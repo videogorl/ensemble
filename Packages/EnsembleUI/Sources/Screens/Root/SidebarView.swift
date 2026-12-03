@@ -1248,7 +1248,16 @@ public struct SidebarView: View {
         case .mergedArtist(let displayArtist, _): .artists(displayArtist.artists, deps: deps)
         case .album(let album, _): .albums([album], deps: deps)
         case .mergedAlbum(let displayAlbum, _): .albums(displayAlbum.albums, deps: deps)
-        case .playlist(let playlist, _): .playlists([playlist], deps: deps)
+        case .playlist(let playlist, _):
+            // Matches the menu, which covers every copy when the pinned playlist is one copy of a merged one.
+            .playlists(
+                DisplayPlaylist.displayedGroup(
+                    for: playlist,
+                    among: playlistsVM.playlists,
+                    preferences: deps.settingsManager.mergingPreferences
+                ).flatMap { $0.isMerged ? $0.playlists : nil } ?? [playlist],
+                deps: deps
+            )
         case .mergedPlaylist(let displayPlaylist, _): .playlists(displayPlaylist.playlists, deps: deps)
         }
     }

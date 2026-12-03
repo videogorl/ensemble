@@ -181,11 +181,13 @@ private struct MenuStatsPrefetch: ViewModifier {
     @Environment(DependencyContainer.self) private var deps
 
     func body(content: Content) -> some View {
-        content.task {
+        let sections = info(deps)
+        // Keyed by item so a row that changes items (a pin that becomes merged once another source loads) loads again.
+        content.task(id: sections?.statsKey) {
             // Rows that only fly past while scrolling are cancelled before they load anything.
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            await info(deps)?.prefetch(into: deps.mediaItemStatsStore)
+            await sections?.prefetch(into: deps.mediaItemStatsStore)
         }
     }
 }

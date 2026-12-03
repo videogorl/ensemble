@@ -1796,10 +1796,14 @@ commit is the one that adds `MediaItemStats`.
 
 Still owed:
 
-- iPhone: a merged album and playlist with two or more sources, checking that Sources is numbered in your merging
-  order and that plays add up across copies.
-- iPhone: whether the three-source Sources order matches your merging order (the menu was read, the order in
-  Settings was not).
+- A merged album with plays added across copies (no merged album turned up on the devices; the sum is covered by
+  `testMediaMenuInfoStatsRows`).
+
+On the iPad Pro M1 (build 202612021309.1728), sidebar pins showed Stats on first open, including a playlist merged
+from Minibar and Apple Music ("90 songs, 7 hr 11 min", "51 of 90 downloaded"). Preferred Libraries lists Minibar,
+Hiigel-Server, Christian Music, MattPlex, Apple Music, matching the order Sources used. On the Mac (build
+202612021647.1985) a pinned copy of a merged playlist showed no Stats on first open until its early load used the
+merged playlist's copies; it now does, and song-table menus show Stats and Source.
 
 On the iPhone 16 Pro (build 202612021147.9801), the merged Panic! At The Disco artist card's menu showed
 "14 albums, 116 songs, 6 hr 30 min", "408 plays", "7 of 116 downloaded", and Sources "Music · Minibar",
