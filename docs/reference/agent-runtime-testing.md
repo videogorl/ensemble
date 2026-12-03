@@ -195,6 +195,19 @@ toasts, action/tap feedback, and a sheet. Run
 swipe dismissal, action taps, and outside touch pass-through without a timeout
 or provider mutation.
 
+## Seeded Stats Fixture
+
+`-EnsembleAutomationFixture stats` (also `stats-empty`, `stats-sparse`) launches a Simulator DEBUG build with a seeded,
+deterministic library and listening log (about 420 days across a Plex-shaped and an Apple-Music-shaped source, two
+devices, and edge cases: a shared and a renamed artist name, a deleted track, a hidden artist, a log-only artist, a
+very long title, an empty week). It needs no account, network or secret: Stats, Insights and the reel open at once.
+It never touches the real store (a throwaway SQLite file in the temp directory, recreated each launch), the Keychain,
+iCloud, Plex or MusicKit; listening sync, history import and scrobbling are off, the app is offline, and the
+fixture is compiled out of Release and device builds. The reel is silent (no clips). Run
+`scripts/run_stats_fixture_check.sh <udid> <derived-data-path>`; code in `AutomationFixture.swift`.
+With hot reload, use `hot_reload.py install`, then Device MCP `launch_app` with `arguments: ["-EnsembleAutomationFixture", "stats"]`
+and the `launch-env.json` values as `environment` (`hot_reload.py launch` takes no app arguments).
+
 ## Apple TV (EnsembleTV)
 
 `EnsembleTV` has its own DEBUG launch options and UI test target, so a tvOS simulator run needs no Plex sign-in:

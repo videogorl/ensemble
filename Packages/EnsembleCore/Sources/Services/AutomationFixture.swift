@@ -24,6 +24,8 @@ public enum AutomationFixture {
 
     static let plexSource = MusicSourceIdentifier(type: .plex, accountId: "fixture", serverId: "fixture-server", libraryId: "1")
     static let appleSource = MusicSourceIdentifier.appleMusic
+    /// A second Plex library the fixture hides with the visibility profile: Stats must leave its listens out.
+    static let hiddenLibrary = MusicSourceIdentifier(type: .plex, accountId: "fixture", serverId: "fixture-server", libraryId: "2")
 
     private struct Artist {
         let id: String
@@ -159,6 +161,15 @@ public enum AutomationFixture {
                 completed: true, deviceName: "Fixture iPhone", devicePlatform: "iOS", origin: .ensemble
             ))
         }
+        // A hidden library's listens, enough that counting them would change every top list.
+        for index in 0..<120 {
+            result.append(ListenRecord(
+                id: "fixture-hidden-\(index)", sourceCompositeKey: hiddenLibrary.compositeKey, trackKey: "hidden-1",
+                title: "Hidden Library Song", artistName: "Hidden Library Artist", albumName: "Hidden Library Album",
+                genreNames: ["Jazz"], year: 2020, duration: 300, startedAt: at(day: index % 60, hour: 9 + index / 60 * 2, minute: index % 60),
+                secondsListened: 300, completed: true, deviceName: "Fixture iPhone", devicePlatform: "iOS", origin: .ensemble
+            ))
+        }
         return result
     }
 
@@ -183,10 +194,16 @@ public enum AutomationFixture {
             id: "fixture", displayTitle: "Fixture", authToken: "fixture-token",
             servers: [PlexServerConfig(
                 id: "fixture-server", name: "Fixture", url: "http://127.0.0.1:9", token: "fixture-token",
-                libraries: [PlexLibraryConfig(id: "1", key: "1", title: "Music")]
+                libraries: [
+                    PlexLibraryConfig(id: "1", key: "1", title: "Music"),
+                    PlexLibraryConfig(id: "2", key: "2", title: "Hidden Music"),
+                ]
             )]
         ))
 
+        // The active visibility profile hides library 2. (A Focus filter would be cleared by the app at launch.) The
+        // profile persists in the Simulator's defaults, naming a library no real account has.
+        dependencies.libraryVisibilityStore.setHiddenSourceCompositeKeys([hiddenLibrary.compositeKey])
         let library = dependencies.libraryRepository
         let all = songs()
         do {
