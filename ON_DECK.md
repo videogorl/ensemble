@@ -5,17 +5,17 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: the Stats menu preload maps whole playlists on the main thread (2026-12-03)
+## Suspected: the album and artist Stats readers may read Core Data off the main thread (2026-12-03)
 
-- Evidence: `MenuStatsPrefetch` calls `MediaItemStats.playlist` for every Playlists row 300 ms after it appears,
-  which maps every song of the playlist from Core Data. It did this off the main thread and crashed
-  (`Ensemble-2026-12-03-060641.ips`); commit `30f5da42` moved the three `DisplayPlaylist` readers onto the main
-  actor, where their main-queue objects belong. The cost on the main thread is not measured. Not checked: whether
-  `DisplayAlbum.resolvedTracks` and the artist figures read Core Data objects the same way.
-- Impact: possible scroll hitches on a Playlists list with large playlists, and the same crash for albums if they
-  share the pattern.
-- Next step: time the preload on a 500-song playlist, and read the album and artist readers. If it is slow, count
-  the figures in a fetch instead of mapping every song.
+- Evidence: `MenuStatsPrefetch` crashed on the Playlists list because `DisplayPlaylist`'s readers mapped main-queue
+  objects on a background thread (`Ensemble-2026-12-03-060641.ips`); commit `30f5da42` moved them onto the main
+  actor. Not checked: whether `DisplayAlbum.resolvedTracks` and the artist figures read the same way.
+- Measured cost of the playlist preload after the fix, on Minibar with an on-disk store: about 1 ms for 100 songs,
+  5 ms for 500 and 18 ms for 2,000, per row, the fetch included. Not measured on a phone; an iPhone SE is likely
+  three to four times slower, so only playlists of a few thousand songs could cost a frame or more.
+- Impact: the same crash on Albums or Artists lists if they share the pattern.
+- Next step: read the album and artist readers. Time the playlist preload on the iPhone SE only if scrolling the
+  Playlists list stutters there.
 
 ## Confirmed: a joined Shared Playlist shows no owner name after a link join (2026-12-03)
 
