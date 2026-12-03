@@ -205,6 +205,8 @@ It never touches the real store (a throwaway SQLite file in the temp directory, 
 iCloud, Plex or MusicKit; listening sync, history import and scrobbling are off, the app is offline, and the
 fixture is compiled out of Release and device builds. The reel is silent (no clips). Run
 `scripts/run_stats_fixture_check.sh <udid> <derived-data-path>`; code in `AutomationFixture.swift`.
+With hot reload, use `hot_reload.py install`, then Device MCP `launch_app` with `arguments: ["-EnsembleAutomationFixture", "stats"]`
+and the `launch-env.json` values as `environment` (`hot_reload.py launch` takes no app arguments).
 
 ## Apple TV (EnsembleTV)
 
