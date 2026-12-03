@@ -73,7 +73,8 @@ struct HighlightsShareCard: View {
                                 HStack(alignment: .firstTextBaseline, spacing: 22) {
                                     Text("\(offset + 1)").font(.system(size: 52, weight: .heavy, design: .rounded)).frame(width: 44)
                                     VStack(alignment: .leading, spacing: 0) {
-                                        Text(song.title).font(.system(size: 46, weight: .bold)).lineLimit(1)
+                                        // Two lines, then smaller, rather than cut mid-word; the card has room for three songs either way.
+                                        Text(song.title).font(.system(size: 46, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
                                         Text(song.artist).font(.system(size: 34, weight: .medium)).opacity(0.75).lineLimit(1)
                                     }
                                 }

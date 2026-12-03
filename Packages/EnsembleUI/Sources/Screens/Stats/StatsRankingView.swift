@@ -24,11 +24,18 @@ struct StatsRankingView: View {
 
     var body: some View {
         Group {
-            switch kind {
-            case .songs:
-                StatsSongsList(entries: entries, items: items, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-            case .artists, .albums:
-                StatsEntryList(kind: kind, entries: entries, items: items, metric: $metric, viewModel: viewModel)
+            if viewModel.snapshot == nil || resolvedLists.isEmpty {
+                // Nothing resolved yet: loading, the failure with Try Again, or no listening at all.
+                StatsLoadStateView(phase: viewModel.snapshot == nil ? viewModel.unloadedPhase : .loading) {
+                    Task { await viewModel.reload() }
+                }
+            } else {
+                switch kind {
+                case .songs:
+                    StatsSongsList(entries: entries, items: items, metric: $metric, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+                case .artists, .albums:
+                    StatsEntryList(kind: kind, entries: entries, items: items, metric: $metric, viewModel: viewModel)
+                }
             }
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
@@ -51,6 +58,16 @@ struct StatsRankingView: View {
         }
         // The previous period's ranking arrives after the list, which never waits for it.
         .task(id: viewModel.revision) { await viewModel.loadMovements() }
+    }
+}
+
+/// The list's one row when the period has nothing ranked.
+private struct StatsRankingEmptyRow: View {
+    var body: some View {
+        StatsLoadStateView(phase: .loaded, emptyTitle: "Nothing Ranked", emptyMessage: "No listening in this period.", isCompact: true) {}
+            #if !os(tvOS)
+            .listRowSeparator(.hidden)
+            #endif
     }
 }
 
@@ -122,6 +139,7 @@ private struct StatsEntryList: View {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     row(rank: index + 1, entry: entry)
                 }
+                if entries.isEmpty { StatsRankingEmptyRow() }
             }
         }
         .listStyle(.plain)
@@ -199,6 +217,7 @@ private struct StatsSongsList: View {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                     row(rank: index + 1, entry: entry)
                 }
+                if entries.isEmpty { StatsRankingEmptyRow() }
             }
         }
         .listStyle(.plain)

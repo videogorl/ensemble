@@ -35,16 +35,20 @@ struct InsightsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
                 if cards.isEmpty {
-                    EnsembleStateScaffold(
-                        kind: .empty,
-                        title: viewModel.insights.isEmpty ? "No Insights for This Range" : "All Cards Are Hidden",
-                        message: viewModel.insights.isEmpty
+                    // Loading, a failure and no cards are three different states; the cards of the period before
+                    // stay on screen while new ones load.
+                    StatsLoadStateView(
+                        phase: viewModel.snapshot == nil ? viewModel.unloadedPhase : viewModel.insightsPhase,
+                        failedTitle: "Couldn't Load Insights",
+                        emptyTitle: viewModel.insights.isEmpty ? "No Insights for This Range" : "All Cards Are Hidden",
+                        emptyMessage: viewModel.insights.isEmpty
                             ? "Try another range, or listen a little more."
                             : "Choose Edit Cards to bring some back.",
-                        iconSystemName: EnsembleDesign.Icon.stats,
-                        presentation: .compactFooter
-                    )
-                    .accessibilityIdentifier(StatsIdentifiers.insightsEmpty)
+                        emptyIdentifier: StatsIdentifiers.insightsEmpty,
+                        isCompact: true
+                    ) {
+                        Task { await viewModel.reload(includingInsights: true) }
+                    }
                 }
                 ForEach(cards) { card in
                     NavigationLink {
@@ -123,6 +127,10 @@ struct InsightsTeaser: View {
                 let resolved = await OrbitArtwork.resolve(for: viewModel.insights.first { $0.kind == .artistOrbit }, viewModel: viewModel)
                 if !Task.isCancelled { orbitArtwork = resolved }
             }
+        } else if viewModel.insightsPhase == .failed {
+            StatsLoadStateView(phase: .failed, failedTitle: "Couldn't Load Insights", isCompact: true) {
+                Task { await viewModel.reload(includingInsights: true) }
+            }
         }
     }
 }
@@ -186,17 +194,27 @@ struct InsightCardView: View {
 
 // MARK: - Detail
 
-/// One card at full size: the range control, a large number, one chart, then what made the number up.
-/// The breakdown is loaded when the page opens, so the card list stays as quick as it was.
+/// One card at full size, in one order: the number when it adds to the sentence, the sentence, one chart, then what
+/// made the number up. The breakdown is loaded when the page opens, so the card list stays as quick as it was.
 struct InsightDetailView: View {
     let kind: InsightKind
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
 
     @State private var breakdown: InsightBreakdown?
+    @State private var breakdownFailed = false
+    /// Bumped by Try Again, to load the breakdown once more.
+    @State private var attempt = 0
     @State private var artwork: OrbitArtwork?
     /// The orbit artist the user tapped into the middle; nil keeps the period's top artist there.
     @State private var centreID: String?
+    /// The group (a kind of device, genre, decade or source) whose artists the list shows; nil is the largest.
+    @State private var selectedGroup: String?
+    @ScaledMetric(relativeTo: .largeTitle) private var numberSize: CGFloat = 56
+
+    /// Cards whose bars share the listening out between groups. Their number only counts the groups, so it goes in
+    /// the note under the bars, and the bars choose which group's artists the list below shows.
+    private static let groupKinds: Set<InsightKind> = [.devices, .genres, .decades, .sources]
 
     private var baseCard: InsightCard? { viewModel.insights.first { $0.kind == kind } }
     private var card: InsightCard? { centreID.flatMap { id in baseCard?.recentred(on: id) } ?? baseCard }
@@ -209,26 +227,55 @@ struct InsightDetailView: View {
         return nil
     }
 
+    private var groupShares: [InsightShare]? {
+        guard Self.groupKinds.contains(kind), case let .shares(_, shares)? = card?.chart else { return nil }
+        return shares
+    }
+
+    /// The group the list shows: the one picked, else the largest (the one the sentence names).
+    private var shownGroup: String? {
+        guard let shares = groupShares else { return nil }
+        if let selectedGroup, shares.contains(where: { $0.label == selectedGroup }) { return selectedGroup }
+        return shares.max { $0.fraction < $1.fraction }?.label
+    }
+
+    private var groupSelection: Binding<String?> {
+        Binding(get: { shownGroup }, set: { selectedGroup = $0 })
+    }
+
     /// Cards that list their contents themselves have no breakdown to wait for.
     private var loadsBreakdown: Bool { ![.milestones, .playlists, .deepCuts, .charts].contains(kind) }
+
+    /// The large number, unless it only counts the groups or the sentence already says it.
+    private func showsNumber(_ card: InsightCard) -> Bool {
+        !Self.groupKinds.contains(kind) && !StatsFormat.mentions(card.number, in: card.headline)
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
                 if let card {
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                        Text(card.number)
-                            .font(.system(size: 56, weight: .bold, design: .rounded))
-                            .foregroundColor(EnsembleDesign.Color.accent)
-                            .accessibilityIdentifier(StatsIdentifiers.insightDetailNumber)
-                        Text(card.numberCaption)
-                            .font(EnsembleDesign.Typography.stateMessage)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    let showsNumber = showsNumber(card)
+                    if showsNumber {
+                        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
+                            Text(card.number)
+                                .font(.system(size: numberSize, weight: .bold, design: .rounded))
+                                .foregroundColor(EnsembleDesign.Color.accent)
+                                .accessibilityIdentifier(StatsIdentifiers.insightDetailNumber)
+                            Text(card.numberCaption)
+                                .font(EnsembleDesign.Typography.stateMessage)
+                                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        }
                     }
-                    InsightHeadline(card: card, font: EnsembleDesign.Typography.detailSubtitle.weight(.semibold))
+                    // The one headline: under the number when there is one, otherwise leading the page.
+                    InsightHeadline(
+                        card: card,
+                        font: showsNumber ? EnsembleDesign.Typography.detailSubtitle.weight(.semibold) : .title2.weight(.bold)
+                    )
                     InsightChart(
                         data: card.chart, isCompact: false, orbitArtwork: artwork,
-                        onSelectOrbitArtist: kind == .artistOrbit ? { centreID = $0 } : nil
+                        onSelectOrbitArtist: kind == .artistOrbit ? { centreID = $0 } : nil,
+                        shareSelection: groupShares == nil ? nil : groupSelection
                     )
                     .frame(height: card.chart.isShares ? nil : kind == .artistOrbit ? 360 : 260)
                     .accessibilityIdentifier(StatsIdentifiers.insightDetailChart)
@@ -238,9 +285,8 @@ struct InsightDetailView: View {
                             .accessibilityIdentifier(StatsIdentifiers.orbitReset)
                     }
                     if case .trend = card.chart { InsightTrendLegend() }
-                    if case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)), total > shares.count,
-                       ![.mostSkipped, .topAlbum, .deepCuts, .charts].contains(kind) {
-                        Text("The bars show the top \(shares.count) of \(total).")
+                    if let note = barsNote(card) {
+                        Text(note)
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
@@ -253,13 +299,16 @@ struct InsightDetailView: View {
                         }
                     }
                 } else {
-                    EnsembleStateScaffold(
-                        kind: .empty,
-                        title: "No Data for This Range",
-                        message: "Try another range.",
-                        iconSystemName: EnsembleDesign.Icon.stats,
-                        presentation: .compactFooter
-                    )
+                    StatsLoadStateView(
+                        phase: viewModel.snapshot == nil ? viewModel.unloadedPhase : viewModel.insightsPhase,
+                        failedTitle: "Couldn't Load Insights",
+                        emptyTitle: "No Data for This Range",
+                        emptyMessage: "Try another range.",
+                        emptyIdentifier: StatsIdentifiers.insightsEmpty,
+                        isCompact: true
+                    ) {
+                        Task { await viewModel.reload(includingInsights: true) }
+                    }
                 }
             }
             .padding()
@@ -271,9 +320,27 @@ struct InsightDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .accessibilityIdentifier(StatsIdentifiers.insightDetail)
-        .task(id: "\(viewModel.revision)|\(orbitArtistID ?? "")") { await load() }
-        // A new load (another period or source) puts the orbit's own top artist back in the middle.
-        .onChange(of: viewModel.revision) { centreID = nil }
+        .task(id: "\(viewModel.revision)|\(orbitArtistID ?? "")|\(attempt)") { await load() }
+        // A new load (another period or source) puts the orbit's own top artist back in the middle, and the largest group
+        // back in the list.
+        .onChange(of: viewModel.revision) {
+            centreID = nil
+            selectedGroup = nil
+        }
+        // Another artist in the middle: the songs listed were the last one's, so they go until the new ones arrive.
+        .onChange(of: orbitArtistID) { breakdown = nil }
+    }
+
+    /// Under share bars: how many groups there are, and that the bars show only the largest when they do.
+    private func barsNote(_ card: InsightCard) -> String? {
+        guard case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)) else { return nil }
+        if Self.groupKinds.contains(kind) {
+            return total > shares.count
+                ? "The bars show the top \(shares.count) of \(card.number) \(card.numberCaption)."
+                : "\(card.number) \(card.numberCaption) in all."
+        }
+        guard total > shares.count, ![.mostSkipped, .topAlbum, .deepCuts, .charts].contains(kind) else { return nil }
+        return "The bars show the top \(shares.count) of \(total)."
     }
 
     @ViewBuilder
@@ -282,21 +349,38 @@ struct InsightDetailView: View {
             if let calendar = breakdown?.calendar {
                 InsightCalendarView(calendar: calendar)
             }
-            // The orbit's own rows only repeat its circles; below it go the centre artist's songs.
-            let rows = kind == .artistOrbit ? (breakdown?.rows ?? []) : card.rows.isEmpty ? (breakdown?.rows ?? []) : card.rows
+            // The orbit's own rows only repeat its circles; below it go the centre artist's songs. A card with groups
+            // lists the chosen group only.
+            let all = kind == .artistOrbit ? (breakdown?.rows ?? []) : card.rows.isEmpty ? (breakdown?.rows ?? []) : card.rows
+            let rows = shownGroup.map { group in all.filter { $0.group == group } } ?? all
             if !rows.isEmpty {
                 InsightRowsList(rows: rows, openPlaylists: true, artwork: artwork, nowPlayingVM: nowPlayingVM)
             } else if loadsBreakdown, breakdown == nil {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, EnsembleDesign.Spacing.lg)
+                if breakdownFailed {
+                    StatsLoadStateView(phase: .failed, failedTitle: "Couldn't Load the Details", isCompact: true) { attempt += 1 }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, EnsembleDesign.Spacing.lg)
+                }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(StatsIdentifiers.insightBreakdown)
     }
 
-    /// The breakdown, then the library rows behind every entry the page names, for artwork and taps.
+    /// The breakdown, then the library rows behind every entry the page names, for artwork and taps. A failure leaves
+    /// no breakdown and offers Try Again; the one from before is not kept, since it described another period.
     private func load() async {
-        let loaded = loadsBreakdown ? await viewModel.breakdown(for: kind, artistID: orbitArtistID) : nil
+        breakdownFailed = false
+        let loaded: InsightBreakdown?
+        do {
+            loaded = loadsBreakdown ? try await viewModel.breakdown(for: kind, artistID: orbitArtistID) : nil
+        } catch {
+            if !Task.isCancelled {
+                breakdown = nil
+                breakdownFailed = true
+            }
+            return
+        }
         guard !Task.isCancelled else { return }
         breakdown = loaded
         let resolved = await OrbitArtwork.resolve(for: card, extra: loaded?.entries ?? [], viewModel: viewModel)
@@ -500,6 +584,7 @@ struct InsightCalendarView: View {
                     Color.clear.frame(width: Self.cell, height: Self.cell)
                     ForEach(0..<7, id: \.self) { offset in
                         Text(gridCalendar.veryShortWeekdaySymbols[(gridCalendar.firstWeekday - 1 + offset) % 7])
+                            .accessibilityHidden(true)
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                             .frame(width: Self.cell, height: Self.cell)
@@ -510,6 +595,7 @@ struct InsightCalendarView: View {
                             ForEach(Array(weeks.enumerated()), id: \.element) { index, week in
                                 VStack(spacing: Self.gap) {
                                     Text(monthLabels[index])
+                                        .accessibilityHidden(true)
                                         .font(EnsembleDesign.Typography.cardMetadata)
                                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                                         .lineLimit(1)
@@ -535,9 +621,10 @@ struct InsightCalendarView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier(StatsIdentifiers.insightCalendar)
+        // The summary, then each day with its minutes.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Listening calendar. \(streakLine). Listened on \(calendar.minutes.count) days.")
+        .accessibilityIdentifier(StatsIdentifiers.insightCalendar)
     }
 
     /// The month's name over the first week that holds its 1st (and over the first column), skipping a
@@ -573,8 +660,12 @@ struct InsightCalendarView: View {
                       ? EnsembleDesign.Color.accent.opacity(0.2 + 0.8 * min(minutes / peak, 1))
                       : EnsembleDesign.Color.secondaryText.opacity(0.12))
                 .frame(width: Self.cell, height: Self.cell)
+                .accessibilityElement()
+                .accessibilityLabel(StatsFormat.barName(day, unit: .day))
+                .accessibilityValue(InsightChart.spokenMinutes(minutes))
         } else {
             Color.clear.frame(width: Self.cell, height: Self.cell)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -616,6 +707,8 @@ private extension InsightChartData {
 struct InsightShareRows: View {
     let shares: [InsightShare]
     let limit: Int?
+    /// Makes each row a button that picks its group; the picked row is marked.
+    var selection: Binding<String?>?
 
     /// All rows, or the `limit` largest by share, kept in their own order (decades stay chronological).
     private var shown: [InsightShare] {
@@ -633,10 +726,35 @@ struct InsightShareRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
             ForEach(shown) { share in
+                if let selection {
+                    let isSelected = selection.wrappedValue == share.label
+                    Button { selection.wrappedValue = share.label } label: {
+                        row(share, isSelected: isSelected)
+                            .padding(.vertical, EnsembleDesign.Spacing.xs)
+                            .padding(.horizontal, EnsembleDesign.Spacing.sm)
+                            .background(
+                                EnsembleDesign.Color.accent.opacity(isSelected ? 0.12 : 0),
+                                in: RoundedRectangle(cornerRadius: EnsembleDesign.Spacing.sm, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, -EnsembleDesign.Spacing.sm)
+                    .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+                    .accessibilityHint("Shows its artists below")
+                } else {
+                    row(share, isSelected: false)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func row(_ share: InsightShare, isSelected: Bool) -> some View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: EnsembleDesign.Spacing.sm) {
                         Text(share.label)
-                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .font(EnsembleDesign.Typography.rowSecondary.weight(isSelected ? .semibold : .regular))
                             .foregroundColor(EnsembleDesign.Color.primaryText)
                             .lineLimit(1)
                         Spacer(minLength: EnsembleDesign.Spacing.sm)
@@ -657,9 +775,6 @@ struct InsightShareRows: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(share.label), \(StatsFormat.spokenPercent(share.fraction))")
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -670,19 +785,28 @@ struct InsightChart: View {
     var orbitArtwork: OrbitArtwork?
     /// Makes an Artist Orbit's ring circles tappable.
     var onSelectOrbitArtist: ((String) -> Void)?
+    /// Makes share rows pick a group.
+    var shareSelection: Binding<String?>?
+    /// The bar the reader is touching on a full-size chart, whose minutes it then shows.
+    @State private var selectedDate: Date?
 
     var body: some View {
         switch data {
         case let .trend(points, split, earlier, recent, unit):
             trend(points, split: split, earlier: earlier, recent: recent, unit: unit)
         case let .series(points, unit, valueName):
-            Chart(points) { point in
-                BarMark(x: .value("Period", point.date, unit: unit), y: .value(valueName, point.value))
-                    .foregroundStyle(EnsembleDesign.Color.accent.opacity(point.isPartial ? 0.4 : 1))
-                    .cornerRadius(2)
-                    .accessibilityValue(Self.spokenValue(point, unit: valueName))
+            Chart {
+                ForEach(points) { point in
+                    BarMark(x: .value("Period", point.date, unit: unit), y: .value(valueName, point.value))
+                        .foregroundStyle(EnsembleDesign.Color.accent.opacity(point.isPartial ? 0.4 : 1))
+                        .cornerRadius(2)
+                        .accessibilityLabel(StatsFormat.barName(point.date, unit: unit))
+                        .accessibilityValue(Self.spokenValue(point, unit: valueName))
+                }
+                selectionMark(points, unit: unit, valueName: valueName)
             }
             .chartYAxis(isCompact ? .hidden : .automatic)
+            .modifier(BarSelection(isOn: !isCompact, selection: $selectedDate))
         case let .clock(minutes, firstWeekday):
             clock(minutes, firstWeekday: firstWeekday)
         case let .cumulative(points, marks):
@@ -702,7 +826,7 @@ struct InsightChart: View {
         case let .orbit(shares):
             ArtistOrbitView(shares: shares, artwork: orbitArtwork, isCompact: isCompact, onSelect: onSelectOrbitArtist)
         case let .shares(_, shares):
-            InsightShareRows(shares: shares, limit: isCompact ? 5 : nil)
+            InsightShareRows(shares: shares, limit: isCompact ? 5 : nil, selection: shareSelection)
         }
     }
 
@@ -718,8 +842,10 @@ struct InsightChart: View {
                 BarMark(x: .value("Period", point.date, unit: unit), y: .value("Minutes", point.value))
                     .foregroundStyle(EnsembleDesign.Color.accent.opacity(point.isPartial ? 0.2 : 0.45))
                     .cornerRadius(2)
+                    .accessibilityLabel(StatsFormat.barName(point.date, unit: unit))
                     .accessibilityValue(Self.spokenValue(point, unit: "Minutes"))
             }
+            selectionMark(points, unit: unit, valueName: "Minutes")
             if split > 0, split <= lastAveraged {
                 RuleMark(xStart: .value("Start", points[0].date), xEnd: .value("End", end(of: split - 1)), y: .value("Earlier average", earlier))
                     .foregroundStyle(EnsembleDesign.Color.secondaryText)
@@ -730,6 +856,28 @@ struct InsightChart: View {
             }
         }
         .chartYAxis(isCompact ? .hidden : .automatic)
+        .modifier(BarSelection(isOn: !isCompact, selection: $selectedDate))
+    }
+
+    /// A rule over the touched bar with its period and value, in place of a list repeating every bar.
+    @ChartContentBuilder
+    private func selectionMark(_ points: [InsightPoint], unit: Calendar.Component, valueName: String) -> some ChartContent {
+        if let selectedDate, let point = points.last(where: { $0.date <= selectedDate }) {
+            RuleMark(x: .value("Period", point.date, unit: unit))
+                .foregroundStyle(EnsembleDesign.Color.secondaryText.opacity(0.35))
+                .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                    VStack(spacing: 2) {
+                        Text(StatsFormat.barName(point.date, unit: unit))
+                            .font(EnsembleDesign.Typography.cardMetadata)
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        Text(Self.spokenValue(point, unit: valueName))
+                            .font(EnsembleDesign.Typography.cardSubtitle.weight(.semibold))
+                    }
+                    .padding(EnsembleDesign.Spacing.xs)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: EnsembleDesign.Spacing.sm, style: .continuous))
+                }
+                .accessibilityHidden(true)
+        }
     }
 
     /// "12 minutes", or "12 minutes so far" for the bar still filling.
@@ -738,6 +886,13 @@ struct InsightChart: View {
         let plural = unit.lowercased()
         let value = "\(count.formatted()) \(count == 1 ? String(plural.dropLast()) : plural)"
         return point.isPartial ? "\(value) so far" : value
+    }
+
+    /// "12 minutes", "no listening".
+    static func spokenMinutes(_ minutes: Double) -> String {
+        let count = Int(minutes.rounded())
+        guard minutes > 0 else { return "no listening" }
+        return count == 0 ? "less than a minute" : StatsFormat.counted(count, "minute", "minutes")
     }
 
     /// Weekday rows by hour columns, darker where more was heard.
@@ -757,6 +912,8 @@ struct InsightChart: View {
                         yEnd: .value("Day end", Double(6 - row) + 0.45)
                     )
                     .foregroundStyle(EnsembleDesign.Color.accent.opacity(0.08 + 0.92 * minutes[weekday * 24 + hour] / peak))
+                    .accessibilityLabel("\(Calendar.current.weekdaySymbols[weekday]), \(StatsService.hourName(hour))")
+                    .accessibilityValue(Self.spokenMinutes(minutes[weekday * 24 + hour]))
                 }
             }
         }
@@ -776,6 +933,20 @@ struct InsightChart: View {
                     if let y = value.as(Int.self), (0..<7).contains(y) { Text(symbols[weekdays[6 - y]]) }
                 }
             }
+        }
+    }
+}
+
+/// Touching or dragging over a full-size bar chart picks the bar under the finger; the chart shows its value.
+private struct BarSelection: ViewModifier {
+    let isOn: Bool
+    @Binding var selection: Date?
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.chartXSelection(value: $selection)
+        } else {
+            content
         }
     }
 }

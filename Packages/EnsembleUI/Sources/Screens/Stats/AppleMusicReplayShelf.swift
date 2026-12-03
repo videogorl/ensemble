@@ -40,6 +40,18 @@ struct AppleMusicReplayLoading: ViewModifier {
     }
 }
 
+extension AppleMusicReplay {
+    /// Replay is Apple's ranking of one calendar year, so its shelf shows on that year and on All Time, never under
+    /// a week or month it says nothing about.
+    func belongs(to snapshot: StatsSnapshot) -> Bool {
+        switch snapshot.period.range {
+        case .allTime: return true
+        case .year: return year != nil && snapshot.interval.map { Calendar.current.component(.year, from: $0.start) } == year
+        case .week, .month, .sixMonths: return false
+        }
+    }
+}
+
 /// The Stats shelf for Apple Music Replay: the first few songs of Apple's ranking and a link to all.
 struct AppleMusicReplayShelf: View {
     let replay: AppleMusicReplay

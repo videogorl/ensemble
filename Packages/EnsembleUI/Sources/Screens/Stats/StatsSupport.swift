@@ -17,6 +17,10 @@ enum StatsIdentifiers {
     static let heroTitle = "stats.hero.title"
     static let heroChart = "stats.hero.chart"
     static let empty = "stats.empty"
+    static let loading = "stats.loading"
+    static let failed = "stats.failed"
+    static let refreshFailed = "stats.refreshFailed"
+    static let about = "stats.about"
     static func seeAll(_ kind: StatsRankingKind) -> String { "stats.\(kind.rawValue).seeAll" }
     static func row(_ kind: StatsRankingKind, rank: Int) -> String { "stats.\(kind.rawValue).row.\(rank)" }
     static let metricPicker = "stats.ranking.metric"
@@ -190,6 +194,31 @@ enum StatsFormat {
             text: "\(percent)% \(change > 0 ? "more" : "less") than \(point)\(previousName(for: snapshot.period))",
             trend: change > 0 ? .up : .down
         )
+    }
+}
+
+extension StatsFormat {
+    /// What VoiceOver calls one chart bar or calendar cell starting at `date`: "2024", "November 2026", "Week of
+    /// Nov 3", "Monday, November 3". A bar's own date range ("Jan 1, 2024 to Jan 1, 2025") is not a name.
+    static func barName(_ date: Date, unit: Calendar.Component) -> String {
+        switch unit {
+        case .year: return date.formatted(.dateTime.year())
+        case .month: return date.formatted(.dateTime.month(.wide).year())
+        case .weekOfYear: return "Week of \(date.formatted(.dateTime.month(.wide).day()))"
+        default: return date.formatted(.dateTime.weekday(.wide).month(.wide).day())
+        }
+    }
+
+    /// Whether `number` appears in `text` on its own, not as part of a longer number.
+    static func mentions(_ number: String, in text: String) -> Bool {
+        var rest = text.startIndex..<text.endIndex
+        while !number.isEmpty, let found = text.range(of: number, range: rest) {
+            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : " "
+            let after = found.upperBound < text.endIndex ? text[found.upperBound] : " "
+            if !before.isNumber && !after.isNumber { return true }
+            rest = found.upperBound..<text.endIndex
+        }
+        return false
     }
 }
 
@@ -496,26 +525,143 @@ struct StatsSourceMenu: View {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
 
+    /// Plex libraries are grouped under one "Plex" item, so the top level names services, not servers and libraries;
+    /// a single Plex library is that item itself.
+    private var plexSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
+        serverSections.filter { $0.title != nil }
+    }
+
     var body: some View {
         Menu {
             row("All Sources", key: nil)
-            ForEach(serverSections, id: \.id) { section in
-                Section {
-                    ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
-                } header: {
-                    if let title = section.title { Text(title) }
+            ForEach(serverSections.filter { $0.title == nil }, id: \.id) { section in
+                ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
+            }
+            let plexLibraries = plexSections.flatMap(\.libraries)
+            if plexLibraries.count == 1, let only = plexLibraries.first {
+                row("Plex", key: only.key)
+            } else if !plexLibraries.isEmpty {
+                Menu("Plex") {
+                    ForEach(plexSections, id: \.id) { section in
+                        Section {
+                            ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
+                        } header: {
+                            if plexSections.count > 1, let title = section.title { Text(title) }
+                        }
+                    }
                 }
             }
         } label: {
-            HStack(spacing: EnsembleDesign.Spacing.xs) {
-                Text(selectedLabel)
-                    .lineLimit(1)
-                Image(systemName: EnsembleDesign.Icon.chevronDown)
-                    .font(.caption.weight(.semibold))
-            }
-            .font(EnsembleDesign.Typography.chipLabel)
+            // The filled symbol says a filter is on; the pages below name it.
+            Label(
+                selectedLabel,
+                systemImage: viewModel.sourceCompositeKey == nil ? EnsembleDesign.Icon.filterCircle : EnsembleDesign.Icon.filterCircleFilled
+            )
+            .labelStyle(.iconOnly)
         }
+        .accessibilityLabel("Sources")
+        .accessibilityValue(selectedLabel)
         .accessibilityIdentifier(StatsIdentifiers.sourceMenu)
+    }
+}
+
+// MARK: - Load states
+
+extension StatsViewModel {
+    /// Where a page with no snapshot stands: loading, failed, or `.loaded` once the log was read and held nothing.
+    var unloadedPhase: StatsLoadPhase {
+        phase == .failed ? .failed : hasListens == false ? .loaded : .loading
+    }
+}
+
+/// What a Stats page shows in place of content it does not have: a spinner while it loads, the failure with Try
+/// Again, or, once the load finished with nothing, the empty state. A failure never reads as "nothing to show".
+struct StatsLoadStateView: View {
+    let phase: StatsLoadPhase
+    var failedTitle = "Couldn't Load Stats"
+    var emptyTitle = "Nothing to Show Yet"
+    var emptyMessage: String? = "Stats fills in as you listen."
+    var emptyIdentifier = StatsIdentifiers.empty
+    /// A footer-sized state inside a page that has other content (a period bar, a header).
+    var isCompact = false
+    let retry: () -> Void
+
+    var body: some View {
+        let presentation: EnsembleStateScaffold<EmptyView>.Presentation = isCompact ? .compactFooter : .fullScreen
+        switch phase {
+        case .loading:
+            EnsembleStateScaffold(kind: .loading, title: "Loading…", presentation: presentation)
+                .accessibilityIdentifier(StatsIdentifiers.loading)
+        case .failed:
+            EnsembleStateScaffold(
+                kind: .error,
+                title: failedTitle,
+                message: "Your listening history could not be read.",
+                presentation: isCompact ? .compactFooter : .fullScreen
+            ) {
+                Button(action: retry) {
+                    EnsembleStateActionLabel("Try Again", systemImage: EnsembleDesign.Icon.retry)
+                }
+                .buttonStyle(.plain)
+            }
+            .accessibilityIdentifier(StatsIdentifiers.failed)
+        case .loaded:
+            EnsembleStateScaffold(
+                kind: .empty,
+                title: emptyTitle,
+                message: emptyMessage,
+                iconSystemName: EnsembleDesign.Icon.stats,
+                presentation: presentation
+            )
+            .accessibilityIdentifier(emptyIdentifier)
+        }
+    }
+}
+
+// MARK: - How Stats are counted
+
+/// What Stats counts, in plain words: what a listen is, where listens come from, what is left out, and how they
+/// reach other devices. Reached from the info button on Stats.
+struct StatsAboutSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private static let sections: [(title: String, text: String)] = [
+        ("What counts as a listen",
+         "A song counts as played once you have heard 90% of it. Moving on after at least two seconds, but before that, counts as a skip; anything shorter is not recorded. Minutes are the time you actually heard."),
+        ("Where listens come from",
+         "Ensemble records what you play in Ensemble, from every source. It also brings in your own plays from your Plex servers' history, including plays in other Plex apps, and new plays Apple Music adds to a song's play count. A play that is already recorded is never counted twice."),
+        ("What is left out",
+         "Only sources that are turned on and not hidden by a visibility profile or Focus filter are counted. A hidden library's listening comes back when it is shown again; it is never deleted. Songs, albums and artists you hide still count toward your minutes but are left off the lists."),
+        ("On your other devices",
+         "Plays recorded in Ensemble sync between your devices through your private iCloud. Plex history and Apple Music play counts are read on each device and are not uploaded."),
+        ("Turning it off",
+         "The Listening History switch in Settings stops recording. Clear Listening History starts the count over from now."),
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Self.sections, id: \.title) { section in
+                    Section(section.title) {
+                        Text(section.text)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .navigationTitle("How Stats Are Counted")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 }
 
