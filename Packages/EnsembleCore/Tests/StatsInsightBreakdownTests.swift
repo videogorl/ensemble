@@ -109,8 +109,8 @@ extension StatsInsightsTests {
             listen("a", at: "2026-11-25T17:00", seconds: 600),
             listen("b", track: "t2", at: "2026-11-30T09:00", seconds: 120),
         ])
-        // The hour is formatted with a narrow no-break space before AM and PM.
-        XCTAssertEqual(found.rows.prefix(2).map { $0.title.replacingOccurrences(of: "\u{202F}", with: " ") }, ["5 PM, Wednesdays", "9 AM, Mondays"])
+        // The hour has a full no-break space before AM and PM (the system's narrow one vanishes at display sizes).
+        XCTAssertEqual(found.rows.prefix(2).map { $0.title.replacingOccurrences(of: "\u{00A0}", with: " ") }, ["5 PM, Wednesdays", "9 AM, Mondays"])
         XCTAssertEqual(found.rows[0].detail, "10 min")
         XCTAssertEqual(found.rows[0].section, "Top Hours")
         let weekdays = found.rows.filter { $0.section == "By Weekday" || $0.section == nil }.suffix(7)

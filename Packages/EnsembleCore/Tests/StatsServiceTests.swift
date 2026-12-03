@@ -283,6 +283,51 @@ final class StatsServiceTests: XCTestCase {
         XCTAssertEqual(allTime.totalSeconds, 900)
     }
 
+    /// A period still going is set against the same stretch of the one before, and only where listening history
+    /// covers all of that stretch.
+    func testThePreviousPeriodIsComparedOverTheSameStretch() async throws {
+        let stats = try await service([
+            listen("start", at: "2025-03-01T09:00", seconds: 600),
+            listen("sep", track: "t2", at: "2026-09-10T09:00", seconds: 60),
+            listen("oct5", track: "t3", at: "2026-10-05T09:00", seconds: 300),
+            listen("oct31", track: "t4", at: "2026-10-31T09:00", seconds: 600),
+            listen("nov18", track: "t5", at: "2026-11-18T09:00", seconds: 200),
+            listen("nov23", track: "t6", at: "2026-11-23T15:00", seconds: 100),
+        ])
+        let early = date("2026-11-03T12:00")
+        let cases: [(StatsRange, Int, Date, StatsPeriodComparison?)] = [
+            // 24–30 Nov to noon against 17–23 Nov to noon: the 23rd's afternoon listen is past that point.
+            (.week, 0, now, StatsPeriodComparison(previousSeconds: 200, days: 7, isPartial: true)),
+            // 1–30 Nov to noon against 1–30 Oct to noon: 31 October is not counted.
+            (.month, 0, now, StatsPeriodComparison(previousSeconds: 300, days: 30, isPartial: true)),
+            (.month, 0, early, StatsPeriodComparison(previousSeconds: 0, days: 3, isPartial: true)),
+            // October is over, so all of September.
+            (.month, -1, now, StatsPeriodComparison(previousSeconds: 60, days: 31, isPartial: false)),
+            // History begins in March 2025, partway through the year before.
+            (.year, 0, now, nil),
+            (.allTime, 0, now, nil),
+        ]
+        for (range, offset, at, expected) in cases {
+            let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), now: at)
+            XCTAssertEqual(snapshot.comparison, expected, "\(range) \(offset) at \(at)")
+        }
+    }
+
+    func testAComparisonIsVoicedOnlyOverAWeekOrMoreAndAtLeastTenPercent() {
+        let cases: [(current: Double, previous: Double, days: Int, expected: Double?)] = [
+            (110, 100, 7, 0.10),
+            (89, 100, 30, -0.11),
+            (109, 100, 30, nil), // rounds to 9%
+            (91, 100, 30, nil),
+            (200, 100, 6, nil), // under a week
+            (50, 0, 30, nil), // nothing before
+        ]
+        for test in cases {
+            let change = StatsService.notableChange(current: test.current, previous: test.previous, days: test.days)
+            XCTAssertEqual(change.map { ($0 * 100).rounded() }, test.expected.map { ($0 * 100).rounded() }, "\(test)")
+        }
+    }
+
     func testAnEmptyLogGivesAnEmptySnapshot() async throws {
         let stats = try await service([])
         for range in StatsRange.allCases {

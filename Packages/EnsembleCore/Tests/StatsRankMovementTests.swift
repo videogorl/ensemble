@@ -115,6 +115,40 @@ extension StatsInsightsTests {
         XCTAssertEqual(found["Gamma"], RankMovement.same)
     }
 
+    /// "New" marks nothing while it would mark nearly everything: against a previous list under ten entries, or
+    /// in a period's first three days. Moves up and down still show.
+    func testNewIsLeftOutAgainstAShortListOrInAPeriodsFirstDays() async throws {
+        func entry(_ id: String) -> StatsEntry {
+            StatsEntry(kind: .song, id: id, title: id, subtitle: nil, seconds: 60, plays: 1, sourceCompositeKey: "s", trackKey: id)
+        }
+        func ranking(_ count: Int, early: Bool) -> StatsPreviousRanking {
+            let ids = (1...count).map { "song:\($0)" }
+            var ranking = StatsPreviousRanking(
+                ranks: ["song|minutes": Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0 + 1) })], heard: Set(ids)
+            )
+            ranking.isEarly = early
+            return ranking
+        }
+        let cases: [(count: Int, early: Bool, new: RankMovement)] = [
+            (10, false, .new),
+            (9, false, .same),
+            (10, true, .same),
+        ]
+        for test in cases {
+            let previous = ranking(test.count, early: test.early)
+            XCTAssertEqual(previous.marker(of: entry("song:x"), rank: 1, by: .minutes), test.new, "\(test)")
+            XCTAssertEqual(previous.marker(of: entry("song:2"), rank: 1, by: .minutes), .up(places: 1, from: 2), "\(test)")
+        }
+
+        // Against November's ten songs, December's second day is early and its fourth is not.
+        let stats = try await makeService((1...10).map { song("S\($0)", "1\($0 - 1)", seconds: 60) })
+        for (at, early) in [(date("2026-12-02T12:00"), true), (date("2026-12-04T12:00"), false)] {
+            let snapshot = try await stats.snapshot(for: StatsPeriod(range: .month), now: at)
+            let previous = try await stats.previousRanking(for: snapshot, now: at)
+            XCTAssertEqual(previous?.isEarly, early, "\(at)")
+        }
+    }
+
     func testAPreviousPeriodOfPlaysWithoutDurationStillHasARanking() {
         let entry = StatsEntry(kind: .song, id: "song:u", title: "U", subtitle: nil, seconds: 0, plays: 1, sourceCompositeKey: "s", trackKey: "u")
         let previous = StatsPreviousRanking(StatsSnapshot(

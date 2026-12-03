@@ -18,6 +18,13 @@ public struct StatsPreviousRanking: Equatable, Sendable {
     let ranks: [String: [String: Int]]
     /// Everything heard in the previous period, by either measure: a play of unknown length still counts.
     let heard: Set<String>
+    /// The period on screen is in its first days, when nearly everything heard is new to it.
+    var isEarly = false
+
+    /// "New" says nothing against a previous list this short.
+    static let newMarkerMinimumEntries = 10
+    /// …or while the period on screen is this many days old or younger.
+    static let newMarkerQuietDays = 3
 
     init(ranks: [String: [String: Int]], heard: Set<String>) {
         self.ranks = ranks
@@ -56,6 +63,18 @@ public struct StatsPreviousRanking: Equatable, Sendable {
         }
         return heard.contains(entry.id) ? .same : .new
     }
+
+    /// The marker a list shows: `movement`, without "new" while it would mark nearly every row (`marksNew`).
+    public func marker(of entry: StatsEntry, rank: Int, by metric: StatsMetric) -> RankMovement {
+        let movement = movement(of: entry, rank: rank, by: metric)
+        return movement == .new && !marksNew(entry.kind, by: metric) ? .same : movement
+    }
+
+    /// Whether a list of `kind` ranked by `metric` marks new entries: not in the period's first days, and not
+    /// when the previous period ranked fewer than `newMarkerMinimumEntries`.
+    public func marksNew(_ kind: StatsEntry.Kind, by metric: StatsMetric) -> Bool {
+        !isEarly && (ranks["\(kind.rawValue)|\(metric.rawValue)"]?.count ?? 0) >= Self.newMarkerMinimumEntries
+    }
 }
 
 extension StatsService {
@@ -67,6 +86,7 @@ extension StatsService {
     /// has no listening (the first period of history), so nothing is flagged new.
     public func previousRanking(
         for snapshot: StatsSnapshot,
+        now: Date = Date(),
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
     ) async throws -> StatsPreviousRanking? {
         guard let interval = snapshot.previousInterval else { return nil }
@@ -86,6 +106,11 @@ extension StatsService {
             previous.topSongs(by: $0, limit: top) + previous.topArtists(by: $0, limit: top) + previous.topAlbums(by: $0, limit: top)
         }
         let unique = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return StatsPreviousRanking(previous, hidden: await hiddenIDs(Array(unique.values)))
+        var ranking = StatsPreviousRanking(previous, hidden: await hiddenIDs(Array(unique.values)))
+        if let current = snapshot.interval, current.start <= now, now < current.end {
+            let age = (calendar.dateComponents([.day], from: current.start, to: calendar.startOfDay(for: now)).day ?? 0) + 1
+            ranking?.isEarly = age <= StatsPreviousRanking.newMarkerQuietDays
+        }
+        return ranking
     }
 }

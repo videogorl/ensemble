@@ -43,6 +43,17 @@ public struct StatsPeriod: Equatable, Sendable {
     }
 }
 
+/// The period before, over the same stretch as this period has run: all of it once this period is over, the same
+/// length from its start while this one is still going (the first 10 days of last month against the first 10 of this).
+public struct StatsPeriodComparison: Equatable, Sendable {
+    /// Listening in that stretch of the previous period.
+    public let previousSeconds: TimeInterval
+    /// Calendar days the compared stretch of this period covers, today included.
+    public let days: Int
+    /// Whether this period is still going, so only its first part was compared.
+    public let isPartial: Bool
+}
+
 /// Time listened in one bar of the hero chart.
 public struct StatsBucket: Equatable, Identifiable, Sendable {
     public let start: Date
@@ -94,19 +105,26 @@ public struct StatsSnapshot: Equatable, Sendable {
     /// The source scope this snapshot was built for; the previous ranking and every detail reuse it.
     let sources: Set<String>?
     /// The period just before this one, nil for all time and for the first period of history.
-    let previousInterval: DateInterval?
+    public let previousInterval: DateInterval?
     /// How damaged artist spellings fold into clean ones, built from the names of this period and the
     /// previous one so that keys agree between them. Every card, breakdown and movement of one load uses it.
     let artistNames: ArtistNameResolver
+    /// Nil when there is no previous period, or listening history does not reach back over all of the stretch compared.
+    public var comparison: StatsPeriodComparison? = nil
 
     public var totalMinutes: Double { totalSeconds / 60 }
     public var isEmpty: Bool { totalSeconds <= 0 }
 
-    /// How much more (positive) or less (negative) was heard than in the previous period, as a fraction.
-    /// Nil when there is nothing to compare with.
-    public var changeFraction: Double? {
-        guard let previousSeconds, previousSeconds > 0 else { return nil }
-        return (totalSeconds - previousSeconds) / previousSeconds
+    /// How much more (positive) or less (negative) was heard than over the same stretch of the previous period, as a
+    /// fraction; nil unless the change is worth saying (`StatsService.notableChange`).
+    public var notableChange: Double? {
+        comparison.flatMap { StatsService.notableChange(current: totalSeconds, previous: $0.previousSeconds, days: $0.days) }
+    }
+
+    /// The bar still filling at `now` (today, this month, this year), or nil once the period is over.
+    public func inProgressBucket(at now: Date = Date()) -> StatsBucket? {
+        guard let interval, interval.start <= now, now < interval.end else { return nil }
+        return buckets.last { $0.start <= now }
     }
 
     public func topSongs(by metric: StatsMetric, limit: Int = rankingLimit) -> [StatsEntry] {
@@ -191,12 +209,17 @@ public struct StatsService: Sendable {
         var previousSeconds: TimeInterval?
         var previousInterval: DateInterval?
         var previousNames: [String?] = []
+        var comparison: StatsPeriodComparison?
         if period.range.isSteppable, let earliest, earliest < interval.start,
            let previous = self.interval(for: StatsPeriod(range: period.range, offset: period.offset - 1), now: now, earliest: earliest) {
             previousInterval = previous
-            previousSeconds = try await reader.secondsTotals(in: [previous], sources: sources).first
+            let seconds = try await reader.secondsTotals(in: [previous], sources: sources).first
+            previousSeconds = seconds
             previousNames = try await reader.groups(by: ["artistName"], matching: .all, in: previous, sources: sources)
                 .map { $0.values["artistName"] }
+            comparison = try await self.comparison(
+                of: interval, with: previous, previousSeconds: seconds ?? 0, earliest: earliest, now: now, sources: sources
+            )
         }
         let artistNames = ArtistNameResolver(names: fetched.map(\.artistName) + previousNames)
         let totals = artistNames.resolving(fetched)
@@ -216,8 +239,45 @@ public struct StatsService: Sendable {
             albums: Self.albums(from: totals),
             sources: sources,
             previousInterval: previousInterval,
-            artistNames: artistNames
+            artistNames: artistNames,
+            comparison: comparison
         )
+    }
+
+    // MARK: - Comparisons
+
+    /// A comparison is voiced only when each side covers at least a week…
+    static let comparisonMinimumDays = 7
+    /// …and the two differ by at least this many percent, as the screen rounds it.
+    static let notablePercent = 10
+
+    /// The change from `previous` to `current` as a fraction, or nil when it is not worth saying: either side
+    /// covers fewer than `comparisonMinimumDays`, there was nothing before, or the change rounds to under 10%.
+    static func notableChange(current: Double, previous: Double, days: Int) -> Double? {
+        guard days >= comparisonMinimumDays, previous > 0 else { return nil }
+        let change = (current - previous) / previous
+        return Int((abs(change) * 100).rounded()) >= notablePercent ? change : nil
+    }
+
+    /// The previous period over the stretch this one has run, so a period half over is never set against a whole
+    /// one. Nil when the first listen came after that stretch began: history that starts partway through it would
+    /// make the earlier side look smaller than it was.
+    private func comparison(
+        of current: DateInterval,
+        with previous: DateInterval,
+        previousSeconds: TimeInterval,
+        earliest: Date,
+        now: Date,
+        sources: Set<String>?
+    ) async throws -> StatsPeriodComparison? {
+        guard calendar.startOfDay(for: earliest) <= previous.start else { return nil }
+        let isPartial = now < current.end
+        let lastMoment = isPartial ? now : current.end.addingTimeInterval(-1)
+        let days = (calendar.dateComponents([.day], from: current.start, to: calendar.startOfDay(for: lastMoment)).day ?? 0) + 1
+        guard isPartial else { return StatsPeriodComparison(previousSeconds: previousSeconds, days: days, isPartial: false) }
+        let end = min(previous.start.addingTimeInterval(now.timeIntervalSince(current.start)), previous.end)
+        let seconds = try await reader.secondsTotals(in: [DateInterval(start: previous.start, end: end)], sources: sources).first
+        return StatsPeriodComparison(previousSeconds: seconds ?? 0, days: days, isPartial: true)
     }
 
     // MARK: - Periods
