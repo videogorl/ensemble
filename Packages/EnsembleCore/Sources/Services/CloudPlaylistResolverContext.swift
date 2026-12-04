@@ -210,8 +210,10 @@ public final class CloudPlaylistResolverContext {
         guard let (_, choice) = await currentChoice(
             of: id, service: service, preferences: preferences, libraryChanges: libraryChanges
         ) else { return [] }
-        return playable(choice.items, filter: FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey))
-            .map(\.track)
+        // The saved filter carries the last search typed on any Shared Playlist's page; a menu has no search field.
+        var filter = FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey)
+        filter.searchText = ""
+        return playable(choice.items, filter: filter).map(\.track)
     }
 
     /// What Add to Playlist copies: the saved items, for another Shared Playlist, and for source playlists one copy of
@@ -287,9 +289,11 @@ public final class CloudPlaylistResolverContext {
             libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0
         )
         if let cached = coverCache[id], cached.key == key { return await cached.covers.value }
-        if coverCache.count >= Self.coverCacheLimit {
-            coverCache.removeAll()
-            lastCovers.removeAll()
+        // Full: make room for this one. Clearing everything would reread every visible row of a long list.
+        if coverCache[id] == nil, coverCache.count >= Self.coverCacheLimit,
+           let evicted = coverCache.keys.first(where: { $0 != id }) {
+            coverCache[evicted] = nil
+            lastCovers[evicted] = nil
         }
         let covers = Task {
             let covers = await resolveCovers(of: id, service: service, sources: sources, preferences: preferences)

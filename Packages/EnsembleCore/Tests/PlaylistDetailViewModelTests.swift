@@ -1139,6 +1139,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: "Old name"))
             let target = try XCTUnwrap(syncCoordinator.lastPlaylistTarget(forServerSourceKey: server.sourceCompositeKey))
             XCTAssertEqual(target.cloudPlaylistID, id)
+            // The server's own target stays underneath, for when the Shared one can't take songs.
+            XCTAssertEqual(syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: server.sourceCompositeKey)?.id, "server")
 
             let resolved = NowPlayingViewModel.currentSharedTarget(target, service: model.service, isOffline: false)
             XCTAssertEqual(resolved?.cloudPlaylistID, id)
@@ -1182,6 +1184,13 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             let after = try XCTUnwrap(reread).snapshot.items.map(\.value)
             XCTAssertEqual(after.map(\.title), ["A", "B", "C"])
             XCTAssertEqual(after[1].addedAt, removed.value.addedAt)
+
+            // A song that is already back is not added a second time.
+            _ = await mutations.undoCloudRemoval(
+                removed.value, trackTitle: "B", id: id, service: model.service, generation: generation
+            )
+            let again = await model.service.playlist(id: id)
+            XCTAssertEqual(try XCTUnwrap(again).snapshot.items.count, 3)
         }
     }
 

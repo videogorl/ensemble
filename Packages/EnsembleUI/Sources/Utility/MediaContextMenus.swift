@@ -334,7 +334,9 @@ struct AlbumActionsContextMenu: View {
             ?? pinManager.isPinned(id: album.id, sourceKey: album.sourceCompositeKey ?? "")
         let recentTarget = nowPlayingVM.lastPlaylistTarget(for: [album.sourceProbeTrack])
         let recentPlaylistTitle = recentTarget.flatMap { target in
-            nowPlayingVM.compatibleTrackCount([album.sourceProbeTrack], forServerSourceKey: target.sourceCompositeKey) > 0
+            // A Shared Playlist takes songs from any source.
+            target.cloudPlaylistID != nil
+                || nowPlayingVM.compatibleTrackCount([album.sourceProbeTrack], forServerSourceKey: target.sourceCompositeKey) > 0
                 ? target.title
                 : nil
         }

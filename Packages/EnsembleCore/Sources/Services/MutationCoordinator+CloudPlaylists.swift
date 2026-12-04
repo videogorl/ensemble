@@ -177,6 +177,13 @@ extension MutationCoordinator {
     ) async -> Bool {
         let zone = id.scopedZoneName
         let title = service.playlists.first { $0.id == id }?.title ?? "Shared Playlist"
+        // Put back already, or added again meanwhile here or by someone else: a second copy would be a duplicate.
+        let existing = await service.playlist(id: id)
+            .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
+        guard !existing.contains(item), !CloudPlaylistItem.itemsToAdd([item], existing: existing).isEmpty else {
+            show(.warning, CloudIcon.warning, "Already in \(title)", trackTitle, key: "cloud-add-\(zone)")
+            return true
+        }
         do {
             let result = try await service.add([item], to: id, generation: generation, keepsAddedAt: true)
             if Self.isUnconfirmedAdd(result) {

@@ -40,6 +40,12 @@ extension CloudPlaylistItem {
         itemsToAdd(tracks.map { CloudPlaylistItem(track: $0) }, existing: existing)
     }
 
+    /// Whether every one of `items` is already among `existing`, by the rule `itemsToAdd` skips with.
+    /// Stops at the first song that isn't, so a picker can ask it of every playlist.
+    public static func allAlreadyAdded(_ items: [CloudPlaylistItem], to existing: [CloudPlaylistItem]) -> Bool {
+        items.allSatisfy { item in existing.contains { item.hintsSameCopy(as: $0) } }
+    }
+
     /// Copies of another Shared Playlist's songs, added now and kept in their order.
     public static func copies(of items: [CloudPlaylistItem], addedAt now: Date = Date()) -> [CloudPlaylistItem] {
         items.enumerated().map { index, item in

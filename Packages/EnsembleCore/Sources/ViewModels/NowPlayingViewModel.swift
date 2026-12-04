@@ -1455,12 +1455,10 @@ public final class NowPlayingViewModel {
     }
 
     public func resolveLastPlaylistTarget(for tracks: [Track]) async -> Playlist? {
+        if let shared = currentSharedTarget() { return shared }
         let serverSourceKey = defaultPlaylistServerSourceKey(for: tracks)
-        guard let target = syncCoordinator.lastPlaylistTarget(forServerSourceKey: serverSourceKey) else {
+        guard let target = syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: serverSourceKey) else {
             return nil
-        }
-        if target.cloudPlaylistID != nil {
-            return cloudPlaylistService.flatMap { Self.currentSharedTarget(target, service: $0, isOffline: syncCoordinator.isOffline) }
         }
         do {
             let playlists = try await loadPlaylists(forServerSourceKey: serverSourceKey)
@@ -1471,13 +1469,19 @@ public final class NowPlayingViewModel {
     }
 
     public func lastPlaylistTarget(for tracks: [Track]) -> LastPlaylistTarget? {
-        guard let target = syncCoordinator.lastPlaylistTarget(
-            forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks)
-        ) else { return nil }
-        guard target.cloudPlaylistID != nil else { return target }
-        return cloudPlaylistService
-            .flatMap { Self.currentSharedTarget(target, service: $0, isOffline: syncCoordinator.isOffline) }
-            .map { LastPlaylistTarget(id: $0.id, title: $0.title, sourceCompositeKey: nil) }
+        if let shared = currentSharedTarget() {
+            return LastPlaylistTarget(id: shared.id, title: shared.title, sourceCompositeKey: nil)
+        }
+        return syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks))
+    }
+
+    /// The Shared Playlist the shortcut names, when it was the most recent target and can take songs now.
+    /// Otherwise the shortcut falls back to the server's own last playlist.
+    private func currentSharedTarget() -> Playlist? {
+        guard let target = syncCoordinator.lastPlaylistTarget, target.cloudPlaylistID != nil, let cloudPlaylistService else {
+            return nil
+        }
+        return Self.currentSharedTarget(target, service: cloudPlaylistService, isOffline: syncCoordinator.isOffline)
     }
 
     /// A Shared Playlist target as the list has it now, with its current title. Nil when it is gone, can't be

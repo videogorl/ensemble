@@ -381,7 +381,7 @@ public struct PlaylistPickerSheet: View {
         for id in sharedPlaylists.compactMap(\.cloudPlaylistID) {
             guard !Task.isCancelled else { return }
             guard let read = await deps.cloudPlaylistService.playlist(id: id), read.generation == generation else { continue }
-            if CloudPlaylistItem.itemsToAdd(songs, existing: read.snapshot.items.map(\.value)).isEmpty { containing.insert(id) }
+            if CloudPlaylistItem.allAlreadyAdded(songs, to: read.snapshot.items.map(\.value)) { containing.insert(id) }
         }
         sharedContainingSelection = containing
     }

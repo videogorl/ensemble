@@ -2530,7 +2530,7 @@ public final class SyncCoordinator {
     }
 
     private func persistLastPlaylistTarget(from playlist: Playlist) {
-        let previousTarget = lastPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
+        let previousTarget = lastServerPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
         let title = playlist.title.isEmpty && previousTarget?.id == playlist.id
             ? previousTarget?.title ?? ""
             : playlist.title
@@ -2600,7 +2600,12 @@ public final class SyncCoordinator {
     public func lastPlaylistTarget(forServerSourceKey serverSourceKey: String?) -> LastPlaylistTarget? {
         // A Shared Playlist takes songs from any source, so the most recent one wins over a server's own.
         if let lastPlaylistTarget, lastPlaylistTarget.cloudPlaylistID != nil { return lastPlaylistTarget }
-        guard let serverSourceKey else { return lastPlaylistTarget }
+        return lastServerPlaylistTarget(forServerSourceKey: serverSourceKey)
+    }
+
+    /// The server playlist last added to for this server, passing over a Shared Playlist target.
+    public func lastServerPlaylistTarget(forServerSourceKey serverSourceKey: String?) -> LastPlaylistTarget? {
+        guard let serverSourceKey else { return lastPlaylistTarget?.cloudPlaylistID == nil ? lastPlaylistTarget : nil }
         if let target = lastPlaylistTargetsByServer[serverSourceKey] {
             return target
         }
