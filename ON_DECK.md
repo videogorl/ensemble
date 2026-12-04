@@ -81,26 +81,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: run `swift test` without `-q` and note the last test that starts, or sample the idle
   `xctest` process.
 
-## Confirmed: on the Mac, opening Now Playing draws the detail stack's root under a pushed page (2026-12-04)
+## Suspected: on the Mac, a menu route pushes with the stack's root drawn under the page (2026-12-04)
 
-- Evidence: Debug Mac app from `fix/mac-stats-over-insight`, driven with Cua Driver on Minibar. With a page
-  pushed in the detail column, the moment Now Playing opens the stack's root page is drawn beneath the pushed
-  page, and it stays after Now Playing closes, until the page is popped or the root is rebuilt (switching
-  sidebar pages and back clears it). Seen with Stats → Devices insight and with Search → a mood (Airy): the
-  Search root's Recent Searches, Pinned and Moods show through the mood page. The revealed root is not in the
-  accessibility tree, so it is a stale drawing of the hidden page, not a second live page. An album page shows
-  nothing only because it paints its own full background. A window resize does not trigger it. One at a time,
-  none of these stopped it: no window-chrome bridge (`macViewportNowPlayingWindowChromeHidden`), no
-  `allowsHitTesting`/`accessibilityHidden` toggles on the content, `SidebarView` not reading
-  `isViewportNowPlayingPresented`, no root aurora, a plain black view or a 60 pt square instead of
-  `NowPlayingViewportRoot`, a non-glass mini player, and keeping the mini player shown while Now Playing is up.
-- Impact: any pushed Mac page without its own opaque background (the Stats pages, Search's mood page and
-  likely others) shows the page beneath it after Now Playing has been opened. This is the overlap in the
-  owner's Bigmac screenshot of Devices over Stats.
-- Next step: build a minimal macOS repro (a `NavigationStack` with a transparent pushed page, plus a sibling
-  overlay toggled by a root `@State` under `withAnimation`) to learn whether it is a SwiftUI bug, and test
-  without the animation. If it is the platform's, decide between giving pushed pages an opaque page
-  background (as the media detail pages already have) and changing how the shell presents Now Playing.
+- Evidence: a standalone SwiftUI app on macOS 27.2 showed that a `NavigationStack` whose path changes inside
+  `withAnimation` keeps drawing its root under the pushed page until the page is popped. This happens with or
+  without a split view and with a key-path path binding. A non-animated push is clean. It is the platform bug
+  behind the Now Playing overlap fixed on `fix/mac-root-under-pushed-page`. `routeFromMenu` and
+  `navigateFromMenu` (`NavigationCoordinator+RouteLink.swift`) push inside `withAnimation(.default)`. Not yet
+  seen in Ensemble itself.
+- Impact: a page opened from a context menu ("Go to Artist" and the like) onto a page without its own opaque
+  background would show the page beneath it.
+- Next step: on the Mac, open a transparent page (a Stats insight or a mood) from a menu route and look for the
+  root beneath it. If it shows, drop the `withAnimation` there on macOS.
 
 ## Suspected: a Mac pushed page shows its root's title (2026-12-04)
 

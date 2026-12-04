@@ -62,6 +62,11 @@ struct RootSceneLayerHost<Content: View>: View {
         GeometryReader { proxy in
             ZStack {
                 content
+                    // A NavigationStack updated in an animated transaction keeps drawing its root under a
+                    // pushed page (macOS 27.2), so the viewport's open and close animate only their own layers.
+                    .transaction(value: isNowPlayingPresented) { transaction in
+                        if supportsViewportNowPlayingPresentation { transaction.animation = nil }
+                    }
                     .allowsHitTesting(!isViewportNowPlayingActive)
                     .accessibilityHidden(isViewportNowPlayingActive)
                     .zIndex(1)
