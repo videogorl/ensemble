@@ -274,7 +274,7 @@ enum TVAutomation {
                 seedTone.map { "tone-\($0.hz)-\($0.channel)-\($0.dBFS).wav" } ?? "seed-\(index + 1).wav"
             )
             if !FileManager.default.fileExists(atPath: url.path) {
-                try? (seedTone.map { sine($0, seconds: 60) } ?? tone(rootHz: 220 * pow(1.122, Double(index)), seconds: 180))
+                try? (seedTone.map { sine($0, seconds: 180) } ?? tone(rootHz: 220 * pow(1.122, Double(index)), seconds: 180))
                     .write(to: url)
             }
             return Track(

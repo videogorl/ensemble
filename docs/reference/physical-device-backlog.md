@@ -2320,3 +2320,17 @@ by rendering each page's still on the Mac. Owed on the iPhone with real listenin
   sends its card. Each page's clip is its own song where the library allows.
 - VoiceOver: page announcements ("Page 3 of 10, Top Months"), tiles read "March: <artist>", the button reads
   "Share This Page".
+## Stereo glow Aurora style (research/zune-aurora-reverse-engineering)
+
+A second Aurora style behind a debug switch (Profile > Developer > Stereo Glow Aurora, or
+`ensemble://debug/aurora?style=stereo-glow`). Checked with sine tones on a tvOS simulator (tile positions, stereo
+split, level heights) and for orientation on the Mac. Owed on the iPhone and iPad with real music:
+
+- The glow shows on every Aurora surface (tab overlay, Now Playing sheet, root backdrop, StageFlow, external display)
+  at a sensible height; the phone's 129 pt base height has not been looked at on any phone.
+- Flipping the Developer switch while music plays swaps the mounted Aurora live, both ways, with no crash.
+- Left and right react separately on a hard-panned track; bass sits in the middle, treble at the edges.
+- Top row is the accent colour and the bottom row its hue-shifted partner, in light and dark mode.
+- Pause settles the tiles to zero over about 0.3 s where the surface stays mounted (tvOS removes the surface at once).
+- AirPlay and Bluetooth: the glow stays in time with the sound.
+- CPU while playing on the iPhone SE, against the standard style.
