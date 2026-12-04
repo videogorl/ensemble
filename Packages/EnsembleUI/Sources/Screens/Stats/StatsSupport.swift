@@ -483,46 +483,29 @@ struct StatsSourceMenu: View {
     let viewModel: StatsViewModel
     @Environment(DependencyContainer.self) private var deps
 
-    /// The enabled sources with the names the app shows for them.
+    /// The counted sources with the names Stats shows for them: Apple Music by name, a sole Plex library as "Plex"
+    /// (as the menu names it), and several by their own names, with the server only when another counted library has
+    /// the same name ("Music (Minibar)").
     @MainActor
-    static func sources(in deps: DependencyContainer) -> [(key: String, label: String)] {
-        deps.statsSources().compactMap { source in
-            let key = source.compositeKey
-            guard let presentation = deps.accountManager.sourcePresentation(for: key) else { return nil }
-            return (key, mediaDetailSourceLabel(
-                sourceType: source.type,
-                presentation: presentation,
-                demoModeEnabled: deps.settingsManager.demoModeEnabled
-            ))
+    static func sources(in deps: DependencyContainer) -> [(key: String, label: String, isAppleMusic: Bool)] {
+        let named = deps.statsSources().compactMap { source -> (key: String, presentation: MusicSourcePresentation, isAppleMusic: Bool)? in
+            deps.accountManager.sourcePresentation(for: source.compositeKey).map { (source.compositeKey, $0, source.type == .appleMusic) }
+        }
+        let libraryNames = named.filter { !$0.isAppleMusic }.map(\.presentation.libraryName)
+        let shared = Set(libraryNames.filter { name in libraryNames.filter { $0 == name }.count > 1 })
+        return named.map { source in
+            let presentation = source.presentation
+            let server = DemoModeRedaction.serverName(presentation.serverName, isEnabled: deps.settingsManager.demoModeEnabled)
+            let label = source.isAppleMusic ? server
+                : libraryNames.count == 1 ? "Plex"
+                : shared.contains(presentation.libraryName) ? "\(presentation.libraryName) (\(server))" : presentation.libraryName
+            return (source.key, label, source.isAppleMusic)
         }
     }
 
-    private var sources: [(key: String, label: String)] { Self.sources(in: deps) }
+    private var sources: [(key: String, label: String, isAppleMusic: Bool)] { Self.sources(in: deps) }
 
-    /// The enabled sources by server, each with its libraries named by library alone; Apple Music is one row
-    /// of its own under no server.
-    private var serverSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
-        var sections: [(id: String, title: String?, libraries: [(key: String, name: String)])] = []
-        for source in deps.statsSources() {
-            let key = source.compositeKey
-            guard let presentation = deps.accountManager.sourcePresentation(for: key) else { continue }
-            let isAppleMusic = source.type == .appleMusic
-            let id = isAppleMusic ? key : "\(source.accountId)|\(source.serverId)"
-            let name = isAppleMusic ? presentation.serverName : presentation.libraryName
-            if let index = sections.firstIndex(where: { $0.id == id }) {
-                sections[index].libraries.append((key, name))
-            } else {
-                let title = isAppleMusic ? nil : DemoModeRedaction.serverName(
-                    presentation.serverName, isEnabled: deps.settingsManager.demoModeEnabled
-                )
-                sections.append((id, title, [(key, name)]))
-            }
-        }
-        return sections
-    }
-
-    /// One menu row with the native checkmark. Rows are toggles, not one `Picker`, because a picker in a
-    /// menu drops its section headers.
+    /// One menu row with the native checkmark.
     private func row(_ title: String, key: String?) -> some View {
         Toggle(title, isOn: Binding(
             get: { viewModel.sourceCompositeKey == key },
@@ -534,30 +517,18 @@ struct StatsSourceMenu: View {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
 
-    /// Plex libraries are grouped under one "Plex" item, so the top level names services, not servers and libraries;
-    /// a single Plex library is that item itself.
-    private var plexSections: [(id: String, title: String?, libraries: [(key: String, name: String)])] {
-        serverSections.filter { $0.title != nil }
-    }
-
+    /// Apple Music is a row of its own; Plex libraries are grouped under one "Plex" item, so the top level names
+    /// services, not servers and libraries. A single Plex library is that item itself.
     var body: some View {
         Menu {
             row("All Sources", key: nil)
-            ForEach(serverSections.filter { $0.title == nil }, id: \.id) { section in
-                ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
-            }
-            let plexLibraries = plexSections.flatMap(\.libraries)
+            ForEach(sources.filter(\.isAppleMusic), id: \.key) { row($0.label, key: $0.key) }
+            let plexLibraries = sources.filter { !$0.isAppleMusic }
             if plexLibraries.count == 1, let only = plexLibraries.first {
-                row("Plex", key: only.key)
+                row(only.label, key: only.key)
             } else if !plexLibraries.isEmpty {
                 Menu("Plex") {
-                    ForEach(plexSections, id: \.id) { section in
-                        Section {
-                            ForEach(section.libraries, id: \.key) { row($0.name, key: $0.key) }
-                        } header: {
-                            if plexSections.count > 1, let title = section.title { Text(title) }
-                        }
-                    }
+                    ForEach(plexLibraries, id: \.key) { row($0.label, key: $0.key) }
                 }
             }
         } label: {
@@ -622,7 +593,7 @@ struct StatsLoadStateView: View {
                 title: emptyTitle,
                 message: emptyMessage,
                 iconSystemName: EnsembleDesign.Icon.stats,
-                presentation: presentation
+                presentation: isCompact ? .compactFooter : .fullScreen
             ) {
                 if let emptyAction {
                     Button(action: emptyAction.perform) {

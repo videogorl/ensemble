@@ -345,7 +345,8 @@ struct InsightDetailView: View {
 
     /// Under share bars: how many groups there are, and that the bars show only the largest when they do.
     private func barsNote(_ card: InsightCard) -> String? {
-        guard case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)) else { return nil }
+        // The Sources number is the largest share, not a count of sources.
+        guard kind != .sources, case let .shares(_, shares) = card.chart, let total = Int(card.number.filter(\.isNumber)) else { return nil }
         if Self.groupKinds.contains(kind) {
             return total > shares.count
                 ? "The bars show the top \(shares.count) of \(card.number) \(card.numberCaption)."

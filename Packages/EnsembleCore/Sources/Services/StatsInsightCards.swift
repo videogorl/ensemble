@@ -391,24 +391,47 @@ extension StatsService {
                          sentence: { "Music from the \($0) made up \($1) of \($2)." })
     }
 
-    /// Needs two or more of the sources in scope to have listening.
+    /// What the Sources card calls the user's own (Plex) music when it sits beside Apple Music: one share, however many
+    /// libraries and servers it spans, since a listener need not know what those are.
+    public static let ownLibraryLabel = "Your library"
+
+    /// The share each source's listening counts toward: with Apple Music beside other sources, Apple Music and
+    /// `ownLibraryLabel`; otherwise each source by its label. Keyed by source key.
+    static func sourceShareNames(_ keys: Set<String>, labels: [String: String]) -> [String: String] {
+        let appleMusic = MusicSourceIdentifier.appleMusic.compositeKey
+        let rollsUp = keys.contains(appleMusic) && keys.contains { $0 != appleMusic }
+        return Dictionary(uniqueKeysWithValues: keys.map { key in
+            (key, rollsUp && key != appleMusic ? ownLibraryLabel : labels[key] ?? key)
+        })
+    }
+
+    /// Needs two or more shares (see `sourceShareNames`) with listening. The big number is the largest share, so
+    /// the reel leads with it rather than a count of sources.
     private func sourceShares(
         interval: DateInterval,
         sources: Set<String>?,
         labels: [String: String]
     ) async throws -> InsightCard? {
         let groups = try await reader.groups(by: ["sourceCompositeKey"], matching: .all, in: interval, sources: sources)
-        var bySource: [String: TimeInterval] = [:]
-        var keys = Set<String>()
+        var byKey: [String: TimeInterval] = [:]
         for group in groups {
             guard let key = group.values["sourceCompositeKey"], group.seconds > 0 else { continue }
-            bySource[labels[key] ?? key, default: 0] += group.seconds
-            keys.insert(key)
+            byKey[key, default: 0] += group.seconds
         }
-        guard bySource.count >= 2 else { return nil }
-        var card = shareCard(.sources, from: bySource, noun: "source", sentence: { "\($0) accounted for \($1) of \($2)." })
+        let names = Self.sourceShareNames(Set(byKey.keys), labels: labels)
+        var byShare: [String: TimeInterval] = [:]
+        for (key, seconds) in byKey { byShare[names[key] ?? key, default: 0] += seconds }
+        guard var card = shareCard(.sources, from: byShare, noun: "source", sentence: { "\($0) accounted for \($1) of \($2)." }),
+              case let .shares(_, shares) = card.chart else { return nil }
+        let ranked = shares.sorted { $0.fraction > $1.fraction }
+        func from(_ share: InsightShare) -> String {
+            "from \(share.label == Self.ownLibraryLabel ? "your library" : share.label)"
+        }
+        card.number = Self.percent(ranked[0].fraction)
+        card.numberCaption = from(ranked[0])
+        card.reelLine = "\(Self.percent(ranked[1].fraction)) \(from(ranked[1]))" + (ranked.count > 2 ? ", and the rest from others" : "")
         let appleMusic = MusicSourceIdentifier.appleMusic.compositeKey
-        card?.mixesAppleMusicAndPlex = keys.contains(appleMusic) && keys.contains { $0 != appleMusic }
+        card.mixesAppleMusicAndPlex = byKey[appleMusic] != nil && byKey.keys.contains { $0 != appleMusic }
         return card
     }
 

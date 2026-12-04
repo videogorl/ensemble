@@ -289,9 +289,23 @@ final class StatsInsightsTests: XCTestCase {
         let filtered = try await cards(rows, sources: [plex])
         let one = try await cards([rows[0]])
 
-        XCTAssertEqual(two[.sources]?.headline, "Home Server accounted for 75% of your listening time.")
+        // Plex sits beside Apple Music as one "Your library" share, however its libraries are named, and the
+        // number is that share, not a count of sources.
+        let mixed = try XCTUnwrap(two[.sources])
+        XCTAssertEqual(mixed.headline, "Your library accounted for 75% of your listening time.")
+        XCTAssertEqual([mixed.number, mixed.numberCaption, mixed.reelLine], ["75%", "from your library", "25% from Apple Music"])
         XCTAssertNil(filtered[.sources])
         XCTAssertNil(one[.sources])
+
+        // Two Plex libraries and Apple Music: still two shares; without Apple Music, the libraries by name.
+        let second = "plex:acct:srv:4"
+        let threeRows = rows + [listen("c", source: second, track: "t3", at: "2026-11-30T11:00", seconds: 200)]
+        let three = try await cards(threeRows, labels: [plex: "Music", second: "Jazz", apple: "Apple Music"])
+        guard case let .shares(_, shares)? = three[.sources]?.chart else { return XCTFail("no shares") }
+        XCTAssertEqual(shares.map(\.label), ["Your library", "Apple Music"])
+        let plexOnly = try await cards([rows[0], threeRows[2]], labels: [plex: "Music", second: "Jazz"])
+        XCTAssertEqual(plexOnly[.sources]?.headline, "Music accounted for 60% of your listening time.")
+        XCTAssertEqual(plexOnly[.sources]?.reelLine, "40% from Jazz")
     }
 
     // MARK: - Songs and albums

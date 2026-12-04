@@ -208,6 +208,7 @@ extension StatsService {
         total: TimeInterval,
         showsPlays: Bool,
         members: [String: [String: TimeInterval]] = [:],
+        groupNames: [String: String] = [:],
         snapshot: StatsSnapshot,
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async -> InsightBreakdown {
@@ -217,27 +218,29 @@ extension StatsService {
         var entries: [StatsEntry] = []
         var listed = Set<String>()
         for (title, tally) in groups {
+            // The card's bar this section belongs to; several sections can share one (the libraries of "Your library").
+            let group = groupNames[title] ?? title
             let measures = ([Self.minutes(tally.seconds)] + (showsPlays ? [Self.count(tally.plays, "play")] : [])
                 + [Self.percent(tally.seconds / max(total, 1))]).joined(separator: " · ")
             let artists = tally.topArtists(Self.artistsPerSection, excluding: hidden)
             let named = (members[title] ?? [:]).sorted { ($0.value, $1.key) > ($1.value, $0.key) }
             let listsMembers = named.count > 1 || named.first.map { $0.key != title } == true
             if artists.isEmpty && !listsMembers {
-                rows.append(InsightRow(title: title, detail: measures, group: title))
+                rows.append(InsightRow(title: title, detail: measures, group: group))
                 continue
             }
             let header = "\(title) · \(measures)"
             if listsMembers {
                 for (index, member) in named.enumerated() {
                     rows.append(InsightRow(
-                        title: member.key, detail: Self.minutes(member.value), section: index == 0 ? header : nil, group: title
+                        title: member.key, detail: Self.minutes(member.value), section: index == 0 ? header : nil, group: group
                     ))
                 }
             }
             for (index, artist) in artists.enumerated() {
                 rows.append(InsightRow(
                     title: artist.name, detail: Self.minutes(artist.seconds), entryID: artist.id,
-                    section: index == 0 && !listsMembers ? header : nil, group: title
+                    section: index == 0 && !listsMembers ? header : nil, group: group
                 ))
                 if let entry = byID[artist.id], listed.insert(artist.id).inserted { entries.append(entry) }
             }
@@ -320,11 +323,18 @@ extension StatsService {
         var bySource: [String: BreakdownTally] = [:]
         for group in groups {
             guard let key = group.values["sourceCompositeKey"] else { continue }
-            bySource[labels[key] ?? key, default: BreakdownTally()].add(group)
+            bySource[key, default: BreakdownTally()].add(group)
         }
+        // A section per source, by its own label, under the card's share it counts toward ("Your library").
+        let shareNames = Self.sourceShareNames(Set(bySource.keys), labels: labels)
         let total = bySource.values.reduce(0) { $0 + $1.seconds }
-        let ranked = bySource.sorted { ($0.value.seconds, $1.key) > ($1.value.seconds, $0.key) }.prefix(Self.breakdownGroupLimit)
-        return await artistSections(ranked.map { ($0.key, $0.value) }, total: total, showsPlays: true, snapshot: snapshot, hiddenIDs: hiddenIDs)
+        let ranked = bySource.map { (key: $0.key, title: labels[$0.key] ?? $0.key, tally: $0.value) }
+            .sorted { ($0.tally.seconds, $1.title) > ($1.tally.seconds, $0.title) }.prefix(Self.breakdownGroupLimit)
+        return await artistSections(
+            ranked.map { ($0.title, $0.tally) }, total: total, showsPlays: true,
+            groupNames: Dictionary(ranked.map { ($0.title, shareNames[$0.key] ?? $0.title) }, uniquingKeysWith: { first, _ in first }),
+            snapshot: snapshot, hiddenIDs: hiddenIDs
+        )
     }
 
     // MARK: - Artist Orbit

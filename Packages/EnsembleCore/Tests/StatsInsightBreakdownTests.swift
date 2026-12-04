@@ -102,6 +102,8 @@ extension StatsInsightsTests {
         ], labels: [plex: "Plex", apple: "Apple Music"])
         XCTAssertEqual(found.rows.map(\.title), ["A", "B"])
         XCTAssertEqual(found.rows.map(\.section), ["Plex · 4 min · 1 play · 67%", "Apple Music · 2 min · 1 play · 33%"])
+        // Each library keeps its own section under the card's "Your library" bar.
+        XCTAssertEqual(found.rows.map(\.group), ["Your library", "Apple Music"])
     }
 
     func testTheClockListsTopHoursAndWeekdayTotals() async throws {
