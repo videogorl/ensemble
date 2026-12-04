@@ -119,7 +119,8 @@ extension View {
     }
 }
 
-/// The same ownership and access rules apply to the library, sidebar, card, and detail menus.
+/// The same ownership and access rules apply to the library, sidebar, card, and detail menus. When edits are off,
+/// the reason heads their section, and stays the disabled items' accessibility hint.
 struct SharedPlaylistEditButtons: View {
     let target: SharedPlaylistActionTarget
     var identifierPrefix = "cloudPlaylist.menu"
@@ -129,44 +130,51 @@ struct SharedPlaylistEditButtons: View {
     @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
-        if target.summary.access != .view {
-            renameButton
-        }
-
         if target.id.isOwned {
-            #if os(iOS) || os(macOS)
-            Button {
-                SharedPlaylistShareButton.share(target, deps: deps)
-            } label: {
-                Label(
-                    target.summary.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
-                    systemImage: "square.and.arrow.up"
-                )
-            }
-            .disabled(target.editBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).share")
-            .accessibilityHint(target.editBlockedReason ?? "")
-            #endif
+            section(target.editBlockedReason) {
+                renameButton
+                #if os(iOS) || os(macOS)
+                Button {
+                    SharedPlaylistShareButton.share(target, deps: deps)
+                } label: {
+                    Label(
+                        target.summary.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                .disabled(target.editBlockedReason != nil)
+                .accessibilityIdentifier("\(identifierPrefix).share")
+                .accessibilityHint(target.editBlockedReason ?? "")
+                #endif
 
-            Button(role: .destructive) {
-                deleting = target
-            } label: {
-                MediaActionLabel(kind: .deletePlaylist)
+                Button(role: .destructive) {
+                    deleting = target
+                } label: {
+                    MediaActionLabel(kind: .deletePlaylist)
+                }
+                .disabled(!target.canDelete)
+                .accessibilityIdentifier("\(identifierPrefix).delete")
+                .accessibilityHint(target.editBlockedReason ?? "")
             }
-            .disabled(!target.canDelete)
-            .accessibilityIdentifier("\(identifierPrefix).delete")
-            .accessibilityHint(target.editBlockedReason ?? "")
         } else {
-            #if os(iOS) || os(macOS)
-            Button(role: .destructive) {
-                leaving = target
-            } label: {
-                Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+            let canRename = target.summary.access != .view
+            let leaveReason = target.leaveBlockedReason
+            if canRename, target.editBlockedReason != leaveReason {
+                section(target.editBlockedReason) { renameButton }
             }
-            .disabled(target.leaveBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).leave")
-            .accessibilityHint(target.leaveBlockedReason ?? "")
-            #endif
+            section(leaveReason) {
+                if canRename, target.editBlockedReason == leaveReason { renameButton }
+                #if os(iOS) || os(macOS)
+                Button(role: .destructive) {
+                    leaving = target
+                } label: {
+                    Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+                .disabled(leaveReason != nil)
+                .accessibilityIdentifier("\(identifierPrefix).leave")
+                .accessibilityHint(leaveReason ?? "")
+                #endif
+            }
         }
     }
 
@@ -179,6 +187,15 @@ struct SharedPlaylistEditButtons: View {
         .disabled(target.editBlockedReason != nil)
         .accessibilityIdentifier("\(identifierPrefix).rename")
         .accessibilityHint(target.editBlockedReason ?? "")
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(_ reason: String?, @ViewBuilder content: () -> Content) -> some View {
+        if let reason {
+            Section(reason) { content() }
+        } else {
+            content()
+        }
     }
 }
 
