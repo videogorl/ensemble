@@ -39,6 +39,18 @@ An entry does not authorize the work; Felicity picks what gets done.
   - F27: a Shared Playlist has no Last Played value to sort by, and removing a song doesn't move Date Modified.
 - Impact: polish; none blocks a task. Next step: pick from the list, then rerun the critique.
 
+## Suspected: a long press on a Shared Playlist row once opened its page instead of its menu (2026-12-04)
+
+- Evidence: `SharedPlaylistEditingUITests.testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff`, iPhone 17 Pro
+  simulator, build of `4bdf8811`. Right after an account switch and a filter, a 1.2 s press on the "ZZ Test Mine" row
+  took 9 s and ended on the playlist's page; no menu showed. The same test passed once before and three times after
+  on the same code, so about one run in five.
+- Possible cause, not checked: the row redraws during the press (the list rereads after the switch, and since
+  `521bf487` each Shared row loads its covers), which cancels the menu and lets the touch through as a tap.
+- Impact: if real, a long press on a Shared Playlist while the list refreshes opens the page instead of the menu.
+- Next step: long-press a Shared row by hand right after pull-to-refresh on a device; if it reproduces, keep the
+  row's covers from changing the row while a press is down.
+
 ## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
 
 - Evidence: on unmodified `3cf63e6a`, `swift test -q --filter PlaybackServiceFlowTests` failed in 3 of 6 runs
@@ -160,14 +172,6 @@ container without the launch environment.
   is rarely opened.
 - Next step: open the iPad's sync status, run a full sync, and search again.
 
-## Confirmed: Add to Playlist offers to create a playlist beside an exact title match (2026-12-03)
-
-- Evidence: iPhone 16 Pro and SE, build `c4be5094`. Typing "ZZ Test Shared Run" in the picker's search listed
-  that Shared Playlist and, under it, "Add new Shared Playlist" and "Add new playlist" with the same name.
-  The Playlists filter hides its create rows when a playlist matches.
-- Impact: a mis-tap makes a second playlist with the same name.
-- Next step: decide whether the picker should hide its create rows on an exact match, as the filter does.
-
 ## Confirmed: playlist rows say "1 songs" (2026-12-03)
 
 - Evidence: iPhone 16 Pro, build `c4be5094`, read from the accessibility labels. Playlists rows and Add to Playlist
@@ -203,16 +207,6 @@ container without the launch environment.
   (may be cleared by a reboot).
 - Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
 - Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
-
-## Suspected: `testJoinedPlaylistAccessLeaveAndRevocation` fails early about one run in ten (2026-12-02)
-
-- Evidence: in about 20 runs it failed twice before the revocation step, both times on the picker step. Once the
-  picker's `playlistPicker.shared.<owned>` row never appeared within 15 s (`SharedPlaylistEditingUITests.swift:238`).
-  Once the "4 songs" header never appeared and the screen showed the Playlists list filtered to the joined playlist
-  (`:246`), as if the picker's search text went to the Playlists search field.
-- Impact: noise in the Shared Playlist UI run; a real picker or detail regression could hide in it.
-- Next step: record the screen when the picker row is missing to tell a sheet that never presented from a focus that went
-  to the page's search field.
 
 ## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
 

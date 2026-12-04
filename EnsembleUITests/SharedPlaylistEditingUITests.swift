@@ -51,8 +51,10 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(repeatRow.waitForExistence(timeout: 15), "The picker doesn't list ZZ Test Edit One")
         XCTAssertTrue(waitFor { !repeatRow.isEnabled && repeatRow.label.contains("Already added") },
                       "A repeat wasn't marked: \(repeatRow.label)")
-        // The keyboard can hide the toolbar's Close: end the search first.
-        if !app.buttons["Close"].isHittable { app.buttons["Cancel"].firstMatch.tap() }
+        // An active search replaces the toolbar's Close with the search field's own "close": end the search first.
+        let endSearch = app.buttons.matching(NSPredicate(format: "label ==[c] 'close' OR label == 'Cancel'")).firstMatch
+        if !app.buttons["Close"].exists, endSearch.exists { endSearch.tap() }
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "No Close after ending the search: \(excerpt())")
         app.buttons["Close"].tap()
         XCTAssertTrue(waitFor { !self.app.buttons["Close"].exists }, "The picker stayed open")
         goBack()
