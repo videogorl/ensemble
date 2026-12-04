@@ -220,9 +220,7 @@ public struct StatsView: View {
         HStack {
             EnsembleContentSectionHeader(kind.title)
             Spacer()
-            NavigationLink {
-                StatsRankingView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-            } label: {
+            navigationCoordinator.routeLink(to: .stats(.ranking(kind.entryKind))) {
                 Text("See All")
                     .font(EnsembleDesign.Typography.chipLabel)
             }

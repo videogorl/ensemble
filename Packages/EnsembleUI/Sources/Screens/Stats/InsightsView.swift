@@ -25,6 +25,7 @@ struct InsightsView: View {
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var isEditing = false
     @State private var orbitArtwork: OrbitArtwork?
 
@@ -54,9 +55,7 @@ struct InsightsView: View {
                     }
                 }
                 ForEach(cards) { card in
-                    NavigationLink {
-                        InsightDetailView(kind: card.kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-                    } label: {
+                    navigationCoordinator.routeLink(to: .stats(.insight(card.kind))) {
                         InsightCardView(card: card, isCompact: true, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
                     }
                     .buttonStyle(.plain)
@@ -101,6 +100,7 @@ struct InsightsTeaser: View {
     let viewModel: StatsViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var orbitArtwork: OrbitArtwork?
 
     /// Listening Time is left out: its bars are the hero chart's, just above. The next card in the user's order shows instead.
@@ -115,17 +115,13 @@ struct InsightsTeaser: View {
                 HStack {
                     EnsembleContentSectionHeader("Insights")
                     Spacer()
-                    NavigationLink {
-                        InsightsView(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-                    } label: {
+                    navigationCoordinator.routeLink(to: .stats(.insights)) {
                         Text("See All").font(EnsembleDesign.Typography.chipLabel)
                     }
                     .accessibilityIdentifier(StatsIdentifiers.insightsSeeAll)
                 }
                 ForEach(cards) { card in
-                    NavigationLink {
-                        InsightDetailView(kind: card.kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-                    } label: {
+                    navigationCoordinator.routeLink(to: .stats(.insight(card.kind))) {
                         InsightCardView(card: card, isCompact: true, orbitArtwork: card.kind == .artistOrbit ? orbitArtwork : nil)
                     }
                     .buttonStyle(.plain)
