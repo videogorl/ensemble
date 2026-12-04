@@ -2112,6 +2112,43 @@ Still owed:
   Modified, and a playlist cached before the change ("high-fly") sorts by its real dates. The sorts are
   covered by a unit test only.
 
+### Menu parity, artwork, sharing and picker changes, 2026-12-04 (`01042c6d` to `d16fd12c` and later)
+
+Built after the TestFlight run and the playlist critique. Compiled for iPhone, Mac and Apple TV; the
+scripted Shared Playlist tests pass on an iPhone 17 Pro simulator with the test cloud. Nothing here has run
+on a device or against real iCloud.
+
+Owed on a phone (two accounts where it says so):
+
+- Long-press a Shared Playlist row, card and sidebar row: Play, Shuffle, Play Next and Play Last start the
+  songs its page would play; Pin puts it in the pinned list, the pin shows its current title after a rename,
+  opens its page, and reaches the other devices on the account. Delete or Leave removes the pin.
+- Add to Playlist… from a regular, merged and Shared Playlist's menu: the playlist itself is not offered;
+  Shared to Shared copies every song, Shared to a server playlist skips what that server lacks and says so.
+- Artwork: a Shared Playlist shows four album covers, one cover with fewer than four albums, and the icon
+  with none, in the list, cards, sidebar, picker and page header. Scroll a long list for hitches.
+- New Shared Playlist: the prompt's new wording, a "Creating…" toast until the page opens, and "No Songs
+  Yet" with the hint on the empty page.
+- Sharing, with real iCloud: the toolbar share button opens the sharing sheet; after sending an invitation
+  the header says "Invited · no one has joined yet" and the menu says "Manage Sharing…"; after the other
+  account joins it says "Shared with 1 person". The invited count and open-link state were unit-tested with
+  made-up shares only.
+- With iCloud Sync off or signed out, a Shared Playlist's menu shows the reason above its greyed items.
+- Add to Playlist picker: "New Playlist…" on top opens the name prompt; typing shows the create rows above
+  the list; a Shared Playlist that already has the song says "Already added"; adding to one closes the sheet
+  at once and a toast reports the result; in Airplane Mode Shared rows say "Offline".
+- After adding to a Shared Playlist, a song's menu offers "Add to <that playlist>".
+- Long-press a Shared Playlist row right after pull to refresh: the menu must open (one scripted run
+  opened the page instead; see `ON_DECK.md`).
+- Apple TV: long-press actions on a Shared Playlist, and its mosaic. Mac: the Dock's pinned list opens a
+  pinned Shared Playlist.
+- Remove a song from a Shared Playlist and tap Undo on the toast: it returns to its old place, on both
+  accounts' devices. A server playlist's removal toast has no Undo.
+- Playlists sort menu: "Shared Playlists Only" shows only those and is remembered after a relaunch. The
+  picker lists Shared Playlists in their own section.
+- Wording, by eye: the New Playlist sheet with two servers ("Create On"), deleting a server playlist (the
+  alert names the server), and one-song playlists read "1 song" in rows and to VoiceOver.
+
 ## Stats: Deep Cuts and Taste vs the Charts
 
 Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account

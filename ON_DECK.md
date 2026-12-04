@@ -26,8 +26,15 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Evidence: `/impeccable critique` of the regular and Shared Playlist flows, read from source and from the
   accessibility-tree runs on the iPhone SE and iPad (25/40; 29 findings; no screenshots, so spacing, type and
   contrast were not judged). The full table is in the T3 thread "Shared Playlists lead", 2026-12-04.
-- Chosen: all P1 and P2 findings, except F19 and F20 (see the idea above) and Download and Hide for Shared
-  Playlists (F4's remainder, deferred on 2026-12-03 because each needs real work).
+- Chosen and built: all P1 and P2 findings, except F19 and F20 (see the idea above) and Download and Hide for
+  Shared Playlists (F4's remainder, deferred on 2026-12-03 because each needs real work).
+- Built in part:
+  - F15, Undo for a removed song, works for Shared Playlists only. A server playlist's edit path can remove and
+    move items but not put one back in place: a re-added song gets a new item ID at the end, which would have to
+    be read back before a move. Next step: decide whether an Undo that needs that read-back is worth it.
+  - F13, "songs" not "tracks", was done on playlist surfaces only. The detail page chrome that albums share still
+    says "Filter Tracks", "Loading tracks…" and "No tracks", and the sort option is "Track Count" (its saved raw
+    value must stay). Next step: pick one word app-wide.
 - Left here, all P3:
   - F21: "Leave…" has an ellipsis and "Delete Playlist" doesn't; both open a confirmation.
   - F22: a joined row says "From (name)", its page says "Shared by (name)".
@@ -50,6 +57,7 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: if real, a long press on a Shared Playlist while the list refreshes opens the page instead of the menu.
 - Next step: long-press a Shared row by hand right after pull-to-refresh on a device; if it reproduces, keep the
   row's covers from changing the row while a press is down.
+
 ## Suspected: the whole EnsembleCore test run stalls (2026-12-04)
 
 - Evidence: `cd Packages/EnsembleCore && swift test -q` on `feat/stats-replay-view` sat with `xctest` idle
@@ -210,14 +218,6 @@ container without the launch environment.
 - Impact: songs read "Not in your libraries" on the iPad. Possibly only a stale library on a device that
   is rarely opened.
 - Next step: open the iPad's sync status, run a full sync, and search again.
-
-## Confirmed: playlist rows say "1 songs" (2026-12-03)
-
-- Evidence: iPhone 16 Pro, build `c4be5094`, read from the accessibility labels. Playlists rows and Add to Playlist
-  rows read "ZZ Test Siri AI, 1 songs" and "ZZ Test Shared Run, Shared Playlist, 1 songs". A Shared Playlist's
-  page reads "1 song". The visible row text was not looked at.
-- Impact: wrong wording for VoiceOver on any one-song playlist, and probably in the row text too.
-- Next step: find the row's count string and use the singular for one.
 
 ## Suspected: an account change under an open Shared Playlist page may still crash the Playlists list (2026-12-02)
 
