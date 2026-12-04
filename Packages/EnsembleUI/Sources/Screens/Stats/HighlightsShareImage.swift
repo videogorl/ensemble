@@ -42,50 +42,84 @@ struct HighlightsShareContent {
 struct HighlightsShareCard: View {
     let content: HighlightsShareContent
 
+    /// Fixed type sizes and line limits, chosen so every block at its most lines fits the card (`tallest`): long
+    /// titles truncate, nothing shrinks or overlaps, and song titles stay larger than the artist names under them.
+    enum Layout {
+        static let padding: CGFloat = 90
+        static let gap: CGFloat = 36
+        /// Generous: system font lines run about 1.2 times their size.
+        static let lineHeight: CGFloat = 1.25
+        static let brand: CGFloat = 44
+        static let period: CGFloat = 36
+        static let minutes: CGFloat = 230
+        static let minutesCaption: CGFloat = 52
+        static let label: CGFloat = 34
+        static let labelGap: CGFloat = 14
+        static let artist: CGFloat = 68
+        static let songTitle: CGFloat = 46
+        static let songArtist: CGFloat = 34
+        static let songGap: CGFloat = 18
+        static let album: CGFloat = 340
+        static let albumTitle: CGFloat = 46
+
+        static func lines(_ size: CGFloat, _ count: Int = 1) -> CGFloat { size * lineHeight * CGFloat(count) }
+
+        /// The card's content with every block present and every text at its line limit.
+        static var tallest: CGFloat {
+            let header = lines(brand) + lines(period) + lines(minutes) + lines(minutesCaption)
+            let artistBlock = lines(label) + labelGap + lines(artist, 2)
+            let songsBlock = lines(label) + labelGap + 3 * (lines(songTitle, 2) + lines(songArtist)) + 2 * songGap
+            return header + artistBlock + songsBlock + album + 4 * gap
+        }
+
+        static var fits: Bool { tallest <= HighlightsShareContent.size.height - 2 * padding }
+    }
+
     var body: some View {
         ZStack {
             HighlightsBackdrop(photo: content.albumArtwork)
-            VStack(alignment: .leading, spacing: 44) {
+            VStack(alignment: .leading, spacing: Layout.gap) {
                 Text("Ensemble")
-                    .font(.system(size: 44, weight: .heavy, design: .rounded))
+                    .font(.system(size: Layout.brand, weight: .heavy, design: .rounded))
                     .opacity(0.9)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(content.periodTitle)
-                        .font(.system(size: 36, weight: .bold))
+                        .font(.system(size: Layout.period, weight: .bold))
                         .textCase(.uppercase)
                         .opacity(0.8)
+                    // Narrower for a long number only; its height never grows.
                     Text(content.minutes.formatted())
-                        .font(.system(size: 230, weight: .heavy, design: .rounded))
+                        .font(.system(size: Layout.minutes, weight: .heavy, design: .rounded))
                         .lineLimit(1)
                         .minimumScaleFactor(0.4)
                     Text(content.minutes == 1 ? "minute listened" : "minutes listened")
-                        .font(.system(size: 52, weight: .bold))
+                        .font(.system(size: Layout.minutesCaption, weight: .bold))
                 }
                 if let artist = content.artist {
                     block("Top Artist") {
-                        Text(artist).font(.system(size: 76, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.5)
+                        Text(artist).font(.system(size: Layout.artist, weight: .heavy)).lineLimit(2)
                     }
                 }
                 if !content.songs.isEmpty {
                     block("Top Songs") {
-                        VStack(alignment: .leading, spacing: 18) {
+                        VStack(alignment: .leading, spacing: Layout.songGap) {
                             ForEach(Array(content.songs.enumerated()), id: \.offset) { offset, song in
                                 HStack(alignment: .firstTextBaseline, spacing: 22) {
                                     Text("\(offset + 1)").font(.system(size: 52, weight: .heavy, design: .rounded)).frame(width: 44)
                                     VStack(alignment: .leading, spacing: 0) {
-                                        // Two lines, then smaller, rather than cut mid-word; the card has room for three songs either way.
-                                        Text(song.title).font(.system(size: 46, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
-                                        Text(song.artist).font(.system(size: 34, weight: .medium)).opacity(0.75).lineLimit(1)
+                                        Text(song.title).font(.system(size: Layout.songTitle, weight: .bold)).lineLimit(2)
+                                        Text(song.artist).font(.system(size: Layout.songArtist, weight: .medium)).opacity(0.75).lineLimit(1)
                                     }
                                 }
                             }
                         }
                     }
                 }
-                Spacer(minLength: 0)
+                // Straight after the songs: no band of empty space above it when the lists are short.
                 if let title = content.albumTitle { albumBlock(title) }
             }
-            .padding(90)
+            .truncationMode(.tail)
+            .padding(Layout.padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .foregroundColor(.white)
@@ -94,8 +128,8 @@ struct HighlightsShareCard: View {
     }
 
     private func block<Body: View>(_ label: String, @ViewBuilder _ body: () -> Body) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(label).font(.system(size: 34, weight: .bold)).textCase(.uppercase).opacity(0.75)
+        VStack(alignment: .leading, spacing: Layout.labelGap) {
+            Text(label).font(.system(size: Layout.label, weight: .bold)).textCase(.uppercase).opacity(0.75)
             body()
         }
     }
@@ -115,11 +149,11 @@ struct HighlightsShareCard: View {
                     }
                 }
             }
-            .frame(width: 420, height: 420)
+            .frame(width: Layout.album, height: Layout.album)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .shadow(color: .black.opacity(0.4), radius: 30, y: 16)
             block("Top Album") {
-                Text(title).font(.system(size: 50, weight: .bold)).lineLimit(3).minimumScaleFactor(0.6)
+                Text(title).font(.system(size: Layout.albumTitle, weight: .bold)).lineLimit(3)
             }
         }
     }
@@ -144,6 +178,7 @@ enum HighlightsShareImage {
 
     @MainActor
     static func render(_ content: HighlightsShareContent, for reel: HighlightReel) -> HighlightsRenderedCard {
+        assert(HighlightsShareCard.Layout.fits, "the share card's longest content no longer fits; reduce a size in Layout")
         let renderer = ImageRenderer(content: HighlightsShareCard(content: content))
         renderer.proposedSize = ProposedViewSize(HighlightsShareContent.size)
         renderer.scale = 1
