@@ -274,7 +274,7 @@ public struct PlaylistsView: View {
                 Button("Create") { createSharedPlaylist(named: sharedCreateName, generation: request.generation, opensIt: true) }
                     .disabled(sharedCreateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } message: { _ in
-                Text("Kept in iCloud on all your devices, with songs from any source.")
+                Text("Holds songs from all your music. You can share it with people.")
             }
             // An open alert can't redraw, so a prompt from another account closes and says why.
             .onChange(of: deps.cloudPlaylistService.generation) { _, generation in
@@ -431,8 +431,21 @@ public struct PlaylistsView: View {
     private func createSharedPlaylist(named title: String, generation: Int, opensIt: Bool = false) {
         guard !isCreatingShared else { return }
         isCreatingShared = true
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let creatingToast = ToastPayload(
+            style: .info,
+            iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+            title: "Creating \(title)...",
+            isPersistent: true,
+            dedupeKey: "cloud-create-pending-\(title.lowercased())",
+            showsActivityIndicator: true
+        )
+        deps.toastCenter.show(creatingToast)
         Task {
-            defer { isCreatingShared = false }
+            defer {
+                isCreatingShared = false
+                deps.toastCenter.dismiss(id: creatingToast.id)
+            }
             let id = await deps.mutationCoordinator.createCloudPlaylist(
                 title: title, items: [], service: deps.cloudPlaylistService, generation: generation
             )

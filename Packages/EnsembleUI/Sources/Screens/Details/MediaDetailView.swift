@@ -1491,6 +1491,17 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 title: "Loading tracks…",
                 presentation: .compactFooter
             )
+        } else if let cloudViewModel, cloudViewModel.tracks.isEmpty {
+            // Only an empty playlist; a filter that hides every song falls through to "No tracks".
+            EnsembleStateScaffold(
+                kind: .empty,
+                title: "No Songs Yet",
+                message: deps.cloudPlaylistService.isViewOnly(cloudViewModel.playlistID)
+                    ? nil : "Add songs from any song’s menu with Add to Playlist.",
+                iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+                presentation: .compactFooter
+            )
+            .accessibilityIdentifier("cloudPlaylist.detail.empty")
         } else if viewModel.filteredTracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,
