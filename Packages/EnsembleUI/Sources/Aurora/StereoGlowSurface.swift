@@ -1,4 +1,3 @@
-import Combine
 import EnsembleCore
 import QuartzCore
 import SwiftUI
@@ -12,7 +11,8 @@ import AppKit
 /// are re-targeted on two short timers while the compositor glides between samples, so
 /// there is no per-frame app code. Size the view to the bar width × `baseHeight · maxScale`.
 struct StereoGlowSurface: View {
-    let bandsPublisher: AnyPublisher<StereoSpectrumBands, Never>
+    /// Analyses the audio being heard now; called once per row tick.
+    let bands: @MainActor () -> StereoSpectrumBands
     let accentColor: Color
     let isActive: Bool
     let isLowPowerMode: Bool
@@ -25,7 +25,7 @@ struct StereoGlowSurface: View {
         // Resolving in SwiftUI picks up the platform accent, including a user's macOS choice.
         let accent = accentColor.resolve(in: environment)
         Representable(
-            bandsPublisher: bandsPublisher,
+            bands: bands,
             configuration: StereoGlowRenderer.Configuration(
                 accent: StereoGlowModel.RGB(red: Double(accent.red), green: Double(accent.green), blue: Double(accent.blue)),
                 isActive: isActive,
@@ -41,11 +41,11 @@ struct StereoGlowSurface: View {
 #if canImport(UIKit)
 extension StereoGlowSurface {
     struct Representable: UIViewRepresentable {
-        let bandsPublisher: AnyPublisher<StereoSpectrumBands, Never>
+        let bands: @MainActor () -> StereoSpectrumBands
         let configuration: StereoGlowRenderer.Configuration
 
         func makeCoordinator() -> StereoGlowRenderer {
-            StereoGlowRenderer(bandsPublisher: bandsPublisher)
+            StereoGlowRenderer(bands: bands)
         }
 
         func makeUIView(context: Context) -> UIView {
@@ -67,11 +67,11 @@ extension StereoGlowSurface {
 #elseif canImport(AppKit)
 extension StereoGlowSurface {
     struct Representable: NSViewRepresentable {
-        let bandsPublisher: AnyPublisher<StereoSpectrumBands, Never>
+        let bands: @MainActor () -> StereoSpectrumBands
         let configuration: StereoGlowRenderer.Configuration
 
         func makeCoordinator() -> StereoGlowRenderer {
-            StereoGlowRenderer(bandsPublisher: bandsPublisher)
+            StereoGlowRenderer(bands: bands)
         }
 
         func makeNSView(context: Context) -> NSView {
@@ -94,7 +94,7 @@ extension StereoGlowSurface {
 }
 #endif
 
-/// Owns the glow's layers, its two row timers and the latest band levels.
+/// Owns the glow's layers and its two row timers; each tick analyses the audio it draws.
 @MainActor
 final class StereoGlowRenderer {
     struct Configuration: Equatable {
@@ -121,11 +121,11 @@ final class StereoGlowRenderer {
     private var timers: [Row: Timer] = [:]
     /// The levels each row last glided to, so silence and repeated values cost nothing.
     private var appliedLevels: [Row: [Float]] = [:]
-    private var latestBands = StereoSpectrumBands.silent
-    private var subscription: AnyCancellable?
+    private let bands: @MainActor () -> StereoSpectrumBands
     private var configuration: Configuration?
 
-    init(bandsPublisher: AnyPublisher<StereoSpectrumBands, Never>) {
+    init(bands: @escaping @MainActor () -> StereoSpectrumBands) {
+        self.bands = bands
         // The bottom row is added first so the top row draws over it.
         for row in [Row.bottom, .top] {
             tiles[row] = (0..<StereoGlowModel.tileCount).map { _ in
@@ -137,9 +137,6 @@ final class StereoGlowRenderer {
                 layer.addSublayer(tile)
                 return tile
             }
-        }
-        subscription = bandsPublisher.sink { [weak self] bands in
-            MainActor.assumeIsolated { self?.latestBands = bands }
         }
     }
 
@@ -169,18 +166,13 @@ final class StereoGlowRenderer {
 
     func stop() {
         stopTimers()
-        subscription = nil
     }
 
     // MARK: - Layers
 
     private func applySprites(accent: StereoGlowModel.RGB) {
-        let colors: [Row: StereoGlowModel.RGB] = [
-            .top: accent,
-            .bottom: StereoGlowModel.hueRotated(accent, degrees: StereoGlowModel.lowerRowHueRotation),
-        ]
         for (row, rowTiles) in tiles {
-            let sprite = colors[row].flatMap { StereoGlowModel.makeSprite(row: row, color: $0) }
+            let sprite = StereoGlowModel.makeSprite(row: row, color: row.color(accent: accent))
             for tile in rowTiles { tile.contents = sprite }
         }
     }
@@ -219,9 +211,10 @@ final class StereoGlowRenderer {
         timers = [:]
     }
 
-    /// Takes the latest levels and glides every tile of `row` there over one period.
+    /// Analyses the audio being heard now and glides every tile of `row` there over one period.
     private func sample(_ row: Row, period: TimeInterval) {
-        let levels = (0..<StereoGlowModel.tileCount).map { StereoGlowModel.level(ofTile: $0, in: latestBands) }
+        let bands = bands()
+        let levels = (0..<StereoGlowModel.tileCount).map { StereoGlowModel.level(ofTile: $0, in: bands) }
         guard levels != appliedLevels[row] else { return }
         appliedLevels[row] = levels
         glide(row, to: levels, duration: period, easeWeight: row.easeWeight)

@@ -251,7 +251,7 @@ extension PlaybackService {
         liveBands.setBackgrounded(backgrounded)
     }
 
-    public func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool, style: AuroraStyle) {
-        liveBands.setConsumer(consumer, isVisible: isVisible, style: style)
+    public func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool) {
+        liveBands.setConsumer(consumer, isVisible: isVisible)
     }
 }

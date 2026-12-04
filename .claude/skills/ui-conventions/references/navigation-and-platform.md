@@ -38,7 +38,7 @@
 - Use `TrackListLayoutMetrics`, `NativeBrowseSection`, `EnsembleBrowseToolbar`, and native
   track-list hosts rather than duplicating
   spacing, pane math, row gestures, or table columns.
-- Keep intentional native bridges for native tables, AirPlay, Metal aurora,
+- Keep intentional native bridges for native tables, AirPlay, Core Animation Aurora glow,
   global toast hosting, and share/menu hosting.
   New representables must own real platform functionality, not timing/layout
   workarounds.

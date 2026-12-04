@@ -114,10 +114,6 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             waveformSubject.value
         }
 
-        var frequencyBands: [Double] {
-            []
-        }
-
         var isExternalPlaybackActive: Bool {
             false
         }
@@ -181,13 +177,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             waveformSubject.eraseToAnyPublisher()
         }
 
-        var frequencyBandsPublisher: AnyPublisher<[Double], Never> {
-            Just([]).eraseToAnyPublisher()
-        }
-
-        var stereoSpectrumBandsPublisher: AnyPublisher<StereoSpectrumBands, Never> {
-            Just(.silent).eraseToAnyPublisher()
-        }
+        func currentStereoSpectrumBands() -> StereoSpectrumBands { .silent }
 
 
 
@@ -364,7 +354,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             appliedRatings.append((trackIdentity: track.sourceScopedID, rating: rating))
         }
 
-        func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool, style _: AuroraStyle) {}
+        func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool) {}
         func currentPlaybackFileInfo() -> PlaybackFileInfo? { nil }
     }
 

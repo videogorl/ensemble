@@ -71,31 +71,74 @@ final class StereoSpectrumAnalyzerTests: XCTestCase {
         XCTAssertEqual(analyzer.analyze(left: silence, right: silence, sampleRate: 44_100), .silent)
     }
 
-    /// Mono readers (the 64-band spectrum, waveform, level and the standard Aurora) keep reading
-    /// the average of every channel, bit for bit, while stereo readers get left and right.
+    /// Mono readers (the classic visualizer's spectrum, waveform and level) keep reading the
+    /// average of every channel, while the stereo glow gets left and right, whatever layout and
+    /// sample format the output unit renders in.
     @MainActor
     func testFeedKeepsMonoAverageAndSplitsStereo() throws {
-        let cases: [(channels: [Float], left: Float, right: Float, mono: Float)] = [
-            ([0.25], 0.25, 0.25, 0.25),
-            ([0.3, -0.1], 0.3, -0.1, (0.3 + -0.1) * 0.5),
-            ([0.3, -0.1, 0.4], 0.2, 0.2, (0.3 + -0.1 + 0.4) * (1 / Float(3))),
+        struct Case {
+            var channels: [Float]
+            var left: Float
+            var right: Float
+            var mono: Float
+            var sample: AVAudioCommonFormat = .pcmFormatFloat32
+            var interleaved = false
+        }
+        let average: Float = (0.3 + -0.1 + 0.4) * (1 / Float(3))
+        let cases = [
+            Case(channels: [0.25], left: 0.25, right: 0.25, mono: 0.25),
+            Case(channels: [0.3, -0.1], left: 0.3, right: -0.1, mono: (0.3 + -0.1) * 0.5),
+            Case(channels: [0.3, -0.1], left: 0.3, right: -0.1, mono: (0.3 + -0.1) * 0.5, interleaved: true),
+            Case(channels: [0.25, -0.125], left: 0.25, right: -0.125, mono: 0.0625, sample: .pcmFormatInt16, interleaved: true),
+            // Wider layouts keep the all-channel average on both sides.
+            Case(channels: [0.3, -0.1, 0.4], left: average, right: average, mono: average),
         ]
         for test in cases {
+            let label = "\(test.channels.count) channels, \(test.sample.rawValue), interleaved \(test.interleaved)"
             let feed = LiveAudioFeed()
             let reader = UUID()
             feed.setReader(reader, isActive: true)
             defer { feed.setReader(reader, isActive: false) }
-            let buffer = try constantBuffer(test.channels, frames: 4096)
-            feed.ingest(buffer, at: AVAudioTime(sampleTime: 0, atRate: 44_100))
-            feed.ingest(buffer, at: AVAudioTime(sampleTime: 4096, atRate: 44_100))
+            let buffer = try constantBuffer(test.channels, frames: 4096, sample: test.sample, interleaved: test.interleaved)
+            let writer = try XCTUnwrap(feed.makeWriter(format: buffer.format.streamDescription.pointee), label)
+            var timeStamp = AudioTimeStamp()
+            timeStamp.mFlags = .hostTimeValid
+            for _ in 0..<2 {
+                timeStamp.mHostTime = mach_absolute_time()
+                writer.write(buffer.mutableAudioBufferList, frameCount: 4096, timeStamp: timeStamp, isSilent: false)
+            }
 
             var mono = [Float](repeating: .nan, count: 2048)
             var left = mono, right = mono
-            XCTAssertTrue(feed.copyCurrentWindow(into: &mono))
-            XCTAssertTrue(feed.copyCurrentWindow(left: &left, right: &right))
-            XCTAssertEqual(Set(mono), [test.mono], "\(test.channels.count) channels: mono")
-            XCTAssertEqual(Set(left), [test.channels.count > 2 ? test.mono : test.left], "\(test.channels.count) channels: left")
-            XCTAssertEqual(Set(right), [test.channels.count > 2 ? test.mono : test.right], "\(test.channels.count) channels: right")
+            XCTAssertTrue(feed.copyCurrentWindow(into: &mono), label)
+            let read = try XCTUnwrap(feed.copyWindowFromPlayhead(left: &left, right: &right), label)
+            XCTAssertEqual(Set(mono), [test.mono], "\(label): mono")
+            XCTAssertEqual(Set(left), [test.left], "\(label): left")
+            XCTAssertEqual(Set(right), [test.right], "\(label): right")
+            // The newest quantum plays 4096 frames from now, so the whole window fits ahead of the playhead.
+            XCTAssertEqual(read.lookahead, 4096 / 44_100, accuracy: 0.005, label)
+            XCTAssertEqual(read.centreOffset, 1024 / 44_100, accuracy: 0.005, label)
+        }
+    }
+
+    /// A window starts at the playhead for the glow and ends there for mono readers, never past
+    /// the newest frame and never into frames the writer is about to overwrite.
+    func testWindowPlacement() {
+        let capacity = LiveAudioFeed.capacity
+        let cases: [(written: Int, playhead: Int, startsAtPlayhead: Bool, end: Int)] = [
+            (100_000, 90_000, true, 92_048),
+            (100_000, 99_000, true, 100_000),
+            (100_000, 99_000, false, 99_000),
+            (100_000, 101_000, false, 100_000),
+            (200_000, 10_000, false, 200_000 - capacity + 8192 + 2048),
+            (3000, 500, false, 2048),
+        ]
+        for test in cases {
+            XCTAssertEqual(
+                LiveAudioFeed.windowEnd(length: 2048, writtenCount: test.written, playheadIndex: test.playhead, startsAtPlayhead: test.startsAtPlayhead),
+                test.end,
+                "written \(test.written), playhead \(test.playhead), starts at playhead \(test.startsAtPlayhead)"
+            )
         }
     }
 
@@ -104,14 +147,24 @@ final class StereoSpectrumAnalyzerTests: XCTestCase {
         return (0..<StereoSpectrumAnalyzer.fftSize).map { Float(amplitude * sin(2 * .pi * hz * Double($0) / rate + 0.3)) }
     }
 
-    private func constantBuffer(_ values: [Float], frames: Int) throws -> AVAudioPCMBuffer {
+    private func constantBuffer(_ values: [Float], frames: Int, sample: AVAudioCommonFormat, interleaved: Bool) throws -> AVAudioPCMBuffer {
         let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | AudioChannelLayoutTag(values.count)))
-        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, interleaved: false, channelLayout: layout)
+        let format = AVAudioFormat(commonFormat: sample, sampleRate: 44_100, interleaved: interleaved, channelLayout: layout)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
         buffer.frameLength = AVAudioFrameCount(frames)
-        let channels = try XCTUnwrap(buffer.floatChannelData)
-        for (channel, value) in values.enumerated() {
-            for frame in 0..<frames { channels[channel][frame] = value }
+        for (bufferIndex, audioBuffer) in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList).enumerated() {
+            let channelsInBuffer = Int(audioBuffer.mNumberChannels)
+            for frame in 0..<frames {
+                for slot in 0..<channelsInBuffer {
+                    let value = values[interleaved ? slot : bufferIndex]
+                    let index = frame * channelsInBuffer + slot
+                    if sample == .pcmFormatInt16 {
+                        audioBuffer.mData!.assumingMemoryBound(to: Int16.self)[index] = Int16(value * 32_768)
+                    } else {
+                        audioBuffer.mData!.assumingMemoryBound(to: Float.self)[index] = value
+                    }
+                }
+            }
         }
         return buffer
     }

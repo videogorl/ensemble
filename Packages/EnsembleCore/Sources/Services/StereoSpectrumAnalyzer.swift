@@ -39,19 +39,11 @@ final class StereoSpectrumAnalyzer {
     }
 
     private let fft = vDSP.FFT(log2n: vDSP_Length(fftLog2), radix: .radix2, ofType: DSPSplitComplex.self)
-    private var leftSamples = [Float](repeating: 0, count: fftSize)
-    private var rightSamples = [Float](repeating: 0, count: fftSize)
     private var windowed = [Float](repeating: 0, count: fftSize)
     private var real = [Float](repeating: 0, count: fftSize / 2)
     private var imaginary = [Float](repeating: 0, count: fftSize / 2)
     private var bandBins: [BandBins] = []
     private var bandSampleRate: Double = 0
-
-    /// The bands for the stereo audio `feed` is playing out now, or silence when there is none.
-    func update(from feed: LiveAudioFeed) -> StereoSpectrumBands {
-        guard feed.copyCurrentWindow(left: &leftSamples, right: &rightSamples) else { return .silent }
-        return analyze(left: leftSamples, right: rightSamples, sampleRate: feed.sampleRate)
-    }
 
     /// Band levels for one `fftSize` frame per channel, samples in -1...1.
     func analyze(left: [Float], right: [Float], sampleRate: Double) -> StereoSpectrumBands {

@@ -201,7 +201,6 @@ extension PlaybackService {
             currentTrack = track
             updatePlaybackTimes(rawTime: startTime ?? 0)
             waveformHeights = []
-            frequencyBands = []
             playbackState = .loading
             updateNowPlayingInfo()
 

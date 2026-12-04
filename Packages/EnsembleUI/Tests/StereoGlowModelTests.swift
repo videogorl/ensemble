@@ -68,6 +68,20 @@ final class StereoGlowModelTests: XCTestCase {
         }
     }
 
+    func testBottomRowIsTheAccentAndZunePinkGivesZuneOrangeAbove() {
+        let zunePink = StereoGlowModel.RGB(red: 238 / 255, green: 47 / 255, blue: 93 / 255)
+        let zuneOrange = StereoGlowModel.RGB(red: 236 / 255, green: 105 / 255, blue: 34 / 255)
+        XCTAssertEqual(StereoGlowModel.Row.bottom.color(accent: zunePink), zunePink)
+        let top = StereoGlowModel.Row.top.color(accent: zunePink)
+        XCTAssertEqual(hue(of: top), hue(of: zuneOrange), accuracy: 1.5)
+    }
+
+    /// Hue angle in degrees, from the circular approximation of the colour hexagon.
+    private func hue(of color: StereoGlowModel.RGB) -> Double {
+        let angle = atan2(sqrt(3) * (color.green - color.blue), 2 * color.red - color.green - color.blue) * 180 / .pi
+        return angle < 0 ? angle + 360 : angle
+    }
+
     func testSpritesFadeAtTheEdgesAndTop() {
         for row in StereoGlowModel.Row.allCases {
             XCTAssertEqual(StereoGlowModel.spriteAlpha(x: 0, y: 1, row: row), 0)

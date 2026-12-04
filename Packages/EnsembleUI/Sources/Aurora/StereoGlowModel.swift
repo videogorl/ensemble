@@ -13,12 +13,11 @@ enum StereoGlowModel {
     static let tileSteps = 48
     /// Tallest tile relative to its base height.
     static let maxScale: CGFloat = 1.5
-    /// The glow composites normally and at full strength; its 0.5 peak alpha is in the response.
-    static let wrapperOpacity = 1.0
     /// Pause and stop lower every tile over this long. Zune hides the glow at once.
     static let settleDuration: TimeInterval = 0.3
-    /// The lower row's colour sits this far round the hue circle from the accent (Zune's pink is ~35° below its orange).
-    static let lowerRowHueRotation = -35.0
+    /// The top row's colour sits this far round the hue circle from the accent, so Zune's pink
+    /// accent gives Zune's orange above it.
+    static let topRowHueRotation = 35.0
 
     struct RGB: Equatable {
         var red: Double
@@ -36,6 +35,14 @@ enum StereoGlowModel {
         case top
         /// The taller, softer base.
         case bottom
+
+        /// The bottom row is the accent, the standout; the top row is its hue-turned partner.
+        func color(accent: RGB) -> RGB {
+            switch self {
+            case .top: hueRotated(accent, degrees: topRowHueRotation)
+            case .bottom: accent
+            }
+        }
 
         /// How often the row re-samples the bands; each glide lasts exactly one period.
         var period: TimeInterval {

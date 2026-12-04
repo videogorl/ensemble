@@ -1,35 +1,53 @@
 import Accelerate
+import AudioToolbox
 import AVFoundation
 import Foundation
 import os
-import QuartzCore
 
-/// Recent mixed playback output for full-screen visualizers.
+/// Recent mixed playback output for visualizers.
 ///
-/// The playback engine taps its main mixer only while at least one reader is
-/// active, so the feed costs nothing when no visualizer is on screen. Tap
-/// buffers arrive in chunks of 100 ms or more; readers play them out on the
-/// host clock, one chunk behind, so motion stays smooth between deliveries.
+/// While at least one reader is active, the playback engine registers a `Writer` as a
+/// render notification on its output unit, so every render quantum (about 5 to 12 ms)
+/// lands here as it is rendered, ahead of being heard by the output latency. Nothing
+/// is captured when no visualizer is on screen.
 public final class LiveAudioFeed: @unchecked Sendable {
     private struct State {
-        /// Left and right rings; a mono source, or a layout wider than stereo
-        /// (mixed down as before), writes the same samples to both.
-        var left: [Float] = []
-        var right: [Float] = []
-        /// Total frames written since capture started.
+        /// Left and right samples; nil while not capturing.
+        var ring: Ring?
+        /// Changes whenever capture starts, stops or gets a new writer, so a superseded writer cannot publish.
+        var generation = 0
+        /// Total frames written into `ring`.
         var writtenCount = 0
         var sampleRate: Double = 44_100
-        /// Host time, in seconds, at which `writtenCount` is heard.
+        /// Host time, in seconds, at which the frame after the newest one is rendered.
         var writtenEndHostSeconds: Double = 0
-        var chunkDuration: Double = 0.1
+        /// Host time, in seconds, of the newest delivery.
+        var lastDeliverySeconds: Double = -.infinity
         var outputLatency: Double = 0
-        var lastIngestSeconds: Double = -.infinity
-        var mixBuffer: [Float] = []
+    }
+
+    /// Where a window read sat on the audible timeline, for timing diagnostics.
+    struct WindowRead {
+        var sampleRate: Double
+        /// Window centre minus the audible playhead; positive is in the audible future.
+        var centreOffset: TimeInterval
+        /// How long ago the newest sample was delivered.
+        var newestSampleAge: TimeInterval
+        /// Newest sample minus the audible playhead: how far ahead of the sound the feed can see.
+        var lookahead: TimeInterval
+        var outputLatency: TimeInterval
     }
 
     /// About 2.7 s at 48 kHz, enough to cover AirPlay output latency.
     static let capacity = 1 << 17
+    /// Reads keep this far from the oldest frame, so the writer's next quantum cannot overwrite them.
+    private static let overwriteMargin = 8192
     private static let silenceTimeout: Double = 0.35
+    static let secondsPerHostTick: Double = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return Double(info.numer) / Double(info.denom) / 1_000_000_000
+    }()
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private var activeReaders = Set<UUID>()
@@ -54,11 +72,7 @@ public final class LiveAudioFeed: @unchecked Sendable {
         let capturing = isCapturing
         guard wasCapturing != capturing else { return }
         state.withLockUnchecked { state in
-            state = State()
-            if capturing {
-                state.left = [Float](repeating: 0, count: Self.capacity)
-                state.right = [Float](repeating: 0, count: Self.capacity)
-            }
+            state = State(generation: state.generation + 1)
         }
         onCaptureChanged?(capturing)
     }
@@ -67,81 +81,45 @@ public final class LiveAudioFeed: @unchecked Sendable {
         state.withLockUnchecked { $0.outputLatency = max(0, latency) }
     }
 
-    /// Appends a tap buffer, keeping left and right apart. Called on the engine's tap thread.
-    func ingest(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
-        guard let channels = buffer.floatChannelData else { return }
-        let frameCount = Int(buffer.frameLength)
-        let channelCount = Int(buffer.format.channelCount)
-        guard frameCount > 0, channelCount > 0 else { return }
-        let sampleRate = buffer.format.sampleRate
-        let now = CACurrentMediaTime()
-        let chunkDuration = Double(frameCount) / sampleRate
-        let startHostSeconds = time.isHostTimeValid
-            ? AVAudioTime.seconds(forHostTime: time.hostTime)
-            : now - chunkDuration
-
-        state.withLockUnchecked { state in
-            guard state.left.count == Self.capacity else { return }
-            let writeStart = state.writtenCount % Self.capacity
-            if channelCount <= 2 {
-                Self.write(channels[0], count: frameCount, into: &state.left, at: writeStart)
-                Self.write(channels[channelCount - 1], count: frameCount, into: &state.right, at: writeStart)
-            } else {
-                // Wider layouts keep the all-channel average in both rings, so mono readers see what they always did.
-                if state.mixBuffer.count < frameCount {
-                    state.mixBuffer = [Float](repeating: 0, count: frameCount)
-                }
-                state.mixBuffer.withUnsafeMutableBufferPointer { mix in
-                    let mixBase = mix.baseAddress!
-                    memcpy(mixBase, channels[0], frameCount * MemoryLayout<Float>.size)
-                    for channel in 1..<channelCount {
-                        vDSP_vadd(mixBase, 1, channels[channel], 1, mixBase, 1, vDSP_Length(frameCount))
-                    }
-                    var scale = 1 / Float(channelCount)
-                    vDSP_vsmul(mixBase, 1, &scale, mixBase, 1, vDSP_Length(frameCount))
-                    Self.write(mixBase, count: frameCount, into: &state.left, at: writeStart)
-                    Self.write(mixBase, count: frameCount, into: &state.right, at: writeStart)
-                }
-            }
-            state.writtenCount += frameCount
-            state.sampleRate = sampleRate
-            state.chunkDuration = chunkDuration
-            state.writtenEndHostSeconds = startHostSeconds + chunkDuration
-            state.lastIngestSeconds = now
+    /// Starts a fresh capture for audio in `format`, the output unit's output-scope stream format.
+    /// Returns nil for a sample format the writer cannot read.
+    func makeWriter(format: AudioStreamBasicDescription) -> Writer? {
+        guard let layout = Writer.Layout(format) else { return nil }
+        let ring = Ring()
+        let generation = state.withLockUnchecked { state in
+            state = State(ring: ring, generation: state.generation + 1, sampleRate: format.mSampleRate, outputLatency: state.outputLatency)
+            return state.generation
         }
+        return Writer(feed: self, ring: ring, generation: generation, layout: layout, sampleRate: format.mSampleRate)
     }
 
     /// Copies the samples being heard right now into `destination`, oldest first,
-    /// as the average of left and right.
+    /// as the average of left and right: the window ends at the audible playhead.
     /// Returns false, leaving `destination` untouched, when output is silent or stalled.
     func copyCurrentWindow(into destination: inout [Float]) -> Bool {
         let length = destination.count
-        return readCurrentWindow(length: length) { state, start in
+        return read(length: length, startsAtPlayhead: false) { ring, start in
             destination.withUnsafeMutableBufferPointer { output in
                 let base = output.baseAddress!
-                state.left.withUnsafeBufferPointer { left in
-                    state.right.withUnsafeBufferPointer { right in
-                        Self.forEachRun(start: start, length: length) { ringIndex, outputIndex, count in
-                            memcpy(base + outputIndex, left.baseAddress! + ringIndex, count * MemoryLayout<Float>.size)
-                            vDSP_vadd(base + outputIndex, 1, right.baseAddress! + ringIndex, 1, base + outputIndex, 1, vDSP_Length(count))
-                        }
-                    }
+                Self.forEachRun(start: start, length: length) { ringIndex, outputIndex, count in
+                    vDSP_vadd(ring.left + ringIndex, 1, ring.right + ringIndex, 1, base + outputIndex, 1, vDSP_Length(count))
                 }
                 var half: Float = 0.5
                 vDSP_vsmul(base, 1, &half, base, 1, vDSP_Length(length))
             }
-        }
+        } != nil
     }
 
-    /// Copies the left and right samples being heard right now, oldest first.
-    /// Both arrays must have the same length. Returns false, leaving them untouched,
-    /// when output is silent or stalled.
-    func copyCurrentWindow(left: inout [Float], right: inout [Float]) -> Bool {
+    /// Copies left and right samples for a window that starts at the audible playhead and runs
+    /// forward, as Zune places its analysis frame, ending no later than the newest sample.
+    /// Both arrays must have the same length. Returns nil, leaving them untouched, when output
+    /// is silent or stalled.
+    func copyWindowFromPlayhead(left: inout [Float], right: inout [Float]) -> WindowRead? {
         let length = left.count
-        guard right.count == length else { return false }
-        return readCurrentWindow(length: length) { state, start in
-            Self.copy(state.left, start: start, into: &left)
-            Self.copy(state.right, start: start, into: &right)
+        guard right.count == length else { return nil }
+        return read(length: length, startsAtPlayhead: true) { ring, start in
+            Self.copy(ring.left, start: start, into: &left)
+            Self.copy(ring.right, start: start, into: &right)
         }
     }
 
@@ -149,22 +127,35 @@ public final class LiveAudioFeed: @unchecked Sendable {
         state.withLockUnchecked { $0.sampleRate }
     }
 
-    /// Finds, under the lock, the ring index where the `length` samples being heard begin.
-    private func readCurrentWindow(length: Int, _ read: (inout State, Int) -> Void) -> Bool {
-        guard length > 0, length <= Self.capacity else { return false }
-        let now = CACurrentMediaTime()
-        return state.withLockUnchecked { state in
-            guard state.left.count == Self.capacity,
-                  state.writtenCount >= length,
-                  now - state.lastIngestSeconds < Self.silenceTimeout else { return false }
+    /// The ring end index of a `length`-frame window: ending at the playhead, or starting there,
+    /// never past the newest frame and never into frames the writer may be overwriting.
+    static func windowEnd(length: Int, writtenCount: Int, playheadIndex: Int, startsAtPlayhead: Bool) -> Int {
+        let wanted = startsAtPlayhead ? playheadIndex + length : playheadIndex
+        let oldestEnd = max(length, writtenCount - capacity + overwriteMargin + length)
+        return min(writtenCount, max(oldestEnd, wanted))
+    }
 
-            // Play out one chunk behind the newest delivery so reads never run dry.
-            let heardSeconds = now - state.outputLatency - state.chunkDuration
-            let offsetFromEnd = Int(((state.writtenEndHostSeconds - heardSeconds) * state.sampleRate).rounded())
-            let oldestEnd = max(length, state.writtenCount - Self.capacity + length)
-            let endIndex = min(state.writtenCount, max(oldestEnd, state.writtenCount - offsetFromEnd))
-            read(&state, (endIndex - length) % Self.capacity)
-            return true
+    /// Places the window under the lock and copies it out of the ring there.
+    private func read(length: Int, startsAtPlayhead: Bool, _ copy: (Ring, Int) -> Void) -> WindowRead? {
+        guard length > 0, length <= Self.capacity - Self.overwriteMargin else { return nil }
+        let now = Double(mach_absolute_time()) * Self.secondsPerHostTick
+        return state.withLockUnchecked { state in
+            guard let ring = state.ring,
+                  state.writtenCount >= length,
+                  now - state.lastDeliverySeconds < Self.silenceTimeout else { return nil }
+
+            // The frame being heard now was rendered one output latency ago.
+            let framesAhead = (state.writtenEndHostSeconds - (now - state.outputLatency)) * state.sampleRate
+            let playheadIndex = state.writtenCount - Int(framesAhead.rounded())
+            let endIndex = Self.windowEnd(length: length, writtenCount: state.writtenCount, playheadIndex: playheadIndex, startsAtPlayhead: startsAtPlayhead)
+            copy(ring, (endIndex - length) % Self.capacity)
+            return WindowRead(
+                sampleRate: state.sampleRate,
+                centreOffset: (Double(endIndex - length / 2) - Double(playheadIndex)) / state.sampleRate,
+                newestSampleAge: now - state.lastDeliverySeconds,
+                lookahead: framesAhead / state.sampleRate,
+                outputLatency: state.outputLatency
+            )
         }
     }
 
@@ -180,28 +171,186 @@ public final class LiveAudioFeed: @unchecked Sendable {
         }
     }
 
-    private static func copy(_ ring: [Float], start: Int, into destination: inout [Float]) {
-        ring.withUnsafeBufferPointer { ring in
-            destination.withUnsafeMutableBufferPointer { output in
-                forEachRun(start: start, length: output.count) { ringIndex, outputIndex, count in
-                    memcpy(output.baseAddress! + outputIndex, ring.baseAddress! + ringIndex, count * MemoryLayout<Float>.size)
-                }
+    private static func copy(_ ring: UnsafeMutablePointer<Float>, start: Int, into destination: inout [Float]) {
+        destination.withUnsafeMutableBufferPointer { output in
+            forEachRun(start: start, length: output.count) { ringIndex, outputIndex, count in
+                memcpy(output.baseAddress! + outputIndex, ring + ringIndex, count * MemoryLayout<Float>.size)
             }
         }
     }
 
-    private static func write(_ source: UnsafePointer<Float>, count: Int, into ring: inout [Float], at start: Int) {
-        ring.withUnsafeMutableBufferPointer { ring in
-            var remaining = count
-            var source = source
-            var writeIndex = start
-            while remaining > 0 {
-                let run = min(remaining, capacity - writeIndex)
-                memcpy(ring.baseAddress! + writeIndex, source, run * MemoryLayout<Float>.size)
-                remaining -= run
-                source += run
-                writeIndex = (writeIndex + run) % capacity
+    /// Fixed left and right sample storage, shared by one writer and the feed's readers.
+    final class Ring: @unchecked Sendable {
+        let left = UnsafeMutablePointer<Float>.allocate(capacity: LiveAudioFeed.capacity)
+        let right = UnsafeMutablePointer<Float>.allocate(capacity: LiveAudioFeed.capacity)
+
+        init() {
+            left.initialize(repeating: 0, count: LiveAudioFeed.capacity)
+            right.initialize(repeating: 0, count: LiveAudioFeed.capacity)
+        }
+
+        deinit {
+            left.deallocate()
+            right.deallocate()
+        }
+    }
+
+    /// Render notification for the engine's output unit; `refcon` is an unretained `Writer`.
+    static let renderNotify: AURenderCallback = { refcon, flags, timeStamp, bus, frameCount, ioData in
+        let action = flags.pointee
+        guard action.contains(.unitRenderAction_PostRender), !action.contains(.unitRenderAction_PostRenderError),
+              bus == 0, let ioData else { return noErr }
+        Unmanaged<Writer>.fromOpaque(refcon).takeUnretainedValue().write(
+            ioData,
+            frameCount: Int(frameCount),
+            timeStamp: timeStamp.pointee,
+            isSilent: action.contains(.unitRenderAction_OutputIsSilence)
+        )
+        return noErr
+    }
+
+    /// Copies each rendered quantum into the ring on the audio render thread. It never
+    /// allocates, blocks or sends Objective-C messages: when a reader holds the lock, the
+    /// new frames are published with the next quantum instead.
+    final class Writer: @unchecked Sendable {
+        /// How the output unit lays out its samples.
+        struct Layout {
+            enum Sample { case float32, int16, int32 }
+            var sample: Sample
+            var channelCount: Int
+            var isInterleaved: Bool
+
+            init?(_ format: AudioStreamBasicDescription) {
+                let flags = format.mFormatFlags
+                guard format.mFormatID == kAudioFormatLinearPCM,
+                      format.mChannelsPerFrame > 0, format.mSampleRate > 0,
+                      flags & kAudioFormatFlagIsBigEndian == 0,
+                      flags & kLinearPCMFormatFlagsSampleFractionMask == 0 else { return nil }
+                switch (flags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel) {
+                case (true, 32): sample = .float32
+                case (false, 16): sample = .int16
+                case (false, 32): sample = .int32
+                default: return nil
+                }
+                let bytesPerSample = Int(format.mBitsPerChannel) / 8
+                channelCount = Int(format.mChannelsPerFrame)
+                isInterleaved = flags & kAudioFormatFlagIsNonInterleaved == 0 && channelCount > 1
+                let expectedBytesPerFrame = bytesPerSample * (isInterleaved ? channelCount : 1)
+                guard Int(format.mBytesPerFrame) == expectedBytesPerFrame else { return nil }
             }
+
+            var bytesPerSample: Int { sample == .int16 ? 2 : 4 }
+        }
+
+        let layout: Layout
+        private let feed: LiveAudioFeed
+        private let ring: Ring
+        private let generation: Int
+        private let sampleRate: Double
+        private let secondsPerHostTick = LiveAudioFeed.secondsPerHostTick
+        /// Touched only on the render thread.
+        private var writtenCount = 0
+
+        fileprivate init(feed: LiveAudioFeed, ring: Ring, generation: Int, layout: Layout, sampleRate: Double) {
+            self.feed = feed
+            self.ring = ring
+            self.generation = generation
+            self.layout = layout
+            self.sampleRate = sampleRate
+        }
+
+        func write(_ ioData: UnsafeMutablePointer<AudioBufferList>, frameCount: Int, timeStamp: AudioTimeStamp, isSilent: Bool) {
+            guard frameCount > 0, frameCount <= LiveAudioFeed.overwriteMargin else { return }
+            let buffers = UnsafeMutableAudioBufferListPointer(ioData)
+            guard isSilent || hasExpectedShape(buffers, frameCount: frameCount) else { return }
+
+            var frameOffset = 0
+            var ringIndex = writtenCount % LiveAudioFeed.capacity
+            while frameOffset < frameCount {
+                let count = min(frameCount - frameOffset, LiveAudioFeed.capacity - ringIndex)
+                writeRun(buffers, isSilent: isSilent, frameOffset: frameOffset, count: count, ringIndex: ringIndex)
+                frameOffset += count
+                ringIndex = (ringIndex + count) % LiveAudioFeed.capacity
+            }
+            writtenCount += frameCount
+
+            let renderHostTicks = timeStamp.mFlags.contains(.hostTimeValid) ? timeStamp.mHostTime : mach_absolute_time()
+            let endHostSeconds = Double(renderHostTicks) * secondsPerHostTick + Double(frameCount) / sampleRate
+            let deliverySeconds = Double(mach_absolute_time()) * secondsPerHostTick
+            let writtenCount = writtenCount
+            let generation = generation
+            let sampleRate = sampleRate
+            feed.state.withLockIfAvailableUnchecked { state in
+                guard state.generation == generation else { return }
+                state.writtenCount = writtenCount
+                state.sampleRate = sampleRate
+                state.writtenEndHostSeconds = endHostSeconds
+                state.lastDeliverySeconds = deliverySeconds
+            }
+        }
+
+        private func hasExpectedShape(_ buffers: UnsafeMutableAudioBufferListPointer, frameCount: Int) -> Bool {
+            let bytes = frameCount * layout.bytesPerSample
+            if layout.isInterleaved {
+                guard buffers.count >= 1 else { return false }
+                let buffer = buffers[0]
+                return buffer.mData != nil && Int(buffer.mNumberChannels) == layout.channelCount
+                    && Int(buffer.mDataByteSize) >= bytes * layout.channelCount
+            }
+            guard buffers.count >= layout.channelCount else { return false }
+            for channel in 0..<layout.channelCount {
+                let buffer = buffers[channel]
+                guard buffer.mData != nil, Int(buffer.mDataByteSize) >= bytes else { return false }
+            }
+            return true
+        }
+
+        /// Writes one non-wrapping run: stereo stays apart, mono goes to both sides, and wider
+        /// layouts keep the all-channel average on both sides.
+        private func writeRun(_ buffers: UnsafeMutableAudioBufferListPointer, isSilent: Bool, frameOffset: Int, count: Int, ringIndex: Int) {
+            let left = ring.left + ringIndex
+            let right = ring.right + ringIndex
+            let length = vDSP_Length(count)
+            if isSilent {
+                vDSP_vclr(left, 1, length)
+                vDSP_vclr(right, 1, length)
+                return
+            }
+            let channels = layout.channelCount
+            convert(buffers, channel: 0, frameOffset: frameOffset, count: count, into: left)
+            guard channels > 2 else {
+                convert(buffers, channel: channels - 1, frameOffset: frameOffset, count: count, into: right)
+                return
+            }
+            for channel in 1..<channels {
+                convert(buffers, channel: channel, frameOffset: frameOffset, count: count, into: right)
+                vDSP_vadd(left, 1, right, 1, left, 1, length)
+            }
+            var scale = 1 / Float(channels)
+            vDSP_vsmul(left, 1, &scale, left, 1, length)
+            memcpy(right, left, count * MemoryLayout<Float>.size)
+        }
+
+        /// Converts `count` frames of one channel to floats in -1...1.
+        private func convert(_ buffers: UnsafeMutableAudioBufferListPointer, channel: Int, frameOffset: Int, count: Int, into destination: UnsafeMutablePointer<Float>) {
+            let stride = layout.isInterleaved ? layout.channelCount : 1
+            let data = layout.isInterleaved ? buffers[0].mData! : buffers[channel].mData!
+            let firstSample = frameOffset * stride + (layout.isInterleaved ? channel : 0)
+            let length = vDSP_Length(count)
+            var scale: Float
+            switch layout.sample {
+            case .float32:
+                scale = 1
+                vDSP_vsmul(data.assumingMemoryBound(to: Float.self) + firstSample, stride, &scale, destination, 1, length)
+                return
+            case .int16:
+                scale = 1 / 32_768
+                vDSP_vflt16(data.assumingMemoryBound(to: Int16.self) + firstSample, stride, destination, 1, length)
+            case .int32:
+                scale = 1 / 2_147_483_648
+                vDSP_vflt32(data.assumingMemoryBound(to: Int32.self) + firstSample, stride, destination, 1, length)
+            }
+            vDSP_vsmul(destination, 1, &scale, destination, 1, length)
         }
     }
 }

@@ -1005,18 +1005,17 @@ A screen accessible from DownloadsView that displays pending and failed offline 
 - **View name:** `AuroraVisualizationView`
 - **Canonical name:** Aurora visualization
 - **Area:** Shared (Components)
-- **Platform:** iOS, iPadOS, macOS
+- **Platform:** iOS, iPadOS, macOS, tvOS
 - **Definition status:** Draft
 
 ### Elements
 
 | Element name | Type | Description | Synonyms / code refs |
 |--------------|------|-------------|---------------------|
-| Aurora surface | background | Reactive colored bands and bottom glow driven by playback frequency data | `AuroraVisualizationView` |
-| Metal renderer | renderer | Preferred `MTKView` renderer for Aurora bands, bridge, pool, and fade | `MetalAuroraSurface` |
-| Canvas fallback | renderer | Compatibility renderer used when Metal cannot create the Aurora pipeline | `canvasAuroraSurface` |
-| Surface tier | state | Cost/quality choice for low-power, ambient, and immersive Aurora instances | `AuroraMetalSurfaceTier`, `auroraSurfaceTier` |
-| Active content max width | layout | Optional width cap for active band drawing while preserving the full-width backdrop | `activeContentMaxWidth` |
+| Aurora surface | background | Stereo spectrum glow along the bottom of the host, after the Zune desktop software's: left channel on the left, right on the right, bass in the middle | `AuroraVisualizationView` |
+| Stereo glow | renderer | 80 Core Animation sprite tiles in two rows that glide to fresh band levels every 50 ms (bottom, accent colour) and 67 ms (top, accent turned 35°) | `StereoGlowSurface`, `StereoGlowRenderer`, `StereoGlowModel` |
+| Base height | layout | A tile's resting height per surface class (phone, iPad/Mac/external display, TV); the tallest tile reaches 1.5 times it | `phoneBaseHeight`, `wideBaseHeight`, `tvBaseHeight` |
+| Active content max width | layout | Optional width cap for the glow bar while preserving the full-width backdrop | `activeContentMaxWidth` |
 
 ---
 

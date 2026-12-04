@@ -41,7 +41,7 @@ No unresolved critical issues are currently documented.
 
 - **Area:** `SidebarView`, `HomeView`, `LibraryViewModel`, `AlbumsView`, `ArtistsView`, `SearchView`, `FavoritesView`
 - **Status:** macOS sidebar navigation can show an intermediate empty/chrome-only state and may coincide with CoreAudio overload while music plays. Current evidence points to top-level subtree replacement plus delayed display projections/view-local caches, not Aurora cadence.
-- **Rule:** Keep Aurora at 30fps unless Low Power Mode is active. Fix the pop-in by preserving or root-owning display-ready state, removing unused view-local models, and seeding display projections synchronously instead of pausing/reducing the root backdrop during navigation.
+- **Rule:** Fix the pop-in by preserving or root-owning display-ready state, removing unused view-local models, and seeding display projections synchronously. Do not pause or slow the root backdrop Aurora during navigation; it slows only in Low Power Mode.
 
 ### Older macOS Feed Toolbar Sampling
 
