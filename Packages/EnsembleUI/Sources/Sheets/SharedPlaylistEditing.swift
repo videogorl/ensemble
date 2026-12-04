@@ -69,9 +69,10 @@ private struct SharedPlaylistEditing: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Leave", role: .destructive) {
                     Task {
-                        _ = await deps.mutationCoordinator.leaveCloudPlaylist(
+                        let left = await deps.mutationCoordinator.leaveCloudPlaylist(
                             id: target.id, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
                         )
+                        if left { unpin(target) }
                     }
                 }
                 .accessibilityIdentifier("cloudPlaylist.leave.confirm")
@@ -95,10 +96,16 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     private func delete(_ target: SharedPlaylistActionTarget) {
         Task {
-            _ = await deps.mutationCoordinator.deleteCloudPlaylist(
+            let deleted = await deps.mutationCoordinator.deleteCloudPlaylist(
                 id: target.id, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
             )
+            if deleted { unpin(target) }
         }
+    }
+
+    /// Only this user's own Delete or Leave unpins. A refresh that no longer lists the playlist leaves the pin saved.
+    private func unpin(_ target: SharedPlaylistActionTarget) {
+        deps.pinManager.unpin(id: target.id.playlistRowID, sourceKey: "")
     }
 }
 
@@ -166,6 +173,68 @@ struct SharedPlaylistEditButtons: View {
             .accessibilityIdentifier("\(identifierPrefix).leave")
             .accessibilityHint(target.leaveBlockedReason ?? "")
             #endif
+        }
+    }
+}
+
+/// A Shared Playlist's row menu: the shared playback and Pin actions, then its edit actions and song count.
+/// Its songs are chosen when an action runs, as the page would play them.
+struct SharedPlaylistActionsMenu: View {
+    let playlist: Playlist
+    let nowPlayingVM: NowPlayingViewModel
+    var identifierPrefix = "cloudPlaylist.menu"
+    @Binding var renaming: SharedPlaylistActionTarget?
+    @Binding var deleting: SharedPlaylistActionTarget?
+    @Binding var leaving: SharedPlaylistActionTarget?
+    /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
+    var customPinAction: ((Bool) -> Void)? = nil
+    @Environment(DependencyContainer.self) private var deps
+
+    var body: some View {
+        if let id = playlist.cloudPlaylistID {
+            let isPinned = deps.pinManager.isPinned(id: playlist.id, sourceKey: "")
+            SwiftUIMediaMenuRenderer(
+                sections: MediaMenuCatalog.sections(
+                    for: .playlist(isSmart: false),
+                    context: .library,
+                    availability: MediaMenuAvailability(canGetInfo: false, canShareEnsembleLink: false, canDownload: false)
+                ),
+                state: MediaMenuState(isPinned: isPinned),
+                handlers: MediaMenuHandlers(
+                    play: { withTracks(of: id) { nowPlayingVM.play(tracks: $0) } },
+                    shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
+                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0) } },
+                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0) } },
+                    // Slice B: Add to Playlist goes here, with the catalog's playlist section.
+                    pin: {
+                        if let customPinAction {
+                            customPinAction(isPinned)
+                        } else {
+                            deps.pinManager.togglePin(
+                                id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title, isPinned: isPinned
+                            )
+                        }
+                    }
+                )
+            )
+            if let target = SharedPlaylistActionTarget(id: id, service: deps.cloudPlaylistService) {
+                SharedPlaylistEditButtons(
+                    target: target, identifierPrefix: identifierPrefix,
+                    renaming: $renaming, deleting: $deleting, leaving: $leaving
+                )
+                MediaMenuInfoSections.sharedPlaylist(target.summary)
+            }
+        }
+    }
+
+    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track]) -> Void) {
+        Task {
+            let tracks = await deps.cloudPlaylistResolverContext.playableTracks(
+                of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
+                libraryChanges: deps.libraryChanges
+            )
+            guard !tracks.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+            action(tracks)
         }
     }
 }

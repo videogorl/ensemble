@@ -168,6 +168,8 @@ extension MediaMenuInfoSections {
         case .mergedArtist(let displayArtist, _): .artists(displayArtist.artists, deps: deps)
         case .album(let album, _): .albums([album], deps: deps)
         case .mergedAlbum(let displayAlbum, _): .albums(displayAlbum.albums, deps: deps)
+        case .playlist(let playlist, _) where playlist.cloudPlaylistID != nil:
+            MediaMenuInfoSections(sourceKeys: [], stats: .songCount(playlist.trackCount))
         case .playlist(let playlist, _):
             .playlists(
                 DisplayPlaylist.displayedGroup(

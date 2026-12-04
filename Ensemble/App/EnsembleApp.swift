@@ -743,24 +743,21 @@ private enum MacPlaybackShortcut {
 }
 
 private final class MacDockPinAction: NSObject {
-    let id: String
-    let sourceKey: String?
-    let type: PinnedItemType
+    let destination: NavigationCoordinator.Destination
 
-    init(pin: PinnedItem) {
-        id = pin.id
-        sourceKey = pin.sourceCompositeKey
-        type = pin.type
-    }
-
-    var destination: NavigationCoordinator.Destination {
-        switch type {
+    init(pin: ResolvedPin) {
+        let item = pin.pinnedItem
+        if case .playlist(let playlist, _) = pin, let id = playlist.cloudPlaylistID {
+            destination = .cloudPlaylist(id: id)
+            return
+        }
+        switch item.type {
         case .album:
-            return .album(id: id, sourceKey: sourceKey)
+            destination = .album(id: item.id, sourceKey: item.sourceCompositeKey)
         case .artist:
-            return .artist(id: id, sourceKey: sourceKey)
+            destination = .artist(id: item.id, sourceKey: item.sourceCompositeKey)
         case .playlist:
-            return .playlist(id: id, sourceKey: sourceKey)
+            destination = .playlist(id: item.id, sourceKey: item.sourceCompositeKey)
         }
     }
 }
@@ -787,7 +784,8 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
             accountManager: dependencies.accountManager,
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
-            settingsManager: dependencies.settingsManager
+            settingsManager: dependencies.settingsManager,
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
     }()
 
@@ -833,18 +831,21 @@ private final class MacDockMenuAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func addPinnedItems(to menu: NSMenu) {
-        let pins = Array(pinned.resolvedPins.map(\.pinnedItem).prefix(maxPinnedItems))
-        guard !pins.isEmpty else { return }
+        let resolvedPins = pinned.resolvedPins.prefix(maxPinnedItems)
+        guard !resolvedPins.isEmpty else { return }
 
-        for pin in pins {
+        for resolved in resolvedPins {
+            let pin = resolved.pinnedItem
+            // A playlist shows its current title; a Shared Playlist's can change on another person's device.
+            let title = if case .playlist(let playlist, _) = resolved { playlist.title } else { pin.title }
             let item = NSMenuItem(
-                title: pin.title,
+                title: title,
                 action: #selector(openPinnedItem(_:)),
                 keyEquivalent: ""
             )
             item.target = self
-            item.representedObject = MacDockPinAction(pin: pin)
-            item.toolTip = "\(pin.type.displayName): \(pin.title)"
+            item.representedObject = MacDockPinAction(pin: resolved)
+            item.toolTip = "\(pin.type.displayName): \(title)"
             item.image = fallbackImage(for: pin.type)
             menu.addItem(item)
             updateArtwork(for: pin, menuItem: item)

@@ -103,6 +103,8 @@ public struct PlaylistDetailMenuActions {
 }
 
 public struct CloudDetailMenuActions {
+    /// The playlist row's ID, which its pin uses with no source key.
+    let pinID: String
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
     let editing: SharedPlaylistEditButtons?
@@ -863,6 +865,16 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 MediaActionLabel(kind: .playLast)
             }
             .disabled(playableTracks.isEmpty)
+
+            let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
+            Button {
+                pinManager.togglePin(
+                    id: actions.pinID, sourceKey: "", type: .playlist, title: headerData.title, isPinned: isPinned
+                )
+            } label: {
+                MediaActionLabel(kind: .pin(isPinned: isPinned))
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.pin")
 
             if let editing = actions.editing {
                 Divider()

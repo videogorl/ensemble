@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct PlaylistCard: View {
     let playlist: Playlist
+    let nowPlayingVM: NowPlayingViewModel
     let onTap: (() -> Void)?
     let allowsDragExport: Bool
     @Environment(DependencyContainer.self) private var deps
@@ -13,10 +14,12 @@ public struct PlaylistCard: View {
 
     public init(
         playlist: Playlist,
+        nowPlayingVM: NowPlayingViewModel,
         onTap: (() -> Void)? = nil,
         allowsDragExport: Bool = true
     ) {
         self.playlist = playlist
+        self.nowPlayingVM = nowPlayingVM
         self.onTap = onTap
         self.allowsDragExport = allowsDragExport
     }
@@ -49,10 +52,10 @@ public struct PlaylistCard: View {
         #if os(iOS) || os(macOS)
         .if(target != nil) { view in
             view.contextMenu {
-                if let target {
-                    SharedPlaylistEditButtons(target: target, renaming: $renaming, deleting: $deleting, leaving: $leaving)
-                    MediaMenuInfoSections.sharedPlaylist(target.summary)
-                }
+                SharedPlaylistActionsMenu(
+                    playlist: playlist, nowPlayingVM: nowPlayingVM,
+                    renaming: $renaming, deleting: $deleting, leaving: $leaving
+                )
             }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
         }

@@ -996,7 +996,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     func testSharedPlaylistDropsLateResolutionAcrossRevisionAccountAndDisappearance() async throws {
         enum Change: CaseIterable { case revision, account, disappearance }
         for change in Change.allCases {
-            try await withSharedPlaylist { model, cloud, repository, _, _, _, _ in
+            try await withSharedPlaylist { model, cloud, repository, _, _, _, _, _ in
                 let gate = CandidateReadGate(fails: change == .account)
                 repository.candidateRead = gate
                 let appearance = Task { await model.appeared() }
@@ -1027,7 +1027,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
     }
 
     func testSharedPlaylistPlaybackRechoosesWithCurrentSourcesAndRows() async throws {
-        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes, _ in
+        try await withSharedPlaylist { model, cloud, repository, account, visibility, changes, _, _ in
             await model.appeared()
             let preferred = "plex:account-1:server-1:lib-1"
             let fallback = "plex:account-1:server-1:lib-2"
@@ -1066,10 +1066,69 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         }
     }
 
+    func testSharedPlaylistMenuTracksMatchThePagePlayPath() async throws {
+        let titles = ["Song", "Missing", "Song"]
+        try await withSharedPlaylist(titles: titles) { model, _, _, _, _, changes, _, context in
+            await model.appeared()
+            XCTAssertEqual(model.tracks.map(\.title), titles)
+            var pageTracks: [Track] = []
+            let request = try XCTUnwrap(model.playbackRequest(for: nil))
+            await model.withFreshPlayback(request, onUnavailable: { _, _ in }) { tracks, _, _ in
+                pageTracks = tracks
+            }?.value
+
+            let menuTracks = await context.playableTracks(
+                of: model.playlistID, service: model.service, preferences: .default, libraryChanges: changes
+            )
+            XCTAssertEqual(pageTracks.map(\.title), ["Song", "Song"])
+            XCTAssertEqual(menuTracks, pageTracks)
+        }
+    }
+
+    func testSharedPlaylistPinResolvesUnmergedAndAnUnknownOneStaysSaved() async throws {
+        try await withSharedPlaylist { model, _, _, account, visibility, _, _, _ in
+            let sourceKey = "plex:account-1:server-1:lib-1"
+            let playlists = PlaylistRepository(coreDataStack: CoreDataStack.inMemory())
+            _ = try await playlists.upsertPlaylist(PlaylistUpsertInput(
+                ratingKey: "regular", key: "/playlists/regular", title: "Shared", summary: nil, compositePath: nil,
+                isSmart: false, duration: nil, trackCount: 0, dateAdded: nil, dateModified: nil, lastPlayed: nil
+            ), sourceCompositeKey: sourceKey)
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsManager(defaults: defaults)
+            settings.setMergingPreferences(EnsembleMergingPreferences(isEnabled: true, mergePlaylists: true))
+
+            let sharedID = model.playlistID.playlistRowID
+            let pins = [
+                PinnedItem(id: "regular", sourceCompositeKey: sourceKey, type: .playlist, title: "Shared"),
+                PinnedItem(id: sharedID, sourceCompositeKey: "", type: .playlist, title: "Old title"),
+                PinnedItem(id: UUID().uuidString, sourceCompositeKey: "", type: .playlist, title: "Not listed")
+            ]
+            let manager = PinManager()
+            let previous = manager.pinnedItems
+            manager.applyRemotePins(pins)
+            defer { manager.applyRemotePins(previous) }
+            let pinned = PinnedViewModel(
+                pinManager: manager, libraryRepository: EmptyLibraryRepository(), playlistRepository: playlists,
+                accountManager: account, visibilityStore: visibility, settingsManager: settings,
+                cloudPlaylistService: model.service
+            )
+            await pinned.loadPinnedItems()
+
+            XCTAssertEqual(pinned.resolvedPins.map(\.id), [pins[0].sourceScopedID, sharedID])
+            guard case let .playlist(shared, _)? = pinned.resolvedPins.last else { return XCTFail("No Shared Playlist pin") }
+            XCTAssertEqual(shared.cloudPlaylistID, model.playlistID)
+            XCTAssertEqual(shared.title, "Shared")
+            XCTAssertEqual(manager.pinnedItems, pins)
+        }
+    }
+
     private func withSharedPlaylist(
+        titles: [String] = ["Song"],
         _ body: (
             CloudPlaylistDetailViewModel, CloudPlaylistMemoryCloud, MockLibraryRepository,
-            AccountManager, LibraryVisibilityStore, LibraryChanges, CloudPlaylistStore
+            AccountManager, LibraryVisibilityStore, LibraryChanges, CloudPlaylistStore, CloudPlaylistResolverContext
         ) async throws -> Void
     ) async throws {
         let name = UUID().uuidString
@@ -1086,12 +1145,12 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let cloud = CloudPlaylistMemoryCloud(user: "test")
         let store = cloud.makeStore(directory: folder, isSyncAllowed: { true })
         let service = CloudPlaylistService(store: store, syncSettings: syncSettings)
-        let id = await cloud.seed(user: "test", title: "Shared", items: [
+        let id = await cloud.seed(user: "test", title: "Shared", items: titles.enumerated().map { index, title in
             CloudPlaylistItem(
-                addedAt: Date(), title: "Song", artist: "Artist", album: "Album",
-                trackNumber: 1, discNumber: 1, durationMs: 100_000
+                addedAt: Date(timeIntervalSinceReferenceDate: TimeInterval(index)), title: title, artist: "Artist",
+                album: "Album", trackNumber: 1, discNumber: 1, durationMs: 100_000
             )
-        ])
+        })
         await service.refresh(.launch)
 
         let account = AccountManager(keychain: TestKeychain())
@@ -1124,7 +1183,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             settingsManager: settings, availabilityResolver: availability, libraryChanges: changes
         )
         defer { model.disappeared() }
-        try await body(model, cloud, repository, account, visibility, changes, store)
+        try await body(model, cloud, repository, account, visibility, changes, store, context)
     }
 
     func testPlaylistViewModelKeepsSharedPlaylistsAfterLibraryDataClearNotification() async throws {
@@ -2542,7 +2601,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             case confirmedAccountChangedDuringQueuePreparation
         }
         for race in Race.allCases {
-            try await withSharedPlaylist { model, _, repository, account, _, _, store in
+            try await withSharedPlaylist { model, _, repository, account, _, _, store, _ in
                 await model.appeared()
                 let sourceTrack = makeTrack(
                     id: "source-track", sourceCompositeKey: try XCTUnwrap(account.enabledSources().first?.compositeKey)

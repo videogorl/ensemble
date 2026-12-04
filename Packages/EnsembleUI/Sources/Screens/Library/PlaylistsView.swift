@@ -530,7 +530,7 @@ public struct PlaylistsView: View {
             statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
         .if(sharedTarget != nil) { row in
-            row.contextMenu { sharedEditButtons(for: sharedTarget) }
+            row.contextMenu { sharedActionsMenu(for: playlist) }
         }
     }
 
@@ -538,14 +538,11 @@ public struct PlaylistsView: View {
         playlist.cloudPlaylistID.flatMap { SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService) }
     }
 
-    @ViewBuilder
-    private func sharedEditButtons(for target: SharedPlaylistActionTarget?) -> some View {
-        if let target {
-            SharedPlaylistEditButtons(
-                target: target, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
-            )
-            MediaMenuInfoSections.sharedPlaylist(target.summary)
-        }
+    private func sharedActionsMenu(for playlist: DisplayPlaylist) -> some View {
+        SharedPlaylistActionsMenu(
+            playlist: playlist.primaryPlaylist, nowPlayingVM: nowPlayingVM,
+            renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+        )
     }
 
     private var playlistListView: some View {
@@ -564,7 +561,7 @@ public struct PlaylistsView: View {
                 )
                     .contextMenu {
                         if dp.cloudPlaylistID != nil {
-                            sharedEditButtons(for: sharedTarget)
+                            sharedActionsMenu(for: dp)
                         } else if !isPendingCreation {
                             if dp.isMerged {
                                 // Merged playlist context menu — actions apply to all constituents

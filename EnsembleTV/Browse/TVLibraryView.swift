@@ -163,8 +163,7 @@ struct TVPlaylistCard: View {
             }
         }
         .buttonStyle(TVPosterButtonStyle())
-        // A Shared Playlist has no source copy to pin, and its songs are chosen when it plays.
-        .contextMenu { if playlist.cloudPlaylistID == nil { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } } }
+        .contextMenu { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } }
         .accessibilityIdentifier("tv.playlist.\(playlist.title)")
     }
 

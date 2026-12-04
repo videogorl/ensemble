@@ -800,6 +800,12 @@ public struct Mood: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+extension CloudPlaylistID {
+    /// The ID of this playlist's row and its pin: the UUID for one this account owns and `<UUID>/<owner>` for one
+    /// another person shared, so the two never share an ID.
+    public var playlistRowID: String { owner.map { "\(uuid.uuidString)/\($0)" } ?? uuid.uuidString }
+}
+
 // MARK: - Playlist
 
 public struct Playlist: Identifiable, Hashable, Sendable, Codable {
@@ -891,12 +897,10 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     /// The reserved key of a display-only Shared Playlist row. It has no source key.
     public static let cloudPlaylistKey = "cloud-playlist"
 
-    /// A display-only row for a Shared Playlist. The `id` is the UUID for one this account owns
-    /// and `<UUID>/<owner>` for one another person shared, so the two never share an ID.
+    /// A display-only row for a Shared Playlist, with `CloudPlaylistID.playlistRowID` as its `id`.
     public init?(cloudPlaylist summary: CloudPlaylistSummary) {
-        let id = summary.id
         self.init(
-            id: id.owner.map { "\(id.uuid.uuidString)/\($0)" } ?? id.uuid.uuidString, key: Self.cloudPlaylistKey,
+            id: summary.id.playlistRowID, key: Self.cloudPlaylistKey,
             title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount, duration: summary.duration,
             dateAdded: summary.createdAt, dateModified: summary.modifiedAt
         )

@@ -57,7 +57,7 @@ public struct ToastPayload: Identifiable {
 
     public static let sharedPlaylistPlaybackUnavailableKey = "shared-playlist-playback-unavailable"
 
-    static var unavailableSharedPlaylistPlayback: ToastPayload {
+    public static var unavailableSharedPlaylistPlayback: ToastPayload {
         ToastPayload(
             style: .warning,
             iconSystemName: "exclamationmark.triangle",

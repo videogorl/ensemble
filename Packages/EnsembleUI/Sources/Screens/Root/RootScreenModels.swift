@@ -71,7 +71,8 @@ final class RootScreenModels: ObservableObject {
             accountManager: dependencies.accountManager,
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
-            settingsManager: dependencies.settingsManager
+            settingsManager: dependencies.settingsManager,
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
         playlists = PlaylistViewModel(dependencies: dependencies)
     }

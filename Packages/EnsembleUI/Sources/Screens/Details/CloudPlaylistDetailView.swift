@@ -69,6 +69,7 @@ struct CloudPlaylistDetailView: View {
                 navigationTitle: viewModel.title,
                 configuration: DetailConfiguration(
                     menu: .cloud(CloudDetailMenuActions(
+                        pinID: viewModel.playlistID.playlistRowID,
                         onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
                         onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
                         editing: target.map {
