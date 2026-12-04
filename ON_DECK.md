@@ -5,20 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: a song a participant removes stays on the owner's open page until relaunch (2026-12-03)
-
-- Evidence: TestFlight build 202603240728 on Production, once. The iPad (participant, edit access) removed
-  a song from a Shared Playlist; its own page showed one song at once. The owner's iPhone SE had the
-  page open and still listed both songs four minutes later, after one pull to refresh (the gesture came
-  from Device MCP and may not have registered). After a relaunch it listed one. In the same run the
-  owner's add reached the participant in about 6 seconds, and a participant's rename reached the owner
-  within a minute.
-- Impact: the owner sees a song that is no longer in the playlist until the app restarts. Not known: whether
-  it is every removal by a participant, or only the owner's side.
-- Next step: repeat it with the session log open on the owner (look for the Shared Playlist fetch after
-  the removal and whether it reports a deletion), then trace how the private database fetch applies a
-  deleted song record to an open page.
-
 ## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
 
 - Evidence: on unmodified `3cf63e6a`, `swift test -q --filter PlaybackServiceFlowTests` failed in 3 of 6 runs

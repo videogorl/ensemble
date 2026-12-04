@@ -360,6 +360,7 @@ struct EnsembleApp: App {
                 await EnsembleFocusFilter.refreshCurrent()
                 guard !Task.isCancelled else { return }
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(true)
+                AppRoot.container.cloudPlaylistService.setActive(true)
                 let isInitialActivation = !hasHandledInitialIOSActivePhase
                 if isInitialActivation {
                     hasHandledInitialIOSActivePhase = true
@@ -423,6 +424,7 @@ struct EnsembleApp: App {
             case .background:
                 UserJourneyLogger.log(context: "app", event: "scenePhase", details: ["phase": "background"])
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 // Flush log session to disk but keep the file handle open so
                 // logs continue capturing during background audio playback.
                 AppRoot.container.persistentLogService.flushSession()
@@ -447,6 +449,7 @@ struct EnsembleApp: App {
             case .inactive:
                 UserJourneyLogger.log(context: "app", event: "scenePhase", details: ["phase": "inactive"])
                 AppRoot.container.foregroundWorkScheduler.setForegroundActive(false)
+                AppRoot.container.cloudPlaylistService.setActive(false)
                 break
             @unknown default:
                 break
