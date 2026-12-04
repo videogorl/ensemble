@@ -67,9 +67,11 @@ extension MutationCoordinator {
     /// Shows the pending, then success or error, toasts for removing one song from a playlist. `removal` returns
     /// nil on success, or the message to show. Playlist detail and the queue menus share this feedback.
     @discardableResult
+    /// `undo`, when given, is the result toast's Undo after a removal.
     public func showingPlaylistRemovalFeedback(
         trackTitle: String,
         dedupeSuffix: String,
+        undo: (() -> Void)? = nil,
         _ removal: () async -> String?
     ) async -> Bool {
         let pendingToast = ToastPayload(
@@ -90,6 +92,7 @@ extension MutationCoordinator {
             iconSystemName: didRemove ? PlaylistIcon.removeTrack : PlaylistIcon.warning,
             title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Song",
             message: failureMessage,
+            action: didRemove ? undo.map { ToastAction(title: "Undo", handler: $0) } : nil,
             dedupeKey: "playlist-track-remove-result-\(dedupeSuffix)"
         ))
         return didRemove

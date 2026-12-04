@@ -1150,6 +1150,41 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         }
     }
 
+    /// Undo after removing a Shared Playlist song puts the same saved song back with its original date, in its place.
+    func testUndoPutsARemovedSharedSongBackInItsPlace() async throws {
+        try await withSharedPlaylist(titles: ["A", "B", "C"]) { model, _, _, _, _, _, _, _ in
+            let id = model.playlistID
+            let generation = try XCTUnwrap(model.service.generation)
+            let read = await model.service.playlist(id: id)
+            let before = try XCTUnwrap(read).snapshot.items
+            let removed = before[1]
+            let stack = CoreDataStack.inMemory()
+            let network = NetworkMonitor()
+            let accounts = AccountManager(keychain: TestKeychain())
+            let mutations = MutationCoordinator(
+                repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
+                networkMonitor: network, syncCoordinator: SyncCoordinator(
+                    accountManager: accounts, libraryRepository: EmptyLibraryRepository(),
+                    playlistRepository: EmptyPlaylistRepository(), artworkDownloadManager: EmptyArtworkDownloadManager(),
+                    networkMonitor: network, serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: network)
+                )
+            )
+            let didRemove = await mutations.removeFromCloudPlaylist(
+                recordName: removed.recordName, trackTitle: "B", id: id, service: model.service, generation: generation
+            )
+            XCTAssertTrue(didRemove)
+            let didRestore = await mutations.undoCloudRemoval(
+                removed.value, trackTitle: "B", id: id, service: model.service, generation: generation
+            )
+            XCTAssertTrue(didRestore)
+
+            let reread = await model.service.playlist(id: id)
+            let after = try XCTUnwrap(reread).snapshot.items.map(\.value)
+            XCTAssertEqual(after.map(\.title), ["A", "B", "C"])
+            XCTAssertEqual(after[1].addedAt, removed.value.addedAt)
+        }
+    }
+
     func testSharedPlaylistPinResolvesUnmergedAndAnUnknownOneStaysSaved() async throws {
         try await withSharedPlaylist { model, _, _, account, visibility, _, _, _ in
             let sourceKey = "plex:account-1:server-1:lib-1"

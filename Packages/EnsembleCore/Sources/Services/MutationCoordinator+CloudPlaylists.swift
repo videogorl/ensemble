@@ -144,12 +144,22 @@ extension MutationCoordinator {
         result.saved.isEmpty && result.unknown > 0
     }
 
-    /// Removes the one song `recordName` names, the ID its row carried when the menu was built.
+    /// Removes the one song `recordName` names, the ID its row carried when the menu was built. The result toast's
+    /// Undo puts the same saved song back, dated as before, so it returns to its place.
     @discardableResult
     public func removeFromCloudPlaylist(
         recordName: String, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
-        await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)") {
+        let removed = await service.playlist(id: id).flatMap { read in
+            read.generation == generation ? read.snapshot.items.first { $0.recordName == recordName }?.value : nil
+        }
+        let undo = removed.map { item in
+            { [weak self] in
+                Task { await self?.undoCloudRemoval(item, trackTitle: trackTitle, id: id, service: service, generation: generation) }
+                return
+            }
+        }
+        return await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)", undo: undo) {
             do {
                 let result = try await service.remove([recordName], from: id, generation: generation)
                 if result.removed.contains(recordName) { return nil }
@@ -157,6 +167,33 @@ extension MutationCoordinator {
             } catch {
                 return Self.cloudFailureMessage(error, playlist: id)
             }
+        }
+    }
+
+    /// Puts a removed song back under the generation it was removed in, so another account's playlist is never edited.
+    @discardableResult
+    func undoCloudRemoval(
+        _ item: CloudPlaylistItem, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        let zone = id.scopedZoneName
+        let title = service.playlists.first { $0.id == id }?.title ?? "Shared Playlist"
+        do {
+            let result = try await service.add([item], to: id, generation: generation, keepsAddedAt: true)
+            if Self.isUnconfirmedAdd(result) {
+                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)", Self.couldNotConfirmMessage,
+                     key: "cloud-add-unconfirmed-\(zone)")
+                return false
+            }
+            guard !result.saved.isEmpty else {
+                let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
+                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                return false
+            }
+            show(.success, CloudIcon.success, "Put back in \(title)", trackTitle, key: "cloud-add-\(zone)")
+            return true
+        } catch {
+            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
+            return false
         }
     }
 
