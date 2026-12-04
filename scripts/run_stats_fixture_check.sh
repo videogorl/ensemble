@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the seeded Stats fixture test on one simulator. Needs no account, token or network: the app seeds an
-# in-memory data set at launch (-EnsembleAutomationFixture stats; see docs/reference/agent-runtime-testing.md).
+# in-memory data set at launch (-EnsembleAutomationFixture stats with ENSEMBLE_AUTOMATION_MODE=1 in the environment,
+# both set by StatsFixtureUITests; see docs/reference/agent-runtime-testing.md).
 # Usage: scripts/run_stats_fixture_check.sh <simulator-udid> <derived-data-path> [test-method; default all]
 set -euo pipefail
 

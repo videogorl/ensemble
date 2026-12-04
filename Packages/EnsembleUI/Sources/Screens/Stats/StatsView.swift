@@ -127,7 +127,9 @@ public struct StatsView: View {
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.exploreSectionSpacing) {
-                if let snapshot {
+                if let snapshot, viewModel.chosenSourceIsEmpty, let key = viewModel.sourceCompositeKey {
+                    chosenSourceEmpty(snapshot, source: viewModel.sourceLabels[key] ?? "This Source")
+                } else if let snapshot {
                     hero(snapshot)
                         .padding(.horizontal)
                     if !topArtists.isEmpty { artistsSection }
@@ -146,6 +148,20 @@ public struct StatsView: View {
     }
 
     // MARK: - Hero
+
+    /// The chosen source has nothing in the period: say so, with the way back to every source, and no chart.
+    private func chosenSourceEmpty(_ snapshot: StatsSnapshot, source: String) -> some View {
+        StatsLoadStateView(
+            phase: .loaded,
+            emptyTitle: "No Listening from \(source)",
+            emptyMessage: "Nothing from \(source) \(StatsFormat.phrase(for: snapshot.period)).",
+            emptyIdentifier: StatsIdentifiers.sourceEmpty,
+            isCompact: true,
+            emptyAction: ("Show All Sources", EnsembleDesign.Icon.filterCircle, {
+                Task { await viewModel.select(sourceCompositeKey: nil) }
+            })
+        ) {}
+    }
 
     private func hero(_ snapshot: StatsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
@@ -526,7 +542,7 @@ private struct StatsBarChart: View {
         }
         .chartXAxis {
             AxisMarks(values: .stride(by: labels.component, count: labels.count)) { _ in
-                AxisValueLabel(format: labels.format, centered: range == .week || range == .month)
+                AxisValueLabel(format: labels.format, centered: range.centersAxisLabels)
             }
         }
         .chartYAxis {

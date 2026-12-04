@@ -17,6 +17,7 @@ enum StatsIdentifiers {
     static let heroTitle = "stats.hero.title"
     static let heroChart = "stats.hero.chart"
     static let empty = "stats.empty"
+    static let sourceEmpty = "stats.source.empty"
     static let loading = "stats.loading"
     static let failed = "stats.failed"
     static let refreshFailed = "stats.refreshFailed"
@@ -96,6 +97,12 @@ extension StatsRange {
         case .year: return (.month, 1, .dateTime.month(.narrow))
         case .allTime: return (.year, 1, .dateTime.year())
         }
+    }
+
+    /// A label centres under its bar only when it names exactly one bar (a weekday, a month of a year, a year);
+    /// a label that marks the start of a longer stride (Month's weekly day numbers) sits at the day it names.
+    var centersAxisLabels: Bool {
+        axisLabels.component == barUnit && axisLabels.count == 1
     }
 }
 
@@ -584,6 +591,8 @@ struct StatsLoadStateView: View {
     var emptyIdentifier = StatsIdentifiers.empty
     /// A footer-sized state inside a page that has other content (a period bar, a header).
     var isCompact = false
+    /// A way out of the empty state, such as showing every source again.
+    var emptyAction: (title: String, systemImage: String, perform: () -> Void)?
     let retry: () -> Void
 
     var body: some View {
@@ -612,7 +621,14 @@ struct StatsLoadStateView: View {
                 message: emptyMessage,
                 iconSystemName: EnsembleDesign.Icon.stats,
                 presentation: presentation
-            )
+            ) {
+                if let emptyAction {
+                    Button(action: emptyAction.perform) {
+                        EnsembleStateActionLabel(emptyAction.title, systemImage: emptyAction.systemImage)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             .accessibilityIdentifier(emptyIdentifier)
         }
     }

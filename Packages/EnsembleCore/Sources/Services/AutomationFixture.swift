@@ -3,12 +3,14 @@ import Foundation
 
 #if DEBUG && targetEnvironment(simulator)
 /// A seeded data set for simulator runs: `-EnsembleAutomationFixture stats` (or `stats-empty`,
-/// `stats-sparse`) opens Stats, Insights and the reel within seconds of launch, with no account, network or secret.
+/// `stats-sparse`), with `ENSEMBLE_AUTOMATION_MODE=1` in the environment, opens Stats, Insights and the reel within
+/// seconds of launch, with no account, network or secret.
 ///
 /// Safe by construction: it exists only in DEBUG builds for the Simulator (the whole file is compiled out
 /// otherwise), the library and listening log live in a throwaway temporary SQLite store (see `CoreDataStack.shared`), the
-/// network is simulated offline, CloudKit and listening iCloud sync are off for the process, scrobbling is off, and
-/// the single fake Plex account it adds lives in memory only and points at a server that does not exist.
+/// network is simulated offline, CloudKit, iCloud settings and sources sync and listening iCloud sync are off for the
+/// process, scrobbling is off, and the single fake Plex account replaces the saved accounts in memory only and points
+/// at a server that does not exist.
 /// It never touches a real store, a real account or a real server.
 public enum AutomationFixture {
     public static let argument = "-EnsembleAutomationFixture"

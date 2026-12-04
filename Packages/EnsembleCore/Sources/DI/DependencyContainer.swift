@@ -893,6 +893,9 @@ public final class DependencyContainer: @unchecked Sendable {
     private func scheduleDeferredSyncStartup() {
         guard !hasScheduledDeferredSyncStartup else { return }
         hasScheduledDeferredSyncStartup = true
+        // The fixture's sources replace the saved ones for the launch: iCloud would add the user's real accounts
+        // back (and save them to the Keychain) and push the fixture's settings to their other devices.
+        guard !Self.automationFixtureIsActive else { return }
         cloudSyncCoordinator.wireCallbacks()
         cloudPlaylistService.start()
         let playlists = cloudPlaylistService
@@ -1094,11 +1097,13 @@ public final class DependencyContainer: @unchecked Sendable {
 
     @MainActor
     public func reconcileSyncOnForeground() async {
+        guard !Self.automationFixtureIsActive else { return }
         await cloudSyncCoordinator.reconcileSyncOnForeground()
     }
 
     @MainActor
     public func runManualSync() async {
+        guard !Self.automationFixtureIsActive else { return }
         await cloudSyncCoordinator.runManualSync()
     }
 

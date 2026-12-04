@@ -63,6 +63,20 @@ final class StatsViewModelTests: XCTestCase {
         XCTAssertEqual(model.snapshot?.totalSeconds, 240)
     }
 
+    /// A chosen source with no listening in the period is its own state, not "0 minutes"; every source is not.
+    func testAChosenSourceWithNoListeningIsEmptyUntilEverySourceIsShown() async throws {
+        let quiet = "plex:acct:srv:9"
+        let model = try await makeModel { [self.plex, self.apple, quiet] }
+        await model.reload()
+        XCTAssertFalse(model.chosenSourceIsEmpty)
+        await model.select(sourceCompositeKey: apple)
+        XCTAssertFalse(model.chosenSourceIsEmpty)
+        await model.select(sourceCompositeKey: quiet)
+        XCTAssertTrue(model.chosenSourceIsEmpty)
+        await model.select(sourceCompositeKey: nil)
+        XCTAssertFalse(model.chosenSourceIsEmpty)
+    }
+
     func testRowsResolvedForAnEarlierSnapshotAreNotCurrent() async throws {
         let model = try await makeModel { [self.plex, self.apple] }
         await model.reload()
@@ -80,6 +94,51 @@ final class StatsViewModelTests: XCTestCase {
         let revision = model.revision
         await model.reloadIfNeeded()
         XCTAssertEqual(model.revision, revision)
+    }
+
+    /// A ranked artist opens its page whenever the library has it in a counted source, whichever copy the
+    /// ranking happened to keep: a song the library no longer has (as on a week where that song led), its own
+    /// song, or the artist's copy in a source that is not counted.
+    func testARankedArtistResolvesByNameWhenItsCopyIsNotInTheLibrary() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let library = LibraryRepository(coreDataStack: .onDisk(at: directory.appendingPathComponent("Library.sqlite")))
+        let hiddenLibrary = "plex:acct:srv:4"
+        for (source, artist) in [(plex, "p1"), (apple, "a1"), (hiddenLibrary, "h1")] {
+            let parts = source.split(separator: ":").map(String.init)
+            _ = try await library.upsertMusicSource(
+                compositeKey: source, type: parts[0], accountId: parts[1], serverId: parts[2], libraryId: parts[3],
+                displayName: nil, accountName: nil
+            )
+            let name = artist == "h1" ? "Only Hidden" : "Aurora Vale"
+            try await library.batchUpsertArtists(
+                [ArtistUpsertInput(ratingKey: artist, key: "/artist/\(artist)", name: name, summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil)],
+                sourceCompositeKey: source
+            )
+        }
+        let model = StatsViewModel(
+            service: StatsService(reader: ListeningHistoryRepository(coreDataStack: .onDisk(at: directory.appendingPathComponent("Stats.sqlite")))),
+            libraryRepository: library,
+            hiddenMediaStore: HiddenMediaStore(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+            connectedSources: { [self.plex, self.apple] }
+        )
+        func artist(_ name: String, copyIn source: String) -> StatsEntry {
+            StatsEntry(kind: .artist, id: "artist:\(name)|\(source)", title: name, subtitle: nil, seconds: 60, plays: 1, sourceCompositeKey: source, trackKey: "gone")
+        }
+        // The sources the found artist may come from; nil when it must not resolve.
+        let cases: [(entry: StatsEntry, sources: Set<String>?)] = [
+            (artist("Aurora Vale", copyIn: plex), [plex]),
+            (artist("aurora vale", copyIn: apple), [apple]),
+            (artist("Aurora Vale", copyIn: hiddenLibrary), [plex, apple]),
+            (artist("Only Hidden", copyIn: hiddenLibrary), nil),
+            (artist("Ghost Signal", copyIn: plex), nil),
+        ]
+        let items = await model.libraryItems(for: cases.map(\.entry), key: "")
+        for (entry, sources) in cases {
+            let found = items.artists[entry.id]?.sourceCompositeKey
+            XCTAssertEqual(found.map { sources?.contains($0) ?? false }, sources.map { _ in true }, entry.id)
+        }
     }
 
     /// A failed read is never shown as "no listening": loading, failure and empty stay three states, a retry

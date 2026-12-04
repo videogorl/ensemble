@@ -117,6 +117,12 @@ public final class StatsViewModel {
         period = StatsPeriod(range: range)
     }
 
+    /// One source is chosen and it has no listening in the period: the screens say so and offer every source,
+    /// rather than drawing "0 minutes" over an empty chart.
+    public var chosenSourceIsEmpty: Bool {
+        sourceCompositeKey != nil && snapshot?.isEmpty == true
+    }
+
     /// The hidden media the screens filter by; observing it tells them to resolve their entries again.
     public var hiddenSnapshot: HiddenMediaSnapshot { hiddenMediaStore.snapshot }
 
@@ -360,6 +366,19 @@ public final class StatsViewModel {
         let albums = (try? await libraryRepository.fetchAlbums(forReferences: Array(albumReferences.values))) ?? [:]
         for (id, reference) in artistReferences {
             if let row = artists[reference.lookupKey] { items.artists[id] = Artist(from: row) }
+        }
+        // An artist's copy is the song heard longest, which can be one the library no longer has (or one only the
+        // log knows), so an artist it misses is found by name in a counted source, its own source first.
+        let sources = connectedSources()
+        for entry in entries where entry.kind == .artist && items.artists[entry.id] == nil {
+            let key = StatsArtistKey.key(entry.title)
+            guard !key.isEmpty, let rows = try? await libraryRepository.findArtistsByName(
+                entry.title, sourceCompositeKeys: sources, limit: 4, normalizedWords: [],
+                isEligible: { StatsArtistKey.key($0.name) == key }
+            ) else { continue }
+            if let row = rows.first(where: { $0.sourceCompositeKey == entry.sourceCompositeKey }) ?? rows.first {
+                items.artists[entry.id] = Artist(from: row)
+            }
         }
         for (id, reference) in albumReferences {
             if let row = albums[reference.lookupKey] { items.albums[id] = Album(from: row) }
