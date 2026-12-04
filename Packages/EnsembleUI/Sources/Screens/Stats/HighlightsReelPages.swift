@@ -174,7 +174,7 @@ struct HighlightsMosaic: View {
     @State private var revealed = false
     @State private var drifting = false
 
-    private static let columns = 5
+    private static let columns = 7
     private static let spacing: CGFloat = 8
 
     /// The covers the mosaic draws, albums first, then artists.
@@ -186,7 +186,8 @@ struct HighlightsMosaic: View {
         let entries = Self.entries(in: reel)
         if entries.count >= 3 {
             GeometryReader { proxy in
-                let tile = proxy.size.width / 4.2
+                // About five covers across once the grid is scaled up; seven columns leave room for the drift.
+                let tile = proxy.size.width / 5.6
                 let rows = Int((proxy.size.height / (tile + Self.spacing)).rounded(.up)) + 2
                 VStack(spacing: Self.spacing) {
                     ForEach(0..<rows, id: \.self) { row in
@@ -475,7 +476,7 @@ struct HighlightsPageView: View {
             if let unit = reel.partUnit, let tiles = reel.partTiles[kind] {
                 eyebrow(ReelPartName.byPartTitle(kind, unit: unit)).modifier(piece(0))
                 if artworkSize > 0 {
-                    partGrid(tiles, unit: unit, width: width, maxArtwork: artworkSize * 0.55)
+                    partGrid(tiles, kind: kind, unit: unit, width: width, maxArtwork: artworkSize * 0.55)
                 } else {
                     partList(tiles, unit: unit).modifier(piece(1))
                 }
@@ -654,7 +655,9 @@ struct HighlightsPageView: View {
     }
 
     /// Every part's leader as a tile, in order: label, cover, name. A part with no one to name is a quiet empty tile.
-    private func partGrid(_ tiles: [HighlightReel.PartTile], unit: StatsPeriodParts.Unit, width: CGFloat, maxArtwork: CGFloat) -> some View {
+    private func partGrid(
+        _ tiles: [HighlightReel.PartTile], kind: StatsEntry.Kind, unit: StatsPeriodParts.Unit, width: CGFloat, maxArtwork: CGFloat
+    ) -> some View {
         let columnCount = tiles.count <= 4 ? 2 : tiles.count <= 6 ? 3 : 4
         let spacing = EnsembleDesign.Spacing.md
         let tileWidth = (width - spacing * CGFloat(columnCount - 1)) / CGFloat(columnCount)
@@ -673,13 +676,15 @@ struct HighlightsPageView: View {
                         ReelCover(entry: entry, image: covers.image(entry, .small), dimension: cover)
                             .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
                     } else {
-                        RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: cover), style: .continuous)
+                        // Quiet: an outline in the leaders' own shape.
+                        RoundedRectangle(cornerRadius: kind == .artist ? cover / 2 : ArtworkCornerRadius.square(for: cover), style: .continuous)
                             .strokeBorder(.white.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
                             .frame(width: cover, height: cover)
                     }
                     Text(tile.entry?.title ?? " ")
                         .font(.caption.weight(.semibold))
                         .lineLimit(2, reservesSpace: true)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(width: tileWidth)
                 .modifier(piece(1, scales: true, delay: 0.12 + Double(offset) * 0.04))

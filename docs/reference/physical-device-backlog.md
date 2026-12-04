@@ -2222,3 +2222,26 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
 - Share card: three two-line song titles and a long artist name stay clear of the album; titles stay larger than
   the artist names under them; no gap above the album.
 
+
+## Highlights reel round 5 (feat/reel-round5)
+
+Checked on the seeded fixture (iPhone 17 Pro simulator, animations off; the fixture has no artwork and no clips) and
+by rendering each page's still on the Mac. Owed on the iPhone with real listening:
+
+- Year reel order: total, Top Months, Top Artist (orbit), Top Artist Each Month, Top Song, Top Song Each Month, Top
+  Album, Top Album Each Month, one insight, summary; no Sources page. Six Months shows its months; Month shows weeks
+  labelled "Nov 2 – 8"; Week has Top Days only. A month with too little listening is a dashed empty tile; months
+  still to come are left out.
+- A month's tile names the artist, song and album Stats ranks first for that month by minutes (open that month in
+  Stats and compare), hidden media passed over.
+- Artwork entering: covers scale in with their shape, and a cover that arrives late fades in inside its frame. Watch
+  the artist, song, album and month pages with real artwork over a slow network; the mask must never move on its own.
+- Orbit page: real artist photos in the circles, the ring turning slowly, still under Reduce Motion.
+- First page: the denser mosaic with real covers, the number legible over it; the comparison line ("That’s about
+  … feature films.") and the second line under it.
+- Toolbar Share on every page: the sheet offers Save Image and the image lands in Photos (the slim simulator's
+  Save Image did not add it); the saved picture is the page at rest, 1080 × 1920, covers drawn, no toolbar, bars or
+  chevrons. The page and its clip pause while the sheet is open and resume when it closes; the summary's toolbar Share
+  sends its card. Each page's clip is its own song where the library allows.
+- VoiceOver: page announcements ("Page 3 of 10, Top Months"), tiles read "March: <artist>", the button reads
+  "Share This Page".

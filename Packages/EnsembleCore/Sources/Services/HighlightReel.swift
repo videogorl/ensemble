@@ -48,7 +48,7 @@ public struct HighlightReel: Identifiable, Sendable {
     /// Covers behind the first page.
     static let mosaicCoverCount = 24
     /// Parts listed on the busiest-parts page.
-    public static let busiestPartsShown = 5
+    static let busiestPartsShown = 5
     /// A by-part page needs at least this many parts with someone to name.
     static let minimumNamedParts = 2
 
