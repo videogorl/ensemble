@@ -980,16 +980,16 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
     }
 
     #if os(iOS) || os(macOS)
-    func testYourWeekSectionDefaultsToTopAndFollowsSavedOrder() {
-        let suiteName = "HomeViewModelRefreshPolicyTests.your-week.\(UUID().uuidString)"
+    func testYourStatsSectionDefaultsToTopAndFollowsSavedOrder() {
+        let suiteName = "HomeViewModelRefreshPolicyTests.your-stats.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let manager = HubOrderManager(userDefaults: defaults)
         let key = "plex:feed:global"
-        let week = HubOrderManager.yourWeekID
+        let week = HubOrderManager.yourStatsID
         func hub(_ id: String) -> Hub { Hub(id: id, title: id, type: "album", items: []) }
         func order(_ hubs: [String]) -> [String] {
-            manager.insertingYourWeek(into: hubs.map(hub), for: key).map(\.id)
+            manager.insertingYourStats(into: hubs.map(hub), for: key).map(\.id)
         }
 
         XCTAssertEqual(order(["a", "b"]), [week, "a", "b"], "no saved order")

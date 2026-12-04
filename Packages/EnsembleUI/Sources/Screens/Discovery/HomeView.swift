@@ -19,7 +19,7 @@ public struct HomeView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     private let isSelectedRoot: Bool
-    /// The Stats screen's model, which the Your Week card opens on this week.
+    /// The Stats screen's model, which a Your Stats card opens on its range.
     private let stats: StatsViewModel?
 
     public init(
@@ -250,8 +250,8 @@ public struct HomeView: View {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
                 ForEach(viewModel.hubs) { hub in
                     #if !os(tvOS)
-                    if hub.id == HubOrderManager.yourWeekID {
-                        YourWeekCard(stats: stats)
+                    if hub.id == HubOrderManager.yourStatsID {
+                        YourStatsSection(stats: stats)
                     } else if hub.id == SharedWithYouStore.hubID {
                         SharedWithYouSection(
                             title: hub.title,

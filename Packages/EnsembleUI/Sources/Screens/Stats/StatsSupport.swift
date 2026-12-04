@@ -30,7 +30,7 @@ enum StatsIdentifiers {
     static let replaySeeAll = "stats.replay.seeAll"
     static let replayPage = "stats.replay.page"
     static func replayRow(rank: Int) -> String { "stats.replay.row.\(rank)" }
-    static let yourWeekCard = "home.yourWeek"
+    static func yourStatsCard(_ range: StatsRange) -> String { "home.yourStats.\(range.rawValue)" }
 }
 
 enum StatsRankingKind: String {

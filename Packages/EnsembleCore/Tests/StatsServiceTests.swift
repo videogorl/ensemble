@@ -439,4 +439,26 @@ final class StatsServiceTests: XCTestCase {
         XCTAssertEqual(earlier.buckets.count, 7)
         XCTAssertEqual(snapshot.totalSeconds, 360)
     }
+
+    /// The Feed's Your Stats cards: week, month, year, with the year first through December, in the Stats calendar's
+    /// own time zone at the month's edges.
+    func testFeedOrderPutsYearFirstInDecember() {
+        let regular: [StatsRange] = [.week, .month, .year]
+        let december: [StatsRange] = [.year, .week, .month]
+        let cases: [(String, String, [StatsRange])] = [
+            ("2026-01-15T12:00:00Z", "UTC", regular),
+            ("2026-06-30T12:00:00Z", "UTC", regular),
+            ("2026-11-30T23:59:59Z", "UTC", regular),
+            ("2026-12-01T00:00:00Z", "UTC", december),
+            ("2026-12-31T23:59:59Z", "UTC", december),
+            ("2027-01-01T00:00:00Z", "UTC", regular),
+            // 08:00 UTC on Dec 1 is still Nov 30 in Los Angeles; 06:00 UTC on Jan 1 is still Dec 31 there.
+            ("2026-12-01T07:00:00Z", "America/Los_Angeles", regular),
+            ("2027-01-01T06:00:00Z", "America/Los_Angeles", december),
+        ]
+        for (text, zone, expected) in cases {
+            let instant = ISO8601DateFormatter().date(from: text)!
+            XCTAssertEqual(StatsRange.feedOrder(on: instant, calendar: calendar(zone)), expected, "\(text) in \(zone)")
+        }
+    }
 }

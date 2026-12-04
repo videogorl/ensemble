@@ -603,9 +603,9 @@ public final class HomeViewModel {
         // Don't overwrite editableHubs — user may be actively reordering
     }
 
-    /// Adds Home's local sections (Your Week) to the visible server hubs, ordered with them.
+    /// Adds Home's local sections (Your Stats) to the visible server hubs, ordered with them.
     private func withLocalSections(_ visibleHubs: [Hub]) -> [Hub] {
-        hubOrderManager.insertingYourWeek(into: visibleHubs, for: HomeHubLoader.feedOrderKey)
+        hubOrderManager.insertingYourStats(into: visibleHubs, for: HomeHubLoader.feedOrderKey)
     }
 
     internal var hasPendingAutoRefreshForTesting: Bool {

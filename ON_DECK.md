@@ -35,7 +35,7 @@ An entry does not authorize the work; Felicity picks what gets done.
   read's 17 P3 findings (units and time-format copy, hold-to-pause cue, first-run tap hint, poster-style layout for
   the total and clock slides, a next milestone, Top Album's near-empty bars, wrapped breakdown headers, the
   top-N note parsing a display string) and the second read's P2 findings (jump to a month, exact values on the hero
-  chart, disclosure cues on insight cards and the Your Week card, calendar opening on its last months, "Completed
+  chart, disclosure cues on insight cards and the Your Stats cards, calendar opening on its last months, "Completed
   Plays" wording, Edit Cards grouping, unavailable rows, reel on Mac, the share card's missing-album block, white
   text on light accents). Batch 3 (`feat/stats-critique-batch3`) gave heatmap cells their own values and let share
   card song titles wrap; it left F19 (Stats discoverability) as a recommendation for Felicity.

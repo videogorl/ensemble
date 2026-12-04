@@ -131,7 +131,7 @@ public final class StatsViewModel {
         await show(StatsPeriod(range: range))
     }
 
-    /// Moves to `period`, such as the current week when Home's Your Week card opens Stats.
+    /// Moves to `period`, such as the current week when a Your Stats card on Home opens Stats.
     public func show(_ period: StatsPeriod) async {
         guard period != self.period else { return }
         self.period = period

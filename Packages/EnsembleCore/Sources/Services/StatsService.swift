@@ -25,6 +25,15 @@ public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension StatsRange {
+    /// The Feed's Your Stats cards in order: week, month, year, except in the year's last month (December), when
+    /// the year comes first.
+    public static func feedOrder(on date: Date, calendar: Calendar) -> [StatsRange] {
+        let lastMonth = calendar.range(of: .month, in: .year, for: date).map { $0.upperBound - 1 }
+        return calendar.component(.month, from: date) == lastMonth ? [.year, .week, .month] : [.week, .month, .year]
+    }
+}
+
 public enum StatsMetric: String, CaseIterable, Identifiable, Sendable {
     case minutes
     case plays
@@ -174,6 +183,11 @@ public struct StatsService: Sendable {
     public init(reader: ListeningTotalsReading, calendar: Calendar = .current) {
         self.reader = reader
         self.calendar = calendar
+    }
+
+    /// The Feed's Your Stats card order for `date`, in the calendar the numbers are counted in.
+    public func feedRanges(on date: Date = Date()) -> [StatsRange] {
+        StatsRange.feedOrder(on: date, calendar: calendar)
     }
 
     /// Whether the log holds any listen; the Home card and the Stats screen hide when it does not.

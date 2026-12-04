@@ -2222,3 +2222,25 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
 - Share card: three two-line song titles and a long artist name stay clear of the album; titles stay larger than
   the artist names under them; no gap above the album.
 
+
+## Stats: Your Stats cards on the Feed (feat/your-stats-feed-card)
+
+Built for the iOS Simulator, macOS, tvOS and watchOS and the card order unit-tested; never run on a simulator or
+device. The seeded Stats fixture shows an empty Feed, and the section stays hidden on an empty Feed, so it needs a
+real library. Owed on the iPhone (and a look on iPad and Mac):
+
+- The section heading reads "Your Stats" on the Feed and in Edit's Home Screen list; an existing install keeps the
+  section where it was (same saved id).
+- iPhone: one card at a time with the next card's edge showing; a swipe moves exactly one card and snaps. iPad
+  landscape and a wide Mac window: all three side by side and no sideways scroll; narrower widths page with a peek.
+- Order: in December Year, Week, Month; from January Week, Month, Year (check on Jan 1 or with the date changed).
+- Each card shows its period ("Nov 27 – Dec 3", "December 2026", "2026") in the accent colour, minutes, the
+  comparison line when there is one, the top artist and bars (7 days, the month's days, 12 months).
+- A range with no listening shows "No listening this week/this month/this year"; with no listening at all the
+  section is gone with no gap.
+- Tapping Week, Month or Year opens Stats on that range's current period, also after Stats was left elsewhere.
+- Cards are the same height; at the largest Dynamic Type sizes the period label wraps, never truncates, and the
+  cards fall back to paging.
+- VoiceOver: each card is one element reading its period, minutes, comparison and top artist; swiping moves card to
+  card and scrolls the pager. `home.yourStats.week`, `.month` and `.year` are reachable.
+- Hiding the top artist, disconnecting a source and finishing a song while the Feed is open each update all three.
