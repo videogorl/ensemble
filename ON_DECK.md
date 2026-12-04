@@ -1809,30 +1809,26 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 
 - Evidence: re-run after three fix batches scored Stats and Insights 29/40 (was 22) and the reel 28/32 (was 23),
   with no P1 left. Snapshot: `.impeccable/critique/2026-12-04T00-33-34Z__packages-ensembleui-sources-screens-stats.md`
-  (not in git). Captures came from the seeded fixture on an iOS 27.0 simulator.
-- New P2s: Month chart axis labels sit under the wrong bars (`StatsSupport.swift:94`, centre labels only on Week);
-  a source filter with no listening shows "0 minutes" and no way back to All Sources; the Sources card and reel
-  page label Plex by library and server and lead with "2 sources"; share card song titles shrink below the artist
-  names (`HighlightsShareImage.swift:72`); with very little data, cards claim "peak hour … on Wednesdays" from one
-  evening and "100%" shares; the #1 artist tile for an artist in both sources is plain text on Week and Month but
-  a link on Year (suspected cause: the library lookup at `StatsView.swift:254`).
-- New P3s: "874% more than last week"; All Time never says when it starts; the calendar draws tomorrow as a day
-  without listening; the recentred orbit shrinks the top artist and hides its reset behind the mini player;
-  "Orchard 2 3 times"; "Jan–May" wraps on a reel page; Listening Clock detail repeats its data three ways and
-  gives VoiceOver 168 stops; reel pages may report an accessibility value of "nan" (suspected); low-contrast
-  trend bars in dark mode.
+  (not in git). Captures came from the seeded fixture on an iOS 27.0 simulator. Batch 4
+  (`feat/stats-critique-batch4`) fixed the Month axis, the filtered empty state, Sources wording, the share card
+  type, thin-data claims, extreme comparisons and the inert #1 artist tile; these remain:
+- P3s: All Time never says when it starts; the calendar draws tomorrow as a day without listening; the recentred
+  orbit shrinks the top artist and hides its reset behind the mini player; "Orchard 2 3 times"; "Jan–May" wraps on
+  a reel page; Listening Clock detail repeats its data three ways and gives VoiceOver 168 stops; reel pages may
+  report an accessibility value of "nan" (suspected); low-contrast trend bars in dark mode.
 - Partly fixed from the first read: orbit nodes still rotate without visible names; Top Artists and Top Albums
-  have no Play or Shuffle; the Plex submenu still lists servers and same-named libraries; calendar cells are a
-  fixed 14 pt with no tap-to-reveal.
-- Impact: clarity and honesty with thin data; none blocks a task. Next step: owner picks which to fix.
+  have no Play or Shuffle; calendar cells are a fixed 14 pt with no tap-to-reveal.
+- Impact: clarity; none blocks a task. Next step: owner picks which to fix.
 
-## Confirmed: the Stats fixture needs the environment variable, and shows saved real servers (2026-12-03)
+## Suspected: the Stats fixture shows "Nothing to Show Yet" without the environment variable (2026-12-03)
 
 - Evidence: in the critique re-run, launching with `-EnsembleAutomationFixture stats` arguments alone showed
-  "Nothing to Show Yet"; it loaded only after relaunching with `ENSEMBLE_AUTOMATION_MODE=1` in the environment.
-  The Sources menu under the fixture also listed that simulator's saved real Plex servers and libraries.
-- Impact: the documented launch does not work on its own, and fixture captures can show real server names.
-  Next step: make the fixture honour the launch argument, and have it replace rather than add to saved sources.
+  "Nothing to Show Yet"; it loaded after relaunching with `ENSEMBLE_AUTOMATION_MODE=1`. Reading the code found no
+  fixture path that reads that variable. The saved real servers it also showed came from the launch iCloud/KVS
+  bootstrap (`CloudSyncCoordinator.bootstrapSources` adding synced accounts, and saving them to the Keychain); batch 4
+  skips that bootstrap under the fixture, which may also be what emptied Stats. The docs now ask for the variable.
+- Impact: a launch without the variable may still show nothing. Next step: launch the fixture with the arguments
+  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs and close this.
 
 ## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
 

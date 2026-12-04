@@ -3,8 +3,7 @@ import Foundation
 /// How much listening a claim needs before Stats makes it, and how a comparison is worded. One place, so the cards,
 /// the hero, the reel and "How Stats Are Counted" agree.
 public enum StatsInsightMinimums {
-    /// Below either of these in a period, cards that describe a pattern or a share (Listening Clock, Discovery,
-    /// Devices, Genres, Decades, Sources, Top Album, Artist Orbit) are left out: a few plays cannot carry them.
+    /// Below either of these in a period, the cards in `patternKinds` are left out: a few plays cannot carry them.
     public static let patternMinimumSeconds: TimeInterval = 30 * 60
     public static let patternMinimumPlays = 5
     /// "On Wednesdays" needs listening on Wednesday on at least this many different dates; with fewer the card

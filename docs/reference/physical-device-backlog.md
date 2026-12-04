@@ -2200,3 +2200,25 @@ Still owed:
 - iPhone: the same menus on a real library.
 - iPad: the mini player's ⋯ popover rows (the iPhone shows no ⋯ there).
 - Mac: the mini player's ⋯ menu, and a Shared Playlist's sidebar row.
+
+## Stats design fixes, batch 4: thin data, Sources wording, share card (feat/stats-critique-batch4)
+
+Built for the iOS Simulator, macOS and tvOS and unit-tested (thresholds, comparison wording, Plex roll-up, artist
+resolution, filtered empty state); never run on a simulator or device. Owed on the iPhone:
+
+- Hero chart axis: Month labels sit under the day they name (1, 8, 15…), not centred across a week; Week, Year and
+  All Time labels sit centred under their bars; Six Months still labels month starts.
+- Choose a source with no listening this period: "No Listening from <source>" with Show All Sources, no chart;
+  the button returns to every source.
+- The #1 Top Artists tile for an artist in both Plex and Apple Music opens the artist page on Week, Month and Year.
+- With little listening (stats-sparse fixture), Insights shows only fact cards and "More cards appear once a period
+  has 30 minutes and 5 plays."; How Stats Are Counted has "When insights appear". On Week, Listening Clock says
+  "Your peak hour was 9 PM on Wednesday." (one day), not "on Wednesdays".
+- A big jump reads "About 9 times as much as last week" (or "Twice…", "Less than half…"), on Stats, Your Week and
+  the reel's first page.
+- Sources card and reel page: "Your library accounted for 76%…"; the reel's big number is "76%", "from your library",
+  then "24% from Apple Music". Its detail lists each Plex library by name under the Your library bar. Sources menu:
+  Plex submenu lists libraries by name (server added only for duplicate names), no server headers.
+- Share card: three two-line song titles and a long artist name stay clear of the album; titles stay larger than
+  the artist names under them; no gap above the album.
+
