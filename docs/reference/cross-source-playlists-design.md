@@ -598,7 +598,9 @@ on the device and is never written to a record.
      edit both ways, rename at once, stop sharing, leave and delete.
      One account is done (2026-12-03, a Debug build pointed at Production on the iPhone SE):
      create, add a Plex and an Apple Music song, rename, share by link, stop sharing and delete
-     all saved. Accepting and editing from a second account on Production is still owed.
+     all saved. Two accounts are done too (2026-12-03, TestFlight build 202603240728, iPhone SE
+     and iPad Pro): invite through Messages, accept, edit both ways, rename at once, leave, stop
+     sharing and delete. The results are in `physical-device-backlog.md`.
 - **Before TestFlight:** the schema is deployed (stage 1 needs this too); `CKSharingSupported`
   is set; decisions 1 to 3 are made; `shared-playlists.md`, `mutations.md` and
   `sync-and-refresh.md` describe sharing, and `VOCABULARY.md` has Share, Leave and joined;
