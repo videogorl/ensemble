@@ -398,7 +398,7 @@ public struct PlaylistsView: View {
                     guard filterCreateName == name, hasPlaylistSources, !deps.syncCoordinator.isOffline else { return }
                     sourceCreate = SourceCreateRequest(name: name)
                 } label: {
-                    Label("Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add)
+                    CreateRowLabel(title: "Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.add, isOffline: isOffline)
                 }
                 .disabled(isOffline)
                 .accessibilityIdentifier("playlists.createFromFilter.source")
@@ -409,7 +409,7 @@ public struct PlaylistsView: View {
                           let generation = options.sharedGeneration else { return }
                     createSharedPlaylist(named: name, generation: generation)
                 } label: {
-                    Label("Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+                    CreateRowLabel(title: "Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist, isOffline: isOffline)
                 }
                 .disabled(options.sharedGeneration == nil || isOffline || isCreatingShared)
                 .accessibilityIdentifier("playlists.createFromFilter.shared")

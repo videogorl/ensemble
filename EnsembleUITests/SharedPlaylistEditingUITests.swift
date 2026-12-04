@@ -41,9 +41,20 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         addToPlaylist(row: first, choosing: "ZZ Test Edit One")
         XCTAssertTrue(app.staticTexts["Added to ZZ Test Edit One"].waitForExistence(timeout: 20), "No added toast: \(excerpt())")
         XCTAssertTrue(waitFor { !self.app.buttons["Close"].exists }, "The picker stayed open")
-        // The same song again is skipped.
-        addToPlaylist(row: try songRow(index: 1), choosing: "ZZ Test Edit One")
-        XCTAssertTrue(app.staticTexts["Already in ZZ Test Edit One"].waitForExistence(timeout: 20), "A repeat wasn't skipped")
+        // The same song again can't be chosen: its row says it is already there.
+        openAddToPlaylist(on: try songRow(index: 1))
+        XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), "The picker didn't open: \(excerpt())")
+        let repeatSearch = pickerSearchField()
+        repeatSearch.tap()
+        repeatSearch.typeText("ZZ Test Edit One")
+        let repeatRow = app.descendants(matching: .any)["playlistPicker.shared.ZZ Test Edit One"]
+        XCTAssertTrue(repeatRow.waitForExistence(timeout: 15), "The picker doesn't list ZZ Test Edit One")
+        XCTAssertTrue(waitFor { !repeatRow.isEnabled && repeatRow.label.contains("Already added") },
+                      "A repeat wasn't marked: \(repeatRow.label)")
+        // The keyboard can hide the toolbar's Close: end the search first.
+        if !app.buttons["Close"].isHittable { app.buttons["Cancel"].firstMatch.tap() }
+        app.buttons["Close"].tap()
+        XCTAssertTrue(waitFor { !self.app.buttons["Close"].exists }, "The picker stayed open")
         goBack()
 
         // Another place: the Songs list. Create a second Shared Playlist from the picker with that song.
@@ -231,7 +242,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 15))
         // A real library makes a long picker: narrow it. The keyboard then hides the toolbar's Close, so the
         // sheet closes by choosing the editable playlist, which must be listed while the view-only one is not.
-        let search = app.searchFields.firstMatch
+        let search = pickerSearchField()
         search.tap()
         search.typeText("ZZ Test C")
         let pickerRows = app.descendants(matching: .any)
@@ -344,7 +355,8 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         app.alerts.buttons["Create"].tap()
         let title = app.staticTexts["cloudPlaylist.detail.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 30), "The new playlist's page didn't open: \(excerpt())")
-        XCTAssertEqual(title.label, name)
+        // The page can open a moment before its saved copy is read, with the title still empty.
+        XCTAssertTrue(waitFor { title.label == name }, "The page opened as “\(title.label)”, not “\(name)”")
         goBack()
     }
 
@@ -445,6 +457,16 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         button.tap()
     }
 
+    /// The picker's own search field. The first search field on screen can be the page's behind the sheet
+    /// while the sheet's is still arriving, and the name would then filter the Playlists list instead.
+    private func pickerSearchField() -> XCUIElement {
+        let field = app.searchFields.matching(NSPredicate(
+            format: "placeholderValue == 'Find or create playlist' OR label == 'Find or create playlist'"
+        )).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "The picker's search field didn't appear")
+        return field
+    }
+
     private func openAddToPlaylist(on row: XCUIElement) {
         openRowMenu(row)
         let add = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'menu.addToPlaylist' OR label BEGINSWITH 'Add to Playlist'")).firstMatch
@@ -459,7 +481,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         openAddToPlaylist(on: row)
         // A real library makes a long picker: narrow it to the playlist.
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), "The picker didn't open: \(excerpt())")
-        let search = app.searchFields.firstMatch
+        let search = pickerSearchField()
         search.tap()
         search.typeText(title)
         let target = app.descendants(matching: .any)["playlistPicker.shared.\(title)"]

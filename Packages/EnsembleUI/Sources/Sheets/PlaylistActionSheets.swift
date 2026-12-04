@@ -24,6 +24,10 @@ public struct PlaylistPickerSheet: View {
     @State private var sharedSnapshot: (generation: Int?, playlists: [Playlist])?
     private var settingsManager: SettingsManager { deps.settingsManager }
     @State private var playlistsContainingSelection = Set<String>()
+    /// Shared Playlists whose saved copy already holds every song being added.
+    @State private var sharedContainingSelection = Set<CloudPlaylistID>()
+    @State private var isNamingNewPlaylist = false
+    @State private var newPlaylistPromptName = ""
 
     public init(
         nowPlayingVM: NowPlayingViewModel,
@@ -52,6 +56,23 @@ public struct PlaylistPickerSheet: View {
                     inferredServerSourceKey = await nowPlayingVM.resolveDefaultPlaylistServerSourceKey(for: tracks)
                 }
                 await loadPlaylists()
+            }
+            .task(id: sharedGeneration) { await loadSharedMembership() }
+            .alert("New Playlist", isPresented: $isNamingNewPlaylist) {
+                TextField("Playlist name", text: $newPlaylistPromptName)
+                Button("Cancel", role: .cancel) {}
+                let name = newPlaylistPromptName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if canCreateSharedNow, canCreateSourceNow {
+                    Button("Create Shared Playlist") { createSharedPlaylist(named: name) }
+                        .disabled(name.isEmpty)
+                    Button("Create Playlist") { Task { await createPlaylist(named: name) } }
+                        .disabled(name.isEmpty)
+                } else if canCreateSharedNow || canCreateSourceNow {
+                    Button("Create") {
+                        if canCreateSharedNow { createSharedPlaylist(named: name) } else { Task { await createPlaylist(named: name) } }
+                    }
+                    .disabled(name.isEmpty)
+                }
             }
             .alert("Create missing playlist?", isPresented: Binding(
                 get: { pendingMissingPlaylist != nil },
@@ -152,6 +173,7 @@ public struct PlaylistPickerSheet: View {
                     }
                 }
             }
+            createSection
             Section("Playlists") {
                 if isLoading {
                     ProgressView("Loading playlists...")
@@ -167,30 +189,46 @@ public struct PlaylistPickerSheet: View {
                     }
                 }
             }
+        }
+    }
 
-            if canCreateShared && !newPlaylistName.isEmpty {
+    /// Above the list, so creating needs no scrolling: "New Playlist…" with an empty search, otherwise a row for
+    /// each kind that has no playlist of that exact name yet.
+    @ViewBuilder
+    private var createSection: some View {
+        let name = newPlaylistName
+        if name.isEmpty {
+            if canCreateShared || !playlistCreationSourceKeys.isEmpty {
                 Section {
                     Button {
-                        Task { await createSharedPlaylist(named: newPlaylistName) }
+                        newPlaylistPromptName = ""
+                        isNamingNewPlaylist = true
                     } label: {
-                        Label("Add new Shared Playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist)
+                        CreateRowLabel(title: "New Playlist…", systemImage: EnsembleDesign.Icon.addCircleOutline, isOffline: isOffline)
                     }
-                    .disabled(isSubmitting)
-                    .accessibilityIdentifier("playlistPicker.createShared")
+                    .disabled(isSubmitting || !(canCreateSharedNow || canCreateSourceNow))
+                    .accessibilityIdentifier("playlistPicker.newPlaylist")
                 }
             }
-
-            if shouldShowCreateAction {
-                Section {
+        } else if shouldShowCreateAction || (canCreateShared && !hasExactSharedNameMatch) {
+            Section {
+                if shouldShowCreateAction {
                     Button {
-                        Task { await createPlaylist(named: newPlaylistName) }
+                        Task { await createPlaylist(named: name) }
                     } label: {
-                        Label("Add new playlist: \"\(newPlaylistName)\"", systemImage: EnsembleDesign.Icon.addCircleOutline)
+                        CreateRowLabel(title: "Create Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.addCircleOutline, isOffline: isOffline)
                     }
-                    .disabled(
-                        isSubmitting ||
-                        playlistCreationSourceKeys.isEmpty
-                    )
+                    .disabled(isSubmitting || playlistCreationSourceKeys.isEmpty)
+                    .accessibilityIdentifier("playlistPicker.create")
+                }
+                if canCreateShared && !hasExactSharedNameMatch {
+                    Button {
+                        createSharedPlaylist(named: name)
+                    } label: {
+                        CreateRowLabel(title: "Create Shared Playlist \"\(name)\"", systemImage: EnsembleDesign.Icon.sharedPlaylist, isOffline: isOffline)
+                    }
+                    .disabled(isOffline)
+                    .accessibilityIdentifier("playlistPicker.createShared")
                 }
             }
         }
@@ -207,23 +245,24 @@ public struct PlaylistPickerSheet: View {
 
     /// A Shared Playlist takes any song from any source, so none of the source checks apply.
     private func sharedPlaylistRow(_ playlist: DisplayPlaylist, id: CloudPlaylistID) -> some View {
-        let reason = deps.cloudPlaylistService.editBlockedReason(forPlaylist: id)
+        let reason = deps.cloudPlaylistService.editBlockedReason(forPlaylist: id) ?? (isOffline ? "Offline" : nil)
+        let alreadyAdded = sharedContainingSelection.contains(id)
         return Button {
-            Task { await addToSharedPlaylist(playlist.primaryPlaylist, id: id) }
+            addToSharedPlaylist(playlist.primaryPlaylist, id: id)
         } label: {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
                 SharedPlaylistArtwork(id: id, size: .tiny)
                     .accessibilityLabel("Shared Playlist")
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
                     Text(playlist.title)
-                    Text(reason ?? "\(playlist.trackCount) songs")
+                    Text(reason ?? (alreadyAdded ? "Already added" : "\(playlist.trackCount) songs"))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 }
                 Spacer()
             }
         }
-        .disabled(isSubmitting || reason != nil || sharedGeneration == nil)
+        .disabled(reason != nil || alreadyAdded || sharedGeneration == nil)
         .accessibilityHint(reason ?? "")
         .accessibilityIdentifier("playlistPicker.shared.\(playlist.title)")
     }
@@ -288,25 +327,46 @@ public struct PlaylistPickerSheet: View {
         sharedGeneration != nil && deps.cloudPlaylistService.editBlockedReason() == nil
     }
 
-    private func addToSharedPlaylist(_ playlist: Playlist, id: CloudPlaylistID) async {
-        guard let generation = sharedGeneration, !isSubmitting else { return }
-        isSubmitting = true
-        defer { isSubmitting = false }
-        let added = await deps.mutationCoordinator.addToCloudPlaylist(
-            items: sharedSongs, id: id, title: playlist.title,
-            service: deps.cloudPlaylistService, generation: generation
-        )
-        if added { dismiss() }
+    /// Shared edits need a connection; the Playlists screen's create rows use the same signal.
+    private var isOffline: Bool { deps.syncCoordinator.isOffline }
+    private var canCreateSharedNow: Bool { canCreateShared && !isOffline }
+    private var canCreateSourceNow: Bool { !isOffline && !playlistCreationSourceKeys.isEmpty }
+
+    private var hasExactSharedNameMatch: Bool {
+        let name = newPlaylistName.lowercased()
+        return deps.cloudPlaylistService.playlists.contains { $0.title?.lowercased() == name }
     }
 
-    private func createSharedPlaylist(named name: String) async {
-        guard let generation = sharedGeneration, canCreateShared, !isSubmitting else { return }
-        isSubmitting = true
-        defer { isSubmitting = false }
-        let created = await deps.mutationCoordinator.createCloudPlaylist(
-            title: name, items: sharedSongs, service: deps.cloudPlaylistService, generation: generation
-        )
-        if created != nil { dismiss() }
+    /// Closes at once; the edit outlives the sheet and reports by its toasts. It goes out under the generation the
+    /// sheet showed, so it is refused if the account changed meanwhile.
+    private func addToSharedPlaylist(_ playlist: Playlist, id: CloudPlaylistID) {
+        guard let generation = sharedGeneration, !isOffline else { return }
+        let (mutations, service, songs) = (deps.mutationCoordinator, deps.cloudPlaylistService, sharedSongs)
+        dismiss()
+        Task {
+            await mutations.addToCloudPlaylist(items: songs, id: id, title: playlist.title, service: service, generation: generation)
+        }
+    }
+
+    private func createSharedPlaylist(named name: String) {
+        guard let generation = sharedGeneration, canCreateSharedNow, !name.isEmpty else { return }
+        let (mutations, service, songs) = (deps.mutationCoordinator, deps.cloudPlaylistService, sharedSongs)
+        dismiss()
+        Task { _ = await mutations.createCloudPlaylist(title: name, items: songs, service: service, generation: generation) }
+    }
+
+    /// Reads each Shared Playlist's cached copy after the list shows, so a row can say "Already added".
+    private func loadSharedMembership() async {
+        guard let generation = sharedGeneration else { return }
+        let songs = sharedSongs
+        guard !songs.isEmpty else { return }
+        var containing = Set<CloudPlaylistID>()
+        for id in sharedPlaylists.compactMap(\.cloudPlaylistID) {
+            guard !Task.isCancelled else { return }
+            guard let read = await deps.cloudPlaylistService.playlist(id: id), read.generation == generation else { continue }
+            if CloudPlaylistItem.itemsToAdd(songs, existing: read.snapshot.items.map(\.value)).isEmpty { containing.insert(id) }
+        }
+        sharedContainingSelection = containing
     }
 
     /// Another Shared Playlist's saved songs as they are, so songs this device can't play are copied too.
@@ -638,6 +698,28 @@ public struct PlaylistPickerSheet: View {
                     dedupeKey: "playlist-create-error-\(name.lowercased())"
                 )
             )
+        }
+    }
+}
+
+/// A create row's label, with "Offline" under it while it is disabled for that.
+struct CreateRowLabel: View {
+    let title: String
+    let systemImage: String
+    let isOffline: Bool
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
+                Text(title)
+                if isOffline {
+                    Text("Offline")
+                        .font(EnsembleDesign.Typography.rowSecondary)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                }
+            }
+        } icon: {
+            Image(systemName: systemImage)
         }
     }
 }
