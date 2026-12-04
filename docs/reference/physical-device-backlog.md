@@ -475,11 +475,6 @@ pass before step 0 is called verified.
   passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
   checked. Not fixed by this branch: opening Now Playing
   still draws the Stats page under the insight (see ON_DECK.md).
-- Stats pages as routes, on the iPhone 16 Pro (develop 0a13b21c; the phone was unavailable
-  on 2026-12-04, so this build is not installed): See All on a top list, Insights See All,
-  an insight card, and Apple Music Replay See All each open their page; Back returns to
-  Stats on the same range; opening an album or artist from one of them and coming back
-  keeps the page.
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
