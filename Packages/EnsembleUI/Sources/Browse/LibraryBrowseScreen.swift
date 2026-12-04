@@ -269,17 +269,20 @@ extension EnsembleBrowseSortMenu {
         model: Model,
         options: [Option],
         option: ReferenceWritableKeyPath<Model, Option>,
-        filterOptions: ReferenceWritableKeyPath<Model, FilterOptions>
+        filterOptions: ReferenceWritableKeyPath<Model, FilterOptions>,
+        toggles: [(title: String, isOn: Binding<Bool>)] = []
     ) {
         self.init(
             model: model,
             options: options,
             selection: { $0[keyPath: option] },
-            direction: { $0[keyPath: filterOptions].sortDirection }
-        ) { selected, direction in
-            if model[keyPath: option] != selected { model[keyPath: option] = selected }
-            model[keyPath: filterOptions].sortDirection = direction
-        }
+            direction: { $0[keyPath: filterOptions].sortDirection },
+            select: { selected, direction in
+                if model[keyPath: option] != selected { model[keyPath: option] = selected }
+                model[keyPath: filterOptions].sortDirection = direction
+            },
+            toggles: toggles
+        )
     }
 }
 

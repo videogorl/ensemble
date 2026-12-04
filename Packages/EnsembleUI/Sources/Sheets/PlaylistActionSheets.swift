@@ -178,18 +178,31 @@ public struct PlaylistPickerSheet: View {
                 }
             }
             createSection
-            Section("Playlists") {
-                if isLoading {
-                    ProgressView("Loading playlists...")
-                } else if compatibleTrackCountForSelectedServer == 0 && sharedPlaylists.isEmpty {
-                    Text("None of these songs can be added to a playlist here.")
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                } else if filteredPlaylists.isEmpty {
-                    Text("No playlists found.")
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                } else {
-                    ForEach(filteredPlaylists) { playlist in
+            let rows = filteredPlaylists
+            let sharedRows = rows.filter { $0.cloudPlaylistID != nil }
+            let sourceRows = rows.filter { $0.cloudPlaylistID == nil }
+            if !sharedRows.isEmpty {
+                Section("Shared Playlists") {
+                    ForEach(sharedRows) { playlist in
                         playlistRow(for: playlist)
+                    }
+                }
+            }
+            // With Shared Playlists listed, an empty server section says nothing useful.
+            if isLoading || !sourceRows.isEmpty || sharedRows.isEmpty {
+                Section("Playlists") {
+                    if isLoading {
+                        ProgressView("Loading playlists...")
+                    } else if compatibleTrackCountForSelectedServer == 0 {
+                        Text("None of these songs can be added to a playlist here.")
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    } else if sourceRows.isEmpty {
+                        Text("No playlists found.")
+                            .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    } else {
+                        ForEach(sourceRows) { playlist in
+                            playlistRow(for: playlist)
+                        }
                     }
                 }
             }

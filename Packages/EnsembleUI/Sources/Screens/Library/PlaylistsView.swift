@@ -53,7 +53,8 @@ struct PlaylistBrowseControls: View {
             model: viewModel,
             options: PlaylistSortOption.allCases,
             option: \.playlistSortOption,
-            filterOptions: \.filterOptions
+            filterOptions: \.filterOptions,
+            toggles: [("Shared Playlists Only", $viewModel.filterOptions.showsSharedPlaylistsOnly)]
         )
         .accessibilityLabel("Sort Playlists")
     }

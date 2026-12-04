@@ -18,6 +18,8 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
     let selection: (Model) -> Option
     let direction: (Model) -> SortDirection
     let select: (Option, SortDirection) -> Void
+    /// On/off filters shown under the sort options, such as Playlists' "Shared Playlists Only".
+    var toggles: [(title: String, isOn: Binding<Bool>)] = []
 
     var body: some View {
         Menu {
@@ -34,6 +36,13 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
                             Image(systemName: direction(model) == .ascending
                                 ? EnsembleDesign.Icon.chevronUp : EnsembleDesign.Icon.chevronDown)
                         }
+                    }
+                }
+            }
+            if !toggles.isEmpty {
+                Section {
+                    ForEach(toggles.indices, id: \.self) { index in
+                        Toggle(toggles[index].title, isOn: toggles[index].isOn)
                     }
                 }
             }
