@@ -2082,7 +2082,10 @@ Checked:
 Found:
 
 - A song the participant removed stayed on the owner's open page for over four minutes, through one
-  pull to refresh, and was gone after the app was relaunched. See `ON_DECK.md`.
+  pull to refresh, and was gone after the app was relaunched. Cause: on iPhone and iPad an owner heard
+  of a participant's change only through a push, and the 60-second timer was the Mac's alone. The
+  timer now runs on iPhone and iPad too (not yet checked on a device: with the owner's page open, a
+  song the participant removes should go within about a minute).
 
 Still owed:
 

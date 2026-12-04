@@ -563,8 +563,10 @@ on the device and is never written to a record.
 #### Refresh
 
 - The existing triggers cover both databases, since one pass reads both: launch,
-  foreground, list or detail open, pull-to-refresh, and the Mac's 60-second timer while a
-  list or detail is visible (`CloudPlaylistService.updatePolling`).
+  foreground, list or detail open, pull-to-refresh, and a 60-second timer while the app is
+  in front and a list or detail is visible (`CloudPlaylistService.updatePolling`). The timer
+  was the Mac's alone until the first TestFlight run, where an owner's iPhone showed a song
+  a participant had removed for over four minutes; it now runs on iPhone and iPad too.
 - Add a `CKDatabaseSubscription` on the shared database with a fixed ID and
   content-available pushes. The first successful shared pass for each account saves it
   and notes it in the shared index. In spike 8 it pushed about 0.4 s after an owner's save
@@ -573,8 +575,8 @@ on the device and is never written to a record.
   settings refresh. It also calls a new playlist hook for shared- or private-database
   notifications, which runs `scheduleRefresh(.push)`; overlapping triggers share a pass.
   Private pushes are for owners, whose zones take participants' edits: the settings
-  engine's private database subscription should cover them, but that is unmeasured
-  (**slice D**). The iOS, Mac and tvOS app delegates already forward pushes there.
+  engine's private database subscription delivers them, but not reliably: on Production a
+  rename arrived within a minute and a removal not within four (2026-12-03). The iOS, Mac and tvOS app delegates already forward pushes there.
 - Nothing relies on background delivery or on the Mac's delayed low-priority pushes
   (`MacDockMenuAppDelegate`), so the timer stays.
 
