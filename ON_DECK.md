@@ -46,6 +46,19 @@ An entry does not authorize the work; Felicity picks what gets done.
   - F27: a Shared Playlist has no Last Played value to sort by, and removing a song doesn't move Date Modified.
 - Impact: polish; none blocks a task. Next step: pick from the list, then rerun the critique.
 
+## Suspected: the New Shared Playlist name prompt can lose a typed character (2026-12-04)
+
+- Evidence: `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete`, iPhone 17 Pro simulator. Twice in about
+  eight runs the scripted typing of "ZZ Test Edit One" into the prompt produced a playlist named "ZZEdit One" and
+  "ZZ Tet Edit One". Not seen in the runs of earlier days. The test now checks the field and types again; in three
+  more runs it had to retype once.
+- Not known: whether this is the simulator's scripted keyboard dropping keys in a just-presented alert (a known
+  weakness) or the prompt's field being reset when the Playlists list redraws under it (the list now redraws more:
+  covers, the 60-second fetch).
+- Impact: if real, a name typed while the list refreshes loses characters.
+- Next step: type a name at normal speed on a device right after the list appears, several times. If it reproduces,
+  keep the name in a small view of its own so a redraw of the list can't write over it.
+
 ## Suspected: a long press on a Shared Playlist row once opened its page instead of its menu (2026-12-04)
 
 - Evidence: `SharedPlaylistEditingUITests.testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff`, iPhone 17 Pro

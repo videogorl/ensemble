@@ -354,6 +354,13 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         let field = openSharedNamePrompt()
         field.tap()
         field.typeText(name)
+        // A keystroke typed into a just-presented alert is sometimes lost: type the name again rather than
+        // create a playlist under another name. Whether a person can lose one too is in ON_DECK.md.
+        if let typed = field.value as? String, typed != name {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count))
+            field.typeText(name)
+        }
+        XCTAssertEqual(field.value as? String, name)
         app.alerts.buttons["Create"].tap()
         let title = app.staticTexts["cloudPlaylist.detail.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 30), "The new playlist's page didn't open: \(excerpt())")
