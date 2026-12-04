@@ -421,22 +421,44 @@ public final class AudioPlaybackEngine {
 
     /// Receives mixed output while a visualizer is on screen.
     private var liveAudioFeed: LiveAudioFeed?
+    /// The output unit the feed's render notification is attached to.
+    private var liveAudioUnit: AudioUnit?
 
-    /// Taps the main mixer for `feed`, or removes the tap when nil.
+    /// Copies each render cycle the output unit delivers into the `LiveAudioFeed` passed as `refCon`.
+    private static let liveAudioRenderNotify: AURenderCallback = { refCon, flags, timeStamp, bus, frameCount, ioData in
+        guard flags.pointee.contains(.unitRenderAction_PostRender), bus == 0, let ioData else { return noErr }
+        let feed = Unmanaged<LiveAudioFeed>.fromOpaque(refCon).takeUnretainedValue()
+        let hostTime = timeStamp.pointee.mFlags.contains(.hostTimeValid) ? timeStamp.pointee.mHostTime : nil
+        feed.ingest(UnsafeMutableAudioBufferListPointer(ioData), frameCount: Int(frameCount), hostTime: hostTime)
+        return noErr
+    }
+
+    /// Feeds each output render cycle to `feed`, or stops when nil. A mixer tap would deliver
+    /// 100 ms chunks, too coarse to keep visuals on the beat.
     func setLiveAudioFeed(_ feed: LiveAudioFeed?) {
-        if liveAudioFeed != nil {
-            engine.mainMixerNode.removeTap(onBus: 0)
+        if let unit = liveAudioUnit, let current = liveAudioFeed {
+            AudioUnitRemoveRenderNotify(unit, Self.liveAudioRenderNotify, Unmanaged.passUnretained(current).toOpaque())
         }
+        liveAudioUnit = nil
         liveAudioFeed = feed
         guard let feed else { return }
-        #if os(macOS)
-        feed.setOutputLatency(engine.outputNode.presentationLatency)
-        #else
-        feed.setOutputLatency(AVAudioSession.sharedInstance().outputLatency)
-        #endif
-        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, time in
-            feed.ingest(buffer, at: time)
+        guard let unit = engine.outputNode.audioUnit else {
+            EnsembleLogger.error("[AudioEngine] No output unit for the live audio feed")
+            return
         }
+        #if os(macOS)
+        let latency = engine.outputNode.presentationLatency
+        #else
+        let latency = AVAudioSession.sharedInstance().outputLatency
+        #endif
+        // The render notification sees the output unit's device-side format.
+        feed.setOutput(sampleRate: engine.outputNode.outputFormat(forBus: 0).sampleRate, latency: latency)
+        let status = AudioUnitAddRenderNotify(unit, Self.liveAudioRenderNotify, Unmanaged.passUnretained(feed).toOpaque())
+        guard status == noErr else {
+            EnsembleLogger.error("[AudioEngine] Live audio feed render notification failed: \(status)")
+            return
+        }
+        liveAudioUnit = unit
     }
 
     private func timePitchNode(for deck: PlaybackDeck) -> AVAudioUnitTimePitch {
