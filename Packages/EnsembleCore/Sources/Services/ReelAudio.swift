@@ -20,8 +20,9 @@ struct ReelClip: Equatable, Sendable {
 /// Which song each page plays, chosen once for the whole reel so that no song repeats while others remain. Pure, so
 /// the choices can be tested. Each page prefers a song tied to its hero: the song page its song; the artist page
 /// that artist's top song of the period (else the copy heard longest); the album page a top song from it; an
-/// insight its featured song, or its featured artist's or album's. The total and summary pages, which have no
-/// hero, and any page whose own songs are used or unplayable take the next top song not yet used.
+/// insight its featured song, or its featured artist's or album's; a by-part page the songs of its parts' leaders, the
+/// part with the most listening first; the busiest-parts page the top songs of those parts. The total and summary
+/// pages, which have no hero, and any page whose own songs are used or unplayable take the next top song not yet used.
 public enum ReelClipPlanner {
     /// For each page, the songs to try in order (the first is the page's pick; the rest are fallbacks for when the
     /// pick cannot be played).
@@ -58,6 +59,17 @@ public enum ReelClipPlanner {
                 case .artist: return fromArtist(entry)
                 case .album: return fromAlbum(entry)
                 }
+            case .byPart(let kind):
+                let leaders = (reel.partTiles[kind] ?? []).sorted { $0.part.seconds > $1.part.seconds }.compactMap(\.entry)
+                return leaders.flatMap { entry -> [Track] in
+                    switch kind {
+                    case .song: return [track(entry)].compactMap { $0 }
+                    case .artist: return fromArtist(entry)
+                    case .album: return fromAlbum(entry)
+                    }
+                }
+            case .busiestParts:
+                return reel.busiestParts.compactMap { track(reel.items.visible($0.songs).first) }
             case .total, .summary: return []
             }
         }
@@ -67,7 +79,8 @@ public enum ReelClipPlanner {
             switch page {
             case .song: return 0
             case .insight(let card): return card.featuredEntry?.kind == .song ? 1 : 3
-            case .artist, .album: return 2
+            case .artist, .album, .byPart: return 2
+            case .busiestParts: return 3
             case .total, .summary: return 4
             }
         }

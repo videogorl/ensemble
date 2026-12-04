@@ -439,4 +439,59 @@ final class StatsServiceTests: XCTestCase {
         XCTAssertEqual(earlier.buckets.count, 7)
         XCTAssertEqual(snapshot.totalSeconds, 360)
     }
+
+    // MARK: - Reel parts
+
+    func testAYearSplitsIntoMonthsWhoseLeadersAgreeWithThatMonthsRanking() async throws {
+        var listens: [ListenRecord] = []
+        // January: Artist A leads; Artist B a little behind.
+        for day in 1...6 { listens.append(listen("jan-a\(day)", track: "a\(day % 2)", artist: "Artist A", at: "2026-01-0\(day)T20:00", seconds: 400)) }
+        for day in 1...4 { listens.append(listen("jan-b\(day)", track: "b1", artist: "Artist B", album: "Album B", at: "2026-01-1\(day)T20:00", seconds: 400)) }
+        // February: Artist B leads.
+        for day in 1...8 { listens.append(listen("feb-b\(day)", track: "b1", artist: "Artist B", album: "Album B", at: "2026-02-0\(day)T20:00", seconds: 300)) }
+        // March: one long play is not enough to name anyone.
+        listens.append(listen("mar", track: "c1", artist: "Artist C", album: "Album C", at: "2026-03-03T20:00", seconds: 3_000))
+        let stats = try await service(listens)
+        let year = try await stats.snapshot(for: StatsPeriod(range: .year), now: now)
+        let partsLoaded = try await stats.periodParts(for: year, now: now)
+        let parts = try XCTUnwrap(partsLoaded)
+
+        XCTAssertEqual(parts.unit, .month)
+        XCTAssertEqual(parts.parts.count, 11, "January to November; December is still to come")
+        XCTAssertEqual(parts.parts[0].artists.first?.title, "Artist A")
+        XCTAssertEqual(parts.parts[1].artists.first?.title, "Artist B")
+        XCTAssertEqual(parts.parts[2].seconds, 3_000)
+        XCTAssertEqual(parts.parts[2].artists, [], "below the minimum, a month names no one")
+        XCTAssertEqual(parts.parts[2].songs, [])
+        XCTAssertEqual(parts.ranked(limit: 5).map(\.seconds), [4_000, 3_000, 2_400])
+
+        let january = try await stats.snapshot(for: StatsPeriod(range: .month, offset: -10), now: now)
+        XCTAssertEqual(parts.parts[0].artists.first?.id, january.topArtists(by: .minutes).first?.id)
+        XCTAssertEqual(parts.parts[0].songs.first?.id, january.topSongs(by: .minutes).first?.id)
+        XCTAssertEqual(parts.parts[0].albums.first?.id, january.topAlbums(by: .minutes).first?.id)
+    }
+
+    func testAMonthSplitsIntoClippedWeeksAndAWeekIntoDaysWithoutLeaders() async throws {
+        let stats = try await service((0..<5).map { listen("l\($0)", at: "2026-11-2\($0 + 5)T20:00", seconds: 400) })
+        let month = try await stats.snapshot(for: StatsPeriod(range: .month), now: now)
+        let weeksLoaded = try await stats.periodParts(for: month, now: now)
+        let weeks = try XCTUnwrap(weeksLoaded)
+        XCTAssertEqual(weeks.unit, .week)
+        // November 2026 starts on a Sunday; weeks start on Monday.
+        XCTAssertEqual(weeks.parts.map { Calendar(identifier: .gregorian).dateComponents(in: TimeZone(identifier: "UTC")!, from: $0.interval.start).day }, [1, 2, 9, 16, 23, 30])
+        XCTAssertEqual(weeks.parts[4].seconds, 2_000)
+        XCTAssertEqual(weeks.parts[4].artists.first?.title, "Artist A")
+
+        let week = try await stats.snapshot(for: StatsPeriod(range: .week), now: now)
+        let daysLoaded = try await stats.periodParts(for: week, now: now)
+        let days = try XCTUnwrap(daysLoaded)
+        XCTAssertEqual(days.unit, .day)
+        XCTAssertEqual(days.parts.count, 7)
+        XCTAssertEqual(days.parts.map(\.seconds).reduce(0, +), 2_000)
+        XCTAssertTrue(days.parts.allSatisfy { $0.artists.isEmpty && $0.songs.isEmpty })
+
+        let allTime = try await stats.snapshot(for: StatsPeriod(range: .allTime), now: now)
+        let none = try await stats.periodParts(for: allTime, now: now)
+        XCTAssertNil(none)
+    }
 }
