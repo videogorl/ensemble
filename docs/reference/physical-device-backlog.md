@@ -2030,8 +2030,8 @@ Checked:
 
 Still owed:
 
-- On Production with two accounts (the first TestFlight build): accept from Messages, edit both ways,
-  rename at once, leave.
+- Done in the TestFlight run below, except the invite bubble tapped in Messages: on Production with two
+  accounts, accept, edit both ways, rename at once, leave.
 - Item 3: the bubble tapped in Messages on the iPad, and the Mac.
 - Item 5: an invite opened with iCloud Sync off and with no connection.
 - Item 6 of the stage 1 list: two participants, one removed.
@@ -2057,6 +2057,46 @@ Still owed:
   without sending anything to Production.
 - A second launch of the same build reuses its saved state (the log reads `savedState=true`).
 - Apple Watch and Apple TV: not run with this change.
+
+### TestFlight run, 2026-12-03 (build 202603240728 of `4876524e`; iPhone SE and iPad Pro, Production)
+
+The first TestFlight build with Shared Playlists. The SE is on the second Apple Account and owned the
+playlist; the iPad is on the first. Both were installed from TestFlight over development builds and kept
+their data (Plex sign-in, library, pins, stats). The test playlist was deleted.
+
+Checked:
+
+- The build uploaded and installed with the extended share access entitlement.
+- The owner created a Shared Playlist, added two Plex songs, and invited the other account from the
+  sharing sheet through Messages. The link reached the other account's Messages.
+- Accept: the link handed to iPadOS's share handler (the `ShareBear` launch above) with Ensemble running.
+  The system asked to open it, and the page opened 6 seconds after "Open", with "Shared by <owner>".
+- Owner to participant: a song the owner added showed on the iPad's open page within about 6 seconds.
+- Participant to owner: a rename on the iPad showed on the SE within a minute.
+- Rename at once: both renamed within a second of each other. Each showed its own name 20 seconds
+  later, and both showed the iPad's name within two minutes.
+- Leave on the iPad: the page closed, and the owner's "Shared with 1 person" line went within seconds.
+  The owner's sharing sheet then listed the person as Invited.
+- Stop Sharing and Delete Playlist on the owner: both saved, and the playlist left the list.
+
+Found:
+
+- A song the participant removed stayed on the owner's open page for over four minutes, through one
+  pull to refresh, and was gone after the app was relaunched. See `ON_DECK.md`.
+
+Still owed:
+
+- The invite bubble tapped in Messages on a TestFlight build (the share handler stood in for it), and
+  joining with Ensemble not running.
+- Stop Sharing while someone is joined, on Production (checked in Development only).
+- That the build keeps its sync files under `EnsembleCloud/Production/`: a TestFlight build's files
+  cannot be copied off the device. Read the Logs screen for `savedState=false` on a first launch.
+- The Mac TestFlight build.
+- After the next build: New Shared Playlist from the New Playlist menu opens the new playlist's page
+  (passed in the simulator's scripted test). Sort Playlists by Date Added, Date Modified and Duration
+  places Shared Playlists among the others, a rename or an added song moves one to the top of Date
+  Modified, and a playlist cached before the change ("high-fly") sorts by its real dates. The sorts are
+  covered by a unit test only.
 
 ## Stats: Deep Cuts and Taste vs the Charts
 

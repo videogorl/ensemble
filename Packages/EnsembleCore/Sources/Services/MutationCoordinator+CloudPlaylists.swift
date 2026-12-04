@@ -13,12 +13,12 @@ extension MutationCoordinator {
 
     static let couldNotConfirmMessage = "Couldn’t confirm the change. Your Shared Playlists will refresh to show what iCloud has."
 
-    /// Creates the playlist and adds `tracks` to it. True when the playlist exists.
+    /// Creates the playlist and adds `tracks` to it. The new playlist's ID when it exists.
     public func createCloudPlaylist(
         title: String, tracks: [Track], service: CloudPlaylistService, generation: Int
-    ) async -> Bool {
+    ) async -> CloudPlaylistID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+        guard !title.isEmpty else { return nil }
         do {
             switch try await service.create(title: title, generation: generation) {
             case let .saved(id):
@@ -29,7 +29,7 @@ extension MutationCoordinator {
                         tracks, id: id, title: title, service: service, generation: generation, created: true
                     )
                 }
-                return true
+                return id
             case .rejected:
                 show(.error, CloudIcon.failure, "Could not create playlist", "iCloud didn’t accept the playlist.", key: "cloud-create-error")
             case .unknown:
@@ -38,7 +38,7 @@ extension MutationCoordinator {
         } catch {
             showCloudFailure("Could not create playlist", error, key: "cloud-create-error")
         }
-        return false
+        return nil
     }
 
     public func renameCloudPlaylist(

@@ -269,7 +269,7 @@ public struct PlaylistsView: View {
             ), presenting: sharedCreate) { request in
                 TextField("Playlist name", text: $sharedCreateName)
                 Button("Cancel", role: .cancel) {}
-                Button("Create") { createSharedPlaylist(named: sharedCreateName, generation: request.generation) }
+                Button("Create") { createSharedPlaylist(named: sharedCreateName, generation: request.generation, opensIt: true) }
                     .disabled(sharedCreateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } message: { _ in
                 Text("Kept in iCloud on all your devices, with songs from any source.")
@@ -424,14 +424,17 @@ public struct PlaylistsView: View {
         }
     }
 
-    private func createSharedPlaylist(named title: String, generation: Int) {
+    /// - Parameter opensIt: the name prompt opens the new playlist's page. The filter's create row leaves the
+    ///   list in place, where the new row takes the create rows' place.
+    private func createSharedPlaylist(named title: String, generation: Int, opensIt: Bool = false) {
         guard !isCreatingShared else { return }
         isCreatingShared = true
         Task {
             defer { isCreatingShared = false }
-            _ = await deps.mutationCoordinator.createCloudPlaylist(
+            let id = await deps.mutationCoordinator.createCloudPlaylist(
                 title: title, tracks: [], service: deps.cloudPlaylistService, generation: generation
             )
+            if let id, opensIt { navigationCoordinator.route(to: .cloudPlaylist(id: id)) }
         }
     }
 

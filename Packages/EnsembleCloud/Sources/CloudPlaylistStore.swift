@@ -6,6 +6,11 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
     public let title: String?
     public let itemCount: Int
     public let isNewerSchema: Bool
+    /// For sorting. `modifiedAt` is the latest change iCloud reported to the playlist or one of its songs;
+    /// removing a song does not move it. Nil in an index written before these were kept.
+    public let createdAt: Date?
+    public let modifiedAt: Date?
+    public let duration: TimeInterval
     let share: CloudPlaylistShareInfo?
 
     /// The owner for a private playlist. For a joined one, as the share reports it for this
@@ -15,16 +20,24 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
     public var sharedWith: Int { share?.sharedWith ?? 0 }
     public var ownerName: String? { share?.ownerName }
 
-    init(id: CloudPlaylistID, title: String?, itemCount: Int, isNewerSchema: Bool, share: CloudPlaylistShareInfo?) {
+    init(
+        id: CloudPlaylistID, title: String?, itemCount: Int, isNewerSchema: Bool, share: CloudPlaylistShareInfo?,
+        createdAt: Date? = nil, modifiedAt: Date? = nil, duration: TimeInterval = 0
+    ) {
         self.id = id
         self.title = title
         self.itemCount = itemCount
         self.isNewerSchema = isNewerSchema
         self.share = share
+        self.createdAt = createdAt
+        self.modifiedAt = modifiedAt
+        self.duration = duration
     }
 
     // Stage 1 wrote `zoneName` and no owner or share; those files still decode.
-    private enum CodingKeys: String, CodingKey { case zoneName, owner, title, itemCount, isNewerSchema, share }
+    private enum CodingKeys: String, CodingKey {
+        case zoneName, owner, title, itemCount, isNewerSchema, share, createdAt, modifiedAt, duration
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -37,6 +50,9 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
         itemCount = try values.decode(Int.self, forKey: .itemCount)
         isNewerSchema = try values.decode(Bool.self, forKey: .isNewerSchema)
         share = try values.decodeIfPresent(CloudPlaylistShareInfo.self, forKey: .share)
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
+        modifiedAt = try values.decodeIfPresent(Date.self, forKey: .modifiedAt)
+        duration = try values.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -47,6 +63,9 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
         try values.encode(itemCount, forKey: .itemCount)
         try values.encode(isNewerSchema, forKey: .isNewerSchema)
         try values.encodeIfPresent(share, forKey: .share)
+        try values.encodeIfPresent(createdAt, forKey: .createdAt)
+        try values.encodeIfPresent(modifiedAt, forKey: .modifiedAt)
+        try values.encode(duration, forKey: .duration)
     }
 }
 
@@ -246,7 +265,11 @@ public actor CloudPlaylistStore {
         let rows = ticket.folder.map { folder in
             CloudPlaylistDatabase.allCases.flatMap { database in
                 let index = loadIndex(folder, database)
-                return index.zones.filter { index.work[$0.key] != .delete }.values.map(\.summary)
+                return index.zones.filter { index.work[$0.key] != .delete }.values.map { zone in
+                    // An entry saved before the dates were kept takes them from its file until its next save.
+                    guard zone.summary.createdAt == nil, !zone.summary.isNewerSchema else { return zone.summary }
+                    return files.loadFile(zone.summary.id, folder: folder)?.summary ?? zone.summary
+                }
             }
                 .sorted { ($0.id.zoneName, $0.id.owner ?? "") < ($1.id.zoneName, $1.id.owner ?? "") }
         } ?? []
@@ -1126,6 +1149,7 @@ public actor CloudPlaylistStore {
 
     private static func apply(_ record: CKRecord, name: String, to file: inout CloudPlaylistFile) {
         file.apply(decode(record), name: name)
+        if let date = record.modificationDate, date > file.modifiedAt ?? .distantPast { file.modifiedAt = date }
     }
 
     private static func matches(_ record: CKRecord, _ item: CloudPlaylistItem) -> Bool {
