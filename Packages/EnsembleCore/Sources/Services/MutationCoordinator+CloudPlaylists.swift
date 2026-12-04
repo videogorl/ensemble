@@ -48,6 +48,7 @@ extension MutationCoordinator {
         guard !title.isEmpty else { return false }
         do {
             try await service.rename(id: id, title: title, generation: generation)
+            syncCoordinator.renameLastPlaylistTarget(id: id.playlistRowID, sourceCompositeKey: nil, title: title)
             show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(id.scopedZoneName)")
             return true
         } catch {
@@ -122,6 +123,7 @@ extension MutationCoordinator {
                 show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
                 return false
             }
+            syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: title))
             let notAdded = items.count - added
             let heading = created ? "Created \(title)" : "Added to \(title)"
             let count = added == 1 ? "1 song added." : "\(added) songs added."

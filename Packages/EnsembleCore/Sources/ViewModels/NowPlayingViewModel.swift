@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleSupport
 import Foundation
 import SwiftUI
@@ -18,6 +19,11 @@ public struct LastPlaylistTarget: Equatable, Sendable, Codable {
     public let id: String
     public let title: String
     public let sourceCompositeKey: String?
+
+    /// A Shared Playlist target is kept as pins keep one: its row ID and no source key.
+    public var cloudPlaylistID: CloudPlaylistID? {
+        sourceCompositeKey == nil ? Playlist(id: id, key: Playlist.cloudPlaylistKey, title: title).cloudPlaylistID : nil
+    }
 }
 
 public enum PlaylistActionError: LocalizedError {
@@ -215,6 +221,7 @@ public final class NowPlayingViewModel {
     var trackRatingStoreHandlerForTesting: ((Track, Int) async throws -> Void)?
 
     @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private let cloudPlaylistService: CloudPlaylistService?
 
     public init(
         playbackService: PlaybackServiceProtocol,
@@ -229,9 +236,11 @@ public final class NowPlayingViewModel {
         artworkLoader: ArtworkLoaderProtocol,
         foregroundWorkScheduler: ForegroundWorkScheduling,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.cloudPlaylistService = cloudPlaylistService
         self.playbackService = playbackService
         self.syncCoordinator = syncCoordinator
         self.libraryRepository = libraryRepository
@@ -1450,6 +1459,9 @@ public final class NowPlayingViewModel {
         guard let target = syncCoordinator.lastPlaylistTarget(forServerSourceKey: serverSourceKey) else {
             return nil
         }
+        if target.cloudPlaylistID != nil {
+            return cloudPlaylistService.flatMap { Self.currentSharedTarget(target, service: $0, isOffline: syncCoordinator.isOffline) }
+        }
         do {
             let playlists = try await loadPlaylists(forServerSourceKey: serverSourceKey)
             return playlists.first { $0.id == target.id }
@@ -1459,9 +1471,29 @@ public final class NowPlayingViewModel {
     }
 
     public func lastPlaylistTarget(for tracks: [Track]) -> LastPlaylistTarget? {
-        syncCoordinator.lastPlaylistTarget(
+        guard let target = syncCoordinator.lastPlaylistTarget(
             forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks)
-        )
+        ) else { return nil }
+        guard target.cloudPlaylistID != nil else { return target }
+        return cloudPlaylistService
+            .flatMap { Self.currentSharedTarget(target, service: $0, isOffline: syncCoordinator.isOffline) }
+            .map { LastPlaylistTarget(id: $0.id, title: $0.title, sourceCompositeKey: nil) }
+    }
+
+    /// A Shared Playlist target as the list has it now, with its current title. Nil when it is gone, can't be
+    /// edited, or there is no connection: the shortcut is then not offered.
+    static func currentSharedTarget(_ target: LastPlaylistTarget, service: CloudPlaylistService, isOffline: Bool) -> Playlist? {
+        guard !isOffline, let id = target.cloudPlaylistID, service.editBlockedReason(forPlaylist: id) == nil,
+              let summary = service.playlists.first(where: { $0.id == id }) else { return nil }
+        return Playlist(cloudPlaylist: summary)
+    }
+
+    /// The recent-playlist shortcut for a Shared Playlist: the picker's add, under the current account.
+    public func addToSharedPlaylist(_ tracks: [Track], _ playlist: Playlist) async {
+        guard let id = playlist.cloudPlaylistID, let service = cloudPlaylistService, let generation = service.generation else {
+            return
+        }
+        await mutationCoordinator.addToCloudPlaylist(tracks, id: id, title: playlist.title, service: service, generation: generation)
     }
 
     public func compatibleTrackCount(_ tracks: [Track], for playlist: Playlist) -> Int {

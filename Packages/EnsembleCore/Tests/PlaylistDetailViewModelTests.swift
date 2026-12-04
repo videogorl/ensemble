@@ -1120,6 +1120,36 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         }
     }
 
+    /// The recent-playlist shortcut: today's saved targets still decode, a Shared Playlist becomes the target for
+    /// any server's songs, resolves with its current name, and is not offered when gone or offline.
+    func testRecentSharedPlaylistTargetDecodesOldValuesResolvesAndIsDroppedWhenGone() async throws {
+        let saved = try JSONDecoder().decode(
+            [String: LastPlaylistTarget].self,
+            from: Data(#"{"plex:a":{"id":"42","title":"Mix","sourceCompositeKey":"plex:a"}}"#.utf8)
+        )
+        XCTAssertEqual(saved["plex:a"]?.title, "Mix")
+        XCTAssertNil(saved["plex:a"]?.cloudPlaylistID)
+        XCTAssertNil(LastPlaylistTarget(id: "42", title: "Mix", sourceCompositeKey: nil).cloudPlaylistID)
+
+        try await withSharedPlaylist { model, _, _, _, _, _, _, _ in
+            let id = model.playlistID
+            let syncCoordinator = makeSyncCoordinator()
+            let server = makePlaylist(id: "server", title: "Server")
+            syncCoordinator.rememberLastPlaylistTarget(server)
+            syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: "Old name"))
+            let target = try XCTUnwrap(syncCoordinator.lastPlaylistTarget(forServerSourceKey: server.sourceCompositeKey))
+            XCTAssertEqual(target.cloudPlaylistID, id)
+
+            let resolved = NowPlayingViewModel.currentSharedTarget(target, service: model.service, isOffline: false)
+            XCTAssertEqual(resolved?.cloudPlaylistID, id)
+            XCTAssertEqual(resolved?.title, "Shared")
+            XCTAssertNil(NowPlayingViewModel.currentSharedTarget(target, service: model.service, isOffline: true))
+            let gone = LastPlaylistTarget(id: UUID().uuidString, title: "Gone", sourceCompositeKey: nil)
+            XCTAssertNil(NowPlayingViewModel.currentSharedTarget(gone, service: model.service, isOffline: false))
+            syncCoordinator.rememberLastPlaylistTarget(server) // Leave no Shared target in the shared defaults.
+        }
+    }
+
     func testSharedPlaylistPinResolvesUnmergedAndAnUnknownOneStaysSaved() async throws {
         try await withSharedPlaylist { model, _, _, account, visibility, _, _, _ in
             let sourceKey = "plex:account-1:server-1:lib-1"

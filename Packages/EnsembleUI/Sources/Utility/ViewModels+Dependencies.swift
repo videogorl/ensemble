@@ -19,7 +19,8 @@ public extension NowPlayingViewModel {
             artworkLoader: dependencies.artworkLoader,
             foregroundWorkScheduler: dependencies.foregroundWorkScheduler,
             hiddenMediaStore: dependencies.hiddenMediaStore,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
     }
 }

@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -2552,9 +2553,8 @@ public final class SyncCoordinator {
 
     /// Keeps the "Add to <playlist>" quick action's name in step with a rename of its playlist.
     public func renameLastPlaylistTarget(id: String, sourceCompositeKey: String?, title: String) {
-        guard let sourceCompositeKey else { return }
         let renamed = LastPlaylistTarget(id: id, title: title, sourceCompositeKey: sourceCompositeKey)
-        if lastPlaylistTargetsByServer[sourceCompositeKey]?.id == id {
+        if let sourceCompositeKey, lastPlaylistTargetsByServer[sourceCompositeKey]?.id == id {
             lastPlaylistTargetsByServer[sourceCompositeKey] = renamed
             Self.saveLastPlaylistTargetsByServer(lastPlaylistTargetsByServer)
         }
@@ -2598,6 +2598,8 @@ public final class SyncCoordinator {
     }
 
     public func lastPlaylistTarget(forServerSourceKey serverSourceKey: String?) -> LastPlaylistTarget? {
+        // A Shared Playlist takes songs from any source, so the most recent one wins over a server's own.
+        if let lastPlaylistTarget, lastPlaylistTarget.cloudPlaylistID != nil { return lastPlaylistTarget }
         guard let serverSourceKey else { return lastPlaylistTarget }
         if let target = lastPlaylistTargetsByServer[serverSourceKey] {
             return target

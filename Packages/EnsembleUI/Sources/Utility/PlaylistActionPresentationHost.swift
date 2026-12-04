@@ -65,6 +65,8 @@ public enum PlaylistActionPresentationHost {
         nowPlayingVM: NowPlayingViewModel
     ) -> String? {
         guard let target = nowPlayingVM.lastPlaylistTarget(for: tracks) else { return nil }
+        // A Shared Playlist takes any song.
+        if target.cloudPlaylistID != nil { return target.title }
         return nowPlayingVM.compatibleTrackCount(
             tracks,
             forServerSourceKey: target.sourceCompositeKey
@@ -77,6 +79,7 @@ public enum PlaylistActionPresentationHost {
         nowPlayingVM: NowPlayingViewModel
     ) -> String? {
         guard let target else { return nil }
+        if target.cloudPlaylistID != nil { return target.title }
         return nowPlayingVM.compatibleTrackCount(tracks, for: target) > 0 ? target.title : nil
     }
 
@@ -94,7 +97,7 @@ public enum PlaylistActionPresentationHost {
         guard recentPlaylistTitle(for: tracks, nowPlayingVM: nowPlayingVM) != nil else { return }
         Task {
             guard let playlist = await nowPlayingVM.resolveLastPlaylistTarget(for: tracks) else { return }
-            _ = try? await nowPlayingVM.addTracks(tracks, to: playlist)
+            await add(tracks, to: playlist, nowPlayingVM: nowPlayingVM)
         }
     }
 
@@ -105,8 +108,14 @@ public enum PlaylistActionPresentationHost {
     ) {
         guard recentPlaylistTitle(for: tracks, target: target, nowPlayingVM: nowPlayingVM) != nil,
               let target else { return }
-        Task {
-            _ = try? await nowPlayingVM.addTracks(tracks, to: target)
+        Task { await add(tracks, to: target, nowPlayingVM: nowPlayingVM) }
+    }
+
+    private static func add(_ tracks: [Track], to playlist: Playlist, nowPlayingVM: NowPlayingViewModel) async {
+        if playlist.cloudPlaylistID != nil {
+            await nowPlayingVM.addToSharedPlaylist(tracks, playlist)
+        } else {
+            _ = try? await nowPlayingVM.addTracks(tracks, to: playlist)
         }
     }
 }
