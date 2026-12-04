@@ -10,6 +10,7 @@ extension StatsIdentifiers {
     static let highlightsSound = "stats.highlights.sound"
     static let highlightsShare = "stats.highlights.share"
     static let highlightsSharePage = "stats.highlights.sharePage"
+    static let highlightsPageTitle = "stats.highlights.pageTitle"
     static let highlightsPause = "stats.highlights.pause"
     static let highlightsPlayTopSongs = "stats.highlights.playTopSongs"
     static func highlightsPage(_ name: String) -> String { "stats.highlights.page.\(name)" }
@@ -219,6 +220,8 @@ private struct ReelProgressBars: View {
     let count: Int
     let index: Int
     @Binding var timer: ReelPageTimer
+    /// Tapping a bar jumps to its page.
+    let select: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 4) {
@@ -233,6 +236,11 @@ private struct ReelProgressBars: View {
                         }
                     }
                     .frame(height: 3)
+                    // A taller touch area than the bar, without moving the row below.
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(page) }
+                    .padding(.vertical, -12)
             }
         }
         .accessibilityHidden(true)
@@ -576,14 +584,23 @@ struct HighlightsReelView: View {
 
     private var topBar: some View {
         VStack(spacing: EnsembleDesign.Spacing.sm) {
-            ReelProgressBars(count: pages.count, index: index, timer: $timer)
+            ReelProgressBars(count: pages.count, index: index, timer: $timer) { go($0 - index) }
                 // Dimmed while the page is held or paused.
                 .opacity(isPaused || isHolding ? 0.45 : 1)
                 .animation(.easeOut(duration: 0.2), value: isPaused || isHolding)
                 .padding(.horizontal, EnsembleDesign.Spacing.lg)
             ReelGlassGroup {
                 HStack(spacing: 0) {
-                    Spacer()
+                    Text(Self.title(of: pages[index], in: reel))
+                        .font(.headline.weight(.bold))
+                        .textCase(.uppercase)
+                        .foregroundColor(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.leading, EnsembleDesign.Spacing.sm)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(StatsIdentifiers.highlightsPageTitle)
+                    Spacer(minLength: EnsembleDesign.Spacing.sm)
                     ReelIconButton(systemImage: "square.and.arrow.up", label: "Share This Page", isDimmed: !canSharePage) { sharePage() }
                         .disabled(!canSharePage)
                         .accessibilityIdentifier(StatsIdentifiers.highlightsSharePage)

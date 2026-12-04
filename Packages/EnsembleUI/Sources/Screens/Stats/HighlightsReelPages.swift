@@ -177,6 +177,8 @@ struct HighlightsMosaic: View {
     private static let columns = 7
     private static let spacing: CGFloat = 8
 
+    private var drifts: Bool { !still && !reduceMotion }
+
     /// The covers the mosaic draws, albums first, then artists.
     static func entries(in reel: HighlightReel) -> [StatsEntry] {
         reel.mosaicEntries.filter { reelHasCover(StatsRankingKind($0.kind), $0, in: reel) }
@@ -200,7 +202,12 @@ struct HighlightsMosaic: View {
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
-                .offset(x: drifting ? -tile * 0.3 : tile * 0.3, y: drifting ? tile * 0.15 : -tile * 0.15)
+                // The endless drift animates this offset and nothing else. Started with `withAnimation`, it also took
+                // hold of the covers' sizes as they were laid out, so each image crept towards its frame for 18 s
+                // while its shape stood still.
+                .animation(drifts ? .easeInOut(duration: 18).repeatForever(autoreverses: true) : nil) { grid in
+                    grid.offset(x: drifting ? -tile * 0.3 : tile * 0.3, y: drifting ? tile * 0.15 : -tile * 0.15)
+                }
                 .rotationEffect(.degrees(-8))
                 .scaleEffect(1.25)
                 .brightness(-0.2)
@@ -213,8 +220,7 @@ struct HighlightsMosaic: View {
             .onAppear {
                 guard !still else { return }
                 withAnimation(.easeOut(duration: 0.8)) { revealed = true }
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 18).repeatForever(autoreverses: true)) { drifting = true }
+                drifting = drifts
             }
         }
     }
@@ -437,14 +443,14 @@ struct HighlightsPageView: View {
             }
         case .busiestParts:
             if let unit = reel.partUnit, let lead = reel.busiestParts.first {
-                eyebrow(ReelPartName.busiestTitle(unit)).modifier(piece(0))
+                pageName(ReelPartName.busiestTitle(unit)).modifier(piece(0))
                 title(ReelPartName.long(lead, unit: unit)).modifier(piece(1))
                 detail(Self.minutes(lead.seconds)).modifier(piece(2))
                 if runners > 0 { partBars(unit: unit, width: width).modifier(piece(3)) }
             }
         case .artist:
             if let lead = reel.topArtist {
-                eyebrow("Top Artist").modifier(piece(0))
+                pageName("Top Artist").modifier(piece(0))
                 if size > 0 {
                     let side = min(size * 1.3, width)
                     ReelOrbit(artists: reel.orbitArtists, total: snapshot.totalSeconds, covers: covers, still: still)
@@ -457,7 +463,7 @@ struct HighlightsPageView: View {
             }
         case .song:
             if let lead = reel.topSong {
-                eyebrow("Top Song").modifier(piece(0))
+                pageName("Top Song").modifier(piece(0))
                 if size > 0 { artwork(lead, dimension: size).modifier(piece(1, scales: true)) }
                 title(lead.title).modifier(piece(2))
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(lead.plays)) · \(Self.minutes(lead.seconds))")
@@ -466,7 +472,7 @@ struct HighlightsPageView: View {
             }
         case .album:
             if let lead = reel.topAlbum {
-                eyebrow("Top Album").modifier(piece(0))
+                pageName("Top Album").modifier(piece(0))
                 if size > 0 { artwork(lead, dimension: size).modifier(piece(1, scales: true)) }
                 title(lead.title).modifier(piece(2))
                 detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(Self.minutes(lead.seconds))").modifier(piece(3))
@@ -474,7 +480,7 @@ struct HighlightsPageView: View {
             }
         case .byPart(let kind):
             if let unit = reel.partUnit, let tiles = reel.partTiles[kind] {
-                eyebrow(ReelPartName.byPartTitle(kind, unit: unit)).modifier(piece(0))
+                pageName(ReelPartName.byPartTitle(kind, unit: unit)).modifier(piece(0))
                 if artworkSize > 0 {
                     partGrid(tiles, kind: kind, unit: unit, width: width, maxArtwork: artworkSize * 0.55)
                 } else {
@@ -485,7 +491,7 @@ struct HighlightsPageView: View {
             // The big number has one job; the caption says what it counts unless the line says so, and the line
             // under them is the payoff: who or when.
             let line = Self.payoff(of: card)
-            eyebrow(card.kind.label).modifier(piece(0))
+            pageName(card.kind.label).modifier(piece(0))
             if runners > 0, size > 0, let entry = card.featuredEntry, hasCover(entry) {
                 artwork(entry, dimension: min(size * 0.6, width)).modifier(piece(1, scales: true))
             }
@@ -574,6 +580,12 @@ struct HighlightsPageView: View {
     }
 
     // MARK: Pieces
+
+    /// A page's name. The live reel shows it in the top bar beside the buttons, so only a shared still draws it here.
+    @ViewBuilder
+    private func pageName(_ text: String) -> some View {
+        if still { eyebrow(text) }
+    }
 
     private func eyebrow(_ text: String) -> some View {
         Text(text)
