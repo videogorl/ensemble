@@ -2271,12 +2271,22 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
 The mixer tap delivered 100 ms chunks, and the feed read one chunk behind. A test program using the same feed on
 Minibar's speakers saw a 2 kHz burst 113 ms after it was played with the tap, and 24 ms after with each ~11 ms output
 render cycle (the rest is half the FFT window). The band levels were the same both ways. Minibar's output buffers
-are interleaved, so that path ran; planar buffers did not. On Minibar (muted), the macOS app played Foxglove Through
-The Clearcut (Acoustic) and Aurora read live audio throughout, with band peaks of 0.82 to 0.98. Owed:
+are interleaved, so that path ran; planar buffers did not.
+
+A temporary probe then logged each output block's loudness at the time it is heard and Aurora's drawn level at each
+Metal frame. Cross-correlating the two gives the delay from sound to picture, not counting the display's own latency.
+The delay held steady across 10 s windows:
+
+- Mac (Minibar, muted, Foxglove Through The Clearcut (Acoustic)): 62–80 ms, about 64 ms over the minute.
+- iPhone SE (same song, volume 0, Aurora behind the mini player): 80–104 ms, about 90 ms. Render cycles there are
+  ~21 ms. The RemoteIO render notification delivers Float32 that the feed accepts.
+- Apple TV simulator (seeded WAV, Now Playing with Aurora): 66–68 ms.
+
+The rest of the delay is the 30 Hz band update, Aurora's 15 ms attack, and its 30 fps drawing, which this change
+left alone. Owed:
 
 - Mac, by eye and ear: Aurora moves with each guitar strum in that song, not after it.
-- iPhone: the same song on the speaker. Aurora still moves (the RemoteIO render notification and its format are
-  untested) and stays on the beat. Felicity, not an agent: Bluetooth headphones, where output latency is large.
-- Mac and iPhone: the classic visualizer stays on the beat. Switching output mid-song (speakers to headphones) keeps
-  both visuals moving.
-- Apple TV: Aurora still moves.
+- Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large.
+- Mac and iPhone: the classic Now Playing visualizer stays on the beat (it reads the same feed; only Aurora was measured).
+- Mac and iPhone: switching output mid-song (speakers to headphones) keeps both visuals moving and on the beat.
+- A physical Apple TV over HDMI; only the simulator ran.
