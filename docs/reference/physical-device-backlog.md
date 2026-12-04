@@ -2266,7 +2266,7 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
   the artist names under them; no gap above the album.
 
 
-## Aurora on the beat: output render cycles instead of the mixer tap (2026-12-04, `fix/aurora-audio-latency`)
+## Aurora on the beat: output render cycles, a centred window and 60 fps (2026-12-04, `fix/aurora-audio-latency`)
 
 The mixer tap delivered 100 ms chunks, and the feed read one chunk behind. A test program using the same feed on
 Minibar's speakers saw a 2 kHz burst 113 ms after it was played with the tap, and 24 ms after with each ~11 ms output
@@ -2282,8 +2282,17 @@ The delay held steady across 10 s windows:
   ~21 ms. The RemoteIO render notification delivers Float32 that the feed accepts.
 - Apple TV simulator (seeded WAV, Now Playing with Aurora): 66–68 ms.
 
-The rest of the delay is the 30 Hz band update, Aurora's 15 ms attack, and its 30 fps drawing, which this change
-left alone. Owed:
+Then Aurora moved to 60 Hz updates and 60 fps drawing, and the feed now centres its analysis window on the sample
+being heard instead of ending it there. Output is rendered ahead of being heard, so those samples are usually
+already in. Measured the same way:
+
+- Mac: 22 ms (18–26 ms per window). App CPU stayed at about 17% at 30 and at 60 fps.
+- iPhone SE: 16 ms (10–28 ms), a steady 60 fps over 97 s, with no thermal or Low Power lines.
+
+On the Mac, 60 fps alone gave 50 ms and a 5 ms attack only 2 ms more, so the attack stays at 15 ms. Owed:
+
+- iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on at 60 fps.
+- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload at 60 fps (see known-issues).
 
 - Mac, by eye and ear: Aurora moves with each guitar strum in that song, not after it.
 - Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large.

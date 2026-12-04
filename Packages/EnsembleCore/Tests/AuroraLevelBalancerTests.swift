@@ -10,7 +10,7 @@ final class AuroraLevelBalancerTests: XCTestCase {
             _ = balancer.balance(Array(repeating: 0.05, count: LiveFrequencyBands.bandCount))
             let first = balancer.balance(Array(repeating: level, count: LiveFrequencyBands.bandCount))
             XCTAssertEqual(first[12], level, accuracy: 0.001, "A sudden rise should start at full strength")
-            for _ in 0..<600 {
+            for _ in 0..<Int(LiveFrequencyBands.framesPerSecond * 20) {
                 output = balancer.balance(Array(repeating: level, count: LiveFrequencyBands.bandCount))
             }
             XCTAssertEqual(output[12], settledLevel, accuracy: 0.01)

@@ -6,11 +6,11 @@ import QuartzCore
 
 /// Recent mixed playback output for full-screen visualizers.
 ///
-/// The playback engine copies each render cycle of its output (about 10 ms) only
+/// The playback engine copies each render cycle of its output (10 to 20 ms) only
 /// while at least one reader is active, so the feed costs nothing when no
-/// visualizer is on screen. Readers play the samples out on the host clock, one
-/// render cycle behind, so motion stays smooth between deliveries. A mixer tap
-/// would deliver 100 ms chunks and leave visuals a tenth of a second late.
+/// visualizer is on screen. Readers get the window centred on the sample being
+/// heard, on the host clock. A mixer tap would deliver 100 ms chunks and leave
+/// visuals a tenth of a second late.
 public final class LiveAudioFeed: @unchecked Sendable {
     private struct State {
         var samples: [Float] = []
@@ -19,7 +19,6 @@ public final class LiveAudioFeed: @unchecked Sendable {
         var sampleRate: Double = 44_100
         /// Host time, in seconds, at which `writtenCount` is heard.
         var writtenEndHostSeconds: Double = 0
-        var chunkDuration: Double = 0.01
         var outputLatency: Double = 0
         var lastIngestSeconds: Double = -.infinity
     }
@@ -107,7 +106,6 @@ public final class LiveAudioFeed: @unchecked Sendable {
                 }
             }
             state.writtenCount += frameCount
-            state.chunkDuration = chunkDuration
             let startHostSeconds = hostTime.map { AVAudioTime.seconds(forHostTime: $0) } ?? now
             state.writtenEndHostSeconds = startHostSeconds + chunkDuration
             state.lastIngestSeconds = now
@@ -125,9 +123,10 @@ public final class LiveAudioFeed: @unchecked Sendable {
                   state.writtenCount >= length,
                   now - state.lastIngestSeconds < Self.silenceTimeout else { return false }
 
-            // Play out one chunk behind the newest delivery so reads never run dry.
-            let heardSeconds = now - state.outputLatency - state.chunkDuration
-            let offsetFromEnd = Int(((state.writtenEndHostSeconds - heardSeconds) * state.sampleRate).rounded())
+            // Centre the window on the sample being heard now. Output is rendered ahead of being
+            // heard, so those samples are usually here; when they aren't, read the newest ones.
+            let windowEndSeconds = now - state.outputLatency + Double(length) / 2 / state.sampleRate
+            let offsetFromEnd = Int(((state.writtenEndHostSeconds - windowEndSeconds) * state.sampleRate).rounded())
             let oldestEnd = max(length, state.writtenCount - Self.capacity + length)
             let endIndex = min(state.writtenCount, max(oldestEnd, state.writtenCount - offsetFromEnd))
 

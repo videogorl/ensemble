@@ -230,7 +230,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
         view.framebufferOnly = true
         view.enableSetNeedsDisplay = false
         view.isPaused = true
-        view.preferredFramesPerSecond = 30
+        view.preferredFramesPerSecond = 60
         #if canImport(UIKit)
         view.autoResizeDrawable = false
         #endif
@@ -351,7 +351,7 @@ final class AuroraMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     private func framesPerSecond(for interval: Double) -> Int {
-        guard interval > 0 else { return 30 }
+        guard interval > 0 else { return 60 }
         return max(15, min(60, Int((1.0 / interval).rounded())))
     }
 
