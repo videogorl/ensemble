@@ -37,12 +37,12 @@ struct AuroraLevelBalancer {
 /// Publishes Aurora's 24 frequency bands from the audio actually playing.
 ///
 /// Reads the playback engine's live PCM tap (`LiveAudioFeed`), so it behaves the
-/// same for streams, cached files, seeks and first play. The tap and the 30 Hz
+/// same for streams, cached files, seeks and first play. The tap and the 60 Hz
 /// timer run only while an Aurora surface is visible.
 @MainActor
 final class LiveFrequencyBands {
     nonisolated static let bandCount = 24
-    nonisolated static let framesPerSecond = 30.0
+    nonisolated static let framesPerSecond = 60.0
     /// Lifts the live spectrum to the level Aurora's shaping was tuned for.
     private static let responseExponent = 0.7
     private static let gain = 1.35

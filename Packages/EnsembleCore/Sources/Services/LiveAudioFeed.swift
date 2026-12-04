@@ -6,10 +6,11 @@ import QuartzCore
 
 /// Recent mixed playback output for full-screen visualizers.
 ///
-/// The playback engine taps its main mixer only while at least one reader is
-/// active, so the feed costs nothing when no visualizer is on screen. Tap
-/// buffers arrive in chunks of 100 ms or more; readers play them out on the
-/// host clock, one chunk behind, so motion stays smooth between deliveries.
+/// The playback engine copies each render cycle of its output (10 to 20 ms) only
+/// while at least one reader is active, so the feed costs nothing when no
+/// visualizer is on screen. Readers get the window centred on the sample being
+/// heard, on the host clock. A mixer tap would deliver 100 ms chunks and leave
+/// visuals a tenth of a second late.
 public final class LiveAudioFeed: @unchecked Sendable {
     private struct State {
         var samples: [Float] = []
@@ -18,10 +19,8 @@ public final class LiveAudioFeed: @unchecked Sendable {
         var sampleRate: Double = 44_100
         /// Host time, in seconds, at which `writtenCount` is heard.
         var writtenEndHostSeconds: Double = 0
-        var chunkDuration: Double = 0.1
         var outputLatency: Double = 0
         var lastIngestSeconds: Double = -.infinity
-        var mixBuffer: [Float] = []
     }
 
     /// About 2.7 s at 48 kHz, enough to cover AirPlay output latency.
@@ -59,54 +58,55 @@ public final class LiveAudioFeed: @unchecked Sendable {
         onCaptureChanged?(capturing)
     }
 
-    func setOutputLatency(_ latency: TimeInterval) {
-        state.withLockUnchecked { $0.outputLatency = max(0, latency) }
+    /// Describes the output the render notifications deliver: its sample rate and how long after
+    /// a render cycle's timestamp it is heard.
+    func setOutput(sampleRate: Double, latency: TimeInterval) {
+        state.withLockUnchecked { state in
+            state.sampleRate = sampleRate
+            state.outputLatency = max(0, latency)
+        }
     }
 
-    /// Appends a tap buffer, mixed to mono. Called on the engine's tap thread.
-    func ingest(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime) {
-        guard let channels = buffer.floatChannelData else { return }
-        let frameCount = Int(buffer.frameLength)
-        let channelCount = Int(buffer.format.channelCount)
-        guard frameCount > 0, channelCount > 0 else { return }
-        let sampleRate = buffer.format.sampleRate
+    /// Appends one render cycle of Float32 output, mixed to mono. Called on the audio render
+    /// thread, so it neither allocates nor waits on anything but the brief state lock.
+    func ingest(_ bufferList: UnsafeMutableAudioBufferListPointer, frameCount: Int, hostTime: UInt64?) {
+        guard frameCount > 0, frameCount <= Self.capacity else { return }
+        var channelCount = 0
+        for buffer in bufferList {
+            let channels = Int(buffer.mNumberChannels)
+            guard buffer.mData != nil,
+                  Int(buffer.mDataByteSize) >= frameCount * channels * MemoryLayout<Float>.size else { return }
+            channelCount += channels
+        }
+        guard channelCount > 0 else { return }
         let now = CACurrentMediaTime()
-        let chunkDuration = Double(frameCount) / sampleRate
-        let startHostSeconds = time.isHostTimeValid
-            ? AVAudioTime.seconds(forHostTime: time.hostTime)
-            : now - chunkDuration
 
         state.withLockUnchecked { state in
             guard state.samples.count == Self.capacity else { return }
-            if state.mixBuffer.count < frameCount {
-                state.mixBuffer = [Float](repeating: 0, count: frameCount)
-            }
-            state.mixBuffer.withUnsafeMutableBufferPointer { mix in
-                let mixBase = mix.baseAddress!
-                memcpy(mixBase, channels[0], frameCount * MemoryLayout<Float>.size)
-                for channel in 1..<max(1, channelCount) {
-                    vDSP_vadd(mixBase, 1, channels[channel], 1, mixBase, 1, vDSP_Length(frameCount))
-                }
-                if channelCount > 1 {
-                    var scale = 1 / Float(channelCount)
-                    vDSP_vsmul(mixBase, 1, &scale, mixBase, 1, vDSP_Length(frameCount))
-                }
-                state.samples.withUnsafeMutableBufferPointer { ring in
-                    var remaining = frameCount
-                    var source = mixBase
-                    var writeIndex = state.writtenCount % Self.capacity
-                    while remaining > 0 {
-                        let run = min(remaining, Self.capacity - writeIndex)
-                        memcpy(ring.baseAddress! + writeIndex, source, run * MemoryLayout<Float>.size)
-                        remaining -= run
-                        source += run
-                        writeIndex = (writeIndex + run) % Self.capacity
+            let chunkDuration = Double(frameCount) / state.sampleRate
+            state.samples.withUnsafeMutableBufferPointer { ring in
+                var written = 0
+                var writeIndex = state.writtenCount % Self.capacity
+                while written < frameCount {
+                    let run = min(frameCount - written, Self.capacity - writeIndex)
+                    let destination = ring.baseAddress! + writeIndex
+                    vDSP_vclr(destination, 1, vDSP_Length(run))
+                    // Interleaved buffers hold several channels each; planar ones hold one.
+                    for buffer in bufferList {
+                        let stride = Int(buffer.mNumberChannels)
+                        let samples = buffer.mData!.assumingMemoryBound(to: Float.self) + written * stride
+                        for channel in 0..<stride {
+                            vDSP_vadd(destination, 1, samples + channel, vDSP_Stride(stride), destination, 1, vDSP_Length(run))
+                        }
                     }
+                    var scale = 1 / Float(channelCount)
+                    vDSP_vsmul(destination, 1, &scale, destination, 1, vDSP_Length(run))
+                    written += run
+                    writeIndex = (writeIndex + run) % Self.capacity
                 }
             }
             state.writtenCount += frameCount
-            state.sampleRate = sampleRate
-            state.chunkDuration = chunkDuration
+            let startHostSeconds = hostTime.map { AVAudioTime.seconds(forHostTime: $0) } ?? now
             state.writtenEndHostSeconds = startHostSeconds + chunkDuration
             state.lastIngestSeconds = now
         }
@@ -123,9 +123,10 @@ public final class LiveAudioFeed: @unchecked Sendable {
                   state.writtenCount >= length,
                   now - state.lastIngestSeconds < Self.silenceTimeout else { return false }
 
-            // Play out one chunk behind the newest delivery so reads never run dry.
-            let heardSeconds = now - state.outputLatency - state.chunkDuration
-            let offsetFromEnd = Int(((state.writtenEndHostSeconds - heardSeconds) * state.sampleRate).rounded())
+            // Centre the window on the sample being heard now. Output is rendered ahead of being
+            // heard, so those samples are usually here; when they aren't, read the newest ones.
+            let windowEndSeconds = now - state.outputLatency + Double(length) / 2 / state.sampleRate
+            let offsetFromEnd = Int(((state.writtenEndHostSeconds - windowEndSeconds) * state.sampleRate).rounded())
             let oldestEnd = max(length, state.writtenCount - Self.capacity + length)
             let endIndex = min(state.writtenCount, max(oldestEnd, state.writtenCount - offsetFromEnd))
 

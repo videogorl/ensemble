@@ -168,7 +168,7 @@ device codes arrives.
   branch, with reordering through menu actions.
 - **Lyrics:** auto-scroll first; tap-to-seek on focusable lines later.
 - **Visualizers:** add a `.tvNowPlaying` consumer and a tvOS performance
-  tier. Run Aurora at 30 fps; measure the classic visualizer at 60 fps.
+  tier. Aurora and the classic visualizer run at 60 fps.
   Unknowns: thermals, blur compositing over the Metal view at 4K, and audio
   delay through HDMI or eARC, which `outputLatency` may not report.
 - Dark only, dismissed with the remote's Back button.

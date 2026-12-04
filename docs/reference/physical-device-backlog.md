@@ -2315,3 +2315,37 @@ by rendering each page's still on the Mac. Owed on the iPhone with real listenin
   sends its card. Each page's clip is its own song where the library allows.
 - VoiceOver: page announcements ("Page 3 of 10, Top Months"), tiles read "March: <artist>", the button reads
   "Share This Page".
+
+## Aurora on the beat: output render cycles, a centred window and 60 fps (2026-12-04, `fix/aurora-audio-latency`)
+
+The mixer tap delivered 100 ms chunks, and the feed read one chunk behind. A test program using the same feed on
+Minibar's speakers saw a 2 kHz burst 113 ms after it was played with the tap, and 24 ms after with each ~11 ms output
+render cycle (the rest is half the FFT window). The band levels were the same both ways. Minibar's output buffers
+are interleaved, so that path ran; planar buffers did not.
+
+A temporary probe then logged each output block's loudness at the time it is heard and Aurora's drawn level at each
+Metal frame. Cross-correlating the two gives the delay from sound to picture, not counting the display's own latency.
+The delay held steady across 10 s windows:
+
+- Mac (Minibar, muted, Foxglove Through The Clearcut (Acoustic)): 62–80 ms, about 64 ms over the minute.
+- iPhone SE (same song, volume 0, Aurora behind the mini player): 80–104 ms, about 90 ms. Render cycles there are
+  ~21 ms. The RemoteIO render notification delivers Float32 that the feed accepts.
+- Apple TV simulator (seeded WAV, Now Playing with Aurora): 66–68 ms.
+
+Then Aurora moved to 60 Hz updates and 60 fps drawing, and the feed now centres its analysis window on the sample
+being heard instead of ending it there. Output is rendered ahead of being heard, so those samples are usually
+already in. Measured the same way:
+
+- Mac: 22 ms (18–26 ms per window). App CPU stayed at about 17% at 30 and at 60 fps.
+- iPhone SE: 16 ms (10–28 ms), a steady 60 fps over 97 s, with no thermal or Low Power lines.
+
+On the Mac, 60 fps alone gave 50 ms and a 5 ms attack only 2 ms more, so the attack stays at 15 ms. Owed:
+
+- iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on at 60 fps.
+- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload at 60 fps (see known-issues).
+
+- Mac, by eye and ear: Aurora moves with each guitar strum in that song, not after it.
+- Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large.
+- Mac and iPhone: the classic Now Playing visualizer stays on the beat (it reads the same feed; only Aurora was measured).
+- Mac and iPhone: switching output mid-song (speakers to headphones) keeps both visuals moving and on the beat.
+- A physical Apple TV over HDMI; only the simulator ran.

@@ -118,9 +118,9 @@ public struct AuroraVisualizationView: View {
         return playbackState != .playing
     }
 
-    /// Frame rate: 30fps normal, 15fps in Low Power Mode.
+    /// Frame rate: 60fps normal, 15fps in Low Power Mode.
     private var frameInterval: Double {
-        isLowPowerMode ? 1.0 / 15.0 : 1.0 / 30.0
+        isLowPowerMode ? 1.0 / 15.0 : 1.0 / 60.0
     }
 
     private var usesLowCostSurfaceTier: Bool {
@@ -313,7 +313,8 @@ public struct AuroraVisualizationView: View {
 
         settleToZeroTask = Task { @MainActor in
             let zeroBands = [Double](repeating: 0, count: bandCount)
-            for _ in 0..<36 {
+            // About 1.2 s at any frame rate.
+            for _ in 0..<Int((1.2 / frameInterval).rounded()) {
                 guard !Task.isCancelled else { return }
                 renderModel.advance(targetBands: zeroBands)
                 if renderModel.isNearZero { break }
