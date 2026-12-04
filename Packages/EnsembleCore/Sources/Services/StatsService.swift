@@ -25,6 +25,15 @@ public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+extension StatsRange {
+    /// The Feed's Your Stats cards in order: week, month, year, except in the year's last month (December), when
+    /// the year comes first.
+    public static func feedOrder(on date: Date, calendar: Calendar) -> [StatsRange] {
+        let lastMonth = calendar.range(of: .month, in: .year, for: date).map { $0.upperBound - 1 }
+        return calendar.component(.month, from: date) == lastMonth ? [.year, .week, .month] : [.week, .month, .year]
+    }
+}
+
 public enum StatsMetric: String, CaseIterable, Identifiable, Sendable {
     case minutes
     case plays
@@ -147,7 +156,7 @@ public struct StatsSnapshot: Equatable, Sendable {
         )
     }
 
-    private static func ranked(_ entries: [StatsEntry], by metric: StatsMetric, limit: Int) -> [StatsEntry] {
+    static func ranked(_ entries: [StatsEntry], by metric: StatsMetric, limit: Int) -> [StatsEntry] {
         let candidates = metric == .plays ? entries.filter { $0.plays > 0 } : entries.filter { $0.seconds > 0 }
         let ordered = candidates.sorted { lhs, rhs in
             let (lhsPrimary, rhsPrimary) = metric == .plays
@@ -174,6 +183,11 @@ public struct StatsService: Sendable {
     public init(reader: ListeningTotalsReading, calendar: Calendar = .current) {
         self.reader = reader
         self.calendar = calendar
+    }
+
+    /// The Feed's Your Stats card order for `date`, in the calendar the numbers are counted in.
+    public func feedRanges(on date: Date = Date()) -> [StatsRange] {
+        StatsRange.feedOrder(on: date, calendar: calendar)
     }
 
     /// Whether the log holds any listen; the Home card and the Stats screen hide when it does not.
@@ -324,7 +338,11 @@ public struct StatsService: Sendable {
 
     /// The chart's bars: days for a week or month, weeks for six months, months for a year, years for all time.
     func buckets(for range: StatsRange, in interval: DateInterval) -> [DateInterval] {
-        let unit = range.barUnit
+        buckets(of: range.barUnit, in: interval)
+    }
+
+    /// The interval cut at each start of `unit`, the first and last pieces clipped to it.
+    func buckets(of unit: Calendar.Component, in interval: DateInterval) -> [DateInterval] {
         var bars: [DateInterval] = []
         var cursor = interval.start
         while cursor < interval.end, let unitInterval = calendar.dateInterval(of: unit, for: cursor) {

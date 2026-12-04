@@ -153,6 +153,7 @@ public enum AutomationFixture {
                 devicePlatform: listen.devicePlatform, origin: .ensemble
             )
         }
+        result = featuringOtherArtists(result, calendar: calendar)
         // Songs the library does not have, and an artist only the log knows.
         for index in 0..<40 {
             result.append(ListenRecord(
@@ -171,6 +172,33 @@ public enum AutomationFixture {
                 genreNames: ["Jazz"], year: 2020, duration: 300, startedAt: at(day: index % 60, hour: 9 + index / 60 * 2, minute: index % 60),
                 secondsListened: 300, completed: true, deviceName: "Fixture iPhone", devicePlatform: "iOS", origin: .ensemble
             ))
+        }
+        return result
+    }
+
+    /// The artists that lead every other month, so the reel's month-by-month pages show more than one name.
+    private static let featuredArtists = ["Neon Harbor", "Velvet Static", "Paper Boats", "The Quiet Parade", "Sunday Static", "Glass Orchard", "Copper Lane"]
+
+    /// Every other calendar month, swaps the dates of most of the top artist's listens there with listens of a featured
+    /// artist from the plain months, so that artist leads the month. Only dates move: every song's plays, minutes and
+    /// all-time ranks stay what they were.
+    private static func featuringOtherArtists(_ listens: [ListenRecord], calendar: Calendar) -> [ListenRecord] {
+        var result = listens
+        func month(_ index: Int) -> Int {
+            let parts = calendar.dateComponents([.year, .month], from: result[index].startedAt)
+            return (parts.year ?? 0) * 12 + (parts.month ?? 0)
+        }
+        let months = Array(Set(result.indices.map(month))).sorted()
+        let featured = Set(months.enumerated().filter { $0.offset % 2 == 1 }.map(\.element))
+        for (number, target) in months.filter(featured.contains).enumerated() {
+            let artist = featuredArtists[number % featuredArtists.count]
+            let leaders = result.indices.filter { result[$0].artistName == "Aurora Vale" && month($0) == target }
+            let donors = result.indices.filter { result[$0].artistName == artist && !featured.contains(month($0)) }
+            for (leader, donor) in zip(leaders.prefix(leaders.count * 3 / 4), donors) {
+                let date = result[leader].startedAt
+                result[leader] = result[leader].moved(to: result[donor].startedAt)
+                result[donor] = result[donor].moved(to: date)
+            }
         }
         return result
     }
@@ -258,6 +286,18 @@ public enum AutomationFixture {
             true, identity: HiddenMediaIdentity(kind: .artist, itemID: hiddenArtistID, sourceCompositeKey: plexSource.compositeKey)
         )
         EnsembleLogger.info("Automation fixture '\(variant)' seeded")
+    }
+}
+
+private extension ListenRecord {
+    func moved(to date: Date) -> ListenRecord {
+        ListenRecord(
+            id: id, sourceCompositeKey: sourceCompositeKey, trackKey: trackKey, title: title,
+            artistName: artistName, albumName: albumName, genreNames: genreNames, year: year,
+            duration: duration, startedAt: date, secondsListened: secondsListened,
+            completed: completed, skipped: skipped, contextKind: contextKind, contextID: contextID, deviceName: deviceName,
+            devicePlatform: devicePlatform, origin: origin
+        )
     }
 }
 #endif

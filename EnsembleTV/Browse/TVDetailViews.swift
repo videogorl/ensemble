@@ -61,7 +61,7 @@ private struct TVDestinationView: View {
             } content: { TVGenreDetail(genre: $0, library: models.library) }
         case .cloudPlaylist(let id):
             TVSharedPlaylistDetail(playlistID: id, dependencies: container)
-        case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view:
+        case .artistNamed, .song, .hidden, .moodTracks, .searchResults, .view, .stats:
             EnsembleStateScaffold(kind: .empty, title: "Not Available", message: "This screen isn't part of the TV app.")
         }
     }

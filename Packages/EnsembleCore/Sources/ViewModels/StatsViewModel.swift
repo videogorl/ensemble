@@ -75,6 +75,9 @@ public final class StatsViewModel {
     /// The period before the one on screen, ranked, for the movement markers. Loaded on request after the
     /// snapshot, so the lists never wait for it; nil until then, for all time, and for a first period.
     public private(set) var previousRanking: StatsPreviousRanking?
+    /// The period split into months, weeks or days for the highlight reel, loaded with the insight cards; nil before
+    /// then, for all time, or when the log could not be read for it.
+    public private(set) var periodParts: StatsPeriodParts?
 
     @ObservationIgnored private let service: StatsService
     @ObservationIgnored private let libraryRepository: LibraryRepositoryProtocol
@@ -131,7 +134,7 @@ public final class StatsViewModel {
         await show(StatsPeriod(range: range))
     }
 
-    /// Moves to `period`, such as the current week when Home's Your Week card opens Stats.
+    /// Moves to `period`, such as the current week when a Your Stats card on Home opens Stats.
     public func show(_ period: StatsPeriod) async {
         guard period != self.period else { return }
         self.period = period
@@ -262,7 +265,9 @@ public final class StatsViewModel {
             overviewCandidates = snapshot.map {
                 $0.topSongs(by: .minutes, limit: 20) + $0.topArtists(by: .minutes, limit: 40) + $0.topAlbums(by: .minutes, limit: 40)
             } ?? []
+            periodParts = nil
             revision += 1
+            if withInsights, let snapshot { periodParts = try await reelParts(for: snapshot) }
             let insights = if withInsights, let snapshot {
                 try await service.insights(
                     for: snapshot,
@@ -290,6 +295,18 @@ public final class StatsViewModel {
             // A failure is never read as "no listening": the last good numbers stay, and the screens offer a retry.
             if !snapshotLanded { phase = .failed }
             insightsPhase = .failed
+        }
+    }
+
+    /// The reel's parts; a failure leaves the reel without its by-part pages rather than failing the load.
+    private func reelParts(for snapshot: StatsSnapshot) async throws -> StatsPeriodParts? {
+        do {
+            return try await service.periodParts(for: snapshot)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            EnsembleLogger.debug("Stats reel parts could not load: \(error)")
+            return nil
         }
     }
 

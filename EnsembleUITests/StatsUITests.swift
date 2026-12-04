@@ -77,9 +77,9 @@ final class StatsUITests: XCTestCase {
 
     private func item2HomeCard() throws {
         popToRoot("Feed")
-        let card = el("home.yourWeek")
-        check(card.waitForExistence(timeout: 60), "Home shows the Your Week card")
-        log("Your Week card: \(card.label)")
+        let card = el("home.yourStats.week")
+        check(card.waitForExistence(timeout: 60), "Home shows the Your Stats card")
+        log("Your Stats card: \(card.label)")
         guard card.exists else { return }
         card.tap()
         check(el("stats.screen").waitForExistence(timeout: 20), "tapping the card opens Stats")
@@ -299,14 +299,14 @@ final class StatsUITests: XCTestCase {
         launchApp(historyOff: true)
         Thread.sleep(forTimeInterval: 8)
         popToRoot("Feed")
-        check(!el("home.yourWeek").waitForExistence(timeout: 10), "the Home card is gone")
+        check(!el("home.yourStats.week").waitForExistence(timeout: 10), "the Home card is gone")
         try openStats()
         check(app.staticTexts["Nothing to Show Yet"].waitForExistence(timeout: 20), "Stats shows its empty state")
     }
 
     // MARK: - Extras walkthrough
 
-    /// Walks the newer Stats surfaces (Your Week ordering, highlights reel, insight details, shelf, share) and
+    /// Walks the newer Stats surfaces (Your Stats ordering, highlights reel, insight details, shelf, share) and
     /// saves a screenshot at each numbered point into `ENSEMBLE_STATS_SHOTS`. A failed section never stops the next.
     func testStatsExtrasWalkthrough() throws {
         let shotsPath = ProcessInfo.processInfo.environment["ENSEMBLE_STATS_SHOTS"]
@@ -316,7 +316,7 @@ final class StatsUITests: XCTestCase {
         log("screenshots: \(shotsDirectory.path)")
         try startSession()
 
-        step("EXTRA 1 Feed: Your Week card and its ordering") { try extra1YourWeekOrdering() }
+        step("EXTRA 1 Feed: Your Stats card and its ordering") { try extra1YourStatsOrdering() }
         step("EXTRA 2 Stats Year: Play Highlights button") { try extra2StatsTop() }
         step("EXTRA 3 Highlights reel") { try extra3Reel() }
         step("EXTRA 4 Insights cards and details") { try extra4Insights() }
@@ -326,12 +326,12 @@ final class StatsUITests: XCTestCase {
         step("EXTRA 8 Stats Month rankings and rank movement") { try extra8Rankings() }
     }
 
-    private func extra1YourWeekOrdering() throws {
+    private func extra1YourStatsOrdering() throws {
         popToRoot("Feed")
-        let card = el("home.yourWeek")
-        guard card.waitForExistence(timeout: 60) else { throw StepFailure("home.yourWeek not found on the Feed") }
+        let card = el("home.yourStats.week")
+        guard card.waitForExistence(timeout: 60) else { throw StepFailure("home.yourStats.week not found on the Feed") }
         Thread.sleep(forTimeInterval: 3)
-        check(isYourWeekFirstOnFeed(), "the Your Week heading and card are the first Feed section (card minY \(Int(card.frame.minY)), heading above it: \(yourWeekHeading(above: card) != nil))")
+        check(isYourStatsFirstOnFeed(), "the Your Stats heading and card are the first Feed section (card minY \(Int(card.frame.minY)), heading above it: \(yourStatsHeading(above: card) != nil))")
         shot("01-feed-your-week")
 
         let edit = app.buttons["Edit"]
@@ -341,28 +341,28 @@ final class StatsUITests: XCTestCase {
         guard app.cells.firstMatch.waitForExistence(timeout: 20) else { throw StepFailure("the ordering sheet lists no rows") }
         Thread.sleep(forTimeInterval: 1)
         log("ordering rows: \(orderingRows())")
-        check(orderingRowIsYourWeek(0), "the ordering sheet lists Your Week first")
+        check(orderingRowIsYourStats(0), "the ordering sheet lists Your Stats first")
         shot("02-ordering-sheet-your-week-first")
 
         guard drag(row: 0, toRow: 1) else {
-            log("SKIP dragging Your Week down: the reorder drag did not change the row order (rows now: \(orderingRows()))")
+            log("SKIP dragging Your Stats down: the reorder drag did not change the row order (rows now: \(orderingRows()))")
             return
         }
-        check(!orderingRowIsYourWeek(0) && orderingRowIsYourWeek(1), "dragging moved Your Week to the second row")
+        check(!orderingRowIsYourStats(0) && orderingRowIsYourStats(1), "dragging moved Your Stats to the second row")
         shot("03-ordering-sheet-your-week-second")
         closeOrderingSheet()
         Thread.sleep(forTimeInterval: 2)
-        check(el("home.yourWeek").waitForExistence(timeout: 20) && !isYourWeekFirstOnFeed(), "on the Feed the card is no longer first")
+        check(el("home.yourStats.week").waitForExistence(timeout: 20) && !isYourStatsFirstOnFeed(), "on the Feed the card is no longer first")
         shot("04-feed-your-week-second")
 
         app.buttons["Edit"].tap()
         guard app.cells.firstMatch.waitForExistence(timeout: 20) else { throw StepFailure("the ordering sheet did not reopen") }
         Thread.sleep(forTimeInterval: 1)
-        guard drag(row: 1, toRow: 0) else { throw StepFailure("could not drag Your Week back to the top (rows: \(orderingRows()))") }
-        check(orderingRowIsYourWeek(0), "dragging moved Your Week back to the first row")
+        guard drag(row: 1, toRow: 0) else { throw StepFailure("could not drag Your Stats back to the top (rows: \(orderingRows()))") }
+        check(orderingRowIsYourStats(0), "dragging moved Your Stats back to the first row")
         closeOrderingSheet()
         Thread.sleep(forTimeInterval: 2)
-        check(el("home.yourWeek").waitForExistence(timeout: 20) && isYourWeekFirstOnFeed(), "on the Feed the card is first again")
+        check(el("home.yourStats.week").waitForExistence(timeout: 20) && isYourStatsFirstOnFeed(), "on the Feed the card is first again")
         shot("05-feed-your-week-restored")
     }
 
@@ -649,20 +649,20 @@ final class StatsUITests: XCTestCase {
             .firstMatch.identifier
     }
 
-    /// True when no Feed text sits above the Your Week card (the first section starts below the navigation bar).
-    /// The "Your Week" section heading just above the card.
-    private func yourWeekHeading(above card: XCUIElement) -> XCUIElement? {
+    /// True when no Feed text sits above the Your Stats card (the first section starts below the navigation bar).
+    /// The "Your Stats" section heading just above the card.
+    private func yourStatsHeading(above card: XCUIElement) -> XCUIElement? {
         let cardFrame = card.frame
-        return app.staticTexts.matching(NSPredicate(format: "label == 'Your Week'")).allElementsBoundByIndex.first {
+        return app.staticTexts.matching(NSPredicate(format: "label == 'Your Stats'")).allElementsBoundByIndex.first {
             $0.exists && $0.frame.maxY <= cardFrame.minY + 1 && !cardFrame.contains($0.frame)
         }
     }
 
-    /// True when the Your Week heading and card come before every other Feed section: no text sits
+    /// True when the Your Stats heading and card come before every other Feed section: no text sits
     /// between the navigation bar and the heading (the next section's heading is below the card).
-    private func isYourWeekFirstOnFeed() -> Bool {
-        let card = el("home.yourWeek")
-        guard card.exists, let heading = yourWeekHeading(above: card) else { return false }
+    private func isYourStatsFirstOnFeed() -> Bool {
+        let card = el("home.yourStats.week")
+        guard card.exists, let heading = yourStatsHeading(above: card) else { return false }
         let navBottom = app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0
         let headingFrame = heading.frame
         let above = app.staticTexts.allElementsBoundByIndex.filter {
@@ -675,10 +675,10 @@ final class StatsUITests: XCTestCase {
         app.cells.allElementsBoundByIndex.map(cellText)
     }
 
-    private func orderingRowIsYourWeek(_ index: Int) -> Bool {
+    private func orderingRowIsYourStats(_ index: Int) -> Bool {
         let cells = app.cells
         guard index < cells.count else { return false }
-        return cellText(cells.element(boundBy: index)).contains("Your Week")
+        return cellText(cells.element(boundBy: index)).contains("Your Stats")
     }
 
     /// Press-and-drags one ordering row's reorder handle onto another row; true if the order changed.

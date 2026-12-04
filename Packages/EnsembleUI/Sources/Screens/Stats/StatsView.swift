@@ -49,7 +49,8 @@ public struct StatsView: View {
             candidates: shownCandidates,
             items: items,
             // Cards still loading may be the previous period's, so the reel waits for this period's.
-            insights: viewModel.insightsPhase == .loaded ? deps.settingsManager.insightsLayout.arranged(viewModel.insights) : []
+            insights: viewModel.insightsPhase == .loaded ? deps.settingsManager.insightsLayout.arranged(viewModel.insights) : [],
+            parts: viewModel.periodParts
         )
     }
     #endif
@@ -111,8 +112,12 @@ public struct StatsView: View {
     private func loadItems() async {
         let key = itemsKey
         let candidates = viewModel.overviewCandidates
-        // The songs and artists insight pages feature are resolved too, so the reel can show their covers.
-        let resolved = await viewModel.libraryItems(for: candidates + viewModel.insights.compactMap(\.featuredEntry), key: key)
+        // The songs and artists insight pages feature, and each part's leaders, are resolved too, so the reel can show
+        // their covers and pass over hidden ones.
+        let partLeaders = viewModel.periodParts?.parts.flatMap { $0.artists + $0.songs + $0.albums } ?? []
+        let resolved = await viewModel.libraryItems(
+            for: candidates + viewModel.insights.compactMap(\.featuredEntry) + partLeaders, key: key
+        )
         if !Task.isCancelled {
             items = resolved
             shownCandidates = candidates
@@ -215,9 +220,7 @@ public struct StatsView: View {
         HStack {
             EnsembleContentSectionHeader(kind.title)
             Spacer()
-            NavigationLink {
-                StatsRankingView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
-            } label: {
+            navigationCoordinator.routeLink(to: .stats(.ranking(kind.entryKind))) {
                 Text("See All")
                     .font(EnsembleDesign.Typography.chipLabel)
             }

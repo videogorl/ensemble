@@ -55,6 +55,8 @@ public final class NavigationCoordinator {
         case moodTracks(mood: Mood)
         case searchResults(section: SearchSection)
         case view(TabItem) // For pushing library views from the More menu
+        /// A page under Stats. A route, so the stack's path owns it like any other page.
+        case stats(StatsPage)
 
         public static func album(for track: Track) -> Destination? {
             guard let albumID = track.albumRatingKey else { return nil }
@@ -91,8 +93,18 @@ public final class NavigationCoordinator {
                 return "searchResults(\(section.rawValue))"
             case .view(let tab):
                 return "view(\(tab.rawValue))"
+            case .stats:
+                return "stats"
             }
         }
+    }
+
+    /// The pages Stats opens: a ranked list, the insight cards, one card at full size, or Apple Music Replay.
+    public enum StatsPage: Hashable {
+        case ranking(StatsEntry.Kind)
+        case insights
+        case insight(InsightKind)
+        case appleMusicReplay(AppleMusicReplay)
     }
     
     /// The currently selected tab
@@ -190,6 +202,8 @@ public final class NavigationCoordinator {
             return .search
         case .view(let tab):
             return tab
+        case .stats:
+            return .stats
         }
     }
 

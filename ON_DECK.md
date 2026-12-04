@@ -50,6 +50,45 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: if real, a long press on a Shared Playlist while the list refreshes opens the page instead of the menu.
 - Next step: long-press a Shared row by hand right after pull-to-refresh on a device; if it reproduces, keep the
   row's covers from changing the row while a press is down.
+## Suspected: the whole EnsembleCore test run stalls (2026-12-04)
+
+- Evidence: `cd Packages/EnsembleCore && swift test -q` on `feat/stats-replay-view` sat with `xctest` idle
+  for about 10 minutes and was stopped. A filtered run of 300 tests in the same checkout
+  (`--filter "Stats|Listening|CloudSync|ReelAudio|HighlightReel|ArtistKey|Visibility|PlaybackServiceFlow|Hub|Home"`)
+  passed. Seen once; which test hangs is not known.
+- Impact: the package can only be checked with filters, so a break outside the filter goes unseen.
+- Next step: run `swift test` without `-q` and note the last test that starts, or sample the idle
+  `xctest` process.
+
+## Confirmed: on the Mac, opening Now Playing draws the detail stack's root under a pushed page (2026-12-04)
+
+- Evidence: Debug Mac app from `fix/mac-stats-over-insight`, driven with Cua Driver on Minibar. With a page
+  pushed in the detail column, the moment Now Playing opens the stack's root page is drawn beneath the pushed
+  page, and it stays after Now Playing closes, until the page is popped or the root is rebuilt (switching
+  sidebar pages and back clears it). Seen with Stats → Devices insight and with Search → a mood (Airy): the
+  Search root's Recent Searches, Pinned and Moods show through the mood page. The revealed root is not in the
+  accessibility tree, so it is a stale drawing of the hidden page, not a second live page. An album page shows
+  nothing only because it paints its own full background. A window resize does not trigger it. One at a time,
+  none of these stopped it: no window-chrome bridge (`macViewportNowPlayingWindowChromeHidden`), no
+  `allowsHitTesting`/`accessibilityHidden` toggles on the content, `SidebarView` not reading
+  `isViewportNowPlayingPresented`, no root aurora, a plain black view or a 60 pt square instead of
+  `NowPlayingViewportRoot`, a non-glass mini player, and keeping the mini player shown while Now Playing is up.
+- Impact: any pushed Mac page without its own opaque background (the Stats pages, Search's mood page and
+  likely others) shows the page beneath it after Now Playing has been opened. This is the overlap in the
+  owner's Bigmac screenshot of Devices over Stats.
+- Next step: build a minimal macOS repro (a `NavigationStack` with a transparent pushed page, plus a sibling
+  overlay toggled by a root `@State` under `withAnimation`) to learn whether it is a SwiftUI bug, and test
+  without the animation. If it is the platform's, decide between giving pushed pages an opaque page
+  background (as the media detail pages already have) and changing how the shell presents Now Playing.
+
+## Suspected: a Mac pushed page shows its root's title (2026-12-04)
+
+- Evidence: same runs. With Devices pushed on Stats the toolbar title read "Stats", not "Devices"; an album
+  pushed on Albums read "Albums". The pages set `navigationTitle`.
+- Impact: the title does not say which page is open; Back is the only cue.
+- Next step: check whether `macEditorToolbarRoleIfAvailable()` (`toolbarRole(.editor)`) on the fallback
+  detail column or the zero-width middle column's `navigationTitle(singlePaneTitle)` owns the title, before
+  the Mac navigation polish work changes it.
 
 ## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
 
@@ -81,7 +120,7 @@ An entry does not authorize the work; Felicity picks what gets done.
   read's 17 P3 findings (units and time-format copy, hold-to-pause cue, first-run tap hint, poster-style layout for
   the total and clock slides, a next milestone, Top Album's near-empty bars, wrapped breakdown headers, the
   top-N note parsing a display string) and the second read's P2 findings (jump to a month, exact values on the hero
-  chart, disclosure cues on insight cards and the Your Week card, calendar opening on its last months, "Completed
+  chart, disclosure cues on insight cards and the Your Stats cards, calendar opening on its last months, "Completed
   Plays" wording, Edit Cards grouping, unavailable rows, reel on Mac, the share card's missing-album block, white
   text on light accents). Batch 3 (`feat/stats-critique-batch3`) gave heatmap cells their own values and let share
   card song titles wrap; it left F19 (Stats discoverability) as a recommendation for Felicity.
@@ -1859,8 +1898,12 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   fixture path that reads that variable. The saved real servers it also showed came from the launch iCloud/KVS
   bootstrap (`CloudSyncCoordinator.bootstrapSources` adding synced accounts, and saving them to the Keychain); batch 4
   skips that bootstrap under the fixture, which may also be what emptied Stats. The docs now ask for the variable.
+- Further evidence (reel round 5, with the variable set): the seed took 20 to 60 s to land after launch; Stats opened
+  before then showed "Nothing to Show Yet" (probe `rows=0`), and stayed so after the probe reached `rows=2192` until
+  Stats was left and opened again. So the likelier cause is timing: Stats does not reload when the seed finishes.
 - Impact: a launch without the variable may still show nothing. Next step: launch the fixture with the arguments
-  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs and close this.
+  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs. Either way, have the
+  fixture's seed bump what `StatsViewModel.reloadIfNeeded` watches (or reload Stats when it finishes).
 
 ## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
 
@@ -1870,4 +1913,19 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the chosen range is lost on a common path. Next step: launch with `-EnsembleAutomationFixture stats`,
   pick Year, open and close a top album, and read the range; if it resets, check where `StatsViewModel` is
   recreated on return.
+
+## Suspected: reel pages report an accessibility value of "nan" (2026-12-03)
+
+- Evidence: Device MCP's accessibility tree lists every `stats.highlights.page.*` element as `Adjustable` with
+  `value="nan"` (seeded fixture, iPhone 17 Pro simulator, iOS 27). The page has `.accessibilityAdjustableAction` but
+  no `.accessibilityValue`. Seen on pages old and new; not listened to with VoiceOver.
+- Impact: VoiceOver may read "nan" after each page's sentence. Next step: listen with VoiceOver; if it is spoken,
+  give the page `.accessibilityValue("Page N of M")`.
+
+## Suspected: on the Mac, a reel page's Share does not hold the page while the picker is open (2026-12-03)
+
+- Evidence (code reading): `ShareSheetPresenter.present` on macOS calls its completion right after showing the
+  `NSSharingServicePicker`, so the reel's `isSharing` clears at once and the page timer keeps running.
+- Impact: the page can move on while the picker is open on macOS. Next step: give the picker a delegate and call the
+  completion from `sharingServicePicker(_:didChoose:)`.
 

@@ -469,6 +469,17 @@ pass before step 0 is called verified.
 
 ## Mac
 
+- Stats pages as routes, `fix/mac-stats-over-insight`: on Bigmac, Stats → an insight
+  (Devices) → select Favorites shows only Favorites, with no Back button; select Stats
+  again and the insight is still open, and Back returns to the Stats page. The first two
+  passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
+  checked. Not fixed by this branch: opening Now Playing
+  still draws the Stats page under the insight (see ON_DECK.md).
+- Stats pages as routes, on the iPhone 16 Pro (develop 0a13b21c; the phone was unavailable
+  on 2026-12-04, so this build is not installed): See All on a top list, Insights See All,
+  an insight card, and Apple Music Replay See All each open their page; Back returns to
+  Stats on the same range; opening an album or artist from one of them and coming back
+  keeps the page.
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
@@ -2265,3 +2276,47 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
 - Share card: three two-line song titles and a long artist name stay clear of the album; titles stay larger than
   the artist names under them; no gap above the album.
 
+
+## Stats: Your Stats cards on the Feed (feat/your-stats-feed-card)
+
+Built for the iOS Simulator, macOS, tvOS and watchOS and the card order unit-tested; never run on a simulator or
+device. The seeded Stats fixture shows an empty Feed, and the section stays hidden on an empty Feed, so it needs a
+real library. Owed on the iPhone (and a look on iPad and Mac):
+
+- The section heading reads "Your Stats" on the Feed and in Edit's Home Screen list; an existing install keeps the
+  section where it was (same saved id).
+- iPhone: one card at a time with the next card's edge showing; a swipe moves exactly one card and snaps. iPad
+  landscape and a wide Mac window: all three side by side and no sideways scroll; narrower widths page with a peek.
+- Order: in December Year, Week, Month; from January Week, Month, Year (check on Jan 1 or with the date changed).
+- Each card shows its period ("Nov 27 – Dec 3", "December 2026", "2026") in the accent colour, minutes, the
+  comparison line when there is one, the top artist and bars (7 days, the month's days, 12 months).
+- A range with no listening shows "No listening this week/this month/this year"; with no listening at all the
+  section is gone with no gap.
+- Tapping Week, Month or Year opens Stats on that range's current period, also after Stats was left elsewhere.
+- Cards are the same height; at the largest Dynamic Type sizes the period label wraps, never truncates, and the
+  cards fall back to paging.
+- VoiceOver: each card is one element reading its period, minutes, comparison and top artist; swiping moves card to
+  card and scrolls the pager. `home.yourStats.week`, `.month` and `.year` are reachable.
+- Hiding the top artist, disconnecting a source and finishing a song while the Feed is open each update all three.
+## Highlights reel round 5 (feat/reel-round5)
+
+Checked on the seeded fixture (iPhone 17 Pro simulator, animations off; the fixture has no artwork and no clips) and
+by rendering each page's still on the Mac. Owed on the iPhone with real listening:
+
+- Year reel order: total, Top Months, Top Artist (orbit), Top Artist Each Month, Top Song, Top Song Each Month, Top
+  Album, Top Album Each Month, one insight, summary; no Sources page. Six Months shows its months; Month shows weeks
+  labelled "Nov 2 – 8"; Week has Top Days only. A month with too little listening is a dashed empty tile; months
+  still to come are left out.
+- A month's tile names the artist, song and album Stats ranks first for that month by minutes (open that month in
+  Stats and compare), hidden media passed over.
+- Artwork entering: covers scale in with their shape, and a cover that arrives late fades in inside its frame. Watch
+  the artist, song, album and month pages with real artwork over a slow network; the mask must never move on its own.
+- Orbit page: real artist photos in the circles, the ring turning slowly, still under Reduce Motion.
+- First page: the denser mosaic with real covers, the number legible over it; the comparison line ("That’s about
+  … feature films.") and the second line under it.
+- Toolbar Share on every page: the sheet offers Save Image and the image lands in Photos (the slim simulator's
+  Save Image did not add it); the saved picture is the page at rest, 1080 × 1920, covers drawn, no toolbar, bars or
+  chevrons. The page and its clip pause while the sheet is open and resume when it closes; the summary's toolbar Share
+  sends its card. Each page's clip is its own song where the library allows.
+- VoiceOver: page announcements ("Page 3 of 10, Top Months"), tiles read "March: <artist>", the button reads
+  "Share This Page".

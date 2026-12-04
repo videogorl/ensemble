@@ -462,7 +462,7 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
     private func migrateHubOrderIfNeeded(for sourceKey: String, currentHubs: [Hub]) {
         guard let savedOrder = hubOrderManager.loadOrder(for: sourceKey) else { return }
 
-        let currentIdSet = Set(currentHubs.map(\.id)).union([HubOrderManager.yourWeekID])
+        let currentIdSet = Set(currentHubs.map(\.id)).union([HubOrderManager.yourStatsID])
         let hasStaleIds = savedOrder.contains { !currentIdSet.contains($0) }
         guard hasStaleIds else { return }
 

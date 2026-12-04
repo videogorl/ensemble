@@ -175,8 +175,35 @@ struct NavigationDestinationFactory {
                 isMoreRoot: false,
                 isSelectedRoot: true
             )
+        case .stats(let page):
+            #if os(tvOS)
+            EmptyView() // The TV app has no stats.
+            #else
+            statsPage(page, nowPlayingVM: nowPlayingVM, viewModel: viewModels.stats)
+            #endif
         }
     }
+
+    #if !os(tvOS)
+    @MainActor
+    @ViewBuilder
+    private static func statsPage(
+        _ page: NavigationCoordinator.StatsPage,
+        nowPlayingVM: NowPlayingViewModel,
+        viewModel: StatsViewModel
+    ) -> some View {
+        switch page {
+        case .ranking(let kind):
+            StatsRankingView(kind: StatsRankingKind(kind), viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+        case .insights:
+            InsightsView(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+        case .insight(let kind):
+            InsightDetailView(kind: kind, viewModel: viewModel, nowPlayingVM: nowPlayingVM)
+        case .appleMusicReplay(let replay):
+            AppleMusicReplayPage(replay: replay, nowPlayingVM: nowPlayingVM)
+        }
+    }
+    #endif
 
     // Split-pane roots build from the model the picker already holds, so they
     // skip the loader frame a pushed destination shows while it resolves an id.

@@ -9,6 +9,8 @@ extension StatsIdentifiers {
     static let highlightsClose = "stats.highlights.close"
     static let highlightsSound = "stats.highlights.sound"
     static let highlightsShare = "stats.highlights.share"
+    static let highlightsSharePage = "stats.highlights.sharePage"
+    static let highlightsPageTitle = "stats.highlights.pageTitle"
     static let highlightsPause = "stats.highlights.pause"
     static let highlightsPlayTopSongs = "stats.highlights.playTopSongs"
     static func highlightsPage(_ name: String) -> String { "stats.highlights.page.\(name)" }
@@ -120,9 +122,13 @@ enum HighlightsBackdropPlanner {
             hero = card.featuredEntry.map { entry in
                 (entry.kind == .artist ? .artists : entry.kind == .album ? .albums : .songs, entry)
             }
+        case .byPart(let kind):
+            // The leader of the part with the most listening.
+            hero = (reel.partTiles[kind] ?? []).filter { $0.entry != nil }.max { $0.part.seconds < $1.part.seconds }?.entry
+                .map { (StatsRankingKind(kind), $0) }
         case .summary:
             hero = reel.topAlbum.map { (.albums, $0) } ?? reel.topSong.map { (.songs, $0) } ?? reel.topArtist.map { (.artists, $0) }
-        case .total: hero = nil
+        case .total, .busiestParts: hero = nil
         }
         return hero.flatMap { reel.items.hidden.contains($0.1.id) ? nil : $0 }
     }
@@ -156,15 +162,17 @@ struct HighlightsPresentation: ViewModifier {
 /// The artwork requests for the reel's backdrops.
 enum HighlightsHeroArtwork {
     @MainActor
-    static func request(_ kind: StatsRankingKind, _ entry: StatsEntry, items: StatsLibraryItems) -> ArtworkRequest? {
+    static func request(
+        _ kind: StatsRankingKind, _ entry: StatsEntry, items: StatsLibraryItems, size: ArtworkSize = .detail
+    ) -> ArtworkRequest? {
         switch kind {
         case .artists:
-            return items.artists[entry.id].map { ArtworkView(artist: $0, size: .detail).request }
+            return items.artists[entry.id].map { ArtworkView(artist: $0, size: size).request }
         case .albums:
-            if let album = items.albums[entry.id] { return ArtworkView(album: album, size: .detail).request }
-            return items.tracks[entry.id].map { ArtworkView(track: $0, size: .detail).request }
+            if let album = items.albums[entry.id] { return ArtworkView(album: album, size: size).request }
+            return items.tracks[entry.id].map { ArtworkView(track: $0, size: size).request }
         case .songs:
-            return items.tracks[entry.id].map { ArtworkView(track: $0, size: .detail).request }
+            return items.tracks[entry.id].map { ArtworkView(track: $0, size: size).request }
         }
     }
 }
@@ -226,6 +234,8 @@ private struct ReelProgressBars: View {
                         }
                     }
                     .frame(height: 3)
+                    // The spacing above and below is part of the row, which the touch layer reads as the bars' band.
+                    .padding(.vertical, EnsembleDesign.Spacing.sm)
             }
         }
         .accessibilityHidden(true)
@@ -249,11 +259,16 @@ struct HighlightsReelView: View {
     @State private var isHolding = false
     /// Paused with the Pause button (or the space bar): it stays paused until Play.
     @State private var isPaused = false
+    /// A page's share sheet is open (or its still is being drawn): the page and its clip wait until it closes.
+    @State private var isSharing = false
     /// True exactly while a finger is down; the system clears it if the touch is cancelled, so a hold cannot stick.
     @GestureState private var isTouching = false
     @State private var touchStart: Date?
+    @State private var barsFrame = CGRect.zero
     /// Each page's hero artwork, for its backdrop, as it loads.
     @State private var heroImages: [Int: PlatformImage] = [:]
+    /// The pages' covers, loaded ahead of them.
+    @State private var covers = ReelCovers()
     /// The music; created when the reel opens, ended when it closes.
     @State private var audio: ReelAudioController?
     /// The top album's artwork for the card, and whether loading it has finished (with or without one).
@@ -281,7 +296,7 @@ struct HighlightsReelView: View {
     /// Timers run only while the reel is visible, active and nobody is holding, pausing, using VoiceOver or reading at
     /// an accessibility text size.
     private var isPlaying: Bool {
-        !isHolding && !isPaused && !voiceOverOn && !usesLargeTextLayout && scenePhase == .active && !isLastPage
+        !isHolding && !isPaused && !isSharing && !voiceOverOn && !usesLargeTextLayout && scenePhase == .active && !isLastPage
     }
 
     /// The photo behind the current page: its hero's artwork; the profile photo for a page without a hero.
@@ -301,6 +316,7 @@ struct HighlightsReelView: View {
             }
             if showsNavigationHint && index == 0 { navigationHint }
         }
+        .coordinateSpace(.named(Self.touchSpace))
         .background { backdrop }
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
@@ -335,6 +351,9 @@ struct HighlightsReelView: View {
             await Task { await controller.end() }.value
         }
         .task { await loadHeroImages() }
+        .task { for page in pages.indices { await loadCovers(for: page) } }
+        // The page just reached comes first, ahead of the loop above.
+        .task(id: index) { await loadCovers(for: index) }
         .task {
             albumArtwork = await HighlightsShareImage.albumArtwork(for: reel, deps: deps)
             artworkSettled = true
@@ -344,7 +363,7 @@ struct HighlightsReelView: View {
         .onChange(of: index) {
             audio?.show(clipPlan[index])
             if voiceOverOn {
-                AccessibilityNotification.Announcement("Page \(index + 1) of \(pages.count), \(Self.title(of: pages[index]))").post()
+                AccessibilityNotification.Announcement("Page \(index + 1) of \(pages.count), \(Self.title(of: pages[index], in: reel))").post()
             }
         }
         .onChange(of: isTouching) {
@@ -357,10 +376,10 @@ struct HighlightsReelView: View {
                 try? await Task.sleep(for: .milliseconds(300))
                 if !Task.isCancelled { audio?.setHolding(true) }
             } else {
-                audio?.setHolding(isPaused)
+                audio?.setHolding(isPaused || isSharing)
             }
         }
-        .onChange(of: isPaused) { audio?.setHolding(isPaused || isHolding) }
+        .onChange(of: isPaused || isSharing) { audio?.setHolding(isPaused || isSharing || isHolding) }
         // Inactive (Control Center, a call banner) only pauses the clip; the app leaving the screen ends the reel's
         // audio and lets the queue it paused carry on, until the speaker is tapped again.
         .onChange(of: scenePhase) {
@@ -401,7 +420,7 @@ struct HighlightsReelView: View {
             .id(index)
             .transition(.opacity)
             if pages[index] == .total {
-                HighlightsMosaic(reel: reel).id(index).transition(.opacity)
+                HighlightsMosaic(reel: reel, covers: covers).id(index).transition(.opacity)
             }
         }
         .clipped()
@@ -410,7 +429,7 @@ struct HighlightsReelView: View {
 
     private var page: some View {
         HighlightsPageView(
-            page: pages[index], reel: reel, card: card, scrolls: usesLargeTextLayout
+            page: pages[index], reel: reel, card: card, scrolls: usesLargeTextLayout, covers: covers
         )
         .id(index)
         .transition(.opacity) // one page at a time, cross-faded by `go`
@@ -429,14 +448,49 @@ struct HighlightsReelView: View {
     }
 
     /// The page's name as VoiceOver announces it.
-    static func title(of page: HighlightReel.Page) -> String {
+    static func title(of page: HighlightReel.Page, in reel: HighlightReel) -> String {
+        let unit = reel.partUnit ?? .month
         switch page {
         case .total: return "Listening Time"
+        case .busiestParts: return ReelPartName.busiestTitle(unit)
         case .artist: return "Top Artist"
         case .song: return "Top Song"
         case .album: return "Top Album"
+        case .byPart(let kind): return ReelPartName.byPartTitle(kind, unit: unit)
         case .insight(let card): return card.kind.label
         case .summary: return "Your Highlights"
+        }
+    }
+
+    /// Loads a page's covers that are not in yet, at their bounded sizes.
+    private func loadCovers(for page: Int) async {
+        for (entry, size) in ReelCovers.wanted(for: pages[page], in: reel) where covers.image(entry, size) == nil {
+            guard !Task.isCancelled else { return }
+            guard let request = HighlightsHeroArtwork.request(StatsRankingKind(entry.kind), entry, items: reel.items, size: size.artworkSize),
+                  let image = await deps.artworkLoader.resolvedImage(for: request)?.image else { continue }
+            covers.set(image, for: entry, size)
+        }
+    }
+
+    /// Shares the page on screen as a picture that can be saved to Photos: the summary its card, any other page a still
+    /// of itself drawn once its covers are in. The page and its clip wait while the sheet is open.
+    private func sharePage() {
+        let shown = index
+        isSharing = true
+        Task {
+            let item: Any
+            if pages[shown] == .summary {
+                guard let card else { isSharing = false; return }
+                item = card.image.map { $0 as Any } ?? card.content.text
+            } else {
+                await loadCovers(for: shown)
+                let still = HighlightsPageStill(
+                    page: pages[shown], index: shown, reel: reel, covers: covers,
+                    heroImage: HighlightsBackdropPlanner.hero(for: pages[shown], in: reel) == nil ? nil : heroImages[shown]
+                )
+                item = HighlightsPageStill.render(still).map { $0 as Any } ?? still.text
+            }
+            ShareSheetPresenter.present(items: [item]) { isSharing = false }
         }
     }
 
@@ -502,13 +556,24 @@ struct HighlightsReelView: View {
         )
     }
 
+    private static let touchSpace = "reel.touch"
+
+    /// The page whose bar a tap landed on. The bars are too thin to take touches themselves, and the touch layer
+    /// receives touches on them, so it reads a tap in their band (the row and a little around it) as a jump.
+    private func barPage(at point: CGPoint) -> Int? {
+        let band = barsFrame.insetBy(dx: 0, dy: -6)
+        guard band.width > 0, band.contains(point) else { return nil }
+        let page = Int((point.x - band.minX) / band.width * CGFloat(pages.count))
+        return min(max(page, 0), pages.count - 1)
+    }
+
     /// Taps move, a hold pauses, a swipe down closes. The finger going down pauses at once.
     private var touchLayer: some View {
         GeometryReader { proxy in
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(
-                    DragGesture(minimumDistance: 0)
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.touchSpace))
                         .updating($isTouching) { _, state, _ in state = true }
                         .onEnded { value in
                             let held = Date().timeIntervalSince(touchStart ?? Date())
@@ -516,7 +581,11 @@ struct HighlightsReelView: View {
                             if value.translation.height > 100, abs(value.translation.width) < value.translation.height {
                                 dismiss()
                             } else if held < 0.25, abs(value.translation.width) < 20, abs(value.translation.height) < 20 {
-                                go(value.location.x < proxy.size.width / 2 ? -1 : 1)
+                                if let page = barPage(at: value.startLocation) {
+                                    go(page - index)
+                                } else {
+                                    go(value.location.x < proxy.size.width / 2 ? -1 : 1)
+                                }
                             }
                         }
                 )
@@ -526,15 +595,29 @@ struct HighlightsReelView: View {
     }
 
     private var topBar: some View {
-        VStack(spacing: EnsembleDesign.Spacing.sm) {
+        // The bars carry the spacing above and below themselves, as their touch area.
+        VStack(spacing: 0) {
             ReelProgressBars(count: pages.count, index: index, timer: $timer)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.touchSpace)) } action: { barsFrame = $0 }
                 // Dimmed while the page is held or paused.
                 .opacity(isPaused || isHolding ? 0.45 : 1)
                 .animation(.easeOut(duration: 0.2), value: isPaused || isHolding)
                 .padding(.horizontal, EnsembleDesign.Spacing.lg)
             ReelGlassGroup {
                 HStack(spacing: 0) {
-                    Spacer()
+                    Text(Self.title(of: pages[index], in: reel))
+                        .font(.headline.weight(.bold))
+                        .textCase(.uppercase)
+                        .foregroundColor(.white.opacity(0.9))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.leading, EnsembleDesign.Spacing.sm)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(StatsIdentifiers.highlightsPageTitle)
+                    Spacer(minLength: EnsembleDesign.Spacing.sm)
+                    ReelIconButton(systemImage: "square.and.arrow.up", label: "Share This Page", isDimmed: !canSharePage) { sharePage() }
+                        .disabled(!canSharePage)
+                        .accessibilityIdentifier(StatsIdentifiers.highlightsSharePage)
                     ReelIconButton(
                         systemImage: isPaused ? EnsembleDesign.Icon.play : EnsembleDesign.Icon.pause,
                         label: isPaused ? "Play" : "Pause"
@@ -547,8 +630,10 @@ struct HighlightsReelView: View {
             }
             .padding(.horizontal, EnsembleDesign.Spacing.sm)
         }
-        .padding(.top, EnsembleDesign.Spacing.sm)
     }
+
+    /// The summary shares its card, so it waits for the card; a share already under way waits for its sheet.
+    private var canSharePage: Bool { !isSharing && (pages[index] != .summary || card != nil) }
 
     private func speakerButton(_ audio: ReelAudioController) -> some View {
         let state = Self.speaker(audio)
@@ -632,454 +717,6 @@ struct HighlightsReelView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .transition(.opacity)
-    }
-}
-
-// MARK: - Pages
-
-/// Brings a piece of a page in when `on` turns true: a fade with, unless Reduce Motion is on, a slide up or a scale,
-/// each piece a little after the one before it. `quick` is a fade of 0.15 s with no movement, for a number that is
-/// about to count and so must not also slide.
-private struct Reveal: ViewModifier {
-    let on: Bool
-    let order: Int
-    let slides: Bool
-    var scales = false
-    var quick = false
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(on ? 1 : 0)
-            .offset(y: on || !slides || scales || quick ? 0 : 18)
-            .scaleEffect(on || !slides || !scales || quick ? 1 : 0.85)
-            .animation(quick ? .easeOut(duration: 0.15) : .easeOut(duration: 0.55).delay(Double(order) * 0.12), value: on)
-    }
-}
-
-/// A whole number that counts up in place. Its width is fixed by the final value (monospaced digits, a size chosen
-/// from the digit count and the room), so nothing jitters or clips while the digits roll.
-private struct CountingNumber: View {
-    let value: Int
-    let target: Int
-    let width: CGFloat
-    let base: CGFloat
-
-    private var size: CGFloat {
-        min(base, width / (CGFloat(max(target.formatted().count, 1)) * 0.62))
-    }
-
-    /// The shown digits right-aligned in the final value's layout, the leading places transparent, so the text is
-    /// always as wide as the final number and growing digits never shift it sideways.
-    private var text: AttributedString {
-        let template = Array(target.formatted())
-        let shown = Array(value.formatted())
-        var result = AttributedString()
-        for character in template.prefix(max(template.count - shown.count, 0)) {
-            var pad = AttributedString(character.isNumber ? "0" : String(character))
-            pad.foregroundColor = .clear
-            result += pad
-        }
-        return result + AttributedString(String(shown))
-    }
-
-    var body: some View {
-        Text(text)
-            .contentTransition(.numericText(value: Double(value)))
-            .font(.system(size: size, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .frame(maxWidth: .infinity)
-    }
-}
-
-/// Whether an entry has a cover to show: a library row that is not hidden.
-private func reelHasCover(_ kind: StatsRankingKind, _ entry: StatsEntry, in reel: HighlightReel) -> Bool {
-    let items = reel.items
-    guard !items.hidden.contains(entry.id) else { return false }
-    switch kind {
-    case .songs: return items.tracks[entry.id] != nil
-    case .artists: return items.artists[entry.id] != nil
-    case .albums: return items.albums[entry.id] != nil || items.tracks[entry.id] != nil
-    }
-}
-
-/// A mosaic of the period's covers behind the total page, drifting slowly (still under Reduce Motion), darkened so the
-/// number stays legible over it. It is a layer of the reel itself, not part of the page view: its rotated, scaled
-/// grid is wider than the screen by design, and anything inside the page's view hierarchy (even hidden from
-/// accessibility, even as a background) was reported as part of the page element's frame, 594 pt wide on a 402 pt
-/// screen. The reel's background is clipped.
-private struct HighlightsMosaic: View {
-    let reel: HighlightReel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
-    @State private var drifting = false
-
-    var body: some View {
-        let covers = (reel.albums.map { (StatsRankingKind.albums, $0) } + reel.artists.map { (StatsRankingKind.artists, $0) })
-            .filter { reelHasCover($0.0, $0.1, in: reel) }
-            .prefix(6)
-        if covers.count >= 3 {
-            GeometryReader { proxy in
-                let tile = proxy.size.width / 2.6
-                VStack(spacing: 12) {
-                    ForEach(0..<2, id: \.self) { row in
-                        HStack(spacing: 12) {
-                            ForEach(Array(covers.dropFirst(row * 3).prefix(3)), id: \.1.id) { cover in
-                                StatsEntryArtwork(kind: cover.0, entry: cover.1, items: reel.items, size: .card, dimension: tile)
-                            }
-                        }
-                    }
-                }
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .offset(x: drifting ? -tile * 0.2 : tile * 0.2, y: drifting ? tile * 0.1 : -tile * 0.1)
-                .rotationEffect(.degrees(-8))
-                .scaleEffect(1.25)
-                .brightness(-0.2)
-                .opacity(revealed ? 0.3 : 0)
-                .blur(radius: 2)
-            }
-            .clipped()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.8)) { revealed = true }
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 18).repeatForever(autoreverses: true)) { drifting = true }
-            }
-        }
-    }
-}
-
-/// One page: a single accessibility element that reads as a sentence. Its parts come in when the page appears:
-/// numbers count up in place, lines slide in one after another, artwork scales in. Nothing moves while VoiceOver is
-/// on; with Reduce Motion the parts only fade and numbers do not count. A page is rebuilt each time it becomes
-/// current, so its entrance runs again when the user taps back to it.
-private struct HighlightsPageView: View {
-    let page: HighlightReel.Page
-    let reel: HighlightReel
-    /// The summary's card, once drawn for this reel.
-    let card: HighlightsRenderedCard?
-    /// At accessibility text sizes: one scrolling column of words, without artwork or runners-up.
-    let scrolls: Bool
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverOn
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
-    @State private var counter = 0
-
-    private var snapshot: StatsSnapshot { reel.snapshot }
-    private var periodTitle: String { StatsFormat.periodTitle(for: snapshot, period: snapshot.period) }
-    private var minutesCount: Int { StatsFormat.minuteCount(snapshot.totalSeconds) }
-    private var minutesText: String { minutesCount.formatted() }
-    private var minutesNoun: String { minutesCount == 1 ? "minute" : "minutes" }
-
-    /// The whole number the page counts up to, when it has one.
-    private var countTarget: Int? {
-        switch page {
-        case .total: return minutesCount
-        case .insight(let card): return Int(card.number.replacingOccurrences(of: ",", with: ""))
-        default: return nil
-        }
-    }
-    private var counts: Bool { !voiceOverOn && !reduceMotion }
-    private var shownCount: Int { counts ? counter : (countTarget ?? 0) }
-
-    var body: some View {
-        Group {
-            if page == .summary {
-                summaryCard
-            } else {
-                // One centred column, inside the room the reel's bars leave, sized from the width it is given so no
-                // piece can be wider than the screen. It tries the full page first, then fewer runners-up, then
-                // smaller artwork, then the words alone, at the user's own text size. At accessibility sizes the
-                // words scroll.
-                GeometryReader { proxy in
-                    if scrolls {
-                        ScrollView {
-                            column(width: proxy.size.width, artwork: 0, runners: 0)
-                                .frame(minHeight: proxy.size.height)
-                        }
-                    } else {
-                        ViewThatFits(in: .vertical) {
-                            column(width: proxy.size.width, artwork: 220, runners: 4)
-                            column(width: proxy.size.width, artwork: 180, runners: 3)
-                            column(width: proxy.size.width, artwork: 150, runners: 2)
-                            column(width: proxy.size.width, artwork: 150, runners: 0)
-                            column(width: proxy.size.width, artwork: 96, runners: 0)
-                            column(width: proxy.size.width, artwork: 0, runners: 0)
-                        }
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                    }
-                }
-                .padding(.horizontal, EnsembleDesign.Spacing.xl)
-            }
-        }
-        .multilineTextAlignment(.center)
-        .padding(.vertical, EnsembleDesign.Spacing.md)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundColor(.white)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(StatsIdentifiers.highlightsPage(page.name))
-        .onAppear(perform: reveal)
-    }
-
-    private func reveal() {
-        guard !voiceOverOn else {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { revealed = true }
-            return
-        }
-        revealed = true
-        if counts, let target = countTarget {
-            withAnimation(.easeOut(duration: 1.1).delay(0.25)) { counter = target }
-        }
-    }
-
-    private func piece(_ order: Int, scales: Bool = false) -> Reveal {
-        Reveal(on: revealed, order: order, slides: !reduceMotion, scales: scales)
-    }
-
-    /// A number that counts in place: it only fades in, so it does not slide while it counts.
-    private var numberPiece: Reveal { Reveal(on: revealed, order: 1, slides: false, quick: true) }
-
-    // MARK: Content
-
-    private func column(width: CGFloat, artwork artworkSize: CGFloat, runners: Int) -> some View {
-        VStack(alignment: .center, spacing: EnsembleDesign.Spacing.lg) {
-            content(width: width, artwork: artworkSize, runners: runners)
-        }
-        .frame(width: width)
-    }
-
-    @ViewBuilder
-    private func content(width: CGFloat, artwork artworkSize: CGFloat, runners: Int) -> some View {
-        let size = min(artworkSize, width)
-        switch page {
-        case .total:
-            eyebrow(periodTitle).modifier(piece(0))
-            // Inset from the page's sides, where the first viewing's chevrons appear, so a long total never meets them.
-            CountingNumber(value: shownCount, target: minutesCount, width: max(width - 2 * Self.edgeHintInset, 0), base: 104)
-                .modifier(numberPiece)
-            Text("\(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period))")
-                .font(.title2.weight(.bold))
-                .modifier(piece(2))
-            if let comparison = StatsFormat.comparison(for: snapshot) {
-                StatsTrendLabel(comparison, color: .white.opacity(0.9)).font(.title3).modifier(piece(3))
-            } else if let breadth {
-                detail(breadth).modifier(piece(3))
-            }
-        case .artist:
-            if let lead = reel.topArtist {
-                eyebrow("Top Artist").modifier(piece(0))
-                if size > 0 { artwork(.artists, lead, dimension: size).modifier(piece(1, scales: true)) }
-                title(lead.title).modifier(piece(2))
-                detail("\(Self.minutes(lead.seconds)) · \(StatsFormat.songPlays(lead.plays))").modifier(piece(3))
-                if runners > 0 { runnersUp(.artists, reel.artists.dropFirst().prefix(runners)).modifier(piece(4)) }
-            }
-        case .song:
-            if let lead = reel.topSong {
-                eyebrow("Top Song").modifier(piece(0))
-                if size > 0 { artwork(.songs, lead, dimension: size).modifier(piece(1, scales: true)) }
-                title(lead.title).modifier(piece(2))
-                detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(StatsFormat.plays(lead.plays)) · \(Self.minutes(lead.seconds))")
-                    .modifier(piece(3))
-                if runners > 0 { runnersUp(.songs, reel.songs.dropFirst().prefix(runners)).modifier(piece(4)) }
-            }
-        case .album:
-            if let lead = reel.topAlbum {
-                eyebrow("Top Album").modifier(piece(0))
-                if size > 0 { artwork(.albums, lead, dimension: size).modifier(piece(1, scales: true)) }
-                title(lead.title).modifier(piece(2))
-                detail("\(lead.subtitle ?? StatsService.unknownArtistName) · \(Self.minutes(lead.seconds))").modifier(piece(3))
-                if runners > 0 { runnersUp(.albums, reel.albums.dropFirst().prefix(runners)).modifier(piece(4)) }
-            }
-        case .insight(let card):
-            // The big number has one job; the caption says what it counts unless the line says so, and the line
-            // under them is the payoff: who or when.
-            let line = Self.payoff(of: card)
-            eyebrow(card.kind.label).modifier(piece(0))
-            if runners > 0, size > 0, let entry = card.featuredEntry, let kind = featuredCoverKind(entry) {
-                artwork(kind, entry, dimension: min(size * 0.6, width)).modifier(piece(1, scales: true))
-            }
-            if let target = countTarget {
-                CountingNumber(value: shownCount, target: target, width: width, base: 96).modifier(numberPiece)
-            } else {
-                Text(card.number)
-                    .font(.system(size: 96, weight: .heavy, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .modifier(piece(2))
-            }
-            if line.map({ !Self.repeats(card.numberCaption, in: $0) }) ?? true {
-                Text(card.numberCaption).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.9)).modifier(piece(3))
-            }
-            if let line {
-                Text(line).font(.title2.weight(.bold)).fixedSize(horizontal: false, vertical: true).modifier(piece(4))
-            }
-        case .summary:
-            EmptyView()
-        }
-    }
-
-    /// The card Share sends, as the very picture it sends, fitted to the room. Until it is drawn, its place holds
-    /// a spinner; if it could not be drawn, the words Share sends instead.
-    private var summaryCard: some View {
-        GeometryReader { proxy in
-            let size = HighlightsShareContent.size
-            let fit = min(proxy.size.width / size.width, proxy.size.height / size.height)
-            let shape = RoundedRectangle(cornerRadius: EnsembleDesign.Spacing.lg, style: .continuous)
-            Group {
-                if let image = card?.image {
-                    Image(platformImage: image).resizable().interpolation(.high)
-                } else {
-                    shape.fill(.white.opacity(0.1)).overlay {
-                        if let card {
-                            Text(card.content.text).font(.callout).padding()
-                        } else {
-                            ProgressView().tint(.white)
-                        }
-                    }
-                }
-            }
-            .frame(width: size.width * fit, height: size.height * fit)
-            .clipShape(shape)
-            .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
-            .modifier(piece(0, scales: true))
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        .padding(.horizontal, EnsembleDesign.Spacing.lg)
-    }
-
-    /// Room kept clear on each side of the first page's number, for the chevrons at the screen edges.
-    private static let edgeHintInset: CGFloat = 28
-
-    /// "2,145 songs · 252 artists", for the first page when there is no comparison to show.
-    private var breadth: String? {
-        guard snapshot.songCount > 0 else { return nil }
-        return "\(StatsFormat.counted(snapshot.songCount, "song", "songs")) · \(StatsFormat.counted(snapshot.artistCount, "artist", "artists"))"
-    }
-
-    /// Minutes spelled out, as a celebratory page says them.
-    private static func minutes(_ seconds: TimeInterval) -> String {
-        StatsFormat.counted(StatsFormat.minuteCount(seconds), "minute", "minutes")
-    }
-
-    /// The line under an insight's number: the card's own reel line, else its headline unless that says the number
-    /// again ("5 PM", then "Your peak hour is 5 PM on Wednesdays.").
-    static func payoff(of card: InsightCard) -> String? {
-        if let line = card.reelLine { return line.isEmpty ? nil : line }
-        return StatsFormat.mentions(card.number, in: card.headline) ? nil : card.headline
-    }
-
-    /// True when the caption's notable words all appear in the line.
-    private static func repeats(_ caption: String, in line: String) -> Bool {
-        let words = caption.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 3 }
-        let line = line.lowercased()
-        return !words.isEmpty && words.allSatisfy { line.contains($0) }
-    }
-
-    // MARK: Covers
-
-    private func hasCover(_ kind: StatsRankingKind, _ entry: StatsEntry) -> Bool {
-        reelHasCover(kind, entry, in: reel)
-    }
-
-    private func featuredCoverKind(_ entry: StatsEntry) -> StatsRankingKind? {
-        let kind: StatsRankingKind = switch entry.kind {
-        case .song: .songs
-        case .artist: .artists
-        case .album: .albums
-        }
-        return hasCover(kind, entry) ? kind : nil
-    }
-
-    // MARK: Pieces
-
-    private func eyebrow(_ text: String) -> some View {
-        Text(text)
-            .font(.headline.weight(.bold))
-            .textCase(.uppercase)
-            .foregroundColor(.white.opacity(0.9))
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text)
-            .font(.largeTitle.weight(.heavy))
-            .lineLimit(scrolls ? nil : 3)
-            .minimumScaleFactor(scrolls ? 1 : 0.6)
-    }
-
-    private func detail(_ text: String) -> some View {
-        Text(text).font(.title3.weight(.semibold)).foregroundColor(.white.opacity(0.85))
-    }
-
-    private func artwork(_ kind: StatsRankingKind, _ entry: StatsEntry, dimension: CGFloat) -> some View {
-        StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: dimension > 120 ? .large : .card, dimension: dimension)
-            .shadow(color: .black.opacity(0.4), radius: dimension > 120 ? 24 : 10, y: dimension > 120 ? 12 : 5)
-    }
-
-    /// The next entries as a list: rank, a small cover, the name (two lines before it truncates) and, for a song or
-    /// an album, its artist.
-    private func runnersUp(_ kind: StatsRankingKind, _ entries: ArraySlice<StatsEntry>) -> some View {
-        VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { offset, entry in
-                HStack(spacing: EnsembleDesign.Spacing.md) {
-                    Text("\(offset + 2)")
-                        .font(EnsembleDesign.Typography.rowPrimary.weight(.bold).monospacedDigit())
-                        .foregroundColor(.white.opacity(0.85))
-                        .frame(width: 22)
-                    StatsEntryArtwork(kind: kind, entry: entry, items: reel.items, size: .tiny, dimension: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title)
-                            .font(EnsembleDesign.Typography.rowPrimary)
-                            .foregroundColor(.white)
-                            .lineLimit(2)
-                        if kind != .artists, let artist = entry.subtitle {
-                            Text(artist)
-                                .font(EnsembleDesign.Typography.rowSecondary)
-                                .foregroundColor(.white.opacity(0.8))
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .multilineTextAlignment(.leading)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: Accessibility
-
-    private var label: String {
-        func names(_ entries: ArraySlice<StatsEntry>) -> String {
-            entries.isEmpty ? "" : " Next: \(entries.map(\.title).joined(separator: ", "))."
-        }
-        switch page {
-        case .total:
-            let more = StatsFormat.comparison(for: snapshot)?.text ?? breadth ?? ""
-            return "\(periodTitle). \(minutesText) \(minutesNoun) listened \(StatsFormat.phrase(for: snapshot.period)). \(more)"
-        case .artist:
-            guard let lead = reel.topArtist else { return "" }
-            return "Top artist: \(lead.title), \(Self.minutes(lead.seconds)), \(StatsFormat.songPlays(lead.plays)).\(names(reel.artists.dropFirst()))"
-        case .song:
-            guard let lead = reel.topSong else { return "" }
-            return "Top song: \(lead.title) by \(lead.subtitle ?? StatsService.unknownArtistName), \(StatsFormat.plays(lead.plays)), \(Self.minutes(lead.seconds)).\(names(reel.songs.dropFirst()))"
-        case .album:
-            guard let lead = reel.topAlbum else { return "" }
-            return "Top album: \(lead.title) by \(lead.subtitle ?? StatsService.unknownArtistName), \(Self.minutes(lead.seconds)).\(names(reel.albums.dropFirst()))"
-        case .insight(let card):
-            return "\(card.kind.label): \(card.number) \(card.numberCaption). \(Self.payoff(of: card) ?? "")"
-        case .summary:
-            let parts = [
-                reel.topArtist.map { "top artist \($0.title)" },
-                reel.topSong.map { "top song \($0.title)" },
-                reel.topAlbum.map { "top album \($0.title)" },
-            ].compactMap { $0 }
-            return "Your highlights, \(periodTitle): \(minutesText) \(minutesNoun); \(parts.joined(separator: ", ")). This card is the picture Share sends."
-        }
     }
 }
 
