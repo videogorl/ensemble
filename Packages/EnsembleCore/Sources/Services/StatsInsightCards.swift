@@ -4,7 +4,8 @@ import Foundation
 
 extension StatsService {
     /// Every insight card with data for the snapshot's period, in the default order. Songs and albums
-    /// the user hid are passed over (`hiddenIDs` names them) but still count toward the totals.
+    /// the user hid are passed over (`hiddenIDs` names them) but still count toward the totals. A period with too
+    /// little listening leaves out the pattern and share cards (`StatsInsightMinimums`).
     public func insights(
         for snapshot: StatsSnapshot,
         sources: Set<String>? = nil,
@@ -12,6 +13,22 @@ extension StatsService {
         now: Date = Date(),
         playlists: @Sendable (Set<String>) async -> [String: StatsPlaylist] = { _ in [:] },
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String> = { _ in [] }
+    ) async throws -> [InsightCard] {
+        let cards = try await allInsights(
+            for: snapshot, sources: sources, sourceLabels: sourceLabels, now: now, playlists: playlists, hiddenIDs: hiddenIDs
+        )
+        guard StatsInsightMinimums.isThin(snapshot) else { return cards }
+        return cards.filter { !StatsInsightMinimums.patternKinds.contains($0.kind) }
+    }
+
+    /// Every card with data, before the period's total is weighed.
+    func allInsights(
+        for snapshot: StatsSnapshot,
+        sources: Set<String>?,
+        sourceLabels: [String: String],
+        now: Date,
+        playlists: @Sendable (Set<String>) async -> [String: StatsPlaylist],
+        hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async throws -> [InsightCard] {
         guard let interval = snapshot.interval, !snapshot.isEmpty else { return [] }
         let profile = try await reader.timeProfile(in: interval, sources: sources, calendar: calendar)
@@ -189,17 +206,24 @@ extension StatsService {
         let dayName = calendar.weekdaySymbols[weekday - 1]
         let byHour = (0..<24).map { hour in (0..<7).reduce(0.0) { $0 + profile.clockSeconds[$1 * 24 + hour] } }
         let byWeekday = (0..<7).map { day in (0..<24).reduce(0.0) { $0 + profile.clockSeconds[day * 24 + $1] } }
+        // "On Wednesdays" is a habit only when Wednesday came round more than once; one Wednesday is a day.
+        func recurs(_ weekday: Int) -> Bool {
+            profile.daySeconds.filter { $0.value > 0 && calendar.component(.weekday, from: $0.key) == weekday }.count
+                >= StatsInsightMinimums.recurringWeekdayMinimumDates
+        }
+        let recurring = recurs(weekday)
         var facts: [String] = []
         if let busiestWeekday = byWeekday.enumerated().max(by: { $0.element < $1.element }) {
-            facts.append("Your busiest day of the week is \(calendar.weekdaySymbols[busiestWeekday.offset]).")
+            let name = calendar.weekdaySymbols[busiestWeekday.offset]
+            facts.append(recurs(busiestWeekday.offset + 1) ? "Your busiest day of the week is \(name)." : "Your busiest day was \(name).")
         }
         if let busiestHour = byHour.enumerated().max(by: { $0.element < $1.element }) {
             facts.append("Across all days, you listen most around \(hourName(busiestHour.offset)).")
         }
         return InsightCard(
             kind: .listeningClock,
-            headline: "Your peak hour is \(hourName(hour)) on \(dayName)s.",
-            number: hourName(hour), numberCaption: "peak hour, \(dayName)s",
+            headline: recurring ? "Your peak hour is \(hourName(hour)) on \(dayName)s." : "Your peak hour was \(hourName(hour)) on \(dayName).",
+            number: hourName(hour), numberCaption: recurring ? "peak hour, \(dayName)s" : "peak hour, \(dayName)",
             facts: facts,
             chart: .clock(minutes: profile.clockSeconds.map { $0 / 60 }, firstWeekday: calendar.firstWeekday)
         )
@@ -290,7 +314,8 @@ extension StatsService {
             byKind[kind, default: 0] += group.seconds
         }
         let known = byKind.values.reduce(0, +)
-        guard known > 0, let top = byKind.max(by: { $0.value < $1.value }) else { return nil }
+        guard known > 0, byKind.count >= StatsInsightMinimums.shareMinimumGroups,
+              let top = byKind.max(by: { $0.value < $1.value }) else { return nil }
         let shares = byKind.sorted { $0.value > $1.value }.prefix(6).map {
             InsightShare(label: $0.key, value: $0.value / 60, fraction: $0.value / known)
         }
@@ -399,7 +424,8 @@ extension StatsService {
         sentence: (_ top: String, _ percent: String, _ whole: String) -> String
     ) -> InsightCard? {
         let total = values.values.reduce(0, +)
-        guard total > 0, let top = values.max(by: { $0.value < $1.value }) else { return nil }
+        guard total > 0, values.count >= StatsInsightMinimums.shareMinimumGroups,
+              let top = values.max(by: { $0.value < $1.value }) else { return nil }
         var ranked = values.sorted { $0.value > $1.value }.prefix(maxRows).map { $0 }
         if chronological { ranked.sort { $0.key < $1.key } }
         return InsightCard(
@@ -491,7 +517,8 @@ extension StatsService {
         hiddenIDs: @Sendable ([StatsEntry]) async -> Set<String>
     ) async -> InsightCard? {
         let visible = await visibleTopAlbums(snapshot, hiddenIDs: hiddenIDs)
-        guard let top = visible.first else { return nil }
+        // One album is not a top album, and its share would be all of the listening.
+        guard visible.count >= StatsInsightMinimums.shareMinimumGroups, let top = visible.first else { return nil }
         let shown = visible.prefix(5)
         let total = max(snapshot.totalSeconds, 1)
         return InsightCard(

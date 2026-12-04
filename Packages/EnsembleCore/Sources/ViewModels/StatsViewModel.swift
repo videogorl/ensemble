@@ -303,7 +303,7 @@ public final class StatsViewModel {
     /// Starts the Apple Music catalog cards for the snapshot on screen, apart from the load: they join
     /// `insights` as they finish, and a newer load cancels them.
     private func loadCatalogInsights(for snapshot: StatsSnapshot) {
-        guard let loader = catalogLoader else { return }
+        guard let loader = catalogLoader, !StatsInsightMinimums.isThin(snapshot) else { return }
         let revision = revision
         let hidden: @Sendable ([StatsEntry]) async -> Set<String> = { [weak self] entries in await self?.hiddenIDs(of: entries) ?? [] }
         catalogTask = Task { [weak self] in

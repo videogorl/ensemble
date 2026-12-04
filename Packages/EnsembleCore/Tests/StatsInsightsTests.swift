@@ -78,7 +78,8 @@ final class StatsInsightsTests: XCTestCase {
         let stats = try await makeService(rows, zone: zone)
         let at = override ?? now
         let snapshot = try await stats.snapshot(for: StatsPeriod(range: range, offset: offset), sources: sources, now: at)
-        let result = try await stats.insights(
+        // Before the thin-period gate, so each card's own rules are tested on small logs.
+        let result = try await stats.allInsights(
             for: snapshot, sources: sources, sourceLabels: labels, now: at,
             playlists: { ids in playlists.filter { ids.contains($0.key) } },
             hiddenIDs: { entries in Set(entries.filter { hidden.contains($0.title) }.map(\.id)) }
@@ -134,7 +135,13 @@ final class StatsInsightsTests: XCTestCase {
         ], zone: "America/Los_Angeles")
 
         let card = try XCTUnwrap(found[.listeningClock])
-        XCTAssertTrue(card.headline.contains("Wednesdays"), card.headline)
+        // One Wednesday is a day, not a habit.
+        XCTAssertEqual(card.headline, "Your peak hour was 5\u{00A0}PM on Wednesday.")
+        let twoWednesdays = try await cards([
+            listen("a", at: "2026-11-19T01:30", seconds: 900),
+            listen("b", track: "t2", at: "2026-11-26T01:40", seconds: 900),
+        ], range: .month, zone: "America/Los_Angeles")
+        XCTAssertEqual(twoWednesdays[.listeningClock]?.headline, "Your peak hour is 5\u{00A0}PM on Wednesdays.")
         guard case let .clock(minutes, firstWeekday) = card.chart else { return XCTFail("no clock") }
         XCTAssertEqual(firstWeekday, 2)
         XCTAssertEqual(minutes.count, 168)
@@ -238,9 +245,14 @@ final class StatsInsightsTests: XCTestCase {
         XCTAssertTrue(card.facts.contains { $0.hasPrefix("Device information covers") })
         XCTAssertNil(none[.devices])
 
-        // Full coverage says nothing about coverage.
-        let all = try await cards([listen("a", device: "Phone", platform: "iOS", at: "2026-11-30T09:00")])
+        // Full coverage says nothing about coverage; one kind of device alone is no share.
+        let all = try await cards([
+            listen("a", device: "Phone", platform: "iOS", at: "2026-11-30T09:00"),
+            listen("b", track: "t2", device: "Mac", platform: "macOS", at: "2026-11-30T10:00"),
+        ])
         XCTAssertEqual(all[.devices]?.facts, [])
+        let one = try await cards([listen("a", device: "Phone", platform: "iOS", at: "2026-11-30T09:00")])
+        XCTAssertNil(one[.devices])
     }
 
     // MARK: - Genres, decades
@@ -314,7 +326,7 @@ final class StatsInsightsTests: XCTestCase {
 
         XCTAssertEqual(found[.topAlbum]?.headline, "Big Album by Artist A was your top album.")
         XCTAssertEqual(found[.mostSkipped]?.headline, "Song t3 is the song you skipped most, 2 times.")
-        XCTAssertEqual(hidden[.topAlbum]?.headline, "Small Album by Artist A was your top album.")
+        XCTAssertNil(hidden[.topAlbum], "one album left is not a top album")
         XCTAssertEqual(hidden[.mostSkipped]?.number, "1")
     }
 

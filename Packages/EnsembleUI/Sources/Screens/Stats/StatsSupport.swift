@@ -189,16 +189,18 @@ enum StatsFormat {
         }
     }
 
-    /// "12% more than at this point last month" with its direction, or nil unless the change is worth saying:
-    /// a week or more compared, like for like, and at least 10% apart (`StatsSnapshot.notableChange`).
+    /// "12% more than at this point last month" (or "about 9 times as much as last week", worded by
+    /// `StatsInsightMinimums.comparisonWords`) with its direction, or nil unless the change is worth saying: a week
+    /// or more compared, like for like, and at least 10% apart (`StatsSnapshot.notableChange`).
     static func comparison(for snapshot: StatsSnapshot) -> StatsComparison? {
         guard let change = snapshot.notableChange, let compared = snapshot.comparison else { return nil }
-        let percent = Int((abs(change) * 100).rounded())
         let range = snapshot.period.range
         // A week ends today on both sides; a month or year still going is compared with the same point in the last.
         let point = compared.isPartial && range != .week ? (range == .sixMonths ? "at this point in " : "at this point ") : ""
+        let words = StatsInsightMinimums.comparisonWords(change: change)
         return StatsComparison(
-            text: "\(percent)% \(change > 0 ? "more" : "less") than \(point)\(previousName(for: snapshot.period))",
+            // Its own line, so it starts with a capital: "Twice as much as last week".
+            text: "\(words.prefix(1).uppercased())\(words.dropFirst()) \(point)\(previousName(for: snapshot.period))",
             trend: change > 0 ? .up : .down
         )
     }
@@ -648,6 +650,8 @@ struct StatsAboutSheet: View {
          "Ensemble records what you play in Ensemble, from every source. It also brings in your own plays from your Plex servers' history, including plays in other Plex apps, and new plays Apple Music adds to a song's play count. A play that is already recorded is never counted twice."),
         ("What is left out",
          "Only sources that are turned on and not hidden by a visibility profile or Focus filter are counted. A hidden library's listening comes back when it is shown again; it is never deleted. Songs, albums and artists you hide still count toward your minutes but are left off the lists."),
+        ("When insights appear",
+         "Cards about patterns and shares, such as Listening Clock, Devices and Genres, appear once a period has \(Int(StatsInsightMinimums.patternMinimumSeconds / 60)) minutes and \(StatsInsightMinimums.patternMinimumPlays) plays. A habit like \u{201C}on Wednesdays\u{201D} needs that day on at least \(StatsInsightMinimums.recurringWeekdayMinimumDates) dates, and a share needs at least \(StatsInsightMinimums.shareMinimumGroups) things to compare. Comparisons with an earlier period appear when each side covers at least a week and they differ by 10% or more."),
         ("On your other devices",
          "Plays recorded in Ensemble sync between your devices through your private iCloud. Plex history and Apple Music play counts are read on each device and are not uploaded."),
         ("Turning it off",

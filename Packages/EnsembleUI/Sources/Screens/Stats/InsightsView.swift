@@ -9,6 +9,7 @@ extension StatsIdentifiers {
     static let insightsScreen = "insights.screen"
     static let insightsEdit = "insights.edit"
     static let insightsEmpty = "insights.empty"
+    static let insightsThin = "insights.thin"
     static func insightCard(_ kind: InsightKind) -> String { "insights.card.\(kind.rawValue)" }
     static let insightDetail = "insights.detail"
     static let insightDetailNumber = "insights.detail.number"
@@ -31,6 +32,8 @@ struct InsightsView: View {
         deps.settingsManager.insightsLayout.arranged(viewModel.insights)
     }
 
+    private var isThin: Bool { viewModel.snapshot.map(StatsInsightMinimums.isThin) == true }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.lg) {
@@ -42,7 +45,7 @@ struct InsightsView: View {
                         failedTitle: "Couldn't Load Insights",
                         emptyTitle: viewModel.insights.isEmpty ? "No Insights for This Range" : "All Cards Are Hidden",
                         emptyMessage: viewModel.insights.isEmpty
-                            ? "Try another range, or listen a little more."
+                            ? (isThin ? StatsInsightMinimums.moreListeningNote : "Try another range, or listen a little more.")
                             : "Choose Edit Cards to bring some back.",
                         emptyIdentifier: StatsIdentifiers.insightsEmpty,
                         isCompact: true
@@ -58,6 +61,15 @@ struct InsightsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(StatsIdentifiers.insightCard(card.kind))
+                }
+                if !cards.isEmpty, isThin, viewModel.insightsPhase == .loaded {
+                    // Pattern cards were left out for lack of listening; say so rather than look broken.
+                    Text(StatsInsightMinimums.moreListeningNote)
+                        .font(EnsembleDesign.Typography.stateMessage)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .accessibilityIdentifier(StatsIdentifiers.insightsThin)
                 }
             }
             .padding()
