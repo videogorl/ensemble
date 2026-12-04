@@ -1827,8 +1827,12 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   fixture path that reads that variable. The saved real servers it also showed came from the launch iCloud/KVS
   bootstrap (`CloudSyncCoordinator.bootstrapSources` adding synced accounts, and saving them to the Keychain); batch 4
   skips that bootstrap under the fixture, which may also be what emptied Stats. The docs now ask for the variable.
+- Further evidence (reel round 5, with the variable set): the seed took 20 to 60 s to land after launch; Stats opened
+  before then showed "Nothing to Show Yet" (probe `rows=0`), and stayed so after the probe reached `rows=2192` until
+  Stats was left and opened again. So the likelier cause is timing: Stats does not reload when the seed finishes.
 - Impact: a launch without the variable may still show nothing. Next step: launch the fixture with the arguments
-  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs and close this.
+  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs. Either way, have the
+  fixture's seed bump what `StatsViewModel.reloadIfNeeded` watches (or reload Stats when it finishes).
 
 ## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
 
@@ -1838,4 +1842,19 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the chosen range is lost on a common path. Next step: launch with `-EnsembleAutomationFixture stats`,
   pick Year, open and close a top album, and read the range; if it resets, check where `StatsViewModel` is
   recreated on return.
+
+## Suspected: reel pages report an accessibility value of "nan" (2026-12-03)
+
+- Evidence: Device MCP's accessibility tree lists every `stats.highlights.page.*` element as `Adjustable` with
+  `value="nan"` (seeded fixture, iPhone 17 Pro simulator, iOS 27). The page has `.accessibilityAdjustableAction` but
+  no `.accessibilityValue`. Seen on pages old and new; not listened to with VoiceOver.
+- Impact: VoiceOver may read "nan" after each page's sentence. Next step: listen with VoiceOver; if it is spoken,
+  give the page `.accessibilityValue("Page N of M")`.
+
+## Suspected: on the Mac, a reel page's Share does not hold the page while the picker is open (2026-12-03)
+
+- Evidence (code reading): `ShareSheetPresenter.present` on macOS calls its completion right after showing the
+  `NSSharingServicePicker`, so the reel's `isSharing` clears at once and the page timer keeps running.
+- Impact: the page can move on while the picker is open on macOS. Next step: give the picker a delegate and call the
+  completion from `sharingServicePicker(_:didChoose:)`.
 

@@ -156,7 +156,7 @@ public struct StatsSnapshot: Equatable, Sendable {
         )
     }
 
-    private static func ranked(_ entries: [StatsEntry], by metric: StatsMetric, limit: Int) -> [StatsEntry] {
+    static func ranked(_ entries: [StatsEntry], by metric: StatsMetric, limit: Int) -> [StatsEntry] {
         let candidates = metric == .plays ? entries.filter { $0.plays > 0 } : entries.filter { $0.seconds > 0 }
         let ordered = candidates.sorted { lhs, rhs in
             let (lhsPrimary, rhsPrimary) = metric == .plays
@@ -338,7 +338,11 @@ public struct StatsService: Sendable {
 
     /// The chart's bars: days for a week or month, weeks for six months, months for a year, years for all time.
     func buckets(for range: StatsRange, in interval: DateInterval) -> [DateInterval] {
-        let unit = range.barUnit
+        buckets(of: range.barUnit, in: interval)
+    }
+
+    /// The interval cut at each start of `unit`, the first and last pieces clipped to it.
+    func buckets(of unit: Calendar.Component, in interval: DateInterval) -> [DateInterval] {
         var bars: [DateInterval] = []
         var cursor = interval.start
         while cursor < interval.end, let unitInterval = calendar.dateInterval(of: unit, for: cursor) {

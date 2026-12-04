@@ -30,14 +30,17 @@ enum OrbitLayout {
     ///   - side: the square the orbit must fit in.
     ///   - labelHeight: room reserved under the centre circle for its name; 0 for none.
     ///   - gap: the clear space kept between neighbours and at the bounds.
-    static func place(fractions: [Double], side: Double, labelHeight: Double, gap: Double) -> [Placement] {
+    ///   - centreFraction: the centre circle's radius as a fraction of the room; the inner ring always clears it.
+    static func place(
+        fractions: [Double], side: Double, labelHeight: Double, gap: Double, centreFraction: Double = 0.20
+    ) -> [Placement] {
         guard !fractions.isEmpty else { return [] }
         let reach = max(side / 2 - gap, 0)
         let others = fractions.count - 1
         let innerCount = min(innerRingCount, others)
         let outerCount = others - innerCount
 
-        let centreRadius = 0.20 * reach
+        let centreRadius = min(centreFraction, 0.32) * reach
         let innerRing = ringFractions.inner * reach
         let outerRing = ringFractions.outer * reach
         // The centre's name sits in a band under it that the inner circles must clear.
@@ -100,35 +103,17 @@ struct ArtistOrbitView: View {
     private var gap: Double { isCompact ? 4 : 6 }
 
     var body: some View {
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            let placements = OrbitLayout.place(fractions: shares.map(\.fraction), side: side, labelHeight: labelHeight, gap: gap)
-            let radii = OrbitLayout.ringRadii(shareCount: shares.count, side: side, gap: gap)
-            ZStack {
-                ForEach(radii.indices, id: \.self) { ring in
-                    Circle()
-                        .stroke(EnsembleDesign.Color.accent.opacity(0.15), lineWidth: 1)
-                        .frame(width: radii[ring] * 2)
-                }
-                ZStack {
-                    // Keyed by artist, so a circle that stays on a ring glides to its new place.
-                    ForEach(placements.dropFirst().map { Positioned(id: shares[$0.index].id, placement: $0) }) { item in
-                        node(item.placement)
-                            .offset(x: item.placement.x, y: item.placement.y)
-                            .transition(.opacity)
-                    }
-                }
-                .rotationEffect(.degrees(phase))
-                if let centre = placements.first {
-                    node(centre)
-                        .overlay(alignment: .bottom) { centreName(diameter: centre.diameter) }
-                        .id(shares[centre.index].id)
-                        .transition(.scale.combined(with: .opacity))
-                }
+        OrbitDiagram(
+            ids: shares.map(\.id), fractions: shares.map(\.fraction), labelHeight: labelHeight, gap: gap, phase: phase,
+            ringColor: EnsembleDesign.Color.accent.opacity(0.15)
+        ) { placement in
+            if placement.index == 0 {
+                node(placement).overlay(alignment: .bottom) { centreName(diameter: placement.diameter) }
+            } else {
+                node(placement)
             }
-            .animation(reduceMotion ? nil : .spring(duration: 0.6), value: shares.map(\.id))
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .animation(reduceMotion ? nil : .spring(duration: 0.6), value: shares.map(\.id))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Artist orbit")
         .onAppear(perform: startTurning)
@@ -140,7 +125,6 @@ struct ArtistOrbitView: View {
     }
 
     /// One artist: its artwork on the detail page, otherwise an accent-tinted disc that fades with rank.
-    /// A circle on a ring turns back against it so artwork stays upright.
     private func node(_ placement: OrbitLayout.Placement) -> some View {
         let share = shares[placement.index]
         let opacity = placement.index == 0 ? 1 : placement.index <= OrbitLayout.innerRingCount ? 0.7 : 0.4
@@ -163,18 +147,12 @@ struct ArtistOrbitView: View {
         .onTapGesture {
             if placement.index > 0, let id = share.entryID { onSelect?(id) }
         }
-        .rotationEffect(.degrees(placement.index == 0 ? 0 : -phase))
         // Each circle is its own element, so VoiceOver (and a scripted test) can reach and activate it.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(share.label), \(Int((share.fraction * 100).rounded())) percent of your listening")
         .accessibilityAddTraits(placement.index > 0 && onSelect != nil ? .isButton : [])
         .accessibilityAction { if placement.index > 0, let id = share.entryID { onSelect?(id) } }
         .accessibilityIdentifier("insights.orbit.node.\(placement.index)")
-    }
-
-    private struct Positioned: Identifiable {
-        let id: String
-        let placement: OrbitLayout.Placement
     }
 
     @ViewBuilder
@@ -201,5 +179,57 @@ struct ArtistOrbitView: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { phase = 0 }
+    }
+}
+
+/// The orbit's drawing: guide rings, the circles on them (turned by `phase`, each turned back so its content stays
+/// upright) and the centre, placed by `OrbitLayout`. What each circle shows is up to the caller: the Insights orbit
+/// and the reel's top-artist page draw their own.
+struct OrbitDiagram<Node: View>: View {
+    /// One per circle, for identity: a circle that stays on a ring glides to its new place.
+    let ids: [String]
+    let fractions: [Double]
+    let labelHeight: Double
+    let gap: Double
+    var centreFraction = 0.20
+    var phase = 0.0
+    let ringColor: Color
+    @ViewBuilder let node: (OrbitLayout.Placement) -> Node
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            let placements = OrbitLayout.place(
+                fractions: fractions, side: side, labelHeight: labelHeight, gap: gap, centreFraction: centreFraction
+            )
+            let radii = OrbitLayout.ringRadii(shareCount: fractions.count, side: side, gap: gap)
+            ZStack {
+                ForEach(radii.indices, id: \.self) { ring in
+                    Circle()
+                        .stroke(ringColor, lineWidth: 1)
+                        .frame(width: radii[ring] * 2)
+                }
+                ZStack {
+                    ForEach(placements.dropFirst().map { Positioned(id: ids[$0.index], placement: $0) }) { item in
+                        node(item.placement)
+                            .rotationEffect(.degrees(-phase))
+                            .offset(x: item.placement.x, y: item.placement.y)
+                            .transition(.opacity)
+                    }
+                }
+                .rotationEffect(.degrees(phase))
+                if let centre = placements.first {
+                    node(centre)
+                        .id(ids[centre.index])
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+    }
+
+    private struct Positioned: Identifiable {
+        let id: String
+        let placement: OrbitLayout.Placement
     }
 }

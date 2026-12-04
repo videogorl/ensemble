@@ -11,6 +11,10 @@ public enum StatsInsightMinimums {
     public static let recurringWeekdayMinimumDates = 2
     /// A share card compares at least this many groups; one group alone is "100%" of itself.
     public static let shareMinimumGroups = 2
+    /// A month, week or day of the highlight reel names its top artist, song and album only with at least this much
+    /// listening and this many completed plays; below either its tile is empty, so a single play is never crowned.
+    public static let partTopMinimumSeconds: TimeInterval = 15 * 60
+    public static let partTopMinimumPlays = 3
 
     /// From this many times the earlier amount, a comparison says "twice" or "about N times" instead of a percentage…
     static let multipleFromRatio = 2.0
@@ -33,6 +37,10 @@ public enum StatsInsightMinimums {
     /// Whether the snapshot's period has too little listening for pattern and share cards.
     public static func isThin(_ snapshot: StatsSnapshot) -> Bool {
         isThin(seconds: snapshot.totalSeconds, plays: snapshot.songs.reduce(0) { $0 + $1.plays })
+    }
+
+    static func partCanNameLeaders(seconds: TimeInterval, plays: Int) -> Bool {
+        seconds >= partTopMinimumSeconds && plays >= partTopMinimumPlays
     }
 
     static func isThin(seconds: TimeInterval, plays: Int) -> Bool {

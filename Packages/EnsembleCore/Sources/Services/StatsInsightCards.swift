@@ -430,8 +430,6 @@ extension StatsService {
         card.number = Self.percent(ranked[0].fraction)
         card.numberCaption = from(ranked[0])
         card.reelLine = "\(Self.percent(ranked[1].fraction)) \(from(ranked[1]))" + (ranked.count > 2 ? ", and the rest from others" : "")
-        let appleMusic = MusicSourceIdentifier.appleMusic.compositeKey
-        card.mixesAppleMusicAndPlex = byKey[appleMusic] != nil && byKey.keys.contains { $0 != appleMusic }
         return card
     }
 
