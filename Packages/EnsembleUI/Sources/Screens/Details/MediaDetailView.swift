@@ -1093,6 +1093,11 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                let ratingKey = headerData.ratingKey {
                 pinMenuButton(ratingKey: ratingKey, mediaType: mediaType)
             } else if let cloudMenuActions {
+                #if os(iOS) || os(macOS)
+                if let target = cloudMenuActions.editing?.target, target.id.isOwned {
+                    SharedPlaylistShareButton(target: target)
+                }
+                #endif
                 cloudMenuButton(cloudMenuActions)
             }
         } content: {

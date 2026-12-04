@@ -130,24 +130,18 @@ struct SharedPlaylistEditButtons: View {
 
     var body: some View {
         if target.summary.access != .view {
-            Button {
-                renaming = target
-            } label: {
-                MediaActionLabel(kind: .rename)
-            }
-            .disabled(target.editBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).rename")
-            .accessibilityHint(target.editBlockedReason ?? "")
+            renameButton
         }
 
         if target.id.isOwned {
             #if os(iOS) || os(macOS)
             Button {
-                ShareSheetPresenter.prepareCloudPlaylistShare(
-                    target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter
-                )
+                SharedPlaylistShareButton.share(target, deps: deps)
             } label: {
-                Label("Share Playlist…", systemImage: "square.and.arrow.up")
+                Label(
+                    target.summary.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
+                    systemImage: "square.and.arrow.up"
+                )
             }
             .disabled(target.editBlockedReason != nil)
             .accessibilityIdentifier("\(identifierPrefix).share")
@@ -175,7 +169,43 @@ struct SharedPlaylistEditButtons: View {
             #endif
         }
     }
+
+    private var renameButton: some View {
+        Button {
+            renaming = target
+        } label: {
+            MediaActionLabel(kind: .rename)
+        }
+        .disabled(target.editBlockedReason != nil)
+        .accessibilityIdentifier("\(identifierPrefix).rename")
+        .accessibilityHint(target.editBlockedReason ?? "")
+    }
 }
+
+#if os(iOS) || os(macOS)
+/// The owner's toolbar button beside More on a Shared Playlist's page: the menu's Share action.
+struct SharedPlaylistShareButton: View {
+    let target: SharedPlaylistActionTarget
+    @Environment(DependencyContainer.self) private var deps
+
+    var body: some View {
+        let isActive = target.summary.isSharingActive
+        Button {
+            Self.share(target, deps: deps)
+        } label: {
+            Image(systemName: isActive ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
+        }
+        .disabled(target.editBlockedReason != nil)
+        .accessibilityLabel(isActive ? "Manage Sharing" : "Share Playlist")
+        .accessibilityHint(target.editBlockedReason ?? "")
+        .accessibilityIdentifier("cloudPlaylist.detail.shareButton")
+    }
+
+    static func share(_ target: SharedPlaylistActionTarget, deps: DependencyContainer) {
+        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter)
+    }
+}
+#endif
 
 /// A Shared Playlist's row menu: the shared playback and Pin actions, then its edit actions and song count.
 /// Its songs are chosen when an action runs, as the page would play them.

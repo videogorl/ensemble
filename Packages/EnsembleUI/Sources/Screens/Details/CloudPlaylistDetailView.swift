@@ -107,8 +107,7 @@ struct CloudPlaylistDetailView: View {
         if !summary.id.isOwned {
             return summary.ownerName.map { "Shared by \($0)" }
         }
-        guard summary.sharedWith > 0 else { return nil }
-        return "Shared with \(summary.sharedWith) \(summary.sharedWith == 1 ? "person" : "people")"
+        return summary.ownerSharingText
     }
 
     private var metadataLine: String {

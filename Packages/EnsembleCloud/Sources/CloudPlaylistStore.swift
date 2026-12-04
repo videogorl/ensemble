@@ -18,6 +18,18 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
     public var access: CloudPlaylistAccess { id.isOwned ? .owner : share?.access ?? .view }
     /// Other accepted participants.
     public var sharedWith: Int { share?.sharedWith ?? 0 }
+    /// Someone joined, someone is invited, or the link is open.
+    public var isSharingActive: Bool { sharedWith > 0 || (share?.invited ?? 0) > 0 || share?.isLinkOpen == true }
+    /// The owner's header line: who joined and who is still invited. Nil when not shared, or for a participant.
+    public var ownerSharingText: String? {
+        guard id.isOwned else { return nil }
+        let invited = share?.invited ?? 0
+        guard sharedWith > 0 else {
+            return invited > 0 || share?.isLinkOpen == true ? "Invited · no one has joined yet" : nil
+        }
+        let joined = "Shared with \(sharedWith) \(sharedWith == 1 ? "person" : "people")"
+        return invited > 0 ? "\(joined) · \(invited) invited" : joined
+    }
     public var ownerName: String? { share?.ownerName }
 
     init(
@@ -1260,11 +1272,15 @@ extension CloudPlaylistTransport {
         let access: CloudPlaylistAccess = me?.role == .owner ? .owner : me?.permission == .readWrite ? .edit : .view
         let myID = me?.userIdentity.userRecordID
         let others = share.participants.filter {
-            $0.role != .owner && $0.acceptanceStatus == .accepted && (myID == nil || $0.userIdentity.userRecordID != myID)
+            $0.role != .owner && (myID == nil || $0.userIdentity.userRecordID != myID)
         }
         let name = share.owner.userIdentity.nameComponents.map { PersonNameComponentsFormatter().string(from: $0) }
-        return CloudPlaylistShareInfo(access: access, sharedWith: others.count, ownerName: name?.isEmpty == false ? name : nil,
-                                      recordName: share.recordID.recordName)
+        return CloudPlaylistShareInfo(
+            access: access, sharedWith: others.filter { $0.acceptanceStatus == .accepted }.count,
+            ownerName: name?.isEmpty == false ? name : nil, recordName: share.recordID.recordName,
+            invited: others.filter { $0.acceptanceStatus == .pending }.count,
+            isLinkOpen: share.publicPermission == .readOnly || share.publicPermission == .readWrite
+        )
     }
 
     private static func token(_ data: Data?) throws -> CKServerChangeToken? {
