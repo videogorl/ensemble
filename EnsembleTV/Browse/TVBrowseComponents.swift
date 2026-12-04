@@ -12,20 +12,20 @@ enum TVMetrics {
     static let rowHeight: CGFloat = 76
     static let categoryColumn: CGFloat = 380
     static let gutter: CGFloat = 80
+
+    /// Corner radius for the artwork a poster of this width wraps.
+    static func posterCornerRadius(width: CGFloat = shelfCard, isCircular: Bool = false) -> CGFloat {
+        isCircular ? ArtworkCornerRadius.circle(for: width) : ArtworkCornerRadius.square(for: width)
+    }
 }
 
 /// Poster lockup: artwork over a title and subtitle. The enclosing `NavigationLink` or `Button` takes focus.
-struct TVPosterLabel: View {
-    let artwork: ArtworkView
+struct TVPosterLabel<Artwork: View>: View {
+    let artwork: Artwork
     let title: String
     var subtitle: String?
     var width = TVMetrics.shelfCard
     var isCircular = false
-
-    /// Corner radius for the artwork a poster of this width wraps.
-    static func cornerRadius(width: CGFloat = TVMetrics.shelfCard, isCircular: Bool = false) -> CGFloat {
-        isCircular ? ArtworkCornerRadius.circle(for: width) : ArtworkCornerRadius.square(for: width)
-    }
 
     var body: some View {
         VStack(alignment: isCircular ? .center : .leading, spacing: 12) {

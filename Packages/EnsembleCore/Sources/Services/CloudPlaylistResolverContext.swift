@@ -38,6 +38,10 @@ public final class CloudPlaylistResolverContext {
     /// Apple Music library and catalog lookups, and what they have saved.
     let lookups: CloudPlaylistLookups
     private var canPlayAppleMusicCatalog = false
+    /// Shared Playlist artwork, at most `coverCacheLimit` playlists, each kept until `CoverKey` changes.
+    private var coverCache: [CloudPlaylistID: (key: CoverKey, covers: Task<[Track], Never>)] = [:]
+    /// Each playlist's last finished covers, so a row scrolled back into view draws them at once.
+    public private(set) var lastCovers: [CloudPlaylistID: [Track]] = [:]
     private(set) var subscriptionRevision: UInt64 = 0
     #if os(iOS) || os(tvOS)
     private var sourceChanges: StreamSubscription?
@@ -253,6 +257,89 @@ public final class CloudPlaylistResolverContext {
             knownZones: Set(service.playlists.map(\.id.scopedZoneName)), collectsLookups: false, isCurrent: isCurrent
         ) else { return nil }
         return (snapshot, choice)
+    }
+
+    private struct CoverKey: Equatable {
+        let summary: CloudPlaylistSummary
+        let generation: Int
+        let sources: Sources
+        let preferences: EnsembleMergingPreferences
+        let libraryRevision: UInt64
+    }
+
+    private static let coverCacheLimit = 64
+    private static let coverChunk = 16
+    /// Bounds a long playlist of one album: covers come from no more than this many songs.
+    private static let coverItemLimit = 96
+
+    /// A Shared Playlist's artwork: four covers for a 2×2 mosaic, one cover, or none. Resolves only as many songs as
+    /// it takes to find four albums, from library rows alone, so it never starts an Apple Music lookup. Cached until
+    /// the saved playlist, its account, the sources, the merging preferences or the library change.
+    public func covers(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> [Track] {
+        guard let generation = service.generation,
+              let summary = service.playlists.first(where: { $0.id == id }) else { return [] }
+        let sources = sources
+        let key = CoverKey(
+            summary: summary, generation: generation, sources: sources, preferences: preferences,
+            libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0
+        )
+        if let cached = coverCache[id], cached.key == key { return await cached.covers.value }
+        if coverCache.count >= Self.coverCacheLimit {
+            coverCache.removeAll()
+            lastCovers.removeAll()
+        }
+        let covers = Task {
+            let covers = await resolveCovers(of: id, service: service, sources: sources, preferences: preferences)
+            if coverCache[id]?.key == key { lastCovers[id] = covers }
+            return covers
+        }
+        coverCache[id] = (key, covers)
+        return await covers.value
+    }
+
+    private func resolveCovers(
+        of id: CloudPlaylistID, service: CloudPlaylistService, sources: Sources, preferences: EnsembleMergingPreferences
+    ) async -> [Track] {
+        guard let items = await service.playlist(id: id)?.snapshot.items else { return [] }
+        let eligibility = eligibility(for: sources)
+        var candidates: [Track] = []
+        for start in stride(from: 0, to: min(items.count, Self.coverItemLimit), by: Self.coverChunk) {
+            let queries = items[start..<min(start + Self.coverChunk, items.count)].map { TrackCopyQuery($0.value) }
+            let rows: [[Track]]
+            do {
+                rows = try await self.rows(for: queries, sourceKeys: sources.keys)
+            } catch {
+                EnsembleLogger.error("[CloudPlaylist] reading library rows for artwork failed: \(error)")
+                break
+            }
+            guard let ranked = await Self.rankedCopies(
+                for: queries, rows: rows, eligibility: eligibility, preferences: preferences
+            ) else { break }
+            candidates += ranked.compactMap { $0.first(where: Self.hasArtwork) }
+            if Self.mosaicCovers(candidates).count == 4 { break }
+        }
+        return Self.mosaicCovers(candidates)
+    }
+
+    /// The covers a Shared Playlist shows: the first song with artwork from each of the first four distinct albums,
+    /// in playlist order, or only the first of them when there are fewer than four albums.
+    public nonisolated static func mosaicCovers(_ tracks: [Track]) -> [Track] {
+        var albums = Set<String>()
+        var covers: [Track] = []
+        for track in tracks where hasArtwork(track) {
+            let album = track.albumName.flatMap { $0.isEmpty ? nil : "\(track.albumArtistName ?? track.artistName ?? "")|\($0)" }
+            guard albums.insert(album?.lowercased() ?? track.thumbPath ?? track.fallbackThumbPath ?? "").inserted else { continue }
+            covers.append(track)
+            if covers.count == 4 { return covers }
+        }
+        return Array(covers.prefix(1))
+    }
+
+    private nonisolated static func hasArtwork(_ track: Track) -> Bool {
+        track.thumbPath?.isEmpty == false || track.fallbackThumbPath?.isEmpty == false
     }
 
     /// Fires when the Apple Music subscription changes. Never fires where Apple Music has no copies.

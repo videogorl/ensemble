@@ -212,9 +212,8 @@ public struct PlaylistPickerSheet: View {
             Task { await addToSharedPlaylist(playlist.primaryPlaylist, id: id) }
         } label: {
             HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
+                SharedPlaylistArtwork(id: id, size: .tiny)
                     .accessibilityLabel("Shared Playlist")
-                    .frame(width: 32)
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
                     Text(playlist.title)
                     Text(reason ?? "\(playlist.trackCount) songs")

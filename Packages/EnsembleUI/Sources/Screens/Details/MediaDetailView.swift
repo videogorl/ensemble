@@ -310,12 +310,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         self.navigationTitle = navigationTitle
         self.configuration = configuration
         self._artworkImage = State(initialValue: initialArtworkImage)
-        let initialFallbackTrack = mediaType == .playlist
+        // A Shared Playlist's header blurs its first cover, the mosaic's first tile.
+        let isPlaylistPage = mediaType == .playlist || viewModel is CloudPlaylistDetailViewModel
+        let initialFallbackTrack = isPlaylistPage
             ? viewModel.filteredTracks.first {
                 $0.thumbPath?.isEmpty == false || $0.fallbackThumbPath?.isEmpty == false
             }
             : nil
-        let initialFallbackDescriptor = mediaType == .playlist
+        let initialFallbackDescriptor = isPlaylistPage
             ? makePlaylistHeaderFallbackArtworkRequest(
                 playlist: (viewModel as? PlaylistDetailViewModel)?.playlist,
                 track: initialFallbackTrack,
@@ -434,8 +436,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         )
     }
 
+    private var isPlaylistPage: Bool { mediaType == .playlist || cloudViewModel != nil }
+
     private var playlistHeaderFallbackArtworkTrack: Track? {
-        guard mediaType == .playlist else { return nil }
+        guard isPlaylistPage else { return nil }
         return viewModel.filteredTracks.first { track in
             track.thumbPath?.isEmpty == false || track.fallbackThumbPath?.isEmpty == false
         }
@@ -1245,7 +1249,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private func playlistHeaderFallbackArtworkRequest() -> ArtworkRequest? {
-        guard mediaType == .playlist else { return nil }
+        guard isPlaylistPage else { return nil }
         return makePlaylistHeaderFallbackArtworkRequest(
             playlist: (viewModel as? PlaylistDetailViewModel)?.playlist,
             track: playlistHeaderFallbackArtworkTrack,
@@ -1304,7 +1308,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         let artworkCornerRadius = ArtworkCornerRadius.square(for: ArtworkSize.medium)
 
         Group {
-            if let artworkImage {
+            if let cloudViewModel {
+                SharedPlaylistArtwork(id: cloudViewModel.playlistID, size: .medium, cornerRadius: artworkCornerRadius)
+            } else if let artworkImage {
                 platformHeaderArtwork(artworkImage)
                     .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
             } else {

@@ -1223,7 +1223,7 @@ public struct SidebarView: View {
             Label {
                 Text(playlist.title)
             } icon: {
-                ArtworkView(playlist: playlist, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
+                PlaylistArtwork(playlist: playlist, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
@@ -1496,8 +1496,12 @@ public struct SidebarView: View {
                     }
                 }
             } icon: {
-                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
-                    .accessibilityLabel("Shared Playlist")
+                SharedPlaylistArtwork(
+                    id: cloudID, size: .tiny,
+                    cornerRadius: ArtworkCornerRadius.square(for: EnsembleScaffold.Sidebar.artworkDimension), isResponsive: true
+                )
+                .frame(width: EnsembleScaffold.Sidebar.artworkDimension, height: EnsembleScaffold.Sidebar.artworkDimension)
+                .accessibilityLabel("Shared Playlist")
             }
             .tag(SidebarSelection.cloudPlaylist(id: cloudID))
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")

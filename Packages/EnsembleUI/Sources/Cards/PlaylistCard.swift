@@ -30,7 +30,7 @@ public struct PlaylistCard: View {
             SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService)
         }
         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(playlist: playlist, size: .thumbnail, isResponsive: true)
+            PlaylistArtwork(playlist: playlist, size: .thumbnail, isResponsive: true)
 
             VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
                 Text(playlist.title)

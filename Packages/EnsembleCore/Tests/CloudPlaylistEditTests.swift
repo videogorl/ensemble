@@ -367,4 +367,22 @@ final class CloudPlaylistEditTests: XCTestCase {
         let items = tracks.enumerated().map { PlaylistItem(id: "r\($0.offset)", playlistItemID: nil, track: $0.element) }
         XCTAssertEqual(CloudPlaylistDetailViewModel.rowIDs(of: items, keeping: [tracks[0], tracks[2]]), ["r0", "r2"])
     }
+
+    func testMosaicCoversAreTheFirstFourDistinctAlbumsInOrderOrElseOneCover() {
+        func song(_ id: String, _ album: String?, art: Bool = true) -> Track {
+            Track(id: id, key: id, title: id, artistName: "Artist", albumName: album, thumbPath: art ? "/thumb/\(id)" : nil)
+        }
+        let cases: [(name: String, songs: [Track], covers: [String])] = [
+            ("four albums, repeats skipped", [song("a1", "A"), song("a2", "a"), song("b", "B"), song("c", "C"), song("d", "D"), song("e", "E")],
+             ["a1", "b", "c", "d"]),
+            ("songs without artwork skipped", [song("x", "X", art: false), song("a", "A"), song("b", "B"), song("c", "C"), song("d", "D")],
+             ["a", "b", "c", "d"]),
+            ("fewer than four albums", [song("a1", "A"), song("b", "B"), song("a2", "A")], ["a1"]),
+            ("no artwork", [song("a", "A", art: false)], []),
+            ("no album name counts by artwork", [song("1", nil), song("2", nil), song("3", ""), song("4", nil)], ["1", "2", "3", "4"]),
+        ]
+        for testCase in cases {
+            XCTAssertEqual(CloudPlaylistResolverContext.mosaicCovers(testCase.songs).map(\.id), testCase.covers, testCase.name)
+        }
+    }
 }

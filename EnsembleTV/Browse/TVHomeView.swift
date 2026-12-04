@@ -77,13 +77,20 @@ struct TVHubCard: View {
         TVPosterLabel(artwork: artwork, title: item.title, subtitle: item.subtitle, width: width, isCircular: isArtist)
     }
 
-    private var artwork: ArtworkView {
-        let radius = TVPosterLabel.cornerRadius(width: width, isCircular: isArtist)
-        if let album = item.album { return ArtworkView(album: album, size: .medium, cornerRadius: radius, isResponsive: true) }
-        if let artist = item.artist { return ArtworkView(artist: artist, size: .medium, cornerRadius: radius, isResponsive: true) }
-        if let playlist = item.playlist { return ArtworkView(playlist: playlist, size: .medium, cornerRadius: radius, isResponsive: true) }
-        if let track = item.track { return ArtworkView(track: track, size: .medium, cornerRadius: radius, isResponsive: true) }
-        return ArtworkView(path: item.thumbPath, sourceKey: item.sourceCompositeKey, ratingKey: item.id, size: .medium, cornerRadius: radius, isResponsive: true)
+    @ViewBuilder
+    private var artwork: some View {
+        let radius = TVMetrics.posterCornerRadius(width: width, isCircular: isArtist)
+        if let album = item.album {
+            ArtworkView(album: album, size: .medium, cornerRadius: radius, isResponsive: true)
+        } else if let artist = item.artist {
+            ArtworkView(artist: artist, size: .medium, cornerRadius: radius, isResponsive: true)
+        } else if let playlist = item.playlist {
+            PlaylistArtwork(playlist: playlist, size: .medium, cornerRadius: radius, isResponsive: true)
+        } else if let track = item.track {
+            ArtworkView(track: track, size: .medium, cornerRadius: radius, isResponsive: true)
+        } else {
+            ArtworkView(path: item.thumbPath, sourceKey: item.sourceCompositeKey, ratingKey: item.id, size: .medium, cornerRadius: radius, isResponsive: true)
+        }
     }
 
     private var track: Track {
