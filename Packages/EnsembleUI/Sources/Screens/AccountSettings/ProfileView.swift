@@ -28,6 +28,25 @@ public struct ProfileView: View {
 
     #if DEBUG
     @AppStorage("debugSimulateOffline") private var debugSimulateOffline = false
+    @AppStorage(AuroraStyle.storageKey) private var debugAuroraStyle: AuroraStyle = .standard
+
+    private var stereoGlowAuroraEnabled: Binding<Bool> {
+        Binding(
+            get: { debugAuroraStyle == .stereoGlow },
+            set: { debugAuroraStyle = $0 ? .stereoGlow : .standard }
+        )
+    }
+
+    private var stereoGlowAuroraToggle: some View {
+        Toggle(isOn: stereoGlowAuroraEnabled) {
+            EnsembleUtilityRowLabel(
+                iconSystemName: EnsembleDesign.Icon.aurora,
+                title: "Stereo Glow Aurora",
+                subtitle: "Draws Aurora as Zune's stereo spectrum glow",
+                iconColor: EnsembleDesign.Color.primaryText
+            )
+        }
+    }
     #endif
     @AppStorage(ExternalDisplayPreference.nowPlayingEnabledKey)
     private var externalDisplayNowPlayingEnabled = ExternalDisplayPreference.defaultNowPlayingEnabled
@@ -606,6 +625,8 @@ public struct ProfileView: View {
                 dependencies.networkMonitor.simulateOffline(simulating)
             }
 
+            stereoGlowAuroraToggle
+
             Button {
                 dependencies.toastCenter.show(
                     ToastPayload(
@@ -1042,6 +1063,12 @@ public struct ProfileView: View {
                 .onChange(of: debugSimulateOffline) { simulating in
                     dependencies.networkMonitor.simulateOffline(simulating)
                 }
+            }
+
+            EnsembleUtilityCardDivider()
+
+            EnsembleUtilityCardRow {
+                stereoGlowAuroraToggle
             }
 
             EnsembleUtilityCardDivider()

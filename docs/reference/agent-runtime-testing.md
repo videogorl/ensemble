@@ -132,6 +132,11 @@ store comparisons: `ensemble://debug/sync?mode=full` (`syncAll`) or
 `?mode=incremental` (`syncAllIncremental`). The journey log records
 `syncStarted` and `syncFinished`.
 
+Choose the Aurora style (Debug builds only): `ensemble://debug/aurora?style=stereo-glow` (or
+`style=standard`) stores the choice and every mounted Aurora swaps at once; Profile > Developer >
+Stereo Glow Aurora is the same setting. The launch argument `-debugAuroraStyle stereo-glow` selects it
+for one run without storing it (the in-app switch cannot override it during that run).
+
 Start a background refresh without lldb (iOS Debug builds only):
 `ensemble://debug/background-refresh?budget=<s>&delay=<s>`. It runs
 the same handler as the system's `BGAppRefreshTask` (reschedule, handoff,
@@ -223,6 +228,9 @@ takes no app arguments).
   queue (Plex source key, so they carry Plex capabilities). A later account reload prunes them, because the source is
   not real, so do not return to the status screen while they play.
 - `-EnsembleTVOpenNowPlaying YES` opens Now Playing at launch, whatever is playing (the empty state when nothing is).
+- `-EnsembleTVSeedTone <Hz>[:both|left|right][:<dBFS>]` makes the seeded queue a steady 44.1 kHz stereo sine (default
+  `both` at -20 dBFS), for checking Aurora's stereo glow, for example `-EnsembleTVSeedTone 958:left:-20`. The simulator
+  plays it through the Mac's speakers.
 - `-ambientDelay <seconds>` overrides Ambient Mode After for that launch (it is the `@AppStorage` key).
 
 `EnsembleTVUITests` drives the Siri Remote with `XCUIRemote`: build with `build-for-testing` on the `EnsembleTV`

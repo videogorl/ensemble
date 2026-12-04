@@ -185,6 +185,10 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             Just([]).eraseToAnyPublisher()
         }
 
+        var stereoSpectrumBandsPublisher: AnyPublisher<StereoSpectrumBands, Never> {
+            Just(.silent).eraseToAnyPublisher()
+        }
+
 
 
 
@@ -360,7 +364,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             appliedRatings.append((trackIdentity: track.sourceScopedID, rating: rating))
         }
 
-        func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool) {}
+        func setVisualizationConsumer(_: VisualizationConsumer, isVisible _: Bool, style _: AuroraStyle) {}
         func currentPlaybackFileInfo() -> PlaybackFileInfo? { nil }
     }
 

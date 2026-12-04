@@ -640,6 +640,30 @@ public final class NavigationCoordinator {
             return true
         }
 
+        // `debug/aurora?style=standard|stereo-glow` stores the Debug Aurora style; mounted surfaces swap at once.
+        if routeComponents.dropFirst().first == "aurora" {
+            #if DEBUG
+            let style = Self.queryValue("style", from: url).flatMap(AuroraStyle.init(rawValue:))
+            #else
+            let style: AuroraStyle? = nil
+            #endif
+            guard let style else {
+                UserJourneyLogger.log(
+                    context: "automation",
+                    event: "deepLinkRejected",
+                    details: ["route": Self.routeLogDescription(from: url), "reason": "unsupportedAuroraStyle"]
+                )
+                return true
+            }
+            UserDefaults.standard.set(style.rawValue, forKey: AuroraStyle.storageKey)
+            UserJourneyLogger.log(
+                context: "automation",
+                event: "deepLinkAccepted",
+                details: ["route": Self.routeLogDescription(from: url), "style": style.rawValue]
+            )
+            return true
+        }
+
         if let route = routeComponents.dropFirst().first, route == "play" || route == "transport" {
             let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard let request = PlaybackAutomationRequest(route: route, queryItems: queryItems) else {

@@ -8,7 +8,8 @@ import UIKit
 
 /// Real-time frequency visualization with soft aurora-style glow.
 /// Mirrors live FFT bands with bass at the center and higher frequencies outward,
-/// rising from the bottom with blurred, overlapping wisps.
+/// rising from the bottom with blurred, overlapping wisps. Debug builds can draw the
+/// stereo glow (`AuroraStyle.stereoGlow`) instead; every mount point goes through here.
 public struct AuroraVisualizationView: View {
     // MARK: - Dependencies
 
@@ -27,6 +28,13 @@ public struct AuroraVisualizationView: View {
     @State private var bandProcessor = AuroraBandShapeProcessor()
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
+
+    #if DEBUG
+    @AppStorage(AuroraStyle.storageKey) private var style: AuroraStyle = .standard
+    #else
+    private let style = AuroraStyle.standard
+    #endif
 
     // MARK: - Configuration
 
@@ -137,18 +145,22 @@ public struct AuroraVisualizationView: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            auroraSurface(for: geometry)
-                .frame(maxHeight: .infinity, alignment: .bottom)
+            Group {
+                switch style {
+                case .standard: auroraSurface(for: geometry)
+                case .stereoGlow: stereoGlowSurface(for: geometry)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
-        .opacity(isVisible ? 0.45 : 0)
-        // Add light on dark surfaces; additive blending disappears against white.
-        .blendMode(colorScheme == .dark ? .plusLighter : .normal)
+        .opacity(isVisible ? wrapperOpacity : 0)
+        .blendMode(surfaceBlendMode)
         .if(expandsBeyondBounds) { view in
             view.ignoresSafeArea()
         }
         .allowsHitTesting(false)
         .onReceive(playbackService.frequencyBandsPublisher) { bands in
-            guard shouldIngestFrequencyBands else { return }
+            guard style == .standard, shouldIngestFrequencyBands else { return }
             cancelSettleToZero()
             ingestBands(bands)
         }
@@ -172,7 +184,7 @@ public struct AuroraVisualizationView: View {
             let currentState = playbackService.playbackState
             playbackState = currentState
             updateConsumerRegistration()
-            if currentState == .playing {
+            if currentState == .playing, style == .standard {
                 ingestBands(playbackService.frequencyBands)
             }
             // Snap directly without animation: onAppear fires on tab switches too,
@@ -190,13 +202,51 @@ public struct AuroraVisualizationView: View {
         .onChange(of: isPaused) { _ in
             updateConsumerRegistration()
         }
+        .onChange(of: style) { _ in
+            updateConsumerRegistration()
+        }
+    }
+
+    private var wrapperOpacity: Double {
+        style == .stereoGlow ? StereoGlowModel.wrapperOpacity : 0.45
+    }
+
+    private var surfaceBlendMode: BlendMode {
+        // Add light on dark surfaces; additive blending disappears against white.
+        // The stereo glow composites normally, like Zune's.
+        style == .standard && colorScheme == .dark ? .plusLighter : .normal
+    }
+
+    /// Bar width: the full host on phones, capped elsewhere, and never narrower than
+    /// `minimumActiveWidth` (narrower hosts crop the edges).
+    private func activeWidth(hostWidth: CGFloat) -> CGFloat {
+        let maximumWidth = activeContentMaxWidth ?? EnsembleScaffold.NowPlaying.auroraActiveContentMaxWidth
+        return max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, maximumWidth))
+    }
+
+    /// Bottom-aligned bar of glow tiles, centred like the standard surface and clipped to the host's width.
+    private func stereoGlowSurface(for geometry: GeometryProxy) -> some View {
+        let hostWidth = geometry.size.width
+        let barWidth = activeWidth(hostWidth: hostWidth)
+        // The tallest tile, at the glow's maximum scale, reaches exactly this surface's `maxHeight`.
+        let baseHeight = maxHeight / StereoGlowModel.maxScale
+        return StereoGlowSurface(
+            bandsPublisher: playbackService.stereoSpectrumBandsPublisher,
+            accentColor: accentColor,
+            isActive: shouldIngestFrequencyBands && scenePhase != .background,
+            isLowPowerMode: isLowPowerMode,
+            barWidth: barWidth,
+            baseHeight: baseHeight
+        )
+        .frame(width: barWidth, height: maxHeight)
+        .frame(width: hostWidth, height: maxHeight)
+        .clipped()
     }
 
     @ViewBuilder
     private func auroraSurface(for geometry: GeometryProxy) -> some View {
         let hostWidth = geometry.size.width
-        let maximumWidth = activeContentMaxWidth ?? EnsembleScaffold.NowPlaying.auroraActiveContentMaxWidth
-        let activeWidth = max(minimumActiveWidth, isPhone ? hostWidth : min(hostWidth, maximumWidth))
+        let activeWidth = self.activeWidth(hostWidth: hostWidth)
         let surfaceWidth = min(hostWidth, activeWidth * surfaceWidthScale)
         let surfaceHeight = (maxHeight + poolHeight) * 1.85 + 40
         let xOffset = (hostWidth - surfaceWidth) / 2
@@ -295,7 +345,7 @@ public struct AuroraVisualizationView: View {
     }
 
     private func updateConsumerRegistration() {
-        playbackService.setVisualizationConsumer(consumer, isVisible: shouldRegisterConsumer)
+        playbackService.setVisualizationConsumer(consumer, isVisible: shouldRegisterConsumer, style: style)
     }
 
     /// Advances the smoothed aurora state from analyzer samples without publishing

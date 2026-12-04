@@ -161,6 +161,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var bufferedProgressPublisher: AnyPublisher<Double, Never> { get }
     var waveformPublisher: AnyPublisher<[Double], Never> { get }
     var frequencyBandsPublisher: AnyPublisher<[Double], Never> { get }
+    /// Per-channel band levels for the stereo glow; computed only while a visible Aurora draws that style.
+    var stereoSpectrumBandsPublisher: AnyPublisher<StereoSpectrumBands, Never> { get }
     func play(track: Track, context: PlaybackStartContext) async
     func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async
     func shufflePlay(tracks: [Track], context: PlaybackStartContext) async
@@ -199,8 +201,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     /// Used by SiriAffinityCoordinator after the server-side rating succeeds.
     func applyRatingLocally(track: Track, rating: Int) async
 
-    /// Register whether an aurora surface is currently onscreen.
-    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool)
+    /// Register whether an aurora surface is currently onscreen, and which style it draws.
+    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool, style: AuroraStyle)
 
     /// Returns facts about the payload currently loaded by the audio engine.
     func currentPlaybackFileInfo() -> PlaybackFileInfo?
@@ -468,6 +470,10 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     public var frequencyBandsPublisher: AnyPublisher<[Double], Never> {
         frequencyBandsSubject.eraseToAnyPublisher()
+    }
+
+    public var stereoSpectrumBandsPublisher: AnyPublisher<StereoSpectrumBands, Never> {
+        liveBands.stereoSubject.eraseToAnyPublisher()
     }
 
     /// Returns the duration for the current track.
