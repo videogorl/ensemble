@@ -56,6 +56,7 @@ extension AppleMusicReplay {
 struct AppleMusicReplayShelf: View {
     let replay: AppleMusicReplay
     let nowPlayingVM: NowPlayingViewModel
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     private static let previewCount = 4
 
@@ -71,9 +72,7 @@ struct AppleMusicReplayShelf: View {
                     }
                 }
                 Spacer()
-                NavigationLink {
-                    AppleMusicReplayPage(replay: replay, nowPlayingVM: nowPlayingVM)
-                } label: {
+                navigationCoordinator.routeLink(to: .stats(.appleMusicReplay(replay))) {
                     Text("See All")
                         .font(EnsembleDesign.Typography.chipLabel)
                 }
@@ -119,7 +118,7 @@ struct AppleMusicReplayShelf: View {
 
 /// Apple's ranking as a track list: rank, title and artist, with Play and Shuffle. Apple gives no
 /// minutes or play counts, so none are shown.
-private struct AppleMusicReplayPage: View {
+struct AppleMusicReplayPage: View {
     let replay: AppleMusicReplay
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps

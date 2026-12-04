@@ -469,6 +469,12 @@ pass before step 0 is called verified.
 
 ## Mac
 
+- Stats pages as routes, `fix/mac-stats-over-insight`: on Bigmac, Stats → an insight
+  (Devices) → select Favorites shows only Favorites, with no Back button; select Stats
+  again and the insight is still open, and Back returns to the Stats page. The first two
+  passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
+  checked. Not fixed by this branch: opening Now Playing
+  still draws the Stats page under the insight (see ON_DECK.md).
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.

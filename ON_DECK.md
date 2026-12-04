@@ -5,6 +5,36 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: on the Mac, opening Now Playing draws the detail stack's root under a pushed page (2026-12-04)
+
+- Evidence: Debug Mac app from `fix/mac-stats-over-insight`, driven with Cua Driver on Minibar. With a page
+  pushed in the detail column, the moment Now Playing opens the stack's root page is drawn beneath the pushed
+  page, and it stays after Now Playing closes, until the page is popped or the root is rebuilt (switching
+  sidebar pages and back clears it). Seen with Stats → Devices insight and with Search → a mood (Airy): the
+  Search root's Recent Searches, Pinned and Moods show through the mood page. The revealed root is not in the
+  accessibility tree, so it is a stale drawing of the hidden page, not a second live page. An album page shows
+  nothing only because it paints its own full background. A window resize does not trigger it. One at a time,
+  none of these stopped it: no window-chrome bridge (`macViewportNowPlayingWindowChromeHidden`), no
+  `allowsHitTesting`/`accessibilityHidden` toggles on the content, `SidebarView` not reading
+  `isViewportNowPlayingPresented`, no root aurora, a plain black view or a 60 pt square instead of
+  `NowPlayingViewportRoot`, a non-glass mini player, and keeping the mini player shown while Now Playing is up.
+- Impact: any pushed Mac page without its own opaque background (the Stats pages, Search's mood page and
+  likely others) shows the page beneath it after Now Playing has been opened. This is the overlap in the
+  owner's Bigmac screenshot of Devices over Stats.
+- Next step: build a minimal macOS repro (a `NavigationStack` with a transparent pushed page, plus a sibling
+  overlay toggled by a root `@State` under `withAnimation`) to learn whether it is a SwiftUI bug, and test
+  without the animation. If it is the platform's, decide between giving pushed pages an opaque page
+  background (as the media detail pages already have) and changing how the shell presents Now Playing.
+
+## Suspected: a Mac pushed page shows its root's title (2026-12-04)
+
+- Evidence: same runs. With Devices pushed on Stats the toolbar title read "Stats", not "Devices"; an album
+  pushed on Albums read "Albums". The pages set `navigationTitle`.
+- Impact: the title does not say which page is open; Back is the only cue.
+- Next step: check whether `macEditorToolbarRoleIfAvailable()` (`toolbarRole(.editor)`) on the fallback
+  detail column or the zero-width middle column's `navigationTitle(singlePaneTitle)` owns the title, before
+  the Mac navigation polish work changes it.
+
 ## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
 
 - Evidence: on unmodified `3cf63e6a`, `swift test -q --filter PlaybackServiceFlowTests` failed in 3 of 6 runs

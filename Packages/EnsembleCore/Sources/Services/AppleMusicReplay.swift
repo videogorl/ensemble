@@ -4,7 +4,7 @@ import MusicKit
 #endif
 
 /// Apple's own ranking of the user's most played songs for a year ("Apple Music Replay").
-public struct AppleMusicReplay: Sendable {
+public struct AppleMusicReplay: Hashable, Sendable {
     public let year: Int?
     /// Apple's ranking, best first, as playable catalog tracks.
     public let tracks: [Track]
