@@ -2265,3 +2265,18 @@ resolution, filtered empty state); never run on a simulator or device. Owed on t
 - Share card: three two-line song titles and a long artist name stay clear of the album; titles stay larger than
   the artist names under them; no gap above the album.
 
+
+## Aurora on the beat: output render cycles instead of the mixer tap (2026-12-04, `fix/aurora-audio-latency`)
+
+The mixer tap delivered 100 ms chunks, and the feed read one chunk behind. A test program using the same feed on
+Minibar's speakers saw a 2 kHz burst 113 ms after it was played with the tap, and 24 ms after with each ~11 ms output
+render cycle (the rest is half the FFT window). The band levels were the same both ways. Minibar's output buffers
+are interleaved, so that path ran; planar buffers did not. On Minibar (muted), the macOS app played Foxglove Through
+The Clearcut (Acoustic) and Aurora read live audio throughout, with band peaks of 0.82 to 0.98. Owed:
+
+- Mac, by eye and ear: Aurora moves with each guitar strum in that song, not after it.
+- iPhone: the same song on the speaker. Aurora still moves (the RemoteIO render notification and its format are
+  untested) and stays on the beat. Felicity, not an agent: Bluetooth headphones, where output latency is large.
+- Mac and iPhone: the classic visualizer stays on the beat. Switching output mid-song (speakers to headphones) keeps
+  both visuals moving.
+- Apple TV: Aurora still moves.
