@@ -12,6 +12,8 @@ struct CloudPlaylistDetailView: View {
     @State private var renaming: SharedPlaylistActionTarget?
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
+    @State private var playlistActionRequest: PlaylistActionPresentationRequest?
+    @Environment(DependencyContainer.self) private var deps
 
     init(playlistID: CloudPlaylistID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
@@ -38,6 +40,7 @@ struct CloudPlaylistDetailView: View {
             }
             .onDisappear { viewModel.disappeared() }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
+            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .onChange(of: nowPlayingVM.queueProjection.queue, initial: true) { _, _ in updatePlayingRow() }
             .onChange(of: nowPlayingVM.queueProjection.currentQueueIndex) { _, _ in updatePlayingRow() }
     }
@@ -72,6 +75,12 @@ struct CloudPlaylistDetailView: View {
                         pinID: viewModel.playlistID.playlistRowID,
                         onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
                         onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
+                        onAddToPlaylist: {
+                            let row = Playlist(
+                                id: viewModel.playlistID.playlistRowID, key: Playlist.cloudPlaylistKey, title: viewModel.title
+                            )
+                            Task { playlistActionRequest = await PlaylistActionPresentationHost.request(copyingShared: row, deps: deps) }
+                        },
                         editing: target.map {
                             SharedPlaylistEditButtons(
                                 target: $0, identifierPrefix: "cloudPlaylist.detail.menu",

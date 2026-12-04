@@ -36,12 +36,24 @@ extension CloudPlaylistItem {
         return false
     }
 
-    /// The songs to add: `tracks` as items, in order, without any whose hint matches one in `existing` or an earlier song.
     public static func itemsToAdd(from tracks: [Track], existing: [CloudPlaylistItem]) -> [CloudPlaylistItem] {
+        itemsToAdd(tracks.map { CloudPlaylistItem(track: $0) }, existing: existing)
+    }
+
+    /// Copies of another Shared Playlist's songs, added now and kept in their order.
+    public static func copies(of items: [CloudPlaylistItem], addedAt now: Date = Date()) -> [CloudPlaylistItem] {
+        items.enumerated().map { index, item in
+            var copy = item
+            copy.addedAt = now.addingTimeInterval(Double(index) / 1000)
+            return copy
+        }
+    }
+
+    /// The songs to add: `items`, in order, without any whose hint matches one in `existing` or an earlier song.
+    public static func itemsToAdd(_ items: [CloudPlaylistItem], existing: [CloudPlaylistItem]) -> [CloudPlaylistItem] {
         var kept = existing
         var added: [CloudPlaylistItem] = []
-        for track in tracks {
-            let item = CloudPlaylistItem(track: track)
+        for item in items {
             guard !kept.contains(where: { item.hintsSameCopy(as: $0) }) else { continue }
             kept.append(item)
             added.append(item)

@@ -494,7 +494,8 @@ enum MediaMenuCatalog {
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
         var sections = [
-            section(.playback, [.play, .shuffle, .playNext, .playLast])
+            section(.playback, [.play, .shuffle, .playNext, .playLast]),
+            section(.playlist, [.addToPlaylist])
         ]
 
         var offlinePinning: [MediaMenuActionID] = []
@@ -533,7 +534,7 @@ enum MediaMenuCatalog {
         context: MediaMenuContext,
         availability: MediaMenuAvailability
     ) -> [MediaMenuSection] {
-        var sections = [section(.playback, [.play, .shuffle, .playNext, .playLast])]
+        var sections = [section(.playback, [.play, .shuffle, .playNext, .playLast]), section(.playlist, [.addToPlaylist])]
         if platformSupportsDownloads {
             sections.append(section(.offline, [.download]))
         }

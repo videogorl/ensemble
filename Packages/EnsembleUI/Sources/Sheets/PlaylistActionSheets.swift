@@ -8,6 +8,8 @@ public struct PlaylistPickerSheet: View {
     let tracks: [Track]
     let title: String
     let createsPlaylistAcrossSources: Bool
+    let sharedItems: [CloudPlaylistItem]?
+    let excludedPlaylistIDs: Set<String>
 
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var deps
@@ -27,12 +29,16 @@ public struct PlaylistPickerSheet: View {
         nowPlayingVM: NowPlayingViewModel,
         tracks: [Track],
         title: String = "Add to Playlist",
-        createsPlaylistAcrossSources: Bool = false
+        createsPlaylistAcrossSources: Bool = false,
+        sharedItems: [CloudPlaylistItem]? = nil,
+        excludedPlaylistIDs: Set<String> = []
     ) {
         self.nowPlayingVM = nowPlayingVM
         self.tracks = tracks
         self.title = title
         self.createsPlaylistAcrossSources = createsPlaylistAcrossSources
+        self.sharedItems = sharedItems
+        self.excludedPlaylistIDs = excludedPlaylistIDs
     }
 
     public var body: some View {
@@ -260,6 +266,7 @@ public struct PlaylistPickerSheet: View {
         let preferences = settingsManager.mergingPreferences
         let grouped = DisplayPlaylist.group(playlists + sharedPlaylists,
             merge: preferences.isEnabled && preferences.mergePlaylists, preferences: preferences)
+            .filter { !$0.playlists.contains { excludedPlaylistIDs.contains($0.sourceScopedID) } }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
@@ -287,7 +294,7 @@ public struct PlaylistPickerSheet: View {
         isSubmitting = true
         defer { isSubmitting = false }
         let added = await deps.mutationCoordinator.addToCloudPlaylist(
-            tracks, id: id, title: playlist.title,
+            items: sharedSongs, id: id, title: playlist.title,
             service: deps.cloudPlaylistService, generation: generation
         )
         if added { dismiss() }
@@ -298,9 +305,14 @@ public struct PlaylistPickerSheet: View {
         isSubmitting = true
         defer { isSubmitting = false }
         let created = await deps.mutationCoordinator.createCloudPlaylist(
-            title: name, tracks: tracks, service: deps.cloudPlaylistService, generation: generation
+            title: name, items: sharedSongs, service: deps.cloudPlaylistService, generation: generation
         )
         if created != nil { dismiss() }
+    }
+
+    /// Another Shared Playlist's saved songs as they are, so songs this device can't play are copied too.
+    private var sharedSongs: [CloudPlaylistItem] {
+        sharedItems.map { CloudPlaylistItem.copies(of: $0) } ?? tracks.map { CloudPlaylistItem(track: $0) }
     }
 
     private var compatibleServerOptions: [PlaylistServerOption] {

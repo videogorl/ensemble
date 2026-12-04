@@ -920,6 +920,7 @@ struct PlaylistActionsContextMenu: View {
     var onEdit: ((Playlist) -> Void)? = nil
     var onDelete: ((Playlist) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
+    var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1017,6 +1018,15 @@ struct PlaylistActionsContextMenu: View {
                 playLast: {
                     withPlaylistTracks(playlist) { tracks, origins in
                         nowPlayingVM.playLast(tracks, playlistOrigins: origins)
+                    }
+                },
+                addToPlaylist: presentPlaylistPicker.map { present in
+                    {
+                        withPlaylistTracks(playlist) { tracks, _ in
+                            PlaylistActionPresentationHost.request(
+                                copying: mutationPlaylists, tracks: tracks, preferences: deps.settingsManager.mergingPreferences
+                            ).map(present)
+                        }
                     }
                 },
                 getInfo: onGetInfo,
@@ -1131,6 +1141,7 @@ struct MergedPlaylistActionsContextMenu: View {
     var onRename: (([Playlist]) -> Void)? = nil
     var onDelete: ((Playlist) -> Void)? = nil
     var onUnpinAll: (() -> Void)? = nil
+    var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1219,6 +1230,16 @@ struct MergedPlaylistActionsContextMenu: View {
                 playLast: {
                     withMergedTracks { tracks, origins in
                         nowPlayingVM.playLast(tracks, playlistOrigins: origins)
+                    }
+                },
+                addToPlaylist: presentPlaylistPicker.map { present in
+                    {
+                        withMergedTracks { tracks, _ in
+                            PlaylistActionPresentationHost.request(
+                                copying: displayPlaylist.playlists, tracks: tracks,
+                                preferences: deps.settingsManager.mergingPreferences
+                            ).map(present)
+                        }
                     }
                 },
                 getInfo: onGetInfo,

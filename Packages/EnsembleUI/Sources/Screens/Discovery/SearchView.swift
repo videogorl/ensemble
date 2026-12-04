@@ -581,7 +581,8 @@ public struct SearchView: View {
                         nowPlayingVM: nowPlayingVM,
                         onGetInfo: {
                             libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist)
-                        }
+                        },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
                     )
                 }
             }
@@ -1117,7 +1118,8 @@ public struct SearchView: View {
                 nowPlayingVM: nowPlayingVM,
                 toastNamespace: "search-merged-playlist-menu",
                 context: .search,
-                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) }
+                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         } else {
             let playlist = displayPlaylist.primaryPlaylist
@@ -1127,7 +1129,8 @@ public struct SearchView: View {
                 toastNamespace: "search-playlist-menu",
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(playlist)
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         }
     }

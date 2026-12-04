@@ -83,6 +83,7 @@ public struct PlaylistsView: View {
     @State private var sharedRenaming: SharedPlaylistActionTarget?
     @State private var sharedDeleting: SharedPlaylistActionTarget?
     @State private var sharedLeaving: SharedPlaylistActionTarget?
+    @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var sourceCreate: SourceCreateRequest?
     @State private var sharedCreate: SharedCreateRequest?
     @State private var sharedCreateName = ""
@@ -255,6 +256,7 @@ public struct PlaylistsView: View {
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
             .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
+            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .sheet(item: $sourceCreate) { request in
                 CreatePlaylistView(
                     initialName: request.name,
@@ -432,7 +434,7 @@ public struct PlaylistsView: View {
         Task {
             defer { isCreatingShared = false }
             let id = await deps.mutationCoordinator.createCloudPlaylist(
-                title: title, tracks: [], service: deps.cloudPlaylistService, generation: generation
+                title: title, items: [], service: deps.cloudPlaylistService, generation: generation
             )
             if let id, opensIt { navigationCoordinator.route(to: .cloudPlaylist(id: id)) }
         }
@@ -541,7 +543,8 @@ public struct PlaylistsView: View {
     private func sharedActionsMenu(for playlist: DisplayPlaylist) -> some View {
         SharedPlaylistActionsMenu(
             playlist: playlist.primaryPlaylist, nowPlayingVM: nowPlayingVM,
-            renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+            renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+            presentPlaylistPicker: { playlistActionRequest = $0 }
         )
     }
 
@@ -572,7 +575,8 @@ public struct PlaylistsView: View {
                                     onRename: { playlists in
                                         presentRenameAlert(for: playlists)
                                     },
-                                    onDelete: { playlistPendingSwipeDelete = $0 }
+                                    onDelete: { playlistPendingSwipeDelete = $0 },
+                                    presentPlaylistPicker: { playlistActionRequest = $0 }
                                 )
                             } else {
                                 PlaylistActionsContextMenu(
@@ -585,7 +589,8 @@ public struct PlaylistsView: View {
                                         presentRenameAlert(for: [playlist])
                                     },
                                     onEdit: { playlistForEditSheet = $0 },
-                                    onDelete: { playlistPendingSwipeDelete = $0 }
+                                    onDelete: { playlistPendingSwipeDelete = $0 },
+                                    presentPlaylistPicker: { playlistActionRequest = $0 }
                                 )
                             }
                         }

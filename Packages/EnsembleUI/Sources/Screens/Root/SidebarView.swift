@@ -1382,7 +1382,8 @@ public struct SidebarView: View {
                         } else {
                             deps.pinManager.pin(id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title)
                         }
-                    }
+                    },
+                    presentPlaylistPicker: { playlistActionRequest = $0 }
                 )
             } else if let group = DisplayPlaylist.displayedGroup(
                 for: playlist,
@@ -1421,7 +1422,8 @@ public struct SidebarView: View {
                             title: playlist.title
                         )
                     }
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
             }
 
@@ -1453,7 +1455,8 @@ public struct SidebarView: View {
                         fallback: .library(.playlists)
                     )
                     deps.pinManager.unpinAll(identities: Set(pinnedItems.map(\.sourceScopedID)))
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
     }
 
@@ -1503,7 +1506,8 @@ public struct SidebarView: View {
                 if let row = sharedTarget.flatMap({ Playlist(cloudPlaylist: $0.summary) }) {
                     SharedPlaylistActionsMenu(
                         playlist: row, nowPlayingVM: nowPlayingVM,
-                        renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+                        renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
                     )
                 }
             }

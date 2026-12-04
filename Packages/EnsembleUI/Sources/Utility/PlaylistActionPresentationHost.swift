@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleCore
 import SwiftUI
 
@@ -7,16 +8,24 @@ public struct PlaylistActionPresentationRequest: Identifiable {
     public let tracks: [Track]
     public let title: String
     public let createsPlaylistAcrossSources: Bool
+    /// A Shared Playlist's saved songs, which another Shared Playlist copies as they are.
+    public let sharedItems: [CloudPlaylistItem]?
+    /// `Playlist.sourceScopedID`s of the playlist being copied, which is no target.
+    public let excludedPlaylistIDs: Set<String>
 
     public init?(
         tracks: [Track],
         title: String = "Add to Playlist",
-        createsPlaylistAcrossSources: Bool = false
+        createsPlaylistAcrossSources: Bool = false,
+        sharedItems: [CloudPlaylistItem]? = nil,
+        excludedPlaylistIDs: Set<String> = []
     ) {
-        guard !tracks.isEmpty else { return nil }
+        guard !tracks.isEmpty || sharedItems?.isEmpty == false else { return nil }
         self.tracks = tracks
         self.title = title
         self.createsPlaylistAcrossSources = createsPlaylistAcrossSources
+        self.sharedItems = sharedItems
+        self.excludedPlaylistIDs = excludedPlaylistIDs
     }
 }
 
@@ -32,6 +41,22 @@ public enum PlaylistActionPresentationHost {
             tracks: tracks,
             title: title,
             createsPlaylistAcrossSources: createsPlaylistAcrossSources
+        )
+    }
+
+    /// Add to Playlist for a whole playlist: its songs, never itself as a target, and with playlist merging on,
+    /// created across sources as Save Queue does. A Shared Playlist passes its saved `sharedItems` too.
+    public static func request(
+        copying playlists: [Playlist],
+        tracks: [Track],
+        sharedItems: [CloudPlaylistItem]? = nil,
+        preferences: EnsembleMergingPreferences
+    ) -> PlaylistActionPresentationRequest? {
+        PlaylistActionPresentationRequest(
+            tracks: tracks,
+            createsPlaylistAcrossSources: preferences.isEnabled && preferences.mergePlaylists,
+            sharedItems: sharedItems,
+            excludedPlaylistIDs: Set(playlists.map(\.sourceScopedID))
         )
     }
 
@@ -97,7 +122,9 @@ private struct PlaylistActionPresentationModifier: ViewModifier {
                     nowPlayingVM: nowPlayingVM,
                     tracks: request.tracks,
                     title: request.title,
-                    createsPlaylistAcrossSources: request.createsPlaylistAcrossSources
+                    createsPlaylistAcrossSources: request.createsPlaylistAcrossSources,
+                    sharedItems: request.sharedItems,
+                    excludedPlaylistIDs: request.excludedPlaylistIDs
                 )
             }
     }

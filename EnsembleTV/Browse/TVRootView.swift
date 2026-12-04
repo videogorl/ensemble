@@ -107,6 +107,18 @@ final class TVShell {
         playlistRequest = PlaylistActionPresentationHost.request(for: playable(tracks))
     }
 
+    /// The whole playlist, never offered as its own target; a Shared Playlist's saved songs go to Shared Playlists as is.
+    func addToPlaylist(copying playlist: DisplayPlaylist) async {
+        if playlist.primaryPlaylist.cloudPlaylistID != nil {
+            playlistRequest = await PlaylistActionPresentationHost.request(copyingShared: playlist.primaryPlaylist, deps: dependencies)
+        } else {
+            playlistRequest = PlaylistActionPresentationHost.request(
+                copying: playlist.playlists, tracks: playable(await tracks(of: playlist)),
+                preferences: dependencies.settingsManager.mergingPreferences
+            )
+        }
+    }
+
     /// Pushes onto the current browsing tab; from Now Playing or Settings it opens in Library.
     func open(_ destination: TVDestination) {
         switch selectedTab {

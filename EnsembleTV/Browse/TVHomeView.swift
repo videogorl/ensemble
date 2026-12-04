@@ -117,7 +117,9 @@ struct TVHubCard: View {
             }
         case "playlist":
             if let playlist = item.playlist {
-                TVCollectionActions(pin: TVPinTarget(playlist: .single(playlist))) { await shell.tracks(of: .single(playlist)) }
+                TVCollectionActions(pin: TVPinTarget(playlist: .single(playlist)), copying: .single(playlist)) {
+                    await shell.tracks(of: .single(playlist))
+                }
             }
         case "artist":
             if let artist = item.artist { TVPinButton(target: TVPinTarget(artist: .single(artist))) }

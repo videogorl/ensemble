@@ -662,7 +662,8 @@ struct HubItemCard: View {
                 nowPlayingVM: nowPlayingVM,
                 toastNamespace: "hub-merged-playlist-menu",
                 context: .search,
-                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) }
+                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         } else {
             PlaylistActionsContextMenu(
@@ -671,7 +672,8 @@ struct HubItemCard: View {
                 toastNamespace: "hub-playlist-menu",
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(resolvedPlaylist)
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         }
     }

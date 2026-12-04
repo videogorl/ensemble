@@ -13,20 +13,20 @@ extension MutationCoordinator {
 
     static let couldNotConfirmMessage = "Couldn’t confirm the change. Your Shared Playlists will refresh to show what iCloud has."
 
-    /// Creates the playlist and adds `tracks` to it. The new playlist's ID when it exists.
+    /// Creates the playlist and adds `items` to it. The new playlist's ID when it exists.
     public func createCloudPlaylist(
-        title: String, tracks: [Track], service: CloudPlaylistService, generation: Int
+        title: String, items: [CloudPlaylistItem], service: CloudPlaylistService, generation: Int
     ) async -> CloudPlaylistID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         do {
             switch try await service.create(title: title, generation: generation) {
             case let .saved(id):
-                if tracks.isEmpty {
+                if items.isEmpty {
                     show(.success, CloudIcon.success, "Created \(title)", key: "cloud-create-\(id.scopedZoneName)")
                 } else {
                     await addToCloudPlaylist(
-                        tracks, id: id, title: title, service: service, generation: generation, created: true
+                        items: items, id: id, title: title, service: service, generation: generation, created: true
                     )
                 }
                 return id
@@ -89,10 +89,22 @@ extension MutationCoordinator {
     public func addToCloudPlaylist(
         _ tracks: [Track], id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
     ) async -> Bool {
+        await addToCloudPlaylist(
+            items: tracks.map { CloudPlaylistItem(track: $0) }, id: id, title: title, service: service,
+            generation: generation, created: created
+        )
+    }
+
+    /// Adds `items` as they are, so another Shared Playlist's songs keep the hints this device can't play.
+    @discardableResult
+    public func addToCloudPlaylist(
+        items songs: [CloudPlaylistItem], id: CloudPlaylistID, title: String, service: CloudPlaylistService,
+        generation: Int, created: Bool = false
+    ) async -> Bool {
         let zone = id.scopedZoneName
         let existing = await service.playlist(id: id)
             .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
-        let items = CloudPlaylistItem.itemsToAdd(from: tracks, existing: existing)
+        let items = CloudPlaylistItem.itemsToAdd(songs, existing: existing)
         guard !items.isEmpty else {
             show(.warning, CloudIcon.warning, "Already in \(title)", "Selected songs are already in this playlist.", key: "cloud-add-\(zone)")
             return true

@@ -276,6 +276,8 @@ struct TVPinButton: View {
 /// The long-press actions for an album, playlist or artist.
 struct TVCollectionActions: View {
     var pin: TVPinTarget?
+    /// A playlist's Add to Playlist… copies it as the iPhone does, rather than adding `tracks`.
+    var copying: DisplayPlaylist?
     let tracks: () async -> [Track]
     @Environment(TVShell.self) private var shell
 
@@ -284,7 +286,11 @@ struct TVCollectionActions: View {
         Button("Shuffle", systemImage: "shuffle") { Task { shell.shuffle(await tracks()) } }
         Button("Play Next", systemImage: "text.insert") { Task { shell.playNext(await tracks()) } }
         Button("Play Last", systemImage: "text.append") { Task { shell.playLast(await tracks()) } }
-        Button("Add to Playlist…", systemImage: "text.badge.plus") { Task { shell.addToPlaylist(await tracks()) } }
+        Button("Add to Playlist…", systemImage: "text.badge.plus") {
+            Task {
+                if let copying { await shell.addToPlaylist(copying: copying) } else { shell.addToPlaylist(await tracks()) }
+            }
+        }
         if let pin { TVPinButton(target: pin) }
     }
 }

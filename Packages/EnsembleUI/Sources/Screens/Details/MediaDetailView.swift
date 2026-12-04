@@ -107,6 +107,7 @@ public struct CloudDetailMenuActions {
     let pinID: String
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+    let onAddToPlaylist: () -> Void
     let editing: SharedPlaylistEditButtons?
 }
 
@@ -752,6 +753,19 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 }
                 .disabled(viewModel.filteredTracks.isEmpty)
 
+                Button {
+                    let copied = (viewModel as? MergedPlaylistDetailViewModel)?.displayPlaylist.playlists
+                        ?? [(viewModel as? PlaylistDetailViewModel)?.playlist
+                            ?? Playlist(id: ratingKey, key: ratingKey, title: headerData.title, sourceCompositeKey: sourceKey)]
+                    playlistActionRequest = PlaylistActionPresentationHost.request(
+                        copying: copied, tracks: viewModel.tracks, preferences: deps.settingsManager.mergingPreferences
+                    )
+                } label: {
+                    MediaActionLabel(kind: .addToPlaylist)
+                }
+                .disabled(viewModel.tracks.isEmpty)
+                .accessibilityIdentifier("playlist.detail.menu.addToPlaylist")
+
                 Divider()
 
                 if !showsRatingRow {
@@ -865,6 +879,13 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 MediaActionLabel(kind: .playLast)
             }
             .disabled(playableTracks.isEmpty)
+
+            Button {
+                actions.onAddToPlaylist()
+            } label: {
+                MediaActionLabel(kind: .addToPlaylist)
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.addToPlaylist")
 
             let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
             Button {

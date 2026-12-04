@@ -1085,6 +1085,41 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         }
     }
 
+    /// Add to Playlist from a Shared Playlist: another Shared Playlist gets every saved song as it is, in order, even
+    /// one this device has no copy of; source playlists get this device's copies only.
+    func testSharedPlaylistCopiesItsSavedSongsToAnotherSharedPlaylist() async throws {
+        try await withSharedPlaylist(titles: ["Song", "Missing"]) { model, cloud, _, _, _, changes, _, context in
+            let songs = await context.songsForAdding(
+                of: model.playlistID, service: model.service, preferences: .default, libraryChanges: changes
+            )
+            XCTAssertEqual(songs.tracks.map(\.title), ["Song"])
+
+            let target = await cloud.seed(user: "test", title: "Copy", items: [])
+            await model.service.refresh(.listOpened)
+            let generation = try XCTUnwrap(model.service.generation)
+            let stack = CoreDataStack.inMemory()
+            let network = NetworkMonitor()
+            let accounts = AccountManager(keychain: TestKeychain())
+            let mutations = MutationCoordinator(
+                repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
+                networkMonitor: network, syncCoordinator: SyncCoordinator(
+                    accountManager: accounts, libraryRepository: EmptyLibraryRepository(),
+                    playlistRepository: EmptyPlaylistRepository(), artworkDownloadManager: EmptyArtworkDownloadManager(),
+                    networkMonitor: network, serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: network)
+                )
+            )
+            let added = await mutations.addToCloudPlaylist(
+                items: CloudPlaylistItem.copies(of: songs.items), id: target, title: "Copy",
+                service: model.service, generation: generation
+            )
+            XCTAssertTrue(added)
+            let read = await model.service.playlist(id: target)
+            let copied = try XCTUnwrap(read).snapshot.items.map(\.value)
+            XCTAssertEqual(copied.map(\.title), ["Song", "Missing"])
+            XCTAssertEqual(copied.map(\.album), songs.items.map(\.album))
+        }
+    }
+
     func testSharedPlaylistPinResolvesUnmergedAndAnUnknownOneStaysSaved() async throws {
         try await withSharedPlaylist { model, _, _, account, visibility, _, _, _ in
             let sourceKey = "plex:account-1:server-1:lib-1"

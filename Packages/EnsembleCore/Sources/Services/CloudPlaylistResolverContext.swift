@@ -145,13 +145,13 @@ public final class CloudPlaylistResolverContext {
     }
 
     /// Chooses each saved song's copy for this device from its candidate `rows`, or a placeholder when no source has
-    /// it. Reads saved lookup results only, so it never waits for a lookup; with `collectsLookups` it also returns the
-    /// lookups still worth running. Nil once `isCurrent` turns false.
+    /// it, and returns every eligible copy, preferred first. Reads saved lookup results only, so it never waits for a
+    /// lookup; with `collectsLookups` it also returns the lookups still worth running. Nil once `isCurrent` turns false.
     func choose(
         _ items: [CloudPlaylistSnapshot.Item], queries: [TrackCopyQuery], rows: [[Track]], zone: String,
         sources: Sources, preferences: EnsembleMergingPreferences, libraryRevision: UInt64,
         knownZones: Set<String>, collectsLookups: Bool, isCurrent: () -> Bool
-    ) async -> (items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target])? {
+    ) async -> (items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target], copies: [[Track]])? {
         let eligibility = eligibility(for: sources)
         guard isCurrent() else { return nil }
         let saved = lookups.saved(
@@ -186,7 +186,7 @@ public final class CloudPlaylistResolverContext {
             ) ?? CloudPlaylistDetailViewModel.placeholder(recordName: item.recordName, query: query)
             return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
         }
-        return (chosen, targets)
+        return (chosen, targets, ranked)
     }
 
     /// The rows a page plays, in order: those its filter keeps that can play here, each with its record name.
@@ -203,8 +203,39 @@ public final class CloudPlaylistResolverContext {
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
         libraryChanges: LibraryChanges?
     ) async -> [Track] {
+        guard let (_, choice) = await currentChoice(
+            of: id, service: service, preferences: preferences, libraryChanges: libraryChanges
+        ) else { return [] }
+        return playable(choice.items, filter: FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey))
+            .map(\.track)
+    }
+
+    /// What Add to Playlist copies: the saved items, for another Shared Playlist, and for source playlists one copy of
+    /// each song per playlist scope (a Plex server, Apple Music), preferred first, so each target takes its own copy.
+    public func songsForAdding(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> (items: [CloudPlaylistItem], tracks: [Track]) {
+        guard let (snapshot, choice) = await currentChoice(
+            of: id, service: service, preferences: preferences, libraryChanges: libraryChanges
+        ) else { return ([], []) }
+        let tracks = zip(choice.items, choice.copies).flatMap { item, copies in
+            var scopes = Set<String>()
+            return ([item.track] + copies).filter { copy in
+                guard let scope = MediaSourceIdentity.playlistScopeKey(from: copy.sourceCompositeKey) else { return false }
+                return scopes.insert(scope).inserted
+            }
+        }
+        return (snapshot.items.map(\.value), tracks)
+    }
+
+    /// The saved playlist with each song's copy chosen now, or nil when it isn't saved here or the account changes.
+    private func currentChoice(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> (CloudPlaylistSnapshot, (items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target], copies: [[Track]]))? {
         guard let generation = service.generation,
-              let (snapshot, readGeneration) = await service.playlist(id: id), readGeneration == generation else { return [] }
+              let (snapshot, readGeneration) = await service.playlist(id: id), readGeneration == generation else { return nil }
         let isCurrent = { service.generation == generation }
         let sources = sources
         let queries = snapshot.items.map { TrackCopyQuery($0.value) }
@@ -220,9 +251,8 @@ public final class CloudPlaylistResolverContext {
             snapshot.items, queries: queries, rows: rows, zone: id.scopedZoneName, sources: sources,
             preferences: preferences, libraryRevision: libraryChanges?.playlistCandidateRevision ?? 0,
             knownZones: Set(service.playlists.map(\.id.scopedZoneName)), collectsLookups: false, isCurrent: isCurrent
-        ) else { return [] }
-        return playable(choice.items, filter: FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey))
-            .map(\.track)
+        ) else { return nil }
+        return (snapshot, choice)
     }
 
     /// Fires when the Apple Music subscription changes. Never fires where Apple Music has no copies.

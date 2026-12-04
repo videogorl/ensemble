@@ -188,6 +188,7 @@ struct SharedPlaylistActionsMenu: View {
     @Binding var leaving: SharedPlaylistActionTarget?
     /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
     var customPinAction: ((Bool) -> Void)? = nil
+    var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
     @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
@@ -205,7 +206,13 @@ struct SharedPlaylistActionsMenu: View {
                     shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
                     playNext: { withTracks(of: id) { nowPlayingVM.playNext($0) } },
                     playLast: { withTracks(of: id) { nowPlayingVM.playLast($0) } },
-                    // Slice B: Add to Playlist goes here, with the catalog's playlist section.
+                    addToPlaylist: presentPlaylistPicker.map { present in
+                        {
+                            Task {
+                                await PlaylistActionPresentationHost.request(copyingShared: playlist, deps: deps).map(present)
+                            }
+                        }
+                    },
                     pin: {
                         if let customPinAction {
                             customPinAction(isPinned)
@@ -236,5 +243,20 @@ struct SharedPlaylistActionsMenu: View {
             guard !tracks.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
             action(tracks)
         }
+    }
+}
+
+extension PlaylistActionPresentationHost {
+    /// Add to Playlist for a Shared Playlist row: its saved songs and this device's copies of them. Nil, after a
+    /// notice, when it has no songs here.
+    public static func request(copyingShared playlist: Playlist, deps: DependencyContainer) async -> PlaylistActionPresentationRequest? {
+        guard let id = playlist.cloudPlaylistID else { return nil }
+        let preferences = deps.settingsManager.mergingPreferences
+        let songs = await deps.cloudPlaylistResolverContext.songsForAdding(
+            of: id, service: deps.cloudPlaylistService, preferences: preferences, libraryChanges: deps.libraryChanges
+        )
+        let request = request(copying: [playlist], tracks: songs.tracks, sharedItems: songs.items, preferences: preferences)
+        if request == nil { deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+        return request
     }
 }

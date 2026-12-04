@@ -163,7 +163,9 @@ struct TVPlaylistCard: View {
             }
         }
         .buttonStyle(TVPosterButtonStyle())
-        .contextMenu { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } }
+        .contextMenu {
+            TVCollectionActions(pin: TVPinTarget(playlist: playlist), copying: playlist) { await shell.tracks(of: playlist) }
+        }
         .accessibilityIdentifier("tv.playlist.\(playlist.title)")
     }
 

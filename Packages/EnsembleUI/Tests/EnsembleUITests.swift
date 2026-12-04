@@ -1702,8 +1702,9 @@ final class EnsembleUITests: XCTestCase {
             availability: .full
         )
 
-        XCTAssertEqual(sections.ids, [.playback, .offline, .sharing, .management])
+        XCTAssertEqual(sections.ids, [.playback, .playlist, .offline, .sharing, .management])
         XCTAssertEqual(sections.actions(in: .playback), [.play, .shuffle, .playNext, .playLast])
+        XCTAssertEqual(sections.actions(in: .playlist), [.addToPlaylist])
         XCTAssertEqual(sections.actions(in: .offline), [.download, .pin])
         XCTAssertEqual(sections.actions(in: .sharing), [.shareEnsembleLink])
         XCTAssertEqual(sections.actions(in: .management), [.getInfo, .toggleHidden])
@@ -1716,8 +1717,9 @@ final class EnsembleUITests: XCTestCase {
             availability: .full
         )
 
-        XCTAssertEqual(sections.ids, [.playback, .offline, .sharing, .management])
+        XCTAssertEqual(sections.ids, [.playback, .playlist, .offline, .sharing, .management])
         XCTAssertEqual(sections.actions(in: .playback), [.play, .shuffle, .playNext, .playLast])
+        XCTAssertEqual(sections.actions(in: .playlist), [.addToPlaylist])
         XCTAssertEqual(sections.actions(in: .offline), [.download])
         XCTAssertEqual(sections.actions(in: .sharing), [.shareEnsembleLink])
         XCTAssertEqual(sections.actions(in: .management), [.getInfo, .toggleHidden])
