@@ -247,7 +247,7 @@ public final class CloudPlaylistService {
 
     // MARK: - Lifecycle
 
-    /// The Mac's active phase. Its periodic fetch runs only while active.
+    /// Whether the app is in front. The periodic fetch runs only then.
     public func setActive(_ active: Bool) {
         isActive = active
         updatePolling()
@@ -260,8 +260,9 @@ public final class CloudPlaylistService {
         updatePolling()
     }
 
+    /// Pushes are not a promise: an owner's iPhone missed a participant's change for minutes, and the Mac's
+    /// arrive late. So a visible list or page also fetches on a timer.
     private func updatePolling() {
-        #if os(macOS)
         guard isActive, !visibleSurfaces.isEmpty else {
             pollTask?.cancel()
             pollTask = nil
@@ -275,7 +276,6 @@ public final class CloudPlaylistService {
                 await self?.refresh(.timer)
             }
         }
-        #endif
     }
 
     // MARK: - Fetch
