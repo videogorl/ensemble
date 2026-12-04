@@ -300,7 +300,7 @@ public struct PlaylistPickerSheet: View {
         let created = await deps.mutationCoordinator.createCloudPlaylist(
             title: name, tracks: tracks, service: deps.cloudPlaylistService, generation: generation
         )
-        if created { dismiss() }
+        if created != nil { dismiss() }
     }
 
     private var compatibleServerOptions: [PlaylistServerOption] {

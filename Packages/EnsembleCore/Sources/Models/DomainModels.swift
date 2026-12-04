@@ -897,7 +897,8 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
         let id = summary.id
         self.init(
             id: id.owner.map { "\(id.uuid.uuidString)/\($0)" } ?? id.uuid.uuidString, key: Self.cloudPlaylistKey,
-            title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount
+            title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount, duration: summary.duration,
+            dateAdded: summary.createdAt, dateModified: summary.modifiedAt
         )
     }
 

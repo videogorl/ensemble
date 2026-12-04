@@ -2092,6 +2092,11 @@ Still owed:
 - That the build keeps its sync files under `EnsembleCloud/Production/`: a TestFlight build's files
   cannot be copied off the device. Read the Logs screen for `savedState=false` on a first launch.
 - The Mac TestFlight build.
+- After the next build: New Shared Playlist from the New Playlist menu opens the new playlist's page
+  (passed in the simulator's scripted test). Sort Playlists by Date Added, Date Modified and Duration
+  places Shared Playlists among the others, a rename or an added song moves one to the top of Date
+  Modified, and a playlist cached before the change ("high-fly") sorts by its real dates. The sorts are
+  covered by a unit test only.
 
 ## Stats: Deep Cuts and Taste vs the Charts
 

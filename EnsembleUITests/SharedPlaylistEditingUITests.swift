@@ -336,11 +336,16 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         return field
     }
 
+    /// Creates from the menu. The app opens the new playlist's page; this checks that and returns to the list.
     private func createSharedFromMenu(named name: String) {
         let field = openSharedNamePrompt()
         field.tap()
         field.typeText(name)
         app.alerts.buttons["Create"].tap()
+        let title = app.staticTexts["cloudPlaylist.detail.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 30), "The new playlist's page didn't open: \(excerpt())")
+        XCTAssertEqual(title.label, name)
+        goBack()
     }
 
     private func launch(user: String) {
