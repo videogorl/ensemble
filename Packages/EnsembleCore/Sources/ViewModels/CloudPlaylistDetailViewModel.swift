@@ -24,7 +24,10 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     static let filterKey = "CloudPlaylistDetail"
 
     public let playlistID: CloudPlaylistID
-    public var title: String { currentPresentation?.title ?? "" }
+    /// The saved copy's title once read; until then the title the list already shows.
+    public var title: String {
+        currentPresentation?.title ?? service.playlists.first { $0.id == playlistID }.map { $0.title ?? "Shared Playlist" } ?? ""
+    }
     /// The account generation these rows were read under; edits pass it back.
     public var generation: Int? { currentPresentation?.generation }
     /// One snapshot: a `PlaylistItem` per song, its ID the record name.
