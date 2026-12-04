@@ -5,6 +5,40 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Idea from Felicity: one kind of playlist, with sharing switched on (2026-12-04)
+
+- Evidence: the playlist critique of 2026-12-04 (finding F1) found that creating a playlist asks where it lives:
+  "New Playlist…" on a server or "New Shared Playlist…" in iCloud, and that a playlist shared with nobody is still
+  called Shared. Felicity's answer: she likes one type of playlist, but some users expect Ensemble's playlists to
+  show on Plex too. Her sketch: every playlist is the same type; turning on sharing keeps the playlist on the user's
+  Plex and adds the iCloud sync with friends.
+- Related findings that wait for this: F19 (a regular playlist's "Share Ensemble Link…" does not share it with a
+  person, and nothing else does; Add to Playlist into a Shared Playlist is the copy route for now) and F20 (a Shared
+  Playlist's songs can't be reordered, because its records have no order field; the schema is live in Production).
+- Impact: this is a re-architecture of what a playlist is, not a wording fix. The prompt's wording was improved in
+  the meantime.
+- Next step: a design note before any code. Compare today's two types with a server playlist that has a linked
+  iCloud copy: which side owns the order, what happens to a friend's song the owner's server doesn't have, who
+  writes to Plex and when, and what a participant without that server sees. Present it to Felicity for approval.
+
+## Confirmed: playlist critique findings left for later (2026-12-04)
+
+- Evidence: `/impeccable critique` of the regular and Shared Playlist flows, read from source and from the
+  accessibility-tree runs on the iPhone SE and iPad (25/40; 29 findings; no screenshots, so spacing, type and
+  contrast were not judged). The full table is in the T3 thread "Shared Playlists lead", 2026-12-04.
+- Chosen: all P1 and P2 findings, except F19 and F20 (see the idea above) and Download and Hide for Shared
+  Playlists (F4's remainder, deferred on 2026-12-03 because each needs real work).
+- Left here, all P3:
+  - F21: "Leave…" has an ellipsis and "Delete Playlist" doesn't; both open a confirmation.
+  - F22: a joined row says "From (name)", its page says "Shared by (name)".
+  - F23: "Could not confirm" leaves the person to check what happened; follow it with the outcome after the refresh.
+  - F24: iPad and Mac playlist edit mode uses up, down and delete icon buttons per row instead of drag to reorder,
+    and the buttons look smaller than 44 pt (`PlaylistsView.swift`, `editableTrackCardRow`; not measured).
+  - F25: the Mac Add to Playlist sheet draws its own capsule search field (`PlaylistActionSheets.swift`).
+  - F26: "Choose a new playlist name." under "Rename Playlist" repeats the title (three alerts).
+  - F27: a Shared Playlist has no Last Played value to sort by, and removing a song doesn't move Date Modified.
+- Impact: polish; none blocks a task. Next step: pick from the list, then rerun the critique.
+
 ## Confirmed: PlaybackServiceFlowTests fail intermittently (2026-12-03)
 
 - Evidence: on unmodified `3cf63e6a`, `swift test -q --filter PlaybackServiceFlowTests` failed in 3 of 6 runs
@@ -348,8 +382,12 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
   (`deletedIDs` was `["older", "other-album"]`, expected `["older"]`) and passed it alone three times in a row. It
   exercises collection ratings, which the playlist-removal work does not touch.
+- 2026-12-04: it failed when run alone and passed inside the filter
+  `CloudPlaylist|Pin|PlaylistDetailViewModel|PlaylistViewModel`, the same at `41d57d30`, so it may depend on which
+  tests run before it.
 - Impact: an occasional red run that looks like a regression.
-- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
+- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion,
+  and which earlier test's leftover state changes the result.
 
 ## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
 

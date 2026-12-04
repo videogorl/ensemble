@@ -703,6 +703,15 @@ A failed read keeps the current cache and schedules another read.
 Create reports saved, rejected or unknown. An unknown outcome queues a refresh.
 A later attempt uses a fresh zone, so duplicate titles are possible.
 
+**Felicity, 2026-12-03. The same features as a regular playlist.**
+This replaces section 5's "Not in stage 1" list for the items named here. A Shared Playlist's
+row, card, sidebar and page menus offer Play, Shuffle, Play Next, Play Last and Pin. A menu
+with no page chooses the songs the page would play (`CloudPlaylistResolverContext.playableTracks`).
+A pin is the row's ID with no source key and the existing playlist type, so the saved and
+synced pin format is unchanged; it skips source visibility and merging, and only the user's own
+Delete or Leave removes it. Still out: downloading and hiding a Shared Playlist, ratings,
+Share Ensemble Link, reordering and Top Shelf.
+
 **Assumptions:** Shared Playlists don't merge with each other in stage 1 (orchestrator;
 revisit in stage 2). One zone per playlist, no manual order, online-only edits, JSON
 files, only the main sync switch, and skipped exact
