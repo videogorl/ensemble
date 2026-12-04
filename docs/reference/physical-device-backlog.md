@@ -473,8 +473,11 @@ pass before step 0 is called verified.
   (Devices) → select Favorites shows only Favorites, with no Back button; select Stats
   again and the insight is still open, and Back returns to the Stats page. The first two
   passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
-  checked. Not fixed by this branch: opening Now Playing
-  still draws the Stats page under the insight (see ON_DECK.md).
+  checked. 
+- Now Playing over a pushed page: on Bigmac, Stats → Year → Devices, open and close Now
+  Playing: no Stats page under the insight; the same for Search → a mood. Now Playing
+  still fades in and out. Passed on Minibar on 2026-12-04 in a Debug build (the fade was
+  not judged by eye).
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
