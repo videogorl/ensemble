@@ -1805,6 +1805,35 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   may never be recorded, and it reaches other devices late. Next step: check whether quit, background and a
   long pause flush the open play; if not, flush on pause after the same threshold a track change uses.
 
+## Confirmed: Stats design critique re-run, findings left open (2026-12-03)
+
+- Evidence: re-run after three fix batches scored Stats and Insights 29/40 (was 22) and the reel 28/32 (was 23),
+  with no P1 left. Snapshot: `.impeccable/critique/2026-12-04T00-33-34Z__packages-ensembleui-sources-screens-stats.md`
+  (not in git). Captures came from the seeded fixture on an iOS 27.0 simulator.
+- New P2s: Month chart axis labels sit under the wrong bars (`StatsSupport.swift:94`, centre labels only on Week);
+  a source filter with no listening shows "0 minutes" and no way back to All Sources; the Sources card and reel
+  page label Plex by library and server and lead with "2 sources"; share card song titles shrink below the artist
+  names (`HighlightsShareImage.swift:72`); with very little data, cards claim "peak hour … on Wednesdays" from one
+  evening and "100%" shares; the #1 artist tile for an artist in both sources is plain text on Week and Month but
+  a link on Year (suspected cause: the library lookup at `StatsView.swift:254`).
+- New P3s: "874% more than last week"; All Time never says when it starts; the calendar draws tomorrow as a day
+  without listening; the recentred orbit shrinks the top artist and hides its reset behind the mini player;
+  "Orchard 2 3 times"; "Jan–May" wraps on a reel page; Listening Clock detail repeats its data three ways and
+  gives VoiceOver 168 stops; reel pages may report an accessibility value of "nan" (suspected); low-contrast
+  trend bars in dark mode.
+- Partly fixed from the first read: orbit nodes still rotate without visible names; Top Artists and Top Albums
+  have no Play or Shuffle; the Plex submenu still lists servers and same-named libraries; calendar cells are a
+  fixed 14 pt with no tap-to-reveal.
+- Impact: clarity and honesty with thin data; none blocks a task. Next step: owner picks which to fix.
+
+## Confirmed: the Stats fixture needs the environment variable, and shows saved real servers (2026-12-03)
+
+- Evidence: in the critique re-run, launching with `-EnsembleAutomationFixture stats` arguments alone showed
+  "Nothing to Show Yet"; it loaded only after relaunching with `ENSEMBLE_AUTOMATION_MODE=1` in the environment.
+  The Sources menu under the fixture also listed that simulator's saved real Plex servers and libraries.
+- Impact: the documented launch does not work on its own, and fixture captures can show real server names.
+  Next step: make the fixture honour the launch argument, and have it replace rather than add to saved sources.
+
 ## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
 
 - Evidence: the seeded Stats fixture test (`EnsembleUITests/StatsFixtureUITests.swift`) picked All, opened a top
@@ -1814,9 +1843,3 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   pick Year, open and close a top album, and read the range; if it resets, check where `StatsViewModel` is
   recreated on return.
 
-## Confirmed: the Stats fixture does not reach Insights (2026-12-03)
-
-- Evidence: under `-EnsembleAutomationFixture stats` the "See All" insights teaser was never found, so the
-  fixture test for Insights was removed. Unknown whether the fixture yields no insight cards or the list is slow.
-- Impact: Insights has no seeded coverage. Next step: log the insight card count at load under the fixture, or
-  add a debug route straight to Insights.
