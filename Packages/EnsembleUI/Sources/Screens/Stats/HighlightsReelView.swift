@@ -220,8 +220,6 @@ private struct ReelProgressBars: View {
     let count: Int
     let index: Int
     @Binding var timer: ReelPageTimer
-    /// Tapping a bar jumps to its page.
-    let select: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 4) {
@@ -236,11 +234,8 @@ private struct ReelProgressBars: View {
                         }
                     }
                     .frame(height: 3)
-                    // A taller touch area than the bar, without moving the row below.
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                    .onTapGesture { select(page) }
-                    .padding(.vertical, -12)
+                    // The spacing above and below is part of the row, which the touch layer reads as the bars' band.
+                    .padding(.vertical, EnsembleDesign.Spacing.sm)
             }
         }
         .accessibilityHidden(true)
@@ -269,6 +264,7 @@ struct HighlightsReelView: View {
     /// True exactly while a finger is down; the system clears it if the touch is cancelled, so a hold cannot stick.
     @GestureState private var isTouching = false
     @State private var touchStart: Date?
+    @State private var barsFrame = CGRect.zero
     /// Each page's hero artwork, for its backdrop, as it loads.
     @State private var heroImages: [Int: PlatformImage] = [:]
     /// The pages' covers, loaded ahead of them.
@@ -320,6 +316,7 @@ struct HighlightsReelView: View {
             }
             if showsNavigationHint && index == 0 { navigationHint }
         }
+        .coordinateSpace(.named(Self.touchSpace))
         .background { backdrop }
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
@@ -559,13 +556,24 @@ struct HighlightsReelView: View {
         )
     }
 
+    private static let touchSpace = "reel.touch"
+
+    /// The page whose bar a tap landed on. The bars are too thin to take touches themselves, and the touch layer
+    /// receives touches on them, so it reads a tap in their band (the row and a little around it) as a jump.
+    private func barPage(at point: CGPoint) -> Int? {
+        let band = barsFrame.insetBy(dx: 0, dy: -6)
+        guard band.width > 0, band.contains(point) else { return nil }
+        let page = Int((point.x - band.minX) / band.width * CGFloat(pages.count))
+        return min(max(page, 0), pages.count - 1)
+    }
+
     /// Taps move, a hold pauses, a swipe down closes. The finger going down pauses at once.
     private var touchLayer: some View {
         GeometryReader { proxy in
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(
-                    DragGesture(minimumDistance: 0)
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.touchSpace))
                         .updating($isTouching) { _, state, _ in state = true }
                         .onEnded { value in
                             let held = Date().timeIntervalSince(touchStart ?? Date())
@@ -573,7 +581,11 @@ struct HighlightsReelView: View {
                             if value.translation.height > 100, abs(value.translation.width) < value.translation.height {
                                 dismiss()
                             } else if held < 0.25, abs(value.translation.width) < 20, abs(value.translation.height) < 20 {
-                                go(value.location.x < proxy.size.width / 2 ? -1 : 1)
+                                if let page = barPage(at: value.startLocation) {
+                                    go(page - index)
+                                } else {
+                                    go(value.location.x < proxy.size.width / 2 ? -1 : 1)
+                                }
                             }
                         }
                 )
@@ -583,8 +595,10 @@ struct HighlightsReelView: View {
     }
 
     private var topBar: some View {
-        VStack(spacing: EnsembleDesign.Spacing.sm) {
-            ReelProgressBars(count: pages.count, index: index, timer: $timer) { go($0 - index) }
+        // The bars carry the spacing above and below themselves, as their touch area.
+        VStack(spacing: 0) {
+            ReelProgressBars(count: pages.count, index: index, timer: $timer)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.touchSpace)) } action: { barsFrame = $0 }
                 // Dimmed while the page is held or paused.
                 .opacity(isPaused || isHolding ? 0.45 : 1)
                 .animation(.easeOut(duration: 0.2), value: isPaused || isHolding)
@@ -616,7 +630,6 @@ struct HighlightsReelView: View {
             }
             .padding(.horizontal, EnsembleDesign.Spacing.sm)
         }
-        .padding(.top, EnsembleDesign.Spacing.sm)
     }
 
     /// The summary shares its card, so it waits for the card; a share already under way waits for its sheet.
