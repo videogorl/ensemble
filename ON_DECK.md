@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the whole EnsembleCore test run stalls (2026-12-04)
+
+- Evidence: `cd Packages/EnsembleCore && swift test -q` on `feat/stats-replay-view` sat with `xctest` idle
+  for about 10 minutes and was stopped. A filtered run of 300 tests in the same checkout
+  (`--filter "Stats|Listening|CloudSync|ReelAudio|HighlightReel|ArtistKey|Visibility|PlaybackServiceFlow|Hub|Home"`)
+  passed. Seen once; which test hangs is not known.
+- Impact: the package can only be checked with filters, so a break outside the filter goes unseen.
+- Next step: run `swift test` without `-q` and note the last test that starts, or sample the idle
+  `xctest` process.
+
 ## Confirmed: on the Mac, opening Now Playing draws the detail stack's root under a pushed page (2026-12-04)
 
 - Evidence: Debug Mac app from `fix/mac-stats-over-insight`, driven with Cua Driver on Minibar. With a page
