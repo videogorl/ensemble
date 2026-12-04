@@ -106,7 +106,7 @@ public struct CompactPlaylistRow: View {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.rowSecondary)
                     }
-                    Text("\(displayPlaylist.trackCount) songs")
+                    Text(PlaylistActionService.songCount(displayPlaylist.trackCount))
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
                 .foregroundColor(EnsembleDesign.Color.secondaryText)

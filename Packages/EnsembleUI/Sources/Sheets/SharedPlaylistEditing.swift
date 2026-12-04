@@ -28,7 +28,7 @@ struct SharedPlaylistActionTarget: Equatable {
 extension CloudPlaylistSummary {
     var joinedStatusText: String? {
         guard !id.isOwned else { return nil }
-        let count = "\(itemCount) \(itemCount == 1 ? "song" : "songs")"
+        let count = PlaylistActionService.songCount(itemCount)
         return ownerName.map { "From \($0) · \(count)" } ?? count
     }
 }

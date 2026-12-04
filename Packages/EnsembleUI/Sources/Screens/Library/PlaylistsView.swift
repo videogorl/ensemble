@@ -244,7 +244,7 @@ public struct PlaylistsView: View {
                     startOptimisticDelete(for: playlist)
                 }
             } message: {
-                Text("This will permanently delete \"\(playlistPendingSwipeDelete?.title ?? "this playlist")\" from its source.")
+                Text(playlistDeleteMessage(playlistPendingSwipeDelete, deps: deps))
             }
             .sheet(item: $playlistForEditSheet) { playlist in
                 PlaylistDetailView(
@@ -684,7 +684,7 @@ public struct PlaylistsView: View {
                 }
             },
             titleContent: { $0.title },
-            subtitleContent: { "\($0.trackCount) tracks" },
+            subtitleContent: { PlaylistActionService.songCount($0.trackCount) },
             resolvePlayback: { dp in
                 (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
             },
@@ -1111,7 +1111,7 @@ public struct PlaylistDetailView: View {
                 }
             }
         } message: {
-            Text("This will permanently delete \"\(viewModel.playlist.title)\" from its source.")
+            Text(playlistDeleteMessage(viewModel.playlist, deps: deps))
         }
         .refreshable {
             await viewModel.refreshFromServer()
@@ -1236,7 +1236,7 @@ public struct PlaylistDetailView: View {
             EnsembleUtilityCardSection {
                 if editedItems.isEmpty {
                     EnsembleUtilityCardRow {
-                        Text("No tracks in this playlist.")
+                        Text("No songs in this playlist.")
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                     }
                 } else {
@@ -1280,7 +1280,7 @@ public struct PlaylistDetailView: View {
                     Image(systemName: EnsembleDesign.Icon.chevronUp)
                 }
                 .disabled(index == 0)
-                .accessibilityLabel("Move Track Up")
+                .accessibilityLabel("Move Song Up")
 
                 Button {
                     moveEditedTrack(from: index, to: min(editedItems.count - 1, index + 1))
@@ -1288,14 +1288,14 @@ public struct PlaylistDetailView: View {
                     Image(systemName: EnsembleDesign.Icon.chevronDown)
                 }
                 .disabled(index >= editedItems.count - 1)
-                .accessibilityLabel("Move Track Down")
+                .accessibilityLabel("Move Song Down")
 
                 Button(role: .destructive) {
                     editedItems.remove(at: index)
                 } label: {
                     Image(systemName: EnsembleDesign.Icon.delete)
                 }
-                .accessibilityLabel("Remove Track")
+                .accessibilityLabel("Remove Song")
             }
             .buttonStyle(.borderless)
         }
@@ -1396,7 +1396,7 @@ private struct CreatePlaylistView: View {
             Section {
                 compactServerSelectionRows
             } header: {
-                Text("Sources")
+                Text("Create On")
             } footer: {
                 Text(serverSelectionFooter)
             }
@@ -1413,7 +1413,7 @@ private struct CreatePlaylistView: View {
 
         if serverOptions.count > 1 {
             EnsembleUtilityCardSection(
-                "Sources",
+                "Create On",
                 footer: serverSelectionFooter
             ) {
                 serverSelectionRows(cardRows: true)
@@ -1422,7 +1422,7 @@ private struct CreatePlaylistView: View {
     }
 
     private var serverSelectionFooter: String {
-        "\(selectedServerIDs.count) of \(serverOptions.count) sources selected. Selected sources will receive the new playlist."
+        "The playlist is created on each one you select."
     }
 
     private var playlistNameField: some View {
@@ -1482,7 +1482,7 @@ private struct CreatePlaylistView: View {
         }
         .accessibilityLabel(option.name)
         .accessibilityValue(isSelected ? "Selected" : "Not selected")
-        .accessibilityHint("Toggles whether this source receives the new playlist.")
+        .accessibilityHint("Creates the playlist here too.")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1497,4 +1497,15 @@ private struct CreatePlaylistView: View {
         dismiss()
         onCreate(trimmed, keys)
     }
+}
+
+/// A server playlist's delete confirmation, naming its server when it is known.
+@MainActor
+func playlistDeleteMessage(_ playlist: Playlist?, deps: DependencyContainer) -> String {
+    guard let playlist else { return "This will permanently delete this playlist." }
+    guard let key = playlist.sourceCompositeKey, let name = deps.accountManager.serverName(for: key) else {
+        return "This will permanently delete “\(playlist.title)”."
+    }
+    let server = DemoModeRedaction.serverName(name, isEnabled: deps.settingsManager.demoModeEnabled)
+    return "This will permanently delete “\(playlist.title)” from \(server)."
 }

@@ -74,14 +74,18 @@ public struct PlaylistPickerSheet: View {
                     .disabled(name.isEmpty)
                 }
             }
-            .alert("Create missing playlist?", isPresented: Binding(
-                get: { pendingMissingPlaylist != nil },
-                set: { if !$0 { pendingMissingPlaylist = nil } }
-            ), presenting: pendingMissingPlaylist) { playlist in
+            .alert(
+                pendingMissingPlaylist.map { "Create “\($0.title)” on \(missingSourceNames(for: $0))?" } ?? "",
+                isPresented: Binding(
+                    get: { pendingMissingPlaylist != nil },
+                    set: { if !$0 { pendingMissingPlaylist = nil } }
+                ),
+                presenting: pendingMissingPlaylist
+            ) { playlist in
                 Button("Create and Add") { submit(playlist) }
                 Button("Cancel", role: .cancel) {}
             } message: { playlist in
-                Text("Create \"\(playlist.title)\" on \(missingSourceNames(for: playlist)) and add the compatible selected tracks?")
+                Text("It isn’t there yet. The songs \(missingSourceNames(for: playlist)) has will be added.")
             }
             .overlay {
                 if isSubmitting {
@@ -166,7 +170,7 @@ public struct PlaylistPickerSheet: View {
         List {
             if !createsPlaylistAcrossSources, compatibleServerOptions.count > 1 {
                 Section {
-                    Picker("Add from", selection: $inferredServerSourceKey) {
+                    Picker("Playlists on", selection: $inferredServerSourceKey) {
                         ForEach(compatibleServerOptions) { source in
                             Text(source.name).tag(Optional(source.id))
                         }
@@ -178,7 +182,7 @@ public struct PlaylistPickerSheet: View {
                 if isLoading {
                     ProgressView("Loading playlists...")
                 } else if compatibleTrackCountForSelectedServer == 0 && sharedPlaylists.isEmpty {
-                    Text("No compatible tracks are available for playlist updates.")
+                    Text("None of these songs can be added to a playlist here.")
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 } else if filteredPlaylists.isEmpty {
                     Text("No playlists found.")
@@ -255,7 +259,7 @@ public struct PlaylistPickerSheet: View {
                     .accessibilityLabel("Shared Playlist")
                 VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
                     Text(playlist.title)
-                    Text(reason ?? (alreadyAdded ? "Already added" : "\(playlist.trackCount) songs"))
+                    Text(reason ?? (alreadyAdded ? "Already added" : PlaylistActionService.songCount(playlist.trackCount)))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 }
@@ -287,7 +291,7 @@ public struct PlaylistPickerSheet: View {
                     Text(playlist.title)
                     Text(availability?.reason ?? (alreadyAdded ? "Already added" :
                         requiresCreation ? "Create on \(missingSourceNames(for: playlist))…" :
-                        "\(playlist.trackCount) songs" + (playlist.isMerged ? " · \(playlist.playlists.count) sources" : "")))
+                        PlaylistActionService.songCount(playlist.trackCount)))
                         .font(EnsembleDesign.Typography.rowSecondary)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                 }
@@ -522,7 +526,7 @@ public struct PlaylistPickerSheet: View {
                 ToastPayload(
                     style: .warning,
                     iconSystemName: "exclamationmark.triangle.fill",
-                    title: "Playlist update skipped",
+                    title: "Couldn’t add songs",
                     message: PlaylistMutationError.emptySelection.localizedDescription,
                     dedupeKey: "playlist-empty-selection"
                 )
@@ -543,7 +547,7 @@ public struct PlaylistPickerSheet: View {
                             style: .warning,
                             iconSystemName: "exclamationmark.triangle.fill",
                             title: "Already in \(playlist.title)",
-                            message: "Selected tracks are already in this playlist.",
+                            message: "These songs are already in this playlist.",
                             dedupeKey: "playlist-add-duplicate-\(playlist.id)"
                         )
                     )
@@ -627,8 +631,10 @@ public struct PlaylistPickerSheet: View {
                 ToastPayload(
                     style: changedSourceCount > 0 ? .warning : .error,
                     iconSystemName: "xmark.octagon.fill",
-                    title: "Updated on \(changedSourceCount) sources",
-                    message: "\(failedSourceCount) sources could not be updated.",
+                    title: changedSourceCount > 0
+                        ? "Added to \(changedSourceCount) of \(changedSourceCount + failedSourceCount) playlists"
+                        : "Couldn’t add to playlist",
+                    message: changedSourceCount > 0 ? "Try again for the rest." : "Try again.",
                     isPersistent: true,
                     dedupeKey: "playlist-add-all-\(selectedPlaylist.title.lowercased())"
                 )
@@ -639,7 +645,7 @@ public struct PlaylistPickerSheet: View {
                     style: .warning,
                     iconSystemName: "exclamationmark.triangle.fill",
                     title: "Already in \(selectedPlaylist.title)",
-                    message: "Queue tracks are already in every matching playlist.",
+                    message: "These songs are already in this playlist.",
                     dedupeKey: "playlist-add-all-duplicate-\(selectedPlaylist.title.lowercased())"
                 )
             )
@@ -654,7 +660,7 @@ public struct PlaylistPickerSheet: View {
                 ToastPayload(
                     style: .warning,
                     iconSystemName: "exclamationmark.triangle.fill",
-                    title: "Playlist creation skipped",
+                    title: "Couldn’t create playlist",
                     message: PlaylistMutationError.emptySelection.localizedDescription,
                     dedupeKey: "playlist-create-empty-selection"
                 )

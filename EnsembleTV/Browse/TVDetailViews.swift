@@ -264,7 +264,7 @@ struct TVPlaylistDetail: View {
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(playlist.title).font(.title2.weight(.bold)).lineLimit(2)
-                Text("\(playlist.trackCount) songs · \(playlist.formattedDuration)")
+                Text("\(PlaylistActionService.songCount(playlist.trackCount)) · \(playlist.formattedDuration)")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -344,7 +344,7 @@ struct TVSharedPlaylistDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(model.title).font(.title2.weight(.bold)).lineLimit(2)
                         .accessibilityIdentifier("cloudPlaylist.detail.title")
-                    Text("Shared Playlist · \(model.tracks.count) songs · \(model.totalDuration)")
+                    Text("Shared Playlist · \(PlaylistActionService.songCount(model.tracks.count)) · \(model.totalDuration)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

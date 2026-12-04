@@ -2972,7 +2972,7 @@ extension PlaylistDetailViewModelTests {
         XCTAssertEqual(result.mutationResult.skippedCount, 1)
         XCTAssertEqual(result.outcome, .completed)
         XCTAssertEqual(result.toast.style, .warning)
-        XCTAssertEqual(result.toast.message, "Added 2, skipped 1 incompatible.")
+        XCTAssertEqual(result.toast.message, "2 songs added. 1 can’t be added here.")
         result.toast.action?.handler()
         XCTAssertTrue(opened)
         let events = await provider.eventsSnapshot()

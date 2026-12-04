@@ -88,7 +88,7 @@ extension MutationCoordinator {
         toastCenter.show(ToastPayload(
             style: didRemove ? .success : .error,
             iconSystemName: didRemove ? PlaylistIcon.removeTrack : PlaylistIcon.warning,
-            title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Track",
+            title: didRemove ? "Removed from Playlist" : "Couldn’t Remove Song",
             message: failureMessage,
             dedupeKey: "playlist-track-remove-result-\(dedupeSuffix)"
         ))
@@ -437,7 +437,7 @@ extension MutationCoordinator {
                 style: .warning,
                 iconSystemName: PlaylistIcon.warning,
                 title: "Added to \(playlist.title)",
-                message: "Added \(result.addedCount), skipped \(result.skippedCount) incompatible.",
+                message: "\(PlaylistActionService.songCount(result.addedCount)) added. \(result.skippedCount) can’t be added here.",
                 action: openPlaylist.map { ToastAction(title: "View", handler: $0) },
                 dedupeKey: "playlist-add-\(playlist.sourceScopedID)"
             )
@@ -447,7 +447,7 @@ extension MutationCoordinator {
             style: .success,
             iconSystemName: PlaylistIcon.success,
             title: "Added to \(playlist.title)",
-            message: result.addedCount == 1 ? "1 track added." : "\(result.addedCount) tracks added.",
+            message: "\(PlaylistActionService.songCount(result.addedCount)) added.",
             action: openPlaylist.map { ToastAction(title: "View", handler: $0) },
             dedupeKey: "playlist-add-\(playlist.sourceScopedID)"
         )
@@ -467,7 +467,7 @@ extension MutationCoordinator {
             style: .success,
             iconSystemName: PlaylistIcon.success,
             title: "Added to \(playlist.title)",
-            message: addedCount == 1 ? "1 track queued for sync." : "\(addedCount) tracks queued for sync.",
+            message: "\(PlaylistActionService.songCount(addedCount)) added.",
             action: openPlaylist.map { ToastAction(title: "View", handler: $0) },
             dedupeKey: "playlist-add-optimistic-\(playlist.sourceScopedID)"
         )
@@ -483,7 +483,7 @@ extension MutationCoordinator {
                 style: .warning,
                 iconSystemName: PlaylistIcon.playlistCreate,
                 title: "Created \(title)",
-                message: "Added \(result.addedCount), skipped \(result.skippedCount).",
+                message: "\(PlaylistActionService.songCount(result.addedCount)) added. \(result.skippedCount) can’t be added here.",
                 dedupeKey: "playlist-create-\(serverSourceKey)-\(title.lowercased())"
             )
         }
@@ -492,7 +492,7 @@ extension MutationCoordinator {
             style: .success,
             iconSystemName: PlaylistIcon.playlistCreate,
             title: "Created \(title)",
-            message: result.addedCount == 1 ? "1 track added." : "\(result.addedCount) tracks added.",
+            message: "\(PlaylistActionService.songCount(result.addedCount)) added.",
             dedupeKey: "playlist-create-\(serverSourceKey)-\(title.lowercased())"
         )
     }

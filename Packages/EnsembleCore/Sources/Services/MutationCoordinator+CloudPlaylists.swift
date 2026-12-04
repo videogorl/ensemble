@@ -107,7 +107,7 @@ extension MutationCoordinator {
             .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
         let items = CloudPlaylistItem.itemsToAdd(songs, existing: existing)
         guard !items.isEmpty else {
-            show(.warning, CloudIcon.warning, "Already in \(title)", "Selected songs are already in this playlist.", key: "cloud-add-\(zone)")
+            show(.warning, CloudIcon.warning, "Already in \(title)", "These songs are already in this playlist.", key: "cloud-add-\(zone)")
             return true
         }
         do {
@@ -126,7 +126,7 @@ extension MutationCoordinator {
             syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: title))
             let notAdded = items.count - added
             let heading = created ? "Created \(title)" : "Added to \(title)"
-            let count = added == 1 ? "1 song added." : "\(added) songs added."
+            let count = "\(PlaylistActionService.songCount(added)) added."
             if notAdded == 0 {
                 show(.success, CloudIcon.success, heading, count, key: "cloud-add-\(zone)")
             } else {

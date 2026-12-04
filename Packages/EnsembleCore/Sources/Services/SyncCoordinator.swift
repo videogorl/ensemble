@@ -91,7 +91,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
         case .smartPlaylistReadOnly:
             return "Smart playlists are read-only."
         case .emptySelection:
-            return "No compatible tracks were selected."
+            return "None of these songs can be added there."
         case .emptyTitle:
             return "Playlist name cannot be empty."
         case .duplicateName:

@@ -278,7 +278,7 @@ public struct MergedPlaylistDetailView: View {
         }
 
         if !viewModel.tracks.isEmpty {
-            metadataParts.append("\(viewModel.tracks.count) songs, \(viewModel.totalDuration)")
+            metadataParts.append("\(PlaylistActionService.songCount(viewModel.tracks.count)), \(viewModel.totalDuration)")
         }
 
         return MediaHeaderData(

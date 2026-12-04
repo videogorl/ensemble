@@ -132,7 +132,7 @@ public struct DisplayPlaylistCard: View {
                     .lineLimit(2)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
-                Text("\(displayPlaylist.trackCount) songs")
+                Text(PlaylistActionService.songCount(displayPlaylist.trackCount))
                     .font(EnsembleDesign.Typography.cardSubtitle)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }

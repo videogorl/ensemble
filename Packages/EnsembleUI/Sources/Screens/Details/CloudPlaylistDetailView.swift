@@ -112,6 +112,6 @@ struct CloudPlaylistDetailView: View {
 
     private var metadataLine: String {
         let count = viewModel.tracks.count
-        return "Shared Playlist · \(count) \(count == 1 ? "song" : "songs") · \(viewModel.totalDuration)"
+        return "Shared Playlist · \(PlaylistActionService.songCount(count)) · \(viewModel.totalDuration)"
     }
 }

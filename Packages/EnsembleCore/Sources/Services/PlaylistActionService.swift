@@ -44,6 +44,9 @@ public struct PlaylistActionService {
         return filtered
     }
 
+    /// "1 song", "2 songs": a playlist's count as its surfaces show it.
+    public static func songCount(_ count: Int) -> String { "\(count) \(count == 1 ? "song" : "songs")" }
+
     /// Preserves order while removing tracks already present in the selected playlist.
     public func tracks(_ tracks: [Track], excluding existingTracks: [Track]) -> [Track] {
         tracks.filter { track in

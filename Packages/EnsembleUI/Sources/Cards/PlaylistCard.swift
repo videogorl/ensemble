@@ -38,7 +38,7 @@ public struct PlaylistCard: View {
                     .lineLimit(2)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
-                Text(target?.summary.joinedStatusText ?? "\(playlist.trackCount) songs")
+                Text(target?.summary.joinedStatusText ?? PlaylistActionService.songCount(playlist.trackCount))
                     .font(EnsembleDesign.Typography.cardSubtitle)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
@@ -147,7 +147,7 @@ public struct PlaylistRow: View {
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .accessibilityLabel("Shared Playlist")
                     }
-                    Text(statusText ?? "\(displayPlaylist.trackCount) songs")
+                    Text(statusText ?? PlaylistActionService.songCount(displayPlaylist.trackCount))
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
                 .foregroundColor(EnsembleDesign.Color.secondaryText)

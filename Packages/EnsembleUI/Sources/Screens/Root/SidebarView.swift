@@ -394,7 +394,7 @@ public struct SidebarView: View {
                 startPinnedPlaylistDelete(for: playlist)
             }
         } message: {
-            Text("This will permanently delete \"\(playlistPendingDelete?.title ?? "this playlist")\" from its source.")
+            Text(playlistDeleteMessage(playlistPendingDelete, deps: deps))
         }
         .task {
             // Load all sidebar data concurrently so playlists appear

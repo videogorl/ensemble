@@ -152,7 +152,7 @@ struct TVPlaylistCard: View {
                     playlist: playlist.primaryPlaylist, size: .medium,
                     cornerRadius: TVMetrics.posterCornerRadius(width: width), isResponsive: true
                 ),
-                title: playlist.title, subtitle: "\(playlist.trackCount) songs", width: width
+                title: playlist.title, subtitle: PlaylistActionService.songCount(playlist.trackCount), width: width
             )
             .overlay(alignment: .topTrailing) {
                 if playlist.isSmart {

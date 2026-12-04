@@ -120,7 +120,7 @@ private extension ResolvedHiddenMediaItem {
                 id: playlist.id,
                 type: "playlist",
                 title: playlist.title,
-                subtitle: "\(playlist.trackCount) songs",
+                subtitle: PlaylistActionService.songCount(playlist.trackCount),
                 thumbPath: playlist.compositePath ?? playlist.fallbackArtworkPath,
                 year: nil,
                 sourceCompositeKey: playlist.sourceCompositeKey ?? "",
