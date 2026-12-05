@@ -197,6 +197,9 @@ extension PlaybackService {
                 reportedOutputLatency: session.outputLatency,
                 ioBufferDuration: session.ioBufferDuration
             )
+            // A route change (speaker to AirPlay) need not restart the engine, so the capture
+            // learns the new latency here too.
+            liveAudioFeed.setOutputLatency(session.outputLatency)
             refreshPresentationTime()
             EnsembleLogger.debug(
                 "[Playback] presentation route=\(String(describing: presentationRouteKind)) "
@@ -251,7 +254,7 @@ extension PlaybackService {
         liveBands.setBackgrounded(backgrounded)
     }
 
-    public func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool) {
-        liveBands.setConsumer(consumer, isVisible: isVisible)
+    public func setVisualizationConsumer(_ consumer: VisualizationConsumer, id: UUID, isVisible: Bool) {
+        liveBands.setSurface(id, consumer: consumer, isVisible: isVisible)
     }
 }

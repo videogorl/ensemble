@@ -200,8 +200,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     /// Used by SiriAffinityCoordinator after the server-side rating succeeds.
     func applyRatingLocally(track: Track, rating: Int) async
 
-    /// Register whether an aurora surface is currently onscreen.
-    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool)
+    /// Register whether the aurora surface `id` is currently onscreen.
+    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, id: UUID, isVisible: Bool)
 
     /// Returns facts about the payload currently loaded by the audio engine.
     func currentPlaybackFileInfo() -> PlaybackFileInfo?

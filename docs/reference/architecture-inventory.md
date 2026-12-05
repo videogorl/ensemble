@@ -355,7 +355,7 @@ Dynamic background effect that reacts to music intensity:
 4. **Drawing** -- `StereoGlowSurface` hosts 80 Core Animation sprite layers; the compositor runs the glides, so there is no per-frame app code. The bottom row is the accent colour, the top row the accent turned 35°.
 5. **Height** -- One base height per surface class in `AuroraVisualizationView` (phone, iPad/Mac/external display, TV); the surface is 1.5 times that tall.
 6. **Transparency Seam** -- Root views of tabs and navigation destinations use `.auroraBackgroundSupport()` to hide system backgrounds and let the aurora show through.
-7. **Policy** -- Visibility is registered explicitly through `PlaybackService.setVisualizationConsumer(_:isVisible:)`. Hidden surfaces deregister immediately so they do not keep the live capture running.
+7. **Policy** -- Each surface registers its visibility under its own ID through `PlaybackService.setVisualizationConsumer(_:id:isVisible:)`, so a surface replacing another of the same kind keeps its registration. Hidden surfaces deregister immediately; the live capture outlives the last one by 3 s, so the next surface finds history, and stops at once in the background.
 8. **Low Power Mode** -- When `PowerStateMonitor.isLowPowerMode` is true, both glow rows resample half as often. `LyricsCard` also disables progressive blur in LPM. Downloads are auto-paused/resumed on LPM toggle via `DependencyContainer` wiring.
 
 ## Subsystem: Hub-Based Home Screen

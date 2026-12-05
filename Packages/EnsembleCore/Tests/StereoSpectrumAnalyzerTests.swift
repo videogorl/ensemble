@@ -101,11 +101,10 @@ final class StereoSpectrumAnalyzerTests: XCTestCase {
             defer { feed.setReader(reader, isActive: false) }
             let buffer = try constantBuffer(test.channels, frames: 4096, sample: test.sample, interleaved: test.interleaved)
             let writer = try XCTUnwrap(feed.makeWriter(format: buffer.format.streamDescription.pointee), label)
-            var timeStamp = AudioTimeStamp()
-            timeStamp.mFlags = .hostTimeValid
-            for _ in 0..<2 {
-                timeStamp.mHostTime = mach_absolute_time()
-                writer.write(buffer.mutableAudioBufferList, frameCount: 4096, timeStamp: timeStamp, isSilent: false)
+            // Two unbroken quanta, the second rendering now.
+            let start = Self.hostTicks(secondsFromNow: -4096 / 44_100)
+            for index in 0..<2 {
+                write(buffer, frames: 4096, to: writer, hostTicks: start + UInt64(index) * Self.ticks(seconds: 4096 / 44_100))
             }
 
             var mono = [Float](repeating: .nan, count: 2048)
@@ -121,25 +120,121 @@ final class StereoSpectrumAnalyzerTests: XCTestCase {
         }
     }
 
-    /// A window starts at the playhead for the glow and ends there for mono readers, never past
-    /// the newest frame and never into frames the writer is about to overwrite.
+    /// A window starts at the playhead for the glow and ends there for mono readers, moving back
+    /// to end at the newest frame. It is never moved later, into sound not heard yet: without
+    /// frames from the current run back to where it should start, there is no window.
     func testWindowPlacement() {
-        let capacity = LiveAudioFeed.capacity
-        let cases: [(written: Int, playhead: Int, startsAtPlayhead: Bool, end: Int)] = [
-            (100_000, 90_000, true, 92_048),
-            (100_000, 99_000, true, 100_000),
-            (100_000, 99_000, false, 99_000),
-            (100_000, 101_000, false, 100_000),
-            (200_000, 10_000, false, 200_000 - capacity + 8192 + 2048),
-            (3000, 500, false, 2048),
+        let cases: [(written: Int, runStart: Int, playhead: Int, startsAtPlayhead: Bool, end: Int?)] = [
+            (100_000, 0, 90_000, true, 92_048),
+            (100_000, 0, 99_000, true, 100_000),
+            (100_000, 0, 99_000, false, 99_000),
+            (100_000, 0, 101_000, false, 100_000),
+            // AirPlay, 50 ms after capture starts: the sound being heard was rendered 2 s before it.
+            (2205, 0, 2205 - 88_200, true, nil),
+            (3000, 0, 500, false, nil),
+            // Resumed 20 ms ago with 15 ms latency: the playhead is still in sound from before the pause.
+            (100_960, 100_000, 100_300, true, nil),
+            (102_000, 100_000, 101_200, true, nil),
+            (104_000, 100_000, 101_200, true, 103_248),
+            // A latency longer than the ring holds.
+            (200_000, 0, 10_000, false, nil),
         ]
         for test in cases {
             XCTAssertEqual(
-                LiveAudioFeed.windowEnd(length: 2048, writtenCount: test.written, playheadIndex: test.playhead, startsAtPlayhead: test.startsAtPlayhead),
+                LiveAudioFeed.windowEnd(
+                    length: 2048,
+                    writtenCount: test.written,
+                    runStartCount: test.runStart,
+                    playheadIndex: test.playhead,
+                    startsAtPlayhead: test.startsAtPlayhead
+                ),
                 test.end,
-                "written \(test.written), playhead \(test.playhead), starts at playhead \(test.startsAtPlayhead)"
+                "written \(test.written), run start \(test.runStart), playhead \(test.playhead), starts at playhead \(test.startsAtPlayhead)"
             )
         }
+    }
+
+    /// After rendering stops and restarts (pause and resume), the glow never shows sound from
+    /// before the gap: on the speaker it reads only the new run, and on AirPlay it waits until
+    /// the new run is being heard.
+    @MainActor
+    func testReadsStayWithinTheRunSinceARenderGap() throws {
+        for (latency, expectsWindow) in [(0.015, true), (2.0, false)] {
+            let feed = LiveAudioFeed()
+            let reader = UUID()
+            feed.setReader(reader, isActive: true)
+            defer { feed.setReader(reader, isActive: false) }
+            let beforePause = try constantBuffer([0.5, 0.5], frames: 4096, sample: .pcmFormatFloat32, interleaved: false)
+            let afterResume = try constantBuffer([0.25, 0.25], frames: 4096, sample: .pcmFormatFloat32, interleaved: false)
+            let writer = try XCTUnwrap(feed.makeWriter(format: beforePause.format.streamDescription.pointee))
+            feed.setOutputLatency(latency)
+
+            let quantum = Self.ticks(seconds: 4096 / 44_100)
+            let paused = Self.hostTicks(secondsFromNow: -10)
+            for index in 0..<4 {
+                write(beforePause, frames: 4096, to: writer, hostTicks: paused + UInt64(index) * quantum)
+            }
+            // Resumed 0.28 s ago and rendering steadily since.
+            let resumed = Self.hostTicks(secondsFromNow: -3 * 4096 / 44_100)
+            for index in 0..<3 {
+                write(afterResume, frames: 4096, to: writer, hostTicks: resumed + UInt64(index) * quantum)
+            }
+
+            var left = [Float](repeating: .nan, count: 2048)
+            var right = left
+            var mono = left
+            let read = feed.copyWindowFromPlayhead(left: &left, right: &right)
+            XCTAssertEqual(read != nil, expectsWindow, "latency \(latency)")
+            XCTAssertEqual(feed.copyCurrentWindow(into: &mono), expectsWindow, "latency \(latency)")
+            if expectsWindow {
+                XCTAssertEqual(Set(left), [0.25], "latency \(latency)")
+                XCTAssertEqual(Set(mono), [0.25], "latency \(latency)")
+            }
+        }
+    }
+
+    /// One surface replacing another of the same kind keeps capture running whichever
+    /// registers first; capture outlives the last surface by the grace period, and stops at
+    /// once in the background.
+    @MainActor
+    func testCaptureSurvivesSurfaceHandoffs() async throws {
+        let feed = LiveAudioFeed()
+        let bands = LiveFrequencyBands(feed: feed, captureGracePeriod: .milliseconds(100))
+        let outgoing = UUID(), incoming = UUID()
+
+        bands.setSurface(outgoing, consumer: .phoneOverlay, isVisible: true)
+        bands.setSurface(incoming, consumer: .phoneOverlay, isVisible: true)
+        bands.setSurface(outgoing, consumer: .phoneOverlay, isVisible: false)
+        XCTAssertTrue(feed.isCapturing, "the incoming tab's overlay is still registered")
+
+        bands.setSurface(incoming, consumer: .phoneOverlay, isVisible: false)
+        bands.setSurface(outgoing, consumer: .nowPlayingSheet, isVisible: true)
+        XCTAssertTrue(feed.isCapturing, "Now Playing took over without a gap")
+
+        bands.setSurface(outgoing, consumer: .nowPlayingSheet, isVisible: false)
+        XCTAssertTrue(feed.isCapturing, "within the grace period")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(feed.isCapturing, "after the grace period")
+
+        bands.setSurface(incoming, consumer: .phoneOverlay, isVisible: true)
+        bands.setBackgrounded(true)
+        XCTAssertFalse(feed.isCapturing, "backgrounded")
+    }
+
+    private func write(_ buffer: AVAudioPCMBuffer, frames: Int, to writer: LiveAudioFeed.Writer, hostTicks: UInt64) {
+        var timeStamp = AudioTimeStamp()
+        timeStamp.mFlags = .hostTimeValid
+        timeStamp.mHostTime = hostTicks
+        writer.write(buffer.mutableAudioBufferList, frameCount: frames, timeStamp: timeStamp, isSilent: false)
+    }
+
+    private static func ticks(seconds: Double) -> UInt64 {
+        UInt64((seconds / LiveAudioFeed.secondsPerHostTick).rounded())
+    }
+
+    private static func hostTicks(secondsFromNow seconds: Double) -> UInt64 {
+        let now = mach_absolute_time()
+        return seconds < 0 ? now - ticks(seconds: -seconds) : now + ticks(seconds: seconds)
     }
 
     private func sine(_ hz: Double, dBFS: Double, rate: Double) -> [Float] {

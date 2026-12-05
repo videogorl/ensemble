@@ -17,30 +17,35 @@ public enum VisualizationConsumer: String, CaseIterable, Sendable {
 /// surface is visible and the app is in the foreground, so it behaves the same for
 /// streams, cached files, seeks and first play. Analysis runs on demand, once for each
 /// row tick that consumes it, so a tick never draws a value older than its own read.
+///
+/// Capture outlives its last surface by `captureGracePeriod`, so a surface that replaces
+/// another (a tab switch, Now Playing opening) finds a full output latency of history and
+/// draws on its first tick, even on AirPlay.
 @MainActor
 final class LiveFrequencyBands {
     private static let timingLogInterval: TimeInterval = 5
 
     private let feed: LiveAudioFeed
+    private let captureGracePeriod: Duration
     private let analyzer = StereoSpectrumAnalyzer()
     private let readerID = UUID()
-    private var visibleConsumers = Set<VisualizationConsumer>()
+    /// Each mounted surface by its own ID: two surfaces of one kind overlap while one replaces
+    /// the other, and the one leaving must not unregister the one arriving.
+    private var visibleSurfaces: [UUID: VisualizationConsumer] = [:]
     private var isBackgrounded = false
-    private var isReading = false
+    private var isCapturing = false
+    private var stopCaptureTask: Task<Void, Never>?
     private var leftSamples = [Float](repeating: 0, count: StereoSpectrumAnalyzer.fftSize)
     private var rightSamples = [Float](repeating: 0, count: StereoSpectrumAnalyzer.fftSize)
     private var lastTimingLog: TimeInterval = -.infinity
 
-    init(feed: LiveAudioFeed) {
+    init(feed: LiveAudioFeed, captureGracePeriod: Duration = .seconds(3)) {
         self.feed = feed
+        self.captureGracePeriod = captureGracePeriod
     }
 
-    func setConsumer(_ consumer: VisualizationConsumer, isVisible: Bool) {
-        if isVisible {
-            visibleConsumers.insert(consumer)
-        } else {
-            visibleConsumers.remove(consumer)
-        }
+    func setSurface(_ id: UUID, consumer: VisualizationConsumer, isVisible: Bool) {
+        visibleSurfaces[id] = isVisible ? consumer : nil
         refresh()
     }
 
@@ -52,19 +57,39 @@ final class LiveFrequencyBands {
     /// The bands for the audio being heard now: Zune's analysis of a 2048-sample window that
     /// starts at the audible playhead. Silent when nothing is playing or no surface is visible.
     func stereoBands() -> StereoSpectrumBands {
-        guard isReading,
+        guard isCapturing,
               let read = feed.copyWindowFromPlayhead(left: &leftSamples, right: &rightSamples) else { return .silent }
         logTimingIfDue(read)
         return analyzer.analyze(left: leftSamples, right: rightSamples, sampleRate: read.sampleRate)
     }
 
+    /// Captures while a surface is visible, stops at once when backgrounded, and otherwise
+    /// stops only after `captureGracePeriod` without a surface.
     private func refresh() {
-        let shouldRead = !isBackgrounded && !visibleConsumers.isEmpty
-        guard shouldRead != isReading else { return }
-        isReading = shouldRead
-        feed.setReader(readerID, isActive: shouldRead)
-        if shouldRead {
-            EnsembleLogger.info("[Visualizer] Aurora reading live PCM (consumers=\(visibleConsumers.map(\.rawValue).sorted()))")
+        if !isBackgrounded, !visibleSurfaces.isEmpty {
+            stopCaptureTask?.cancel()
+            stopCaptureTask = nil
+            setCapturing(true)
+        } else if isBackgrounded {
+            stopCaptureTask?.cancel()
+            stopCaptureTask = nil
+            setCapturing(false)
+        } else if isCapturing, stopCaptureTask == nil {
+            stopCaptureTask = Task { [weak self, captureGracePeriod] in
+                try? await Task.sleep(for: captureGracePeriod)
+                guard !Task.isCancelled, let self else { return }
+                stopCaptureTask = nil
+                setCapturing(false)
+            }
+        }
+    }
+
+    private func setCapturing(_ capturing: Bool) {
+        guard capturing != isCapturing else { return }
+        isCapturing = capturing
+        feed.setReader(readerID, isActive: capturing)
+        if capturing {
+            EnsembleLogger.info("[Visualizer] Aurora reading live PCM (consumers=\(Set(visibleSurfaces.values).map(\.rawValue).sorted()))")
         } else {
             EnsembleLogger.info("[Visualizer] Aurora stopped reading live PCM (backgrounded=\(isBackgrounded))")
         }

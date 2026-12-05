@@ -41,18 +41,10 @@ public struct NowPlayingBackdrop: View {
     public var body: some View {
         ZStack {
             if showsVisualizer {
-                Color.black
-                    .ignoresSafeArea()
-
-                NowPlayingVisualizerView(
-                    style: settingsManager.visualizerStyle,
+                NowPlayingVisualizerBackdrop(
                     isPlaying: playbackProjection.playbackState == .playing,
-                    isLowPowerMode: powerStateMonitor.isLowPowerMode,
-                    accentColor: settingsManager.accentColor.color
+                    dimOpacity: isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity
                 )
-
-                Color.black.opacity(isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity)
-                    .allowsHitTesting(false)
             } else {
                 artworkBackdrop
             }

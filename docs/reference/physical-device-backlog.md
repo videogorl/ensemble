@@ -2326,3 +2326,19 @@ music:
 - The live capture is a render notification on the output unit: confirm the `Live capture on output unit` log line
   on the iPhone (sample format, channels, interleaving) and that no glitches or overloads appear while it runs.
 - CPU while playing on the iPhone SE with Aurora on.
+
+Fixes after the first iPhone check (a pause/resume flicker, a wrong first timing line on AirPlay, a glow that died on
+navigation). The feed no longer reads across a gap in rendering or a latency change, and never moves a window later
+into sound not yet heard (it shows nothing instead); the capture outlives its last surface by 3 s; each surface
+registers under its own ID. Covered by `StereoSpectrumAnalyzerTests` on the Mac; owed on the iPhone:
+
+- Resume after a pause, on the tab overlay and in Now Playing: the tiles rise from zero once, with no on, off, partial,
+  on flicker in the first 150 ms (compare `rec-pause.mp4` near 7.7 s).
+- AirPlay: the first `Aurora timing` line after capture starts, a route change, pause and resume, or a seek reads
+  `windowCentre` +17 to +23 ms and `outputLatency` near 2000 ms (never the speaker's 15 ms after switching to AirPlay);
+  after a resume or a real route change the glow stays at zero for about 2 s, until the sound comes back, and never
+  reacts ahead of it.
+- Switch tabs, push views inside a tab and open and close Now Playing on AirPlay: the glow never blanks or dies on the
+  new view, and Now Playing shows it on its first tick instead of after 2 s.
+- StageFlow (rotate to landscape on Albums, Songs or Playlists) shows the glow, and shows the classic visualizer instead
+  when the visualizer is on.

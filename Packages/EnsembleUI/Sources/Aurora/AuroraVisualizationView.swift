@@ -33,6 +33,8 @@ public struct AuroraVisualizationView: View {
 
     @State private var playbackState: PlaybackState
     @State private var isMounted = false
+    /// This surface's registration, so a surface of the same kind replacing it keeps its own.
+    @State private var registrationID = UUID()
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -130,6 +132,6 @@ public struct AuroraVisualizationView: View {
     }
 
     private func updateConsumerRegistration() {
-        playbackService.setVisualizationConsumer(consumer, isVisible: shouldRegisterConsumer)
+        playbackService.setVisualizationConsumer(consumer, id: registrationID, isVisible: shouldRegisterConsumer)
     }
 }

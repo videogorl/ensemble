@@ -200,22 +200,29 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         .ignoresSafeArea()
     }
 
+    /// Black, with the visualizer when it is on, as in Now Playing, and otherwise Aurora.
     @ViewBuilder
     private var stageBackground: some View {
-        Color.black
-            .ignoresSafeArea()
+        if NowPlayingVisualizer.isShowing(settings: settingsManager, track: nowPlayingVM.currentTrack) {
+            NowPlayingVisualizerBackdrop(isPlaying: nowPlayingVM.playbackState == .playing)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        } else {
+            Color.black
+                .ignoresSafeArea()
 
-        if settingsManager.auroraVisualizationEnabled && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false {
-            AuroraVisualizationView(
-                playbackService: dependencies.playbackService,
-                consumer: .stageFlow,
-                accentColor: settingsManager.accentColor.color,
-                isPaused: false,
-                isLowPowerMode: powerStateMonitor.isLowPowerMode
-            )
-            .environment(\.colorScheme, .dark)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+            if settingsManager.auroraVisualizationEnabled && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false {
+                AuroraVisualizationView(
+                    playbackService: dependencies.playbackService,
+                    consumer: .stageFlow,
+                    accentColor: settingsManager.accentColor.color,
+                    isPaused: false,
+                    isLowPowerMode: powerStateMonitor.isLowPowerMode
+                )
+                .environment(\.colorScheme, .dark)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
         }
     }
 

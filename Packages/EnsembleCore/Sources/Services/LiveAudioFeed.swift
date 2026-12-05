@@ -18,6 +18,9 @@ public final class LiveAudioFeed: @unchecked Sendable {
         var generation = 0
         /// Total frames written into `ring`.
         var writtenCount = 0
+        /// Frames before this count are off the current timeline: capture began, rendering
+        /// stopped and restarted, or the output latency changed after them.
+        var runStartCount = 0
         var sampleRate: Double = 44_100
         /// Host time, in seconds, at which the frame after the newest one is rendered.
         var writtenEndHostSeconds: Double = 0
@@ -43,6 +46,8 @@ public final class LiveAudioFeed: @unchecked Sendable {
     /// Reads keep this far from the oldest frame, so the writer's next quantum cannot overwrite them.
     private static let overwriteMargin = 8192
     private static let silenceTimeout: Double = 0.35
+    /// Render gaps and latency changes up to this long keep the timeline; they shift a window by at most this much.
+    private static let timelineTolerance: Double = 0.02
     static let secondsPerHostTick: Double = {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
@@ -78,7 +83,14 @@ public final class LiveAudioFeed: @unchecked Sendable {
     }
 
     func setOutputLatency(_ latency: TimeInterval) {
-        state.withLockUnchecked { $0.outputLatency = max(0, latency) }
+        let latency = max(0, latency)
+        state.withLockUnchecked { state in
+            // Frames rendered before a route's latency changed were heard on the old schedule.
+            if abs(latency - state.outputLatency) > Self.timelineTolerance {
+                state.runStartCount = state.writtenCount
+            }
+            state.outputLatency = latency
+        }
     }
 
     /// Starts a fresh capture for audio in `format`, the output unit's output-scope stream format.
@@ -127,12 +139,14 @@ public final class LiveAudioFeed: @unchecked Sendable {
         state.withLockUnchecked { $0.sampleRate }
     }
 
-    /// The ring end index of a `length`-frame window: ending at the playhead, or starting there,
-    /// never past the newest frame and never into frames the writer may be overwriting.
-    static func windowEnd(length: Int, writtenCount: Int, playheadIndex: Int, startsAtPlayhead: Bool) -> Int {
-        let wanted = startsAtPlayhead ? playheadIndex + length : playheadIndex
-        let oldestEnd = max(length, writtenCount - capacity + overwriteMargin + length)
-        return min(writtenCount, max(oldestEnd, wanted))
+    /// The ring end index of a `length`-frame window ending at the playhead, or starting there,
+    /// moved back to end at the newest frame when it would run past it. Nil when the window
+    /// needs frames from before `runStartCount` or that the writer may be overwriting: moving
+    /// it later instead would show sound the listener has not heard yet.
+    static func windowEnd(length: Int, writtenCount: Int, runStartCount: Int, playheadIndex: Int, startsAtPlayhead: Bool) -> Int? {
+        let end = min(writtenCount, startsAtPlayhead ? playheadIndex + length : playheadIndex)
+        let oldestStart = max(runStartCount, writtenCount - capacity + overwriteMargin)
+        return end - length >= oldestStart ? end : nil
     }
 
     /// Places the window under the lock and copies it out of the ring there.
@@ -140,14 +154,18 @@ public final class LiveAudioFeed: @unchecked Sendable {
         guard length > 0, length <= Self.capacity - Self.overwriteMargin else { return nil }
         let now = Double(mach_absolute_time()) * Self.secondsPerHostTick
         return state.withLockUnchecked { state in
-            guard let ring = state.ring,
-                  state.writtenCount >= length,
-                  now - state.lastDeliverySeconds < Self.silenceTimeout else { return nil }
+            guard let ring = state.ring, now - state.lastDeliverySeconds < Self.silenceTimeout else { return nil }
 
             // The frame being heard now was rendered one output latency ago.
             let framesAhead = (state.writtenEndHostSeconds - (now - state.outputLatency)) * state.sampleRate
             let playheadIndex = state.writtenCount - Int(framesAhead.rounded())
-            let endIndex = Self.windowEnd(length: length, writtenCount: state.writtenCount, playheadIndex: playheadIndex, startsAtPlayhead: startsAtPlayhead)
+            guard let endIndex = Self.windowEnd(
+                length: length,
+                writtenCount: state.writtenCount,
+                runStartCount: state.runStartCount,
+                playheadIndex: playheadIndex,
+                startsAtPlayhead: startsAtPlayhead
+            ) else { return nil }
             copy(ring, (endIndex - length) % Self.capacity)
             return WindowRead(
                 sampleRate: state.sampleRate,
@@ -248,8 +266,11 @@ public final class LiveAudioFeed: @unchecked Sendable {
         private let generation: Int
         private let sampleRate: Double
         private let secondsPerHostTick = LiveAudioFeed.secondsPerHostTick
-        /// Touched only on the render thread.
+        // Touched only on the render thread.
         private var writtenCount = 0
+        private var runStartCount = 0
+        /// Host time, in seconds, at which the next quantum renders while rendering is unbroken.
+        private var nextRenderSeconds: Double?
 
         fileprivate init(feed: LiveAudioFeed, ring: Ring, generation: Int, layout: Layout, sampleRate: Double) {
             self.feed = feed
@@ -264,6 +285,14 @@ public final class LiveAudioFeed: @unchecked Sendable {
             let buffers = UnsafeMutableAudioBufferListPointer(ioData)
             guard isSilent || hasExpectedShape(buffers, frameCount: frameCount) else { return }
 
+            let renderHostTicks = timeStamp.mFlags.contains(.hostTimeValid) ? timeStamp.mHostTime : mach_absolute_time()
+            let renderSeconds = Double(renderHostTicks) * secondsPerHostTick
+            if let nextRenderSeconds, abs(renderSeconds - nextRenderSeconds) > LiveAudioFeed.timelineTolerance {
+                // Rendering stopped and restarted (a pause, an engine restart): the frames before
+                // were heard, or dropped, on a schedule the ring no longer knows.
+                runStartCount = writtenCount
+            }
+
             var frameOffset = 0
             var ringIndex = writtenCount % LiveAudioFeed.capacity
             while frameOffset < frameCount {
@@ -274,15 +303,18 @@ public final class LiveAudioFeed: @unchecked Sendable {
             }
             writtenCount += frameCount
 
-            let renderHostTicks = timeStamp.mFlags.contains(.hostTimeValid) ? timeStamp.mHostTime : mach_absolute_time()
-            let endHostSeconds = Double(renderHostTicks) * secondsPerHostTick + Double(frameCount) / sampleRate
+            let endHostSeconds = renderSeconds + Double(frameCount) / sampleRate
+            nextRenderSeconds = endHostSeconds
             let deliverySeconds = Double(mach_absolute_time()) * secondsPerHostTick
             let writtenCount = writtenCount
+            let runStartCount = runStartCount
             let generation = generation
             let sampleRate = sampleRate
             feed.state.withLockIfAvailableUnchecked { state in
                 guard state.generation == generation else { return }
                 state.writtenCount = writtenCount
+                // A latency change may have moved the start later than the writer knows.
+                state.runStartCount = max(state.runStartCount, runStartCount)
                 state.sampleRate = sampleRate
                 state.writtenEndHostSeconds = endHostSeconds
                 state.lastDeliverySeconds = deliverySeconds

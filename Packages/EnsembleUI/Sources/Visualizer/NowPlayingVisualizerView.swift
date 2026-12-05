@@ -35,6 +35,32 @@ struct NowPlayingVisualizerColorScheme: ViewModifier {
     }
 }
 
+/// The visualizer over black, dimmed so text and controls stay legible: Now Playing's and
+/// StageFlow's backdrop while the visualizer is on.
+struct NowPlayingVisualizerBackdrop: View {
+    let isPlaying: Bool
+    var dimOpacity = EnsembleScaffold.NowPlaying.visualizerDimOpacity
+
+    @Environment(DependencyContainer.self) private var dependencies
+
+    var body: some View {
+        ZStack {
+            Color.black
+                .ignoresSafeArea()
+
+            NowPlayingVisualizerView(
+                style: dependencies.settingsManager.visualizerStyle,
+                isPlaying: isPlaying,
+                isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
+                accentColor: dependencies.settingsManager.accentColor.color
+            )
+
+            Color.black.opacity(dimOpacity)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 /// Full-screen visualizer driven by the playback engine's live output.
 /// Audio capture runs only while this view is on screen in an active scene.
 struct NowPlayingVisualizerView: View {
