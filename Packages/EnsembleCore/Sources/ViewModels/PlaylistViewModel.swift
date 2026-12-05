@@ -505,6 +505,7 @@ public final class PlaylistViewModel {
         sortOption: PlaylistSortOption,
         filterOptions: FilterOptions
     ) -> PlaylistPresentationSnapshot {
+        let playlists = filterOptions.showsSharedPlaylistsOnly ? playlists.filter { $0.cloudPlaylistID != nil } : playlists
         let merge = preferences.isEnabled && preferences.mergePlaylists
         let groupedPlaylists = DisplayPlaylist.group(playlists, merge: merge, preferences: preferences)
         let ascending = filterOptions.sortDirection == .ascending

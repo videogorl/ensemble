@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleAPI
 import EnsemblePersistence
 import EnsembleSupport
@@ -90,7 +91,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
         case .smartPlaylistReadOnly:
             return "Smart playlists are read-only."
         case .emptySelection:
-            return "No compatible tracks were selected."
+            return "None of these songs can be added there."
         case .emptyTitle:
             return "Playlist name cannot be empty."
         case .duplicateName:
@@ -2529,7 +2530,7 @@ public final class SyncCoordinator {
     }
 
     private func persistLastPlaylistTarget(from playlist: Playlist) {
-        let previousTarget = lastPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
+        let previousTarget = lastServerPlaylistTarget(forServerSourceKey: playlist.sourceCompositeKey)
         let title = playlist.title.isEmpty && previousTarget?.id == playlist.id
             ? previousTarget?.title ?? ""
             : playlist.title
@@ -2552,9 +2553,8 @@ public final class SyncCoordinator {
 
     /// Keeps the "Add to <playlist>" quick action's name in step with a rename of its playlist.
     public func renameLastPlaylistTarget(id: String, sourceCompositeKey: String?, title: String) {
-        guard let sourceCompositeKey else { return }
         let renamed = LastPlaylistTarget(id: id, title: title, sourceCompositeKey: sourceCompositeKey)
-        if lastPlaylistTargetsByServer[sourceCompositeKey]?.id == id {
+        if let sourceCompositeKey, lastPlaylistTargetsByServer[sourceCompositeKey]?.id == id {
             lastPlaylistTargetsByServer[sourceCompositeKey] = renamed
             Self.saveLastPlaylistTargetsByServer(lastPlaylistTargetsByServer)
         }
@@ -2598,7 +2598,14 @@ public final class SyncCoordinator {
     }
 
     public func lastPlaylistTarget(forServerSourceKey serverSourceKey: String?) -> LastPlaylistTarget? {
-        guard let serverSourceKey else { return lastPlaylistTarget }
+        // A Shared Playlist takes songs from any source, so the most recent one wins over a server's own.
+        if let lastPlaylistTarget, lastPlaylistTarget.cloudPlaylistID != nil { return lastPlaylistTarget }
+        return lastServerPlaylistTarget(forServerSourceKey: serverSourceKey)
+    }
+
+    /// The server playlist last added to for this server, passing over a Shared Playlist target.
+    public func lastServerPlaylistTarget(forServerSourceKey serverSourceKey: String?) -> LastPlaylistTarget? {
+        guard let serverSourceKey else { return lastPlaylistTarget?.cloudPlaylistID == nil ? lastPlaylistTarget : nil }
         if let target = lastPlaylistTargetsByServer[serverSourceKey] {
             return target
         }

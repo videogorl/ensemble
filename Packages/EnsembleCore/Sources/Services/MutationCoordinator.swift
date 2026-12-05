@@ -142,7 +142,7 @@ public final class MutationCoordinator {
     let toastCenter: ToastCenter
     private let playlistRepository: PlaylistRepositoryProtocol?
     private let networkMonitor: NetworkMonitor
-    private let syncCoordinator: SyncCoordinator
+    let syncCoordinator: SyncCoordinator
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
     private var isDraining = false

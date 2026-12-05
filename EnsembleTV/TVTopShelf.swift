@@ -72,9 +72,9 @@ final class TVTopShelfPublisher {
             switch pin {
             case .album(let album, _): snapshot.pinned.append(await item(for: album))
             case .mergedAlbum(let display, _): snapshot.pinned.append(await item(for: display.primaryAlbum))
-            case .playlist(let playlist, _): snapshot.pinned.append(await item(for: playlist))
+            case .playlist(let playlist, _) where playlist.cloudPlaylistID == nil: snapshot.pinned.append(await item(for: playlist))
             case .mergedPlaylist(let display, _): snapshot.pinned.append(await item(for: display.primaryPlaylist))
-            case .artist, .mergedArtist: break   // Top Shelf plays and opens albums and playlists only.
+            case .playlist, .artist, .mergedArtist: break   // Top Shelf plays and opens albums and source playlists only; a Shared Playlist has no source.
             }
         }
         guard !Task.isCancelled, snapshot != TVTopShelfSnapshot.load() else { return }

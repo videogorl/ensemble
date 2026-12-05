@@ -65,7 +65,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
             .help(
                 isDropDisabled
                     ? "That item can't be added to this playlist."
-                    : "Drop songs, albums, or playlists here to add tracks."
+                    : "Drop songs, albums, or playlists here to add them."
             )
             #endif
             .task(id: playlist.dropTargets.map(dropTargetIdentity).joined(separator: ";")) {
@@ -155,7 +155,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
             EnsembleLogger.debug("Sidebar playlist drop failed: target=\(sidebarPlaylist.playlistID) error=\(error.localizedDescription)")
             showSidebarDropToast(
                 style: .error,
-                title: "Couldn't add tracks",
+                title: "Couldn’t add songs",
                 message: error.localizedDescription,
                 dedupeKey: "playlist-drop-add-failed-\(sidebarPlaylist.playlistID)"
             )
@@ -240,7 +240,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
             showSidebarDropToast(
                 style: .warning,
                 title: "Smart playlist",
-                message: "Smart playlist tracks cannot be copied from a drag.",
+                message: "Songs from a smart playlist can’t be added by dragging.",
                 dedupeKey: "playlist-drop-smart-source-\(title)"
             )
 
@@ -251,7 +251,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
             showSidebarDropToast(
                 style: .warning,
                 title: "Already in playlist",
-                message: "The selected tracks are already in \"\(playlistTitle)\".",
+                message: "These songs are already in this playlist.",
                 dedupeKey: "playlist-drop-already-contained-\(sidebarPlaylist.playlistID)"
             )
 
@@ -259,7 +259,7 @@ struct SidebarPlaylistDragDropHost<Content: View>: View {
             showSidebarDropToast(
                 style: .warning,
                 title: "Nothing to add",
-                message: "No playable tracks were found in the drop.",
+                message: "None of these songs can be added there.",
                 dedupeKey: "playlist-drop-empty"
             )
         }

@@ -473,13 +473,11 @@ pass before step 0 is called verified.
   (Devices) → select Favorites shows only Favorites, with no Back button; select Stats
   again and the insight is still open, and Back returns to the Stats page. The first two
   passed on Minibar on 2026-12-04 in a Debug build; Back from the restored insight was not
-  checked. Not fixed by this branch: opening Now Playing
-  still draws the Stats page under the insight (see ON_DECK.md).
-- Stats pages as routes, on the iPhone 16 Pro (develop 0a13b21c; the phone was unavailable
-  on 2026-12-04, so this build is not installed): See All on a top list, Insights See All,
-  an insight card, and Apple Music Replay See All each open their page; Back returns to
-  Stats on the same range; opening an album or artist from one of them and coming back
-  keeps the page.
+  checked. 
+- Now Playing over a pushed page: on Bigmac, Stats → Year → Devices, open and close Now
+  Playing: no Stats page under the insight; the same for Search → a mood. Now Playing
+  still fades in and out. Passed on Minibar on 2026-12-04 in a Debug build (the fade was
+  not judged by eye).
 - Share Link with Apple Music access denied: confirm what is shared (the code
   falls back to plain text) and whether the prompt needs in-app context. Access
   is currently allowed on this Mac, so this needs a reset of that permission.
@@ -2088,6 +2086,43 @@ Still owed:
   Modified, and a playlist cached before the change ("high-fly") sorts by its real dates. The sorts are
   covered by a unit test only.
 
+### Menu parity, artwork, sharing and picker changes, 2026-12-04 (`01042c6d` to `d16fd12c` and later)
+
+Built after the TestFlight run and the playlist critique. Compiled for iPhone, Mac and Apple TV; the
+scripted Shared Playlist tests pass on an iPhone 17 Pro simulator with the test cloud. Nothing here has run
+on a device or against real iCloud.
+
+Owed on a phone (two accounts where it says so):
+
+- Long-press a Shared Playlist row, card and sidebar row: Play, Shuffle, Play Next and Play Last start the
+  songs its page would play; Pin puts it in the pinned list, the pin shows its current title after a rename,
+  opens its page, and reaches the other devices on the account. Delete or Leave removes the pin.
+- Add to Playlist… from a regular, merged and Shared Playlist's menu: the playlist itself is not offered;
+  Shared to Shared copies every song, Shared to a server playlist skips what that server lacks and says so.
+- Artwork: a Shared Playlist shows four album covers, one cover with fewer than four albums, and the icon
+  with none, in the list, cards, sidebar, picker and page header. Scroll a long list for hitches.
+- New Shared Playlist: the prompt's new wording, a "Creating…" toast until the page opens, and "No Songs
+  Yet" with the hint on the empty page.
+- Sharing, with real iCloud: the toolbar share button opens the sharing sheet; after sending an invitation
+  the header says "Invited · no one has joined yet" and the menu says "Manage Sharing…"; after the other
+  account joins it says "Shared with 1 person". The invited count and open-link state were unit-tested with
+  made-up shares only.
+- With iCloud Sync off or signed out, a Shared Playlist's menu shows the reason above its greyed items.
+- Add to Playlist picker: "New Playlist…" on top opens the name prompt; typing shows the create rows above
+  the list; a Shared Playlist that already has the song says "Already added"; adding to one closes the sheet
+  at once and a toast reports the result; in Airplane Mode Shared rows say "Offline".
+- After adding to a Shared Playlist, a song's menu offers "Add to <that playlist>".
+- Long-press a Shared Playlist row right after pull to refresh: the menu must open (one scripted run
+  opened the page instead; see `ON_DECK.md`).
+- Apple TV: long-press actions on a Shared Playlist, and its mosaic. Mac: the Dock's pinned list opens a
+  pinned Shared Playlist.
+- Remove a song from a Shared Playlist and tap Undo on the toast: it returns to its old place, on both
+  accounts' devices. A server playlist's removal toast has no Undo.
+- Playlists sort menu: "Shared Playlists Only" shows only those and is remembered after a relaunch. The
+  picker lists Shared Playlists in their own section.
+- Wording, by eye: the New Playlist sheet with two servers ("Create On"), deleting a server playlist (the
+  alert names the server), and one-song playlists read "1 song" in rows and to VoiceOver.
+
 ## Stats: Deep Cuts and Taste vs the Charts
 
 Built and unit-tested with a fake catalog; not run against Apple Music. Owed on the iPhone with a real Apple Music account
@@ -2296,6 +2331,44 @@ by rendering each page's still on the Mac. Owed on the iPhone with real listenin
   sends its card. Each page's clip is its own song where the library allows.
 - VoiceOver: page announcements ("Page 3 of 10, Top Months"), tiles read "March: <artist>", the button reads
   "Share This Page".
+
+## Aurora on the beat: output render cycles, a centred window and 60 fps (2026-12-04, `fix/aurora-audio-latency`)
+
+The mixer tap delivered 100 ms chunks, and the feed read one chunk behind. A test program using the same feed on
+Minibar's speakers saw a 2 kHz burst 113 ms after it was played with the tap, and 24 ms after with each ~11 ms output
+render cycle (the rest is half the FFT window). The band levels were the same both ways. Minibar's output buffers
+are interleaved, so that path ran; planar buffers did not.
+
+A temporary probe then logged each output block's loudness at the time it is heard and Aurora's drawn level at each
+Metal frame. Cross-correlating the two gives the delay from sound to picture, not counting the display's own latency.
+The delay held steady across 10 s windows:
+
+- Mac (Minibar, muted, Foxglove Through The Clearcut (Acoustic)): 62–80 ms, about 64 ms over the minute.
+- iPhone SE (same song, volume 0, Aurora behind the mini player): 80–104 ms, about 90 ms. Render cycles there are
+  ~21 ms. The RemoteIO render notification delivers Float32 that the feed accepts.
+- Apple TV simulator (seeded WAV, Now Playing with Aurora): 66–68 ms.
+
+Then Aurora moved to 60 Hz updates and 60 fps drawing, and the feed now centres its analysis window on the sample
+being heard instead of ending it there. Output is rendered ahead of being heard, so those samples are usually
+already in. Measured the same way:
+
+- Mac: 22 ms (18–26 ms per window). App CPU stayed at about 17% at 30 and at 60 fps.
+- iPhone SE: 16 ms (10–28 ms), a steady 60 fps over 97 s, with no thermal or Low Power lines.
+
+On the Mac, 60 fps alone gave 50 ms and a 5 ms attack only 2 ms more, so the attack stays at 15 ms.
+
+That curtain renderer has since been replaced by the stereo glow (next section), which keeps this capture path and
+analyses on its own row ticks, so the 60 fps and Aurora-delay figures above describe the old Aurora only. The
+classic visualizer reads the same feed, with its window ending at the sample being heard. Still owed:
+
+- Mac and iPhone: the classic Now Playing visualizer stays on the beat (only Aurora was measured).
+- Mac and iPhone: switching output mid-song (speakers to headphones) keeps the classic visualizer moving and on the
+  beat.
+- Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large, for both visuals.
+- iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on.
+- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload (see known-issues).
+- A physical Apple TV over HDMI; only the simulator ran.
+
 ## Stereo glow Aurora (research/zune-aurora-reverse-engineering)
 
 Aurora is now only the Zune-style stereo glow; the old curtain renderer and its debug switch are gone. Base heights are

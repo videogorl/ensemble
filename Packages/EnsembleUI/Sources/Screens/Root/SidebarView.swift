@@ -394,7 +394,7 @@ public struct SidebarView: View {
                 startPinnedPlaylistDelete(for: playlist)
             }
         } message: {
-            Text("This will permanently delete \"\(playlistPendingDelete?.title ?? "this playlist")\" from its source.")
+            Text(playlistDeleteMessage(playlistPendingDelete, deps: deps))
         }
         .task {
             // Load all sidebar data concurrently so playlists appear
@@ -434,6 +434,11 @@ public struct SidebarView: View {
             selectedPlaylist = nil
         }
         if case .cloudPlaylist(let id) = selection, !ids.contains(id) {
+            selectSidebar(.library(.playlists))
+        }
+        // A pinned Shared Playlist's selection has its row ID and no source key.
+        if case .pin(let id, let sourceKey, .playlist) = selection, PinnedItem.normalizedSourceKey(sourceKey) == nil,
+           !ids.contains(where: { $0.playlistRowID == id }) {
             selectSidebar(.library(.playlists))
         }
     }
@@ -849,12 +854,16 @@ public struct SidebarView: View {
             // A pinned playlist opens as the playlist list shows it: merged with its same-named copies when merging is on,
             // even if only one of them is pinned.
             case .playlist(let playlist, _):
-                PlaylistOpenLoader(
-                    playlistId: playlist.id,
-                    playlistSourceKey: playlist.sourceCompositeKey,
-                    nowPlayingVM: nowPlayingVM,
-                    playlistsVM: playlistsVM
-                )
+                if let id = playlist.cloudPlaylistID {
+                    CloudPlaylistDetailView(playlistID: id, nowPlayingVM: nowPlayingVM, dependencies: deps)
+                } else {
+                    PlaylistOpenLoader(
+                        playlistId: playlist.id,
+                        playlistSourceKey: playlist.sourceCompositeKey,
+                        nowPlayingVM: nowPlayingVM,
+                        playlistsVM: playlistsVM
+                    )
+                }
             case .mergedPlaylist(let displayPlaylist, _):
                 PlaylistOpenLoader(
                     playlistId: displayPlaylist.primaryPlaylist.id,
@@ -1212,9 +1221,9 @@ public struct SidebarView: View {
 
         case .playlist(let playlist, let pinnedItem):
             Label {
-                Text(pinnedItem.title)
+                Text(playlist.title)
             } icon: {
-                ArtworkView(playlist: playlist, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
+                PlaylistArtwork(playlist: playlist, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
@@ -1362,12 +1371,26 @@ public struct SidebarView: View {
             )
 
         case .playlist(let playlist, let pinnedItem):
-            // Pinning one copy of a merged playlist still plays and manages what the list shows for it.
-            if let group = DisplayPlaylist.displayedGroup(
+            if playlist.cloudPlaylistID != nil {
+                SharedPlaylistActionsMenu(
+                    playlist: playlist, nowPlayingVM: nowPlayingVM,
+                    renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+                    customPinAction: { isPinned in
+                        if isPinned {
+                            handlePinnedSelectionRemoval(identities: [pinnedItem.sourceScopedID], fallback: .library(.playlists))
+                            deps.pinManager.unpin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey)
+                        } else {
+                            deps.pinManager.pin(id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title)
+                        }
+                    },
+                    presentPlaylistPicker: { playlistActionRequest = $0 }
+                )
+            } else if let group = DisplayPlaylist.displayedGroup(
                 for: playlist,
                 among: playlistsVM.playlists,
                 preferences: deps.settingsManager.mergingPreferences
             ), group.isMerged {
+                // Pinning one copy of a merged playlist still plays and manages what the list shows for it.
                 mergedPlaylistPinMenu(group, pinnedItems: [pinnedItem])
             } else {
                 PlaylistActionsContextMenu(
@@ -1399,7 +1422,8 @@ public struct SidebarView: View {
                             title: playlist.title
                         )
                     }
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
             }
 
@@ -1431,7 +1455,8 @@ public struct SidebarView: View {
                         fallback: .library(.playlists)
                     )
                     deps.pinManager.unpinAll(identities: Set(pinnedItems.map(\.sourceScopedID)))
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
     }
 
@@ -1471,18 +1496,23 @@ public struct SidebarView: View {
                     }
                 }
             } icon: {
-                Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
-                    .accessibilityLabel("Shared Playlist")
+                SharedPlaylistArtwork(
+                    id: cloudID, size: .tiny,
+                    cornerRadius: ArtworkCornerRadius.square(for: EnsembleScaffold.Sidebar.artworkDimension), isResponsive: true
+                )
+                .frame(width: EnsembleScaffold.Sidebar.artworkDimension, height: EnsembleScaffold.Sidebar.artworkDimension)
+                .accessibilityLabel("Shared Playlist")
             }
             .tag(SidebarSelection.cloudPlaylist(id: cloudID))
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
             .contextMenu {
-                if let sharedTarget {
-                    SharedPlaylistEditButtons(
-                        target: sharedTarget, renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving
+                if let row = sharedTarget.flatMap({ Playlist(cloudPlaylist: $0.summary) }) {
+                    SharedPlaylistActionsMenu(
+                        playlist: row, nowPlayingVM: nowPlayingVM,
+                        renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
                     )
-                    MediaMenuInfoSections.sharedPlaylist(sharedTarget.summary)
                 }
             }
             .if(sharedTarget?.canDelete == true) { row in

@@ -216,6 +216,7 @@ public struct ArtworkView: View {
 
 struct ResolvedArtworkImageView: View {
     let image: PlatformImage?
+    var placeholderSystemName = EnsembleDesign.Icon.musicNote
 
     var body: some View {
         GeometryReader { proxy in
@@ -224,7 +225,7 @@ struct ResolvedArtworkImageView: View {
                 if let image {
                     platformImage(image)
                 } else {
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
+                    Image(systemName: placeholderSystemName)
                         .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.3))
                         .foregroundColor(EnsembleDesign.Color.placeholderArtworkIcon)
                 }

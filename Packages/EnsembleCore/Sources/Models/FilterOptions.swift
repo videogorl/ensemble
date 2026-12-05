@@ -47,8 +47,32 @@ public struct FilterOptions: Codable, Equatable, Sendable {
 
     // Hide single-track albums (Albums view only)
     public var hideSingles: Bool = false
-    
+
+    // Shared Playlists only (Playlists view only)
+    public var showsSharedPlaylistsOnly: Bool = false
+
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case searchText, sortBy, sortDirection, selectedGenres, excludedGenres, favoriteFilter, selectedArtists
+        case yearRange, showDownloadedOnly, hideSingles, showsSharedPlaylistsOnly
+    }
+
+    /// Saved filters from before a field existed still load, with that field at its default.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        searchText = try values.decodeIfPresent(String.self, forKey: .searchText) ?? ""
+        sortBy = try values.decodeIfPresent(String.self, forKey: .sortBy) ?? "default"
+        sortDirection = try values.decodeIfPresent(SortDirection.self, forKey: .sortDirection) ?? .ascending
+        selectedGenres = try values.decodeIfPresent(Set<String>.self, forKey: .selectedGenres) ?? []
+        excludedGenres = try values.decodeIfPresent(Set<String>.self, forKey: .excludedGenres) ?? []
+        favoriteFilter = try values.decodeIfPresent(FavoriteFilter.self, forKey: .favoriteFilter)
+        selectedArtists = try values.decodeIfPresent(Set<String>.self, forKey: .selectedArtists) ?? []
+        yearRange = try values.decodeIfPresent(ClosedRange<Int>.self, forKey: .yearRange)
+        showDownloadedOnly = try values.decodeIfPresent(Bool.self, forKey: .showDownloadedOnly) ?? false
+        hideSingles = try values.decodeIfPresent(Bool.self, forKey: .hideSingles) ?? false
+        showsSharedPlaylistsOnly = try values.decodeIfPresent(Bool.self, forKey: .showsSharedPlaylistsOnly) ?? false
+    }
     
     /// Check if any filters are active (excluding search text)
     public var hasActiveFilters: Bool {
@@ -58,7 +82,8 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         !selectedArtists.isEmpty ||
         yearRange != nil ||
         showDownloadedOnly ||
-        hideSingles
+        hideSingles ||
+        showsSharedPlaylistsOnly
     }
     
     /// Clear all filters but keep search text
@@ -70,6 +95,7 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         yearRange = nil
         showDownloadedOnly = false
         hideSingles = false
+        showsSharedPlaylistsOnly = false
     }
     
     /// Reset to default state

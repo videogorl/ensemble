@@ -1,5 +1,6 @@
 import AsyncAlgorithms
 import Combine
+import EnsembleCloud
 import EnsembleSupport
 import Foundation
 import SwiftUI
@@ -18,6 +19,11 @@ public struct LastPlaylistTarget: Equatable, Sendable, Codable {
     public let id: String
     public let title: String
     public let sourceCompositeKey: String?
+
+    /// A Shared Playlist target is kept as pins keep one: its row ID and no source key.
+    public var cloudPlaylistID: CloudPlaylistID? {
+        sourceCompositeKey == nil ? Playlist(id: id, key: Playlist.cloudPlaylistKey, title: title).cloudPlaylistID : nil
+    }
 }
 
 public enum PlaylistActionError: LocalizedError {
@@ -215,6 +221,7 @@ public final class NowPlayingViewModel {
     var trackRatingStoreHandlerForTesting: ((Track, Int) async throws -> Void)?
 
     @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private let cloudPlaylistService: CloudPlaylistService?
 
     public init(
         playbackService: PlaybackServiceProtocol,
@@ -229,9 +236,11 @@ public final class NowPlayingViewModel {
         artworkLoader: ArtworkLoaderProtocol,
         foregroundWorkScheduler: ForegroundWorkScheduling,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.cloudPlaylistService = cloudPlaylistService
         self.playbackService = playbackService
         self.syncCoordinator = syncCoordinator
         self.libraryRepository = libraryRepository
@@ -1446,8 +1455,9 @@ public final class NowPlayingViewModel {
     }
 
     public func resolveLastPlaylistTarget(for tracks: [Track]) async -> Playlist? {
+        if let shared = currentSharedTarget() { return shared }
         let serverSourceKey = defaultPlaylistServerSourceKey(for: tracks)
-        guard let target = syncCoordinator.lastPlaylistTarget(forServerSourceKey: serverSourceKey) else {
+        guard let target = syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: serverSourceKey) else {
             return nil
         }
         do {
@@ -1459,9 +1469,35 @@ public final class NowPlayingViewModel {
     }
 
     public func lastPlaylistTarget(for tracks: [Track]) -> LastPlaylistTarget? {
-        syncCoordinator.lastPlaylistTarget(
-            forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks)
-        )
+        if let shared = currentSharedTarget() {
+            return LastPlaylistTarget(id: shared.id, title: shared.title, sourceCompositeKey: nil)
+        }
+        return syncCoordinator.lastServerPlaylistTarget(forServerSourceKey: defaultPlaylistServerSourceKey(for: tracks))
+    }
+
+    /// The Shared Playlist the shortcut names, when it was the most recent target and can take songs now.
+    /// Otherwise the shortcut falls back to the server's own last playlist.
+    private func currentSharedTarget() -> Playlist? {
+        guard let target = syncCoordinator.lastPlaylistTarget, target.cloudPlaylistID != nil, let cloudPlaylistService else {
+            return nil
+        }
+        return Self.currentSharedTarget(target, service: cloudPlaylistService, isOffline: syncCoordinator.isOffline)
+    }
+
+    /// A Shared Playlist target as the list has it now, with its current title. Nil when it is gone, can't be
+    /// edited, or there is no connection: the shortcut is then not offered.
+    static func currentSharedTarget(_ target: LastPlaylistTarget, service: CloudPlaylistService, isOffline: Bool) -> Playlist? {
+        guard !isOffline, let id = target.cloudPlaylistID, service.editBlockedReason(forPlaylist: id) == nil,
+              let summary = service.playlists.first(where: { $0.id == id }) else { return nil }
+        return Playlist(cloudPlaylist: summary)
+    }
+
+    /// The recent-playlist shortcut for a Shared Playlist: the picker's add, under the current account.
+    public func addToSharedPlaylist(_ tracks: [Track], _ playlist: Playlist) async {
+        guard let id = playlist.cloudPlaylistID, let service = cloudPlaylistService, let generation = service.generation else {
+            return
+        }
+        await mutationCoordinator.addToCloudPlaylist(tracks, id: id, title: playlist.title, service: service, generation: generation)
     }
 
     public func compatibleTrackCount(_ tracks: [Track], for playlist: Playlist) -> Int {

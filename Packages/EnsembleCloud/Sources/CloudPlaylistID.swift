@@ -74,11 +74,34 @@ public struct CloudPlaylistShareInfo: Codable, Equatable, Sendable {
     /// The name of the zone's `cloudkit.share` record, which a participant deletes to leave. Nil in files
     /// cached before sharing, and until the share is read.
     public var recordName: String?
+    /// People the owner invited who have not accepted yet. 0 in files cached before it was kept.
+    public var invited: Int
+    /// Anyone with the link may join. False in files cached before it was kept.
+    public var isLinkOpen: Bool
 
-    public init(access: CloudPlaylistAccess, sharedWith: Int = 0, ownerName: String? = nil, recordName: String? = nil) {
+    public init(
+        access: CloudPlaylistAccess, sharedWith: Int = 0, ownerName: String? = nil, recordName: String? = nil,
+        invited: Int = 0, isLinkOpen: Bool = false
+    ) {
         self.access = access
         self.sharedWith = sharedWith
         self.ownerName = ownerName
         self.recordName = recordName
+        self.invited = invited
+        self.isLinkOpen = isLinkOpen
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case access, sharedWith, ownerName, recordName, invited, isLinkOpen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        access = try values.decode(CloudPlaylistAccess.self, forKey: .access)
+        sharedWith = try values.decode(Int.self, forKey: .sharedWith)
+        ownerName = try values.decodeIfPresent(String.self, forKey: .ownerName)
+        recordName = try values.decodeIfPresent(String.self, forKey: .recordName)
+        invited = try values.decodeIfPresent(Int.self, forKey: .invited) ?? 0
+        isLinkOpen = try values.decodeIfPresent(Bool.self, forKey: .isLinkOpen) ?? false
     }
 }

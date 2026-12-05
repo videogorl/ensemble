@@ -18,6 +18,18 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
     public var access: CloudPlaylistAccess { id.isOwned ? .owner : share?.access ?? .view }
     /// Other accepted participants.
     public var sharedWith: Int { share?.sharedWith ?? 0 }
+    /// Someone joined, someone is invited, or the link is open.
+    public var isSharingActive: Bool { sharedWith > 0 || (share?.invited ?? 0) > 0 || share?.isLinkOpen == true }
+    /// The owner's header line: who joined and who is still invited. Nil when not shared, or for a participant.
+    public var ownerSharingText: String? {
+        guard id.isOwned else { return nil }
+        let invited = share?.invited ?? 0
+        guard sharedWith > 0 else {
+            return invited > 0 || share?.isLinkOpen == true ? "Invited · no one has joined yet" : nil
+        }
+        let joined = "Shared with \(sharedWith) \(sharedWith == 1 ? "person" : "people")"
+        return invited > 0 ? "\(joined) · \(invited) invited" : joined
+    }
     public var ownerName: String? { share?.ownerName }
 
     init(
@@ -613,13 +625,19 @@ public actor CloudPlaylistStore {
         }
     }
 
-    public func add(_ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistAddResult {
+    /// Adds `items`, dated now so they follow the songs already there. `keepsAddedAt` keeps each item's own date,
+    /// so a song put back by Undo returns to its place.
+    public func add(
+        _ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int, keepsAddedAt: Bool = false
+    ) async throws -> CloudPlaylistAddResult {
         try await edit(id, writing: true, generation: generation) { store, ticket, folder in
-            try await store.performAdd(items, id: id, folder: folder, ticket: ticket)
+            try await store.performAdd(items, id: id, folder: folder, ticket: ticket, keepsAddedAt: keepsAddedAt)
         }
     }
 
-    private func performAdd(_ items: [CloudPlaylistItem], id: CloudPlaylistID, folder: String, ticket: Ticket) async throws -> CloudPlaylistAddResult {
+    private func performAdd(
+        _ items: [CloudPlaylistItem], id: CloudPlaylistID, folder: String, ticket: Ticket, keepsAddedAt: Bool
+    ) async throws -> CloudPlaylistAddResult {
         let transport = transport(id.database)
         var file = try editableFile(id, folder: folder, ticket: ticket)
         if items.isEmpty { return CloudPlaylistAddResult() }
@@ -633,7 +651,7 @@ public actor CloudPlaylistStore {
         var confirmed: [CKRecord] = []
         var needsFetch = false
         var stop = false
-        for batch in Self.batches(CloudPlaylistItem.stamped(items, from: Date())) {
+        for batch in Self.batches(keepsAddedAt ? items : CloudPlaylistItem.stamped(items, from: Date())) {
             if stop {
                 result.failed += batch.count
                 continue
@@ -1260,11 +1278,15 @@ extension CloudPlaylistTransport {
         let access: CloudPlaylistAccess = me?.role == .owner ? .owner : me?.permission == .readWrite ? .edit : .view
         let myID = me?.userIdentity.userRecordID
         let others = share.participants.filter {
-            $0.role != .owner && $0.acceptanceStatus == .accepted && (myID == nil || $0.userIdentity.userRecordID != myID)
+            $0.role != .owner && (myID == nil || $0.userIdentity.userRecordID != myID)
         }
         let name = share.owner.userIdentity.nameComponents.map { PersonNameComponentsFormatter().string(from: $0) }
-        return CloudPlaylistShareInfo(access: access, sharedWith: others.count, ownerName: name?.isEmpty == false ? name : nil,
-                                      recordName: share.recordID.recordName)
+        return CloudPlaylistShareInfo(
+            access: access, sharedWith: others.filter { $0.acceptanceStatus == .accepted }.count,
+            ownerName: name?.isEmpty == false ? name : nil, recordName: share.recordID.recordName,
+            invited: others.filter { $0.acceptanceStatus == .pending }.count,
+            isLinkOpen: share.publicPermission == .readOnly || share.publicPermission == .readWrite
+        )
     }
 
     private static func token(_ data: Data?) throws -> CKServerChangeToken? {

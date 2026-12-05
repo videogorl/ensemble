@@ -109,7 +109,7 @@ struct TVAlbumCard: View {
             TVPosterLabel(
                 artwork: ArtworkView(
                     album: album.primaryAlbum, size: .medium,
-                    cornerRadius: TVPosterLabel.cornerRadius(width: width), isResponsive: true
+                    cornerRadius: TVMetrics.posterCornerRadius(width: width), isResponsive: true
                 ),
                 title: album.title, subtitle: album.artistName, width: width
             )
@@ -129,7 +129,7 @@ struct TVArtistCard: View {
             TVPosterLabel(
                 artwork: ArtworkView(
                     artist: artist.artworkArtist, size: .medium,
-                    cornerRadius: TVPosterLabel.cornerRadius(width: width, isCircular: true), isResponsive: true
+                    cornerRadius: TVMetrics.posterCornerRadius(width: width, isCircular: true), isResponsive: true
                 ),
                 title: artist.name, width: width, isCircular: true
             )
@@ -148,11 +148,11 @@ struct TVPlaylistCard: View {
     var body: some View {
         NavigationLink(value: TVDestination.playlist(for: playlist)) {
             TVPosterLabel(
-                artwork: ArtworkView(
+                artwork: PlaylistArtwork(
                     playlist: playlist.primaryPlaylist, size: .medium,
-                    cornerRadius: TVPosterLabel.cornerRadius(width: width), isResponsive: true
+                    cornerRadius: TVMetrics.posterCornerRadius(width: width), isResponsive: true
                 ),
-                title: playlist.title, subtitle: "\(playlist.trackCount) songs", width: width
+                title: playlist.title, subtitle: PlaylistActionService.songCount(playlist.trackCount), width: width
             )
             .overlay(alignment: .topTrailing) {
                 if playlist.isSmart {
@@ -163,8 +163,9 @@ struct TVPlaylistCard: View {
             }
         }
         .buttonStyle(TVPosterButtonStyle())
-        // A Shared Playlist has no source copy to pin, and its songs are chosen when it plays.
-        .contextMenu { if playlist.cloudPlaylistID == nil { TVCollectionActions(pin: TVPinTarget(playlist: playlist)) { await shell.tracks(of: playlist) } } }
+        .contextMenu {
+            TVCollectionActions(pin: TVPinTarget(playlist: playlist), copying: playlist) { await shell.tracks(of: playlist) }
+        }
         .accessibilityIdentifier("tv.playlist.\(playlist.title)")
     }
 
@@ -189,7 +190,7 @@ private struct TVGenreCard: View {
                     Image(systemName: "guitars").font(.system(size: 64)).foregroundStyle(.white)
                 }
                 .frame(width: width, height: width)
-                .clipShape(RoundedRectangle(cornerRadius: TVPosterLabel.cornerRadius(width: width), style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: TVMetrics.posterCornerRadius(width: width), style: .continuous))
                 Text(genre.title).font(.callout.weight(.medium)).lineLimit(1)
             }
             .frame(width: width)

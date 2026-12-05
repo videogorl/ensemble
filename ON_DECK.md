@@ -5,6 +5,72 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Idea from Felicity: one kind of playlist, with sharing switched on (2026-12-04)
+
+- Evidence: the playlist critique of 2026-12-04 (finding F1) found that creating a playlist asks where it lives:
+  "New Playlist…" on a server or "New Shared Playlist…" in iCloud, and that a playlist shared with nobody is still
+  called Shared. Felicity's answer: she likes one type of playlist, but some users expect Ensemble's playlists to
+  show on Plex too. Her sketch: every playlist is the same type; turning on sharing keeps the playlist on the user's
+  Plex and adds the iCloud sync with friends.
+- Related findings that wait for this: F19 (a regular playlist's "Share Ensemble Link…" does not share it with a
+  person, and nothing else does; Add to Playlist into a Shared Playlist is the copy route for now) and F20 (a Shared
+  Playlist's songs can't be reordered, because its records have no order field; the schema is live in Production).
+- Impact: this is a re-architecture of what a playlist is, not a wording fix. The prompt's wording was improved in
+  the meantime.
+- Next step: a design note before any code. Compare today's two types with a server playlist that has a linked
+  iCloud copy: which side owns the order, what happens to a friend's song the owner's server doesn't have, who
+  writes to Plex and when, and what a participant without that server sees. Present it to Felicity for approval.
+
+## Confirmed: playlist critique findings left for later (2026-12-04)
+
+- Evidence: `/impeccable critique` of the regular and Shared Playlist flows, read from source and from the
+  accessibility-tree runs on the iPhone SE and iPad (25/40; 29 findings; no screenshots, so spacing, type and
+  contrast were not judged). The full table is in the T3 thread "Shared Playlists lead", 2026-12-04.
+- Chosen and built: all P1 and P2 findings, except F19 and F20 (see the idea above) and Download and Hide for
+  Shared Playlists (F4's remainder, deferred on 2026-12-03 because each needs real work).
+- Built in part:
+  - F15, Undo for a removed song, works for Shared Playlists only. A server playlist's edit path can remove and
+    move items but not put one back in place: a re-added song gets a new item ID at the end, which would have to
+    be read back before a move. Next step: decide whether an Undo that needs that read-back is worth it.
+  - F13, "songs" not "tracks", was done on playlist surfaces only. The detail page chrome that albums share still
+    says "Filter Tracks", "Loading tracks…" and "No tracks", and the sort option is "Track Count" (its saved raw
+    value must stay). Next step: pick one word app-wide.
+- Left here, all P3:
+  - F21: "Leave…" has an ellipsis and "Delete Playlist" doesn't; both open a confirmation.
+  - F22: a joined row says "From (name)", its page says "Shared by (name)".
+  - F23: "Could not confirm" leaves the person to check what happened; follow it with the outcome after the refresh.
+  - F24: iPad and Mac playlist edit mode uses up, down and delete icon buttons per row instead of drag to reorder,
+    and the buttons look smaller than 44 pt (`PlaylistsView.swift`, `editableTrackCardRow`; not measured).
+  - F25: the Mac Add to Playlist sheet draws its own capsule search field (`PlaylistActionSheets.swift`).
+  - F26: "Choose a new playlist name." under "Rename Playlist" repeats the title (three alerts).
+  - F27: a Shared Playlist has no Last Played value to sort by, and removing a song doesn't move Date Modified.
+- Impact: polish; none blocks a task. Next step: pick from the list, then rerun the critique.
+
+## Suspected: the New Shared Playlist name prompt can lose a typed character (2026-12-04)
+
+- Evidence: `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete`, iPhone 17 Pro simulator. Twice in about
+  eight runs the scripted typing of "ZZ Test Edit One" into the prompt produced a playlist named "ZZEdit One" and
+  "ZZ Tet Edit One". Not seen in the runs of earlier days. The test now checks the field and types again; in three
+  more runs it had to retype once.
+- Not known: whether this is the simulator's scripted keyboard dropping keys in a just-presented alert (a known
+  weakness) or the prompt's field being reset when the Playlists list redraws under it (the list now redraws more:
+  covers, the 60-second fetch).
+- Impact: if real, a name typed while the list refreshes loses characters.
+- Next step: type a name at normal speed on a device right after the list appears, several times. If it reproduces,
+  keep the name in a small view of its own so a redraw of the list can't write over it.
+
+## Suspected: a long press on a Shared Playlist row once opened its page instead of its menu (2026-12-04)
+
+- Evidence: `SharedPlaylistEditingUITests.testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff`, iPhone 17 Pro
+  simulator, build of `4bdf8811`. Right after an account switch and a filter, a 1.2 s press on the "ZZ Test Mine" row
+  took 9 s and ended on the playlist's page; no menu showed. The same test passed once before and three times after
+  on the same code, so about one run in five.
+- Possible cause, not checked: the row redraws during the press (the list rereads after the switch, and since
+  `521bf487` each Shared row loads its covers), which cancels the menu and lets the touch through as a tap.
+- Impact: if real, a long press on a Shared Playlist while the list refreshes opens the page instead of the menu.
+- Next step: long-press a Shared row by hand right after pull-to-refresh on a device; if it reproduces, keep the
+  row's covers from changing the row while a press is down.
+
 ## Suspected: the whole EnsembleCore test run stalls (2026-12-04)
 
 - Evidence: `cd Packages/EnsembleCore && swift test -q` on `feat/stats-replay-view` sat with `xctest` idle
@@ -15,26 +81,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: run `swift test` without `-q` and note the last test that starts, or sample the idle
   `xctest` process.
 
-## Confirmed: on the Mac, opening Now Playing draws the detail stack's root under a pushed page (2026-12-04)
+## Suspected: on the Mac, a menu route pushes with the stack's root drawn under the page (2026-12-04)
 
-- Evidence: Debug Mac app from `fix/mac-stats-over-insight`, driven with Cua Driver on Minibar. With a page
-  pushed in the detail column, the moment Now Playing opens the stack's root page is drawn beneath the pushed
-  page, and it stays after Now Playing closes, until the page is popped or the root is rebuilt (switching
-  sidebar pages and back clears it). Seen with Stats → Devices insight and with Search → a mood (Airy): the
-  Search root's Recent Searches, Pinned and Moods show through the mood page. The revealed root is not in the
-  accessibility tree, so it is a stale drawing of the hidden page, not a second live page. An album page shows
-  nothing only because it paints its own full background. A window resize does not trigger it. One at a time,
-  none of these stopped it: no window-chrome bridge (`macViewportNowPlayingWindowChromeHidden`), no
-  `allowsHitTesting`/`accessibilityHidden` toggles on the content, `SidebarView` not reading
-  `isViewportNowPlayingPresented`, no root aurora, a plain black view or a 60 pt square instead of
-  `NowPlayingViewportRoot`, a non-glass mini player, and keeping the mini player shown while Now Playing is up.
-- Impact: any pushed Mac page without its own opaque background (the Stats pages, Search's mood page and
-  likely others) shows the page beneath it after Now Playing has been opened. This is the overlap in the
-  owner's Bigmac screenshot of Devices over Stats.
-- Next step: build a minimal macOS repro (a `NavigationStack` with a transparent pushed page, plus a sibling
-  overlay toggled by a root `@State` under `withAnimation`) to learn whether it is a SwiftUI bug, and test
-  without the animation. If it is the platform's, decide between giving pushed pages an opaque page
-  background (as the media detail pages already have) and changing how the shell presents Now Playing.
+- Evidence: a standalone SwiftUI app on macOS 27.2 showed that a `NavigationStack` whose path changes inside
+  `withAnimation` keeps drawing its root under the pushed page until the page is popped. This happens with or
+  without a split view and with a key-path path binding. A non-animated push is clean. It is the platform bug
+  behind the Now Playing overlap fixed on `fix/mac-root-under-pushed-page`. `routeFromMenu` and
+  `navigateFromMenu` (`NavigationCoordinator+RouteLink.swift`) push inside `withAnimation(.default)`. Not yet
+  seen in Ensemble itself.
+- Impact: a page opened from a context menu ("Go to Artist" and the like) onto a page without its own opaque
+  background would show the page beneath it.
+- Next step: on the Mac, open a transparent page (a Stats insight or a mood) from a menu route and look for the
+  root beneath it. If it shows, drop the `withAnimation` there on macOS.
 
 ## Suspected: a Mac pushed page shows its root's title (2026-12-04)
 
@@ -166,22 +224,6 @@ container without the launch environment.
   is rarely opened.
 - Next step: open the iPad's sync status, run a full sync, and search again.
 
-## Confirmed: Add to Playlist offers to create a playlist beside an exact title match (2026-12-03)
-
-- Evidence: iPhone 16 Pro and SE, build `c4be5094`. Typing "ZZ Test Shared Run" in the picker's search listed
-  that Shared Playlist and, under it, "Add new Shared Playlist" and "Add new playlist" with the same name.
-  The Playlists filter hides its create rows when a playlist matches.
-- Impact: a mis-tap makes a second playlist with the same name.
-- Next step: decide whether the picker should hide its create rows on an exact match, as the filter does.
-
-## Confirmed: playlist rows say "1 songs" (2026-12-03)
-
-- Evidence: iPhone 16 Pro, build `c4be5094`, read from the accessibility labels. Playlists rows and Add to Playlist
-  rows read "ZZ Test Siri AI, 1 songs" and "ZZ Test Shared Run, Shared Playlist, 1 songs". A Shared Playlist's
-  page reads "1 song". The visible row text was not looked at.
-- Impact: wrong wording for VoiceOver on any one-song playlist, and probably in the row text too.
-- Next step: find the row's count string and use the singular for one.
-
 ## Suspected: an account change under an open Shared Playlist page may still crash the Playlists list (2026-12-02)
 
 - Evidence: by reading the code, not by a run. `PlaylistsView` holds row changes while a page covers it, which stopped
@@ -209,16 +251,6 @@ container without the launch environment.
   (may be cleared by a reboot).
 - Impact: a retry loop with no delay would spin the CPU and the log whenever the daemon is unreachable.
 - Next step: find the caller that logs `fetchChanges error` and check whether it backs off.
-
-## Suspected: `testJoinedPlaylistAccessLeaveAndRevocation` fails early about one run in ten (2026-12-02)
-
-- Evidence: in about 20 runs it failed twice before the revocation step, both times on the picker step. Once the
-  picker's `playlistPicker.shared.<owned>` row never appeared within 15 s (`SharedPlaylistEditingUITests.swift:238`).
-  Once the "4 songs" header never appeared and the screen showed the Playlists list filtered to the joined playlist
-  (`:246`), as if the picker's search text went to the Playlists search field.
-- Impact: noise in the Shared Playlist UI run; a real picker or detail regression could hide in it.
-- Next step: record the screen when the picker row is missing to tell a sheet that never presented from a focus that went
-  to the page's search field.
 
 ## Suspected: NowPlayingViewModelFavoriteTests fail at random under load (2026-12-02)
 
@@ -388,8 +420,12 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 - Evidence: `swift test --filter PlaylistDetailViewModelTests` in `Packages/EnsembleCore` failed it once in two runs
   (`deletedIDs` was `["older", "other-album"]`, expected `["older"]`) and passed it alone three times in a row. It
   exercises collection ratings, which the playlist-removal work does not touch.
+- 2026-12-04: it failed when run alone and passed inside the filter
+  `CloudPlaylist|Pin|PlaylistDetailViewModel|PlaylistViewModel`, the same at `41d57d30`, so it may depend on which
+  tests run before it.
 - Impact: an occasional red run that looks like a regression.
-- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion.
+- Next step: find what lets the foreground sync discard the second album's queued rating before the assertion,
+  and which earlier test's leftover state changes the result.
 
 ## Suspected: playlist detail reloads from a body the server read may not have updated yet (2026-11-30)
 

@@ -222,7 +222,7 @@ struct TVAlbumDetail: View {
         TVMediaDetail(
             artwork: ArtworkView(
                 album: album.primaryAlbum, size: .large,
-                cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
+                cornerRadius: TVMetrics.posterCornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
             tracks: tracks, isLoading: isLoading, showsTrackArtwork: false, playback: TVMediaPlayback(tracks: tracks, shell: shell)
         ) {
@@ -258,13 +258,13 @@ struct TVPlaylistDetail: View {
         TVMediaDetail(
             artwork: ArtworkView(
                 playlist: playlist.primaryPlaylist, size: .large,
-                cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
+                cornerRadius: TVMetrics.posterCornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
             tracks: tracks, isLoading: isLoading, showsTrackArtwork: true, playback: TVMediaPlayback(tracks: tracks, shell: shell)
         ) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(playlist.title).font(.title2.weight(.bold)).lineLimit(2)
-                Text("\(playlist.trackCount) songs · \(playlist.formattedDuration)")
+                Text("\(PlaylistActionService.songCount(playlist.trackCount)) · \(playlist.formattedDuration)")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -325,14 +325,11 @@ struct TVSharedPlaylistDetail: View {
             let resolver = shell.dependencies.trackAvailabilityResolver
             let _ = resolver.availabilityGeneration
             TVMediaDetail(
-                artwork: Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
-                    .font(.system(size: 160))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.quaternary, in: RoundedRectangle(
-                        cornerRadius: TVPosterLabel.cornerRadius(width: TVMetrics.detailArtwork), style: .continuous
-                    ))
-                    .accessibilityHidden(true),
+                artwork: SharedPlaylistArtwork(
+                    id: model.playlistID, size: .large,
+                    cornerRadius: TVMetrics.posterCornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
+                )
+                .accessibilityHidden(true),
                 tracks: tracks, isLoading: model.isLoading, showsTrackArtwork: true,
                 playback: TVMediaPlayback(
                     canPlay: shell.playable(tracks).contains { resolver.availability(for: $0).canPlay },
@@ -347,7 +344,7 @@ struct TVSharedPlaylistDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(model.title).font(.title2.weight(.bold)).lineLimit(2)
                         .accessibilityIdentifier("cloudPlaylist.detail.title")
-                    Text("Shared Playlist · \(model.tracks.count) songs · \(model.totalDuration)")
+                    Text("Shared Playlist · \(PlaylistActionService.songCount(model.tracks.count)) · \(model.totalDuration)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -413,7 +410,7 @@ struct TVArtistDetail: View {
                 HStack(spacing: 40) {
                     ArtworkView(
                         artist: artist.artworkArtist, size: .large,
-                        cornerRadius: TVPosterLabel.cornerRadius(width: 300, isCircular: true), isResponsive: true
+                        cornerRadius: TVMetrics.posterCornerRadius(width: 300, isCircular: true), isResponsive: true
                     )
                     .frame(width: 300, height: 300)
                     VStack(alignment: .leading, spacing: 24) {

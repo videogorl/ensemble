@@ -12,20 +12,20 @@ enum TVMetrics {
     static let rowHeight: CGFloat = 76
     static let categoryColumn: CGFloat = 380
     static let gutter: CGFloat = 80
+
+    /// Corner radius for the artwork a poster of this width wraps.
+    static func posterCornerRadius(width: CGFloat = shelfCard, isCircular: Bool = false) -> CGFloat {
+        isCircular ? ArtworkCornerRadius.circle(for: width) : ArtworkCornerRadius.square(for: width)
+    }
 }
 
 /// Poster lockup: artwork over a title and subtitle. The enclosing `NavigationLink` or `Button` takes focus.
-struct TVPosterLabel: View {
-    let artwork: ArtworkView
+struct TVPosterLabel<Artwork: View>: View {
+    let artwork: Artwork
     let title: String
     var subtitle: String?
     var width = TVMetrics.shelfCard
     var isCircular = false
-
-    /// Corner radius for the artwork a poster of this width wraps.
-    static func cornerRadius(width: CGFloat = TVMetrics.shelfCard, isCircular: Bool = false) -> CGFloat {
-        isCircular ? ArtworkCornerRadius.circle(for: width) : ArtworkCornerRadius.square(for: width)
-    }
 
     var body: some View {
         VStack(alignment: isCircular ? .center : .leading, spacing: 12) {
@@ -276,6 +276,8 @@ struct TVPinButton: View {
 /// The long-press actions for an album, playlist or artist.
 struct TVCollectionActions: View {
     var pin: TVPinTarget?
+    /// A playlist's Add to Playlist… copies it as the iPhone does, rather than adding `tracks`.
+    var copying: DisplayPlaylist?
     let tracks: () async -> [Track]
     @Environment(TVShell.self) private var shell
 
@@ -284,7 +286,11 @@ struct TVCollectionActions: View {
         Button("Shuffle", systemImage: "shuffle") { Task { shell.shuffle(await tracks()) } }
         Button("Play Next", systemImage: "text.insert") { Task { shell.playNext(await tracks()) } }
         Button("Play Last", systemImage: "text.append") { Task { shell.playLast(await tracks()) } }
-        Button("Add to Playlist…", systemImage: "text.badge.plus") { Task { shell.addToPlaylist(await tracks()) } }
+        Button("Add to Playlist…", systemImage: "text.badge.plus") {
+            Task {
+                if let copying { await shell.addToPlaylist(copying: copying) } else { shell.addToPlaylist(await tracks()) }
+            }
+        }
         if let pin { TVPinButton(target: pin) }
     }
 }

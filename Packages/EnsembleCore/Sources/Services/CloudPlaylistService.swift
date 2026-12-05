@@ -415,8 +415,12 @@ public final class CloudPlaylistService {
         }
     }
 
-    public func add(_ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int) async throws -> CloudPlaylistAddResult {
-        let result = try await edit(generation: generation) { try await $0.add(items, to: id, generation: generation) }
+    public func add(
+        _ items: [CloudPlaylistItem], to id: CloudPlaylistID, generation: Int, keepsAddedAt: Bool = false
+    ) async throws -> CloudPlaylistAddResult {
+        let result = try await edit(generation: generation) {
+            try await $0.add(items, to: id, generation: generation, keepsAddedAt: keepsAddedAt)
+        }
         if result.accessDenied { scheduleRefresh(.shareChanged) }
         return result
     }

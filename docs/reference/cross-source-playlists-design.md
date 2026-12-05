@@ -703,6 +703,43 @@ A failed read keeps the current cache and schedules another read.
 Create reports saved, rejected or unknown. An unknown outcome queues a refresh.
 A later attempt uses a fresh zone, so duplicate titles are possible.
 
+**Felicity, 2026-12-03. The same features as a regular playlist.**
+This replaces section 5's "Not in stage 1" list for the items named here. A Shared Playlist's
+row, card, sidebar and page menus offer Play, Shuffle, Play Next, Play Last and Pin. A menu
+with no page chooses the songs the page would play (`CloudPlaylistResolverContext.playableTracks`).
+A pin is the row's ID with no source key and the existing playlist type, so the saved and
+synced pin format is unchanged; it skips source visibility and merging, and only the user's own
+Delete or Leave removes it. Still out: downloading and hiding a Shared Playlist, ratings,
+Share Ensemble Link, reordering and Top Shelf.
+
+**Felicity, 2026-12-03. Add to Playlist from a playlist, and generated artwork.**
+Every playlist's menu offers Add to Playlist…, which opens the picker with that playlist's
+songs; the playlist itself is not a target. Shared to Shared copies the saved items, so
+songs this device can't play are copied too. Shared to a server playlist adds the copies
+this device has for that server and skips the rest with a notice. A Shared Playlist's
+artwork is a 2×2 mosaic of its first four distinct albums in playlist order, one cover
+with fewer than four, and the icon with none. Covers come from library rows only, never
+from an Apple Music lookup, and there is no owner setting or stored artwork.
+
+**Felicity, 2026-12-04. Playlist critique, all P1 and P2 findings.**
+- The create prompt says what a Shared Playlist is for; creating shows progress; an empty
+  page says how to add songs.
+- Sharing is visible: an owner's page has a share button, the header says when people are
+  invited but none has joined, and the menu says Manage Sharing… once sharing is active.
+  `CloudPlaylistShareInfo` carries the pending count and whether the link is open.
+- A disabled Rename, Share, Delete or Leave shows its reason in the menu.
+- The picker lists create rows first and offers New Playlist… with no typing; a kind's
+  create row hides beside an exact title match of that kind; Shared rows say Already added;
+  a Shared add closes the sheet at once and reports by toast; offline, Shared rows say so.
+- The "Add to <recent playlist>" shortcut can name a Shared Playlist, saved as pins save
+  one (row ID, no source key).
+- Removing a song from a Shared Playlist offers Undo, which adds the same saved item back
+  with its original `addedAt` (the store's `keepsAddedAt`), so it returns to its place.
+- The Playlists list can show Shared Playlists only (a saved filter option), and the picker
+  lists them in their own section.
+- Parked in `ON_DECK.md`: one kind of playlist with sharing switched on, which F19 (share a
+  regular playlist with a person) and F20 (reorder a Shared Playlist) wait for.
+
 **Assumptions:** Shared Playlists don't merge with each other in stage 1 (orchestrator;
 revisit in stage 2). One zone per playlist, no manual order, online-only edits, JSON
 files, only the main sync switch, and skipped exact

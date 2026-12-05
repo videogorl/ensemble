@@ -581,7 +581,8 @@ public struct SearchView: View {
                         nowPlayingVM: nowPlayingVM,
                         onGetInfo: {
                             libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist)
-                        }
+                        },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
                     )
                 }
             }
@@ -771,9 +772,10 @@ public struct SearchView: View {
             .buttonStyle(.plain)
         case let .playlist(playlist, _):
             // Opens as the playlist list shows it: merged with its same-named copies when merging is on.
-            navigationCoordinator.routeLink(to: .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)) {
+            navigationCoordinator.routeLink(to: playlist.cloudPlaylistID.map { .cloudPlaylist(id: $0) }
+                ?? .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)) {
                 pinnedItemCardLabel(
-                    PlaylistCard(playlist: playlist, allowsDragExport: false),
+                    PlaylistCard(playlist: playlist, nowPlayingVM: nowPlayingVM, allowsDragExport: false),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -1116,7 +1118,8 @@ public struct SearchView: View {
                 nowPlayingVM: nowPlayingVM,
                 toastNamespace: "search-merged-playlist-menu",
                 context: .search,
-                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) }
+                onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         } else {
             let playlist = displayPlaylist.primaryPlaylist
@@ -1126,7 +1129,8 @@ public struct SearchView: View {
                 toastNamespace: "search-playlist-menu",
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(playlist)
-                }
+                },
+                presentPlaylistPicker: { playlistActionRequest = $0 }
             )
         }
     }

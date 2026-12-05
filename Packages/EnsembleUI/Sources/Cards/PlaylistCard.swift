@@ -4,19 +4,23 @@ import SwiftUI
 
 public struct PlaylistCard: View {
     let playlist: Playlist
+    let nowPlayingVM: NowPlayingViewModel
     let onTap: (() -> Void)?
     let allowsDragExport: Bool
     @Environment(DependencyContainer.self) private var deps
     @State private var renaming: SharedPlaylistActionTarget?
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
+    @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
     public init(
         playlist: Playlist,
+        nowPlayingVM: NowPlayingViewModel,
         onTap: (() -> Void)? = nil,
         allowsDragExport: Bool = true
     ) {
         self.playlist = playlist
+        self.nowPlayingVM = nowPlayingVM
         self.onTap = onTap
         self.allowsDragExport = allowsDragExport
     }
@@ -26,7 +30,7 @@ public struct PlaylistCard: View {
             SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService)
         }
         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(playlist: playlist, size: .thumbnail, isResponsive: true)
+            PlaylistArtwork(playlist: playlist, size: .thumbnail, isResponsive: true)
 
             VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
                 Text(playlist.title)
@@ -34,7 +38,7 @@ public struct PlaylistCard: View {
                     .lineLimit(2)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
-                Text(target?.summary.joinedStatusText ?? "\(playlist.trackCount) songs")
+                Text(target?.summary.joinedStatusText ?? PlaylistActionService.songCount(playlist.trackCount))
                     .font(EnsembleDesign.Typography.cardSubtitle)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
@@ -49,12 +53,14 @@ public struct PlaylistCard: View {
         #if os(iOS) || os(macOS)
         .if(target != nil) { view in
             view.contextMenu {
-                if let target {
-                    SharedPlaylistEditButtons(target: target, renaming: $renaming, deleting: $deleting, leaving: $leaving)
-                    MediaMenuInfoSections.sharedPlaylist(target.summary)
-                }
+                SharedPlaylistActionsMenu(
+                    playlist: playlist, nowPlayingVM: nowPlayingVM,
+                    renaming: $renaming, deleting: $deleting, leaving: $leaving,
+                    presentPlaylistPicker: { playlistActionRequest = $0 }
+                )
             }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
+            .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         }
         #endif
         #if !os(tvOS)
@@ -141,7 +147,7 @@ public struct PlaylistRow: View {
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .accessibilityLabel("Shared Playlist")
                     }
-                    Text(statusText ?? "\(displayPlaylist.trackCount) songs")
+                    Text(statusText ?? PlaylistActionService.songCount(displayPlaylist.trackCount))
                         .font(EnsembleDesign.Typography.rowSecondary)
                 }
                 .foregroundColor(EnsembleDesign.Color.secondaryText)

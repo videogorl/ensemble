@@ -20,9 +20,14 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
     /// Shown for a song none of this device's sources has.
     static let notInLibrariesReason = "Not in your libraries"
+    /// One saved filter for every Shared Playlist page; menus play with it too.
+    static let filterKey = "CloudPlaylistDetail"
 
     public let playlistID: CloudPlaylistID
-    public var title: String { currentPresentation?.title ?? "" }
+    /// The saved copy's title once read; until then the title the list already shows.
+    public var title: String {
+        currentPresentation?.title ?? service.playlists.first { $0.id == playlistID }.map { $0.title ?? "Shared Playlist" } ?? ""
+    }
     /// The account generation these rows were read under; edits pass it back.
     public var generation: Int? { currentPresentation?.generation }
     /// One snapshot: a `PlaylistItem` per song, its ID the record name.
@@ -41,7 +46,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     public var filterOptions: FilterOptions {
         didSet {
             updateDerivedTrackState()
-            FilterPersistence.save(filterOptions, for: "CloudPlaylistDetail")
+            FilterPersistence.save(filterOptions, for: Self.filterKey)
         }
     }
 
@@ -154,7 +159,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.availabilityResolver = availabilityResolver
         self.libraryChanges = libraryChanges
         scopedZoneName = playlistID.scopedZoneName
-        filterOptions = FilterPersistence.load(for: "CloudPlaylistDetail")
+        filterOptions = FilterPersistence.load(for: Self.filterKey)
     }
 
     // MARK: - Lifecycle
@@ -273,7 +278,7 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         lookupTask?.cancel()
         lookupTask = nil
         guard !targets.isEmpty else { return }
-        let epoch = Self.lookupEpoch(inputs)
+        let epoch = context.lookupEpoch(inputs.sources, libraryRevision: inputs.candidates.libraryRevision)
         lookupTask = Task { [weak self] in
             var consecutiveErrors = 0
             for target in targets {
@@ -295,15 +300,6 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 }
             }
         }
-    }
-
-    private static func lookupEpoch(_ inputs: Inputs) -> CloudPlaylistLookups.Epoch {
-        CloudPlaylistLookups.Epoch(
-            sourceKeys: inputs.sources.keys,
-            isAppleMusicEnabled: inputs.sources.isAppleMusicEnabled,
-            isAppleMusicAuthorized: inputs.sources.isAppleMusicAuthorized,
-            libraryRevision: inputs.candidates.libraryRevision
-        )
     }
 
     /// Reads one snapshot's candidates and chooses from live eligibility and availability.
@@ -332,45 +328,14 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
             }
         }
 
-        let eligibility = context.eligibility(for: inputs.sources)
-        let knownZones = Set(service.playlists.map(\.id.scopedZoneName))
-        let itemQueries = zip(snapshot.items, queries).map { ($0.recordName, $1) }
-        guard isCurrent(inputs) else { return nil }
-        // Saved lookup results only: this never starts a lookup, so tap-time playback never waits for one.
-        let saved = context.lookups.saved(
-            zone: scopedZoneName,
-            knownZones: knownZones,
-            items: itemQueries,
-            epoch: Self.lookupEpoch(inputs)
-        )
-        let rowsWithLibraryMatches = zip(rows, saved).map { $0 + [$1.libraryCopy].compactMap { $0 } }
-        guard let ranked = await CloudPlaylistResolverContext.rankedCopies(
-            for: queries, rows: rowsWithLibraryMatches, eligibility: eligibility, preferences: inputs.candidates.preferences
-        ), isCurrent(inputs) else { return nil }
-        let collectsLookupTargets = startingLookups && nextCandidates != nil
-        var targets: [CloudPlaylistLookups.Target] = []
-        let items = zip(snapshot.items, queries).enumerated().map { index, pair in
-            let (item, query) = pair
-            if collectsLookupTargets {
-                let needs = CloudPlaylistResolver.lookupNeeds(
-                    for: query, copies: ranked[index], eligibility: eligibility, preferences: inputs.candidates.preferences,
-                    supportsLibraryLookup: context.lookups.supportsLibraryLookup,
-                    supportsCatalogSearch: context.lookups.supportsCatalogSearch
-                )
-                let target = CloudPlaylistLookups.Target(
-                    recordName: item.recordName, query: query,
-                    searchesLibrary: needs.library && !saved[index].libraryMissed,
-                    searchesCatalog: needs.catalog && saved[index].catalogID == nil && !saved[index].catalogMissed
-                )
-                if target.searchesLibrary || target.searchesCatalog { targets.append(target) }
-            }
-            let track = CloudPlaylistResolver.chosenTrack(
-                copies: ranked[index], savedCatalogID: saved[index].catalogID, query: query,
-                eligibility: eligibility, canPlay: context.canPlay
-            ) ?? Self.placeholder(recordName: item.recordName, query: query)
-            return PlaylistItem(id: item.recordName, playlistItemID: item.recordName, track: track)
-        }
-        return (nextCandidates, items, targets)
+        guard let choice = await context.choose(
+            snapshot.items, queries: queries, rows: rows, zone: scopedZoneName, sources: inputs.sources,
+            preferences: inputs.candidates.preferences, libraryRevision: inputs.candidates.libraryRevision,
+            knownZones: Set(service.playlists.map(\.id.scopedZoneName)),
+            collectsLookups: startingLookups && nextCandidates != nil,
+            isCurrent: { isCurrent(inputs) }
+        ) else { return nil }
+        return (nextCandidates, choice.items, choice.lookups)
     }
 
     /// Captures the intended song and account from the displayed rows. A subsequent choice
@@ -422,10 +387,9 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
                 guard isCurrent(inputs) else { continue }
                 guard let result else { return }
                 // Rows keep their record names through filtering, so a repeated song starts at the tapped copy.
-                let filtered = PlaylistDetailTrackDerivation.filter(result.items.map(\.track), with: filterOptions)
-                let playable = zip(filtered, Self.rowIDs(of: result.items, keeping: filtered)).filter { self.context.canPlay($0.0) }
-                let tracks = playable.map(\.0)
-                let rowIDs = playable.map(\.1)
+                let playable = context.playable(result.items, filter: filterOptions)
+                let tracks = playable.map(\.track)
+                let rowIDs = playable.map(\.rowID)
                 let index: Int
                 if let recordName = request.recordName {
                     guard let selectedIndex = rowIDs.firstIndex(of: recordName) else {

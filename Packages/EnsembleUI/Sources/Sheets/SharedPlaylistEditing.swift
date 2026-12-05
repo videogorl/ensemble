@@ -28,7 +28,7 @@ struct SharedPlaylistActionTarget: Equatable {
 extension CloudPlaylistSummary {
     var joinedStatusText: String? {
         guard !id.isOwned else { return nil }
-        let count = "\(itemCount) \(itemCount == 1 ? "song" : "songs")"
+        let count = PlaylistActionService.songCount(itemCount)
         return ownerName.map { "From \($0) · \(count)" } ?? count
     }
 }
@@ -69,9 +69,10 @@ private struct SharedPlaylistEditing: ViewModifier {
                 Button("Cancel", role: .cancel) {}
                 Button("Leave", role: .destructive) {
                     Task {
-                        _ = await deps.mutationCoordinator.leaveCloudPlaylist(
+                        let left = await deps.mutationCoordinator.leaveCloudPlaylist(
                             id: target.id, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
                         )
+                        if left { unpin(target) }
                     }
                 }
                 .accessibilityIdentifier("cloudPlaylist.leave.confirm")
@@ -95,10 +96,16 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     private func delete(_ target: SharedPlaylistActionTarget) {
         Task {
-            _ = await deps.mutationCoordinator.deleteCloudPlaylist(
+            let deleted = await deps.mutationCoordinator.deleteCloudPlaylist(
                 id: target.id, title: target.title, service: deps.cloudPlaylistService, generation: target.generation
             )
+            if deleted { unpin(target) }
         }
+    }
+
+    /// Only this user's own Delete or Leave unpins. A refresh that no longer lists the playlist leaves the pin saved.
+    private func unpin(_ target: SharedPlaylistActionTarget) {
+        deps.pinManager.unpin(id: target.id.playlistRowID, sourceKey: "")
     }
 }
 
@@ -112,7 +119,8 @@ extension View {
     }
 }
 
-/// The same ownership and access rules apply to the library, sidebar, card, and detail menus.
+/// The same ownership and access rules apply to the library, sidebar, card, and detail menus. When edits are off,
+/// the reason heads their section, and stays the disabled items' accessibility hint.
 struct SharedPlaylistEditButtons: View {
     let target: SharedPlaylistActionTarget
     var identifierPrefix = "cloudPlaylist.menu"
@@ -122,50 +130,180 @@ struct SharedPlaylistEditButtons: View {
     @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
-        if target.summary.access != .view {
-            Button {
-                renaming = target
-            } label: {
-                MediaActionLabel(kind: .rename)
-            }
-            .disabled(target.editBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).rename")
-            .accessibilityHint(target.editBlockedReason ?? "")
-        }
-
         if target.id.isOwned {
-            #if os(iOS) || os(macOS)
-            Button {
-                ShareSheetPresenter.prepareCloudPlaylistShare(
-                    target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter
-                )
-            } label: {
-                Label("Share Playlist…", systemImage: "square.and.arrow.up")
-            }
-            .disabled(target.editBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).share")
-            .accessibilityHint(target.editBlockedReason ?? "")
-            #endif
+            section(target.editBlockedReason) {
+                renameButton
+                #if os(iOS) || os(macOS)
+                Button {
+                    SharedPlaylistShareButton.share(target, deps: deps)
+                } label: {
+                    Label(
+                        target.summary.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
+                        systemImage: "square.and.arrow.up"
+                    )
+                }
+                .disabled(target.editBlockedReason != nil)
+                .accessibilityIdentifier("\(identifierPrefix).share")
+                .accessibilityHint(target.editBlockedReason ?? "")
+                #endif
 
-            Button(role: .destructive) {
-                deleting = target
-            } label: {
-                MediaActionLabel(kind: .deletePlaylist)
+                Button(role: .destructive) {
+                    deleting = target
+                } label: {
+                    MediaActionLabel(kind: .deletePlaylist)
+                }
+                .disabled(!target.canDelete)
+                .accessibilityIdentifier("\(identifierPrefix).delete")
+                .accessibilityHint(target.editBlockedReason ?? "")
             }
-            .disabled(!target.canDelete)
-            .accessibilityIdentifier("\(identifierPrefix).delete")
-            .accessibilityHint(target.editBlockedReason ?? "")
         } else {
-            #if os(iOS) || os(macOS)
-            Button(role: .destructive) {
-                leaving = target
-            } label: {
-                Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+            let canRename = target.summary.access != .view
+            let leaveReason = target.leaveBlockedReason
+            if canRename, target.editBlockedReason != leaveReason {
+                section(target.editBlockedReason) { renameButton }
             }
-            .disabled(target.leaveBlockedReason != nil)
-            .accessibilityIdentifier("\(identifierPrefix).leave")
-            .accessibilityHint(target.leaveBlockedReason ?? "")
-            #endif
+            section(leaveReason) {
+                if canRename, target.editBlockedReason == leaveReason { renameButton }
+                #if os(iOS) || os(macOS)
+                Button(role: .destructive) {
+                    leaving = target
+                } label: {
+                    Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+                .disabled(leaveReason != nil)
+                .accessibilityIdentifier("\(identifierPrefix).leave")
+                .accessibilityHint(leaveReason ?? "")
+                #endif
+            }
         }
+    }
+
+    private var renameButton: some View {
+        Button {
+            renaming = target
+        } label: {
+            MediaActionLabel(kind: .rename)
+        }
+        .disabled(target.editBlockedReason != nil)
+        .accessibilityIdentifier("\(identifierPrefix).rename")
+        .accessibilityHint(target.editBlockedReason ?? "")
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(_ reason: String?, @ViewBuilder content: () -> Content) -> some View {
+        if let reason {
+            Section(reason) { content() }
+        } else {
+            content()
+        }
+    }
+}
+
+#if os(iOS) || os(macOS)
+/// The owner's toolbar button beside More on a Shared Playlist's page: the menu's Share action.
+struct SharedPlaylistShareButton: View {
+    let target: SharedPlaylistActionTarget
+    @Environment(DependencyContainer.self) private var deps
+
+    var body: some View {
+        let isActive = target.summary.isSharingActive
+        Button {
+            Self.share(target, deps: deps)
+        } label: {
+            Image(systemName: isActive ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
+        }
+        .disabled(target.editBlockedReason != nil)
+        .accessibilityLabel(isActive ? "Manage Sharing" : "Share Playlist")
+        .accessibilityHint(target.editBlockedReason ?? "")
+        .accessibilityIdentifier("cloudPlaylist.detail.shareButton")
+    }
+
+    static func share(_ target: SharedPlaylistActionTarget, deps: DependencyContainer) {
+        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter)
+    }
+}
+#endif
+
+/// A Shared Playlist's row menu: the shared playback and Pin actions, then its edit actions and song count.
+/// Its songs are chosen when an action runs, as the page would play them.
+struct SharedPlaylistActionsMenu: View {
+    let playlist: Playlist
+    let nowPlayingVM: NowPlayingViewModel
+    var identifierPrefix = "cloudPlaylist.menu"
+    @Binding var renaming: SharedPlaylistActionTarget?
+    @Binding var deleting: SharedPlaylistActionTarget?
+    @Binding var leaving: SharedPlaylistActionTarget?
+    /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
+    var customPinAction: ((Bool) -> Void)? = nil
+    var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    @Environment(DependencyContainer.self) private var deps
+
+    var body: some View {
+        if let id = playlist.cloudPlaylistID {
+            let isPinned = deps.pinManager.isPinned(id: playlist.id, sourceKey: "")
+            SwiftUIMediaMenuRenderer(
+                sections: MediaMenuCatalog.sections(
+                    for: .playlist(isSmart: false),
+                    context: .library,
+                    availability: MediaMenuAvailability(canGetInfo: false, canShareEnsembleLink: false, canDownload: false)
+                ),
+                state: MediaMenuState(isPinned: isPinned),
+                handlers: MediaMenuHandlers(
+                    play: { withTracks(of: id) { nowPlayingVM.play(tracks: $0) } },
+                    shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
+                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0) } },
+                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0) } },
+                    addToPlaylist: presentPlaylistPicker.map { present in
+                        {
+                            Task {
+                                await PlaylistActionPresentationHost.request(copyingShared: playlist, deps: deps).map(present)
+                            }
+                        }
+                    },
+                    pin: {
+                        if let customPinAction {
+                            customPinAction(isPinned)
+                        } else {
+                            deps.pinManager.togglePin(
+                                id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title, isPinned: isPinned
+                            )
+                        }
+                    }
+                )
+            )
+            if let target = SharedPlaylistActionTarget(id: id, service: deps.cloudPlaylistService) {
+                SharedPlaylistEditButtons(
+                    target: target, identifierPrefix: identifierPrefix,
+                    renaming: $renaming, deleting: $deleting, leaving: $leaving
+                )
+                MediaMenuInfoSections.sharedPlaylist(target.summary)
+            }
+        }
+    }
+
+    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track]) -> Void) {
+        Task {
+            let tracks = await deps.cloudPlaylistResolverContext.playableTracks(
+                of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
+                libraryChanges: deps.libraryChanges
+            )
+            guard !tracks.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+            action(tracks)
+        }
+    }
+}
+
+extension PlaylistActionPresentationHost {
+    /// Add to Playlist for a Shared Playlist row: its saved songs and this device's copies of them. Nil, after a
+    /// notice, when it has no songs here.
+    public static func request(copyingShared playlist: Playlist, deps: DependencyContainer) async -> PlaylistActionPresentationRequest? {
+        guard let id = playlist.cloudPlaylistID else { return nil }
+        let preferences = deps.settingsManager.mergingPreferences
+        let songs = await deps.cloudPlaylistResolverContext.songsForAdding(
+            of: id, service: deps.cloudPlaylistService, preferences: preferences, libraryChanges: deps.libraryChanges
+        )
+        let request = request(copying: [playlist], tracks: songs.tracks, sharedItems: songs.items, preferences: preferences)
+        if request == nil { deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+        return request
     }
 }

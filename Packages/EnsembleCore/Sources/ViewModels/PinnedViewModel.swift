@@ -62,6 +62,11 @@ public enum ResolvedPin: Identifiable {
         case let .mergedPlaylist(_, pins): return pins.map(\.sourceScopedID)
         }
     }
+
+    /// A Shared Playlist has no source, so source visibility and merging pass it by.
+    var isSharedPlaylist: Bool {
+        if case let .playlist(playlist, _) = self { playlist.cloudPlaylistID != nil } else { false }
+    }
 }
 
 extension ResolvedPin: LibraryVisibilitySourceIdentifiable {
@@ -113,6 +118,7 @@ public final class PinnedViewModel {
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
+    private let cloudPlaylistService: CloudPlaylistService?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -126,9 +132,11 @@ public final class PinnedViewModel {
         accountManager: AccountManager,
         visibilityStore: LibraryVisibilityStore,
         hiddenMediaStore: HiddenMediaStore? = nil,
-        settingsManager: SettingsManager? = nil
+        settingsManager: SettingsManager? = nil,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.settingsManager = settingsManager ?? SettingsManager()
+        self.cloudPlaylistService = cloudPlaylistService
         self.pinManager = pinManager
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
@@ -165,6 +173,22 @@ public final class PinnedViewModel {
         subscriptions.append(accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
             Task { await model.loadPinnedItems() }
         })
+        observeSharedPlaylists()
+    }
+
+    /// Follows the Shared Playlist list, so a pin shows once its playlist arrives and takes renames.
+    private func observeSharedPlaylists() {
+        guard let cloudPlaylistService else { return }
+        withObservationTracking {
+            _ = cloudPlaylistService.playlists
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                observeSharedPlaylists()
+                guard !isMoving else { return }
+                await loadPinnedItems()
+            }
+        }
     }
 
     /// Fetch pinned items from Core Data by ratingKey, preserving pin order.
@@ -191,6 +215,10 @@ public final class PinnedViewModel {
         let albumsByKey = (try? await libraryRepository.fetchAlbums(forReferences: albumReferences)) ?? [:]
         let artistsByKey = (try? await libraryRepository.fetchArtists(forReferences: artistReferences)) ?? [:]
         let playlistsByKey = (try? await playlistRepository.fetchPlaylistHeaders(forReferences: playlistReferences)) ?? [:]
+        // A Shared Playlist pin has the row's ID and no source key. One the list doesn't hold stays saved, unshown.
+        let sharedPlaylists = Dictionary(
+            (cloudPlaylistService?.playlistRows ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
 
         var resolved: [ResolvedPin] = []
         resolved.reserveCapacity(pins.count)
@@ -208,13 +236,17 @@ public final class PinnedViewModel {
                 guard let cd = artistsByKey[lookupKey] else { continue }
                 resolved.append(.artist(Artist(from: cd), pin))
             case .playlist:
+                if PinnedItem.normalizedSourceKey(pin.sourceCompositeKey) == nil, let playlist = sharedPlaylists[pin.id] {
+                    resolved.append(.playlist(playlist, pin))
+                    continue
+                }
                 guard let cd = playlistsByKey[lookupKey] else { continue }
                 resolved.append(.playlist(Playlist(from: cd), pin))
             }
         }
 
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        resolved = LibraryVisibilityFiltering.visibleItems(
+        let visibleIDs = Set(LibraryVisibilityFiltering.visibleItems(
             resolved,
             hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
                 enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
@@ -223,7 +255,8 @@ public final class PinnedViewModel {
                 ? sourceConfiguration
                 : nil,
             hiddenMedia: hiddenMediaStore.snapshot
-        )
+        ).map(\.id))
+        resolved = resolved.filter { $0.isSharedPlaylist || visibleIDs.contains($0.id) }
 
         let preferences = settingsManager.mergingPreferences
         if preferences.isEnabled && preferences.mergeAlbums {
@@ -340,7 +373,7 @@ public final class PinnedViewModel {
             pins,
             preferences: preferences,
             value: { pin in
-                guard case let .playlist(playlist, pinnedItem) = pin else { return nil }
+                guard case let .playlist(playlist, pinnedItem) = pin, !pin.isSharedPlaylist else { return nil }
                 let identity = PlexPlaylistMergeRules.key(
                     title: playlist.title,
                     isSmart: playlist.isSmartForPlaylistGrouping

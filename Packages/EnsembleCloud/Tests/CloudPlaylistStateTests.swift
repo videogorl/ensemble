@@ -48,5 +48,31 @@ final class CloudPlaylistStateTests: XCTestCase {
         XCTAssertNil(older.createdAt)
         XCTAssertEqual(older.duration, 0)
         XCTAssertEqual(older.itemCount, 2)
+
+        // Share info keeps who is still invited and whether the link is open; an older file has neither.
+        let share = CloudPlaylistShareInfo(access: .owner, sharedWith: 1, recordName: "share", invited: 2, isLinkOpen: true)
+        XCTAssertEqual(try JSONDecoder().decode(CloudPlaylistShareInfo.self, from: JSONEncoder().encode(share)), share)
+        let olderShare = try JSONDecoder().decode(
+            CloudPlaylistShareInfo.self, from: Data(#"{"access":"owner","sharedWith":3,"recordName":"share"}"#.utf8)
+        )
+        XCTAssertEqual(olderShare, CloudPlaylistShareInfo(access: .owner, sharedWith: 3, recordName: "share"))
+    }
+
+    func testOwnerSharingLine() {
+        let owned = CloudPlaylistID(uuid: UUID())
+        let cases: [(id: CloudPlaylistID, share: CloudPlaylistShareInfo?, line: String?, active: Bool)] = [
+            (owned, nil, nil, false),
+            (owned, .init(access: .owner), nil, false),
+            (owned, .init(access: .owner, sharedWith: 1), "Shared with 1 person", true),
+            (owned, .init(access: .owner, sharedWith: 3, invited: 2), "Shared with 3 people · 2 invited", true),
+            (owned, .init(access: .owner, invited: 1), "Invited · no one has joined yet", true),
+            (owned, .init(access: .owner, isLinkOpen: true), "Invited · no one has joined yet", true),
+            (CloudPlaylistID(uuid: UUID(), owner: "_other"), .init(access: .edit, sharedWith: 2, invited: 1), nil, true),
+        ]
+        for (index, row) in cases.enumerated() {
+            let summary = CloudPlaylistSummary(id: row.id, title: "Mix", itemCount: 0, isNewerSchema: false, share: row.share)
+            XCTAssertEqual(summary.ownerSharingText, row.line, "case \(index)")
+            XCTAssertEqual(summary.isSharingActive, row.active, "case \(index)")
+        }
     }
 }

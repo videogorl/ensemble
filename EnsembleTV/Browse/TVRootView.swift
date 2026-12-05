@@ -43,6 +43,12 @@ final class TVShell {
 
     /// Every song in a playlist, including those from libraries that are not synced, which are unavailable.
     func tracks(of playlist: DisplayPlaylist) async -> [Track] {
+        if let id = playlist.primaryPlaylist.cloudPlaylistID {
+            return await dependencies.cloudPlaylistResolverContext.playableTracks(
+                of: id, service: dependencies.cloudPlaylistService,
+                preferences: dependencies.settingsManager.mergingPreferences, libraryChanges: dependencies.libraryChanges
+            )
+        }
         var tracks = ((try? await playlist.resolvedItems(using: dependencies.playlistRepository)) ?? []).map(\.track)
         // An Apple Music playlist that is only in the catalog has no cached body; load it as the iPhone does.
         for member in playlist.playlists where member.sourceType == .appleMusic {
@@ -99,6 +105,18 @@ final class TVShell {
 
     func addToPlaylist(_ tracks: [Track]) {
         playlistRequest = PlaylistActionPresentationHost.request(for: playable(tracks))
+    }
+
+    /// The whole playlist, never offered as its own target; a Shared Playlist's saved songs go to Shared Playlists as is.
+    func addToPlaylist(copying playlist: DisplayPlaylist) async {
+        if playlist.primaryPlaylist.cloudPlaylistID != nil {
+            playlistRequest = await PlaylistActionPresentationHost.request(copyingShared: playlist.primaryPlaylist, deps: dependencies)
+        } else {
+            playlistRequest = PlaylistActionPresentationHost.request(
+                copying: playlist.playlists, tracks: playable(await tracks(of: playlist)),
+                preferences: dependencies.settingsManager.mergingPreferences
+            )
+        }
     }
 
     /// Pushes onto the current browsing tab; from Now Playing or Settings it opens in Library.
@@ -164,7 +182,8 @@ final class TVScreenModels {
             accountManager: dependencies.accountManager,
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
-            settingsManager: dependencies.settingsManager
+            settingsManager: dependencies.settingsManager,
+            cloudPlaylistService: dependencies.cloudPlaylistService
         )
     }
 }

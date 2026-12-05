@@ -103,8 +103,11 @@ public struct PlaylistDetailMenuActions {
 }
 
 public struct CloudDetailMenuActions {
+    /// The playlist row's ID, which its pin uses with no source key.
+    let pinID: String
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+    let onAddToPlaylist: () -> Void
     let editing: SharedPlaylistEditButtons?
 }
 
@@ -307,12 +310,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         self.navigationTitle = navigationTitle
         self.configuration = configuration
         self._artworkImage = State(initialValue: initialArtworkImage)
-        let initialFallbackTrack = mediaType == .playlist
+        // A Shared Playlist's header blurs its first cover, the mosaic's first tile.
+        let isPlaylistPage = mediaType == .playlist || viewModel is CloudPlaylistDetailViewModel
+        let initialFallbackTrack = isPlaylistPage
             ? viewModel.filteredTracks.first {
                 $0.thumbPath?.isEmpty == false || $0.fallbackThumbPath?.isEmpty == false
             }
             : nil
-        let initialFallbackDescriptor = mediaType == .playlist
+        let initialFallbackDescriptor = isPlaylistPage
             ? makePlaylistHeaderFallbackArtworkRequest(
                 playlist: (viewModel as? PlaylistDetailViewModel)?.playlist,
                 track: initialFallbackTrack,
@@ -431,8 +436,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         )
     }
 
+    private var isPlaylistPage: Bool { mediaType == .playlist || cloudViewModel != nil }
+
     private var playlistHeaderFallbackArtworkTrack: Track? {
-        guard mediaType == .playlist else { return nil }
+        guard isPlaylistPage else { return nil }
         return viewModel.filteredTracks.first { track in
             track.thumbPath?.isEmpty == false || track.fallbackThumbPath?.isEmpty == false
         }
@@ -750,6 +757,19 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 }
                 .disabled(viewModel.filteredTracks.isEmpty)
 
+                Button {
+                    let copied = (viewModel as? MergedPlaylistDetailViewModel)?.displayPlaylist.playlists
+                        ?? [(viewModel as? PlaylistDetailViewModel)?.playlist
+                            ?? Playlist(id: ratingKey, key: ratingKey, title: headerData.title, sourceCompositeKey: sourceKey)]
+                    playlistActionRequest = PlaylistActionPresentationHost.request(
+                        copying: copied, tracks: viewModel.tracks, preferences: deps.settingsManager.mergingPreferences
+                    )
+                } label: {
+                    MediaActionLabel(kind: .addToPlaylist)
+                }
+                .disabled(viewModel.tracks.isEmpty)
+                .accessibilityIdentifier("playlist.detail.menu.addToPlaylist")
+
                 Divider()
 
                 if !showsRatingRow {
@@ -863,6 +883,23 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 MediaActionLabel(kind: .playLast)
             }
             .disabled(playableTracks.isEmpty)
+
+            Button {
+                actions.onAddToPlaylist()
+            } label: {
+                MediaActionLabel(kind: .addToPlaylist)
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.addToPlaylist")
+
+            let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
+            Button {
+                pinManager.togglePin(
+                    id: actions.pinID, sourceKey: "", type: .playlist, title: headerData.title, isPinned: isPinned
+                )
+            } label: {
+                MediaActionLabel(kind: .pin(isPinned: isPinned))
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.pin")
 
             if let editing = actions.editing {
                 Divider()
@@ -1056,6 +1093,11 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                let ratingKey = headerData.ratingKey {
                 pinMenuButton(ratingKey: ratingKey, mediaType: mediaType)
             } else if let cloudMenuActions {
+                #if os(iOS) || os(macOS)
+                if let target = cloudMenuActions.editing?.target, target.id.isOwned {
+                    SharedPlaylistShareButton(target: target)
+                }
+                #endif
                 cloudMenuButton(cloudMenuActions)
             }
         } content: {
@@ -1212,7 +1254,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private func playlistHeaderFallbackArtworkRequest() -> ArtworkRequest? {
-        guard mediaType == .playlist else { return nil }
+        guard isPlaylistPage else { return nil }
         return makePlaylistHeaderFallbackArtworkRequest(
             playlist: (viewModel as? PlaylistDetailViewModel)?.playlist,
             track: playlistHeaderFallbackArtworkTrack,
@@ -1271,7 +1313,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         let artworkCornerRadius = ArtworkCornerRadius.square(for: ArtworkSize.medium)
 
         Group {
-            if let artworkImage {
+            if let cloudViewModel {
+                SharedPlaylistArtwork(id: cloudViewModel.playlistID, size: .medium, cornerRadius: artworkCornerRadius)
+            } else if let artworkImage {
                 platformHeaderArtwork(artworkImage)
                     .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
             } else {
@@ -1452,6 +1496,17 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 title: "Loading tracks…",
                 presentation: .compactFooter
             )
+        } else if let cloudViewModel, cloudViewModel.tracks.isEmpty {
+            // Only an empty playlist; a filter that hides every song falls through to "No tracks".
+            EnsembleStateScaffold(
+                kind: .empty,
+                title: "No Songs Yet",
+                message: deps.cloudPlaylistService.isViewOnly(cloudViewModel.playlistID)
+                    ? nil : "Add songs from any song’s menu with Add to Playlist.",
+                iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+                presentation: .compactFooter
+            )
+            .accessibilityIdentifier("cloudPlaylist.detail.empty")
         } else if viewModel.filteredTracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,

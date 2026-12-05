@@ -13,20 +13,20 @@ extension MutationCoordinator {
 
     static let couldNotConfirmMessage = "Couldn’t confirm the change. Your Shared Playlists will refresh to show what iCloud has."
 
-    /// Creates the playlist and adds `tracks` to it. The new playlist's ID when it exists.
+    /// Creates the playlist and adds `items` to it. The new playlist's ID when it exists.
     public func createCloudPlaylist(
-        title: String, tracks: [Track], service: CloudPlaylistService, generation: Int
+        title: String, items: [CloudPlaylistItem], service: CloudPlaylistService, generation: Int
     ) async -> CloudPlaylistID? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         do {
             switch try await service.create(title: title, generation: generation) {
             case let .saved(id):
-                if tracks.isEmpty {
+                if items.isEmpty {
                     show(.success, CloudIcon.success, "Created \(title)", key: "cloud-create-\(id.scopedZoneName)")
                 } else {
                     await addToCloudPlaylist(
-                        tracks, id: id, title: title, service: service, generation: generation, created: true
+                        items: items, id: id, title: title, service: service, generation: generation, created: true
                     )
                 }
                 return id
@@ -48,6 +48,7 @@ extension MutationCoordinator {
         guard !title.isEmpty else { return false }
         do {
             try await service.rename(id: id, title: title, generation: generation)
+            syncCoordinator.renameLastPlaylistTarget(id: id.playlistRowID, sourceCompositeKey: nil, title: title)
             show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(id.scopedZoneName)")
             return true
         } catch {
@@ -89,12 +90,24 @@ extension MutationCoordinator {
     public func addToCloudPlaylist(
         _ tracks: [Track], id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int, created: Bool = false
     ) async -> Bool {
+        await addToCloudPlaylist(
+            items: tracks.map { CloudPlaylistItem(track: $0) }, id: id, title: title, service: service,
+            generation: generation, created: created
+        )
+    }
+
+    /// Adds `items` as they are, so another Shared Playlist's songs keep the hints this device can't play.
+    @discardableResult
+    public func addToCloudPlaylist(
+        items songs: [CloudPlaylistItem], id: CloudPlaylistID, title: String, service: CloudPlaylistService,
+        generation: Int, created: Bool = false
+    ) async -> Bool {
         let zone = id.scopedZoneName
         let existing = await service.playlist(id: id)
             .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
-        let items = CloudPlaylistItem.itemsToAdd(from: tracks, existing: existing)
+        let items = CloudPlaylistItem.itemsToAdd(songs, existing: existing)
         guard !items.isEmpty else {
-            show(.warning, CloudIcon.warning, "Already in \(title)", "Selected songs are already in this playlist.", key: "cloud-add-\(zone)")
+            show(.warning, CloudIcon.warning, "Already in \(title)", "These songs are already in this playlist.", key: "cloud-add-\(zone)")
             return true
         }
         do {
@@ -110,9 +123,10 @@ extension MutationCoordinator {
                 show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
                 return false
             }
+            syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: title))
             let notAdded = items.count - added
             let heading = created ? "Created \(title)" : "Added to \(title)"
-            let count = added == 1 ? "1 song added." : "\(added) songs added."
+            let count = "\(PlaylistActionService.songCount(added)) added."
             if notAdded == 0 {
                 show(.success, CloudIcon.success, heading, count, key: "cloud-add-\(zone)")
             } else {
@@ -130,12 +144,22 @@ extension MutationCoordinator {
         result.saved.isEmpty && result.unknown > 0
     }
 
-    /// Removes the one song `recordName` names, the ID its row carried when the menu was built.
+    /// Removes the one song `recordName` names, the ID its row carried when the menu was built. The result toast's
+    /// Undo puts the same saved song back, dated as before, so it returns to its place.
     @discardableResult
     public func removeFromCloudPlaylist(
         recordName: String, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
-        await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)") {
+        let removed = await service.playlist(id: id).flatMap { read in
+            read.generation == generation ? read.snapshot.items.first { $0.recordName == recordName }?.value : nil
+        }
+        let undo = removed.map { item in
+            { [weak self] in
+                Task { await self?.undoCloudRemoval(item, trackTitle: trackTitle, id: id, service: service, generation: generation) }
+                return
+            }
+        }
+        return await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)", undo: undo) {
             do {
                 let result = try await service.remove([recordName], from: id, generation: generation)
                 if result.removed.contains(recordName) { return nil }
@@ -143,6 +167,40 @@ extension MutationCoordinator {
             } catch {
                 return Self.cloudFailureMessage(error, playlist: id)
             }
+        }
+    }
+
+    /// Puts a removed song back under the generation it was removed in, so another account's playlist is never edited.
+    @discardableResult
+    func undoCloudRemoval(
+        _ item: CloudPlaylistItem, trackTitle: String, id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        let zone = id.scopedZoneName
+        let title = service.playlists.first { $0.id == id }?.title ?? "Shared Playlist"
+        // Put back already, or added again meanwhile here or by someone else: a second copy would be a duplicate.
+        let existing = await service.playlist(id: id)
+            .flatMap { $0.generation == generation ? $0.snapshot.items.map(\.value) : nil } ?? []
+        guard !existing.contains(item), !CloudPlaylistItem.itemsToAdd([item], existing: existing).isEmpty else {
+            show(.warning, CloudIcon.warning, "Already in \(title)", trackTitle, key: "cloud-add-\(zone)")
+            return true
+        }
+        do {
+            let result = try await service.add([item], to: id, generation: generation, keepsAddedAt: true)
+            if Self.isUnconfirmedAdd(result) {
+                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)", Self.couldNotConfirmMessage,
+                     key: "cloud-add-unconfirmed-\(zone)")
+                return false
+            }
+            guard !result.saved.isEmpty else {
+                let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
+                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                return false
+            }
+            show(.success, CloudIcon.success, "Put back in \(title)", trackTitle, key: "cloud-add-\(zone)")
+            return true
+        } catch {
+            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
+            return false
         }
     }
 
