@@ -1393,11 +1393,13 @@ five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no inva
 - Next step: App Intents phase 4 (iOS 27 audio schema `addToPlaylist`, `docs/reference/app-intents-design.md`); first
   retest with a day-old playlist to separate "new playlist unknown to Siri" from "Siri never offers add".
 
-## Metal command buffers submitted from the background (confirmed, Ensemble console log 2026-11-11 18:48)
+## Metal command buffers submitted from the background (confirmed, Ensemble console log 2026-11-11 18:48; re-check)
 - Evidence: hundreds of `kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted` errors per second from
   Ensemble while it was backgrounded (about 19k IOGPU lines in the filtered 18:40 to 19:05 log).
-- Impact: wasted CPU/GPU work and log noise while playing in the background; likely the aurora/Metal visual still
-  rendering. Next step: stop the Metal view's display link when the scene is not active.
+- Impact: wasted CPU/GPU work and log noise while playing in the background. The suspected source, Aurora's Metal
+  renderer, was replaced by a Core Animation glow on 2026-12-04; the classic visualizer is now the only Metal view.
+  Next step: background the app with Aurora on and then with the classic visualizer open, and check the console for
+  these errors; if the visualizer causes them, stop its display link when the scene is not active.
 
 ## Hiding a merged row's representative leaves its saved shortcut unresolved (confirmed by reading, not run)
 - Evidence: with Merging on, `SiriMediaRows.presented` shows the preferred source's copy as the merged row and a saved
@@ -1564,13 +1566,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: find what cancels the per-source task during `refreshProviders()` (look at `cancelSourceSync` callers)
   and have the add-account sync start after providers settle, or retry once on cancellation. Suspected cause, not yet traced.
 
-## Suspected: Aurora is a thin band on a 10-foot screen (2026-11-18)
-
-- Evidence: tvOS simulator, `AuroraVisualizationView` is 900 x 247 pt with `maxHeight` 102 (the iPad value) and band
-  levels of 0.06 to 0.1 on a quiet intro track; the screenshot shows a faint glow at the bottom edge.
-- Impact: step 6 needs TV-sized Aurora geometry and gain; the consumer and half-scale rendering are already right.
-- Next step: add a tvOS branch for `maxHeight`, surface width and opacity when building the Now Playing layout.
-
 ## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
 
 - Evidence: `AccountManager.saveAccounts` and `saveAccountsFromSync` use `try? keychain.save(...)` and report nothing.
@@ -1588,13 +1583,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: unconfirmed; `cleanupRemovedSource` fences persistence and deletes the source's data, which should clear
   any late batch.
 - Next step: confirm with a sign-out during a long sync, then decide whether removal should cancel first.
-- **Ensemble uses about three quarters of a processor core while playing in the foreground on the iPhone SE
-  (suspected, debug build 202611181730, 2026-11-19).** Evidence: two 240 s Time Profiler traces show Ensemble at
-  about 3.8 s of CPU per 5 s whenever the screen was on and nothing was being analysed, falling to about 0.8 s
-  per 5 s in the stretches where it was not drawing; `backboardd` added 60 to 80 s per trace and
-  `AuroraMetalRenderer.draw(in:)` is in the samples. On the 16 Pro with the screen off the app used under 2% of
-  a core. Impact: likely the larger share of the warmth during playback with Now Playing open. Next step:
-  profile a release build on Now Playing with the visualizer on and off.
+- **Ensemble used about three quarters of a processor core while playing in the foreground on the iPhone SE
+  (suspected, debug build 202611181730, 2026-11-19; re-measure).** Evidence: two 240 s Time Profiler traces show
+  Ensemble at about 3.8 s of CPU per 5 s whenever the screen was on and nothing was being analysed, falling to about
+  0.8 s per 5 s in the stretches where it was not drawing; `backboardd` added 60 to 80 s per trace and the old
+  Aurora Metal renderer's draw call was in the samples. That renderer was replaced on 2026-12-04 by a Core Animation
+  glow that runs no per-frame app code. Impact: was likely the larger share of the warmth during playback with Now
+  Playing open. Next step: re-profile a release build on Now Playing with Aurora on, and with the classic
+  visualizer on and off.
 
 ## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
 
@@ -1667,14 +1663,7 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   mostly in `MainTabView` and `MoreView`, with many unnamed frames. It shows no rating code, but the same build
   without the rating row has not been compared. It did not happen in two Albums launches on iOS 27.0. Impact: Albums may
   be slow to respond just after an install. Next step: repeat a fresh install with symbols, with and without
-  the rating row commit, and compare the main thread. This is not the aurora wait below.
-- **The first launch can wait over a minute for the aurora's Metal shader (seen on one simulator, 2026-11-30).**
-  Evidence: on a newly installed build on an iPadOS 27.0 iPad (A16) simulator, the app did not settle for over two
-  minutes. A 5-second Spindump, 81 seconds after launch, shows the main thread stuck in
-  `AuroraMetalRenderer.canCreatePipeline` (`MetalAuroraSurface.swift:151`). It had not run for 55 seconds. That code
-  builds the shader from source with `makeLibrary(source:)` the first time `AuroraVisualizationView` draws.
-  Impact: the app may not respond at first launch; a physical device has not been checked. Next step: time
-  that call on a device, then consider a prebuilt Metal library or loading it off the main thread.
+  the rating row commit, and compare the main thread.
 - **A long-pressed song overlaps Play and Shuffle on the Songs screen (seen on iPhone simulators, cause unknown, 2026-11-30).**
   Evidence: in rating menu screenshots on iOS 26.5 and 27.0, the first song shows behind the dimmed Play
   and Shuffle buttons while its long-press menu is open. It does not when the "…" menu is open.
@@ -1934,3 +1923,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the page can move on while the picker is open on macOS. Next step: give the picker a delegate and call the
   completion from `sharingServicePicker(_:didChoose:)`.
 
+
+## Confirmed: the mini player disappears after rotating out of StageFlow (2026-12-04)
+
+- Evidence: Felicity's iPhone 16 Pro, build 202612041647.0406 (`research/zune-aurora-reverse-engineering` at
+  f0406455), music playing over AirPlay. Rotating to landscape opens StageFlow; rotating back to portrait left the
+  tab view without its mini player. Switching away from the app and back restored it. Not reproduced by an agent, and
+  not known whether it predates f0406455, which changed StageFlow's background (shared backdrop view) and how
+  Aurora surfaces register.
+- Impact: no mini player, so no transport controls or way into Now Playing, until the app is backgrounded.
+- Next step: reproduce on a simulator by rotating in and out of StageFlow while playing, on f0406455 and on its
+  parent; check `rootChromeSuppressed` in `RootView`/`MainTabView` is cleared when StageFlow dismisses.

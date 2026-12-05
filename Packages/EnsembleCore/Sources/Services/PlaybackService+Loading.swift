@@ -214,7 +214,6 @@ extension PlaybackService {
                     updatePlaybackTimes(rawTime: 0)
                     bufferedProgress = 0
                     waveformHeights = []
-                    frequencyBands = []
                     playbackState = .loading
                     updateNowPlayingInfo()
                 }

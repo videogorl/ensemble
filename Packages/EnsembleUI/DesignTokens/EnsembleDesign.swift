@@ -209,9 +209,10 @@ public extension AppAccentColor {
         switch self {
         case .purple: return .purple
         case .blue: return .blue
-        case .pink: return SwiftUI.Color(red: 1, green: 0, blue: 1)
+        // Zune's pink (#EE2F5D) and orange (#EC6922).
+        case .pink: return SwiftUI.Color(red: 238 / 255, green: 47 / 255, blue: 93 / 255)
         case .red: return .red
-        case .orange: return .orange
+        case .orange: return SwiftUI.Color(red: 236 / 255, green: 105 / 255, blue: 34 / 255)
         case .yellow: return .yellow
         case .green: return .green
         }

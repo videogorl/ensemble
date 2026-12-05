@@ -5,6 +5,8 @@ import Foundation
 /// Debug-only launch options for scripted runs without a Plex sign-in.
 ///
 /// - `-EnsembleTVSeedQueue YES`: plays three generated tone files as a local queue.
+/// - `-EnsembleTVSeedTone <Hz>[:both|left|right][:<dBFS>]`: with the seeded queue, every track is instead a steady
+///   one-minute 44.1 kHz stereo sine (default `both` at -20 dBFS), for checking Aurora's stereo glow. Example: `958:left:-20`.
 /// - `-EnsembleTVSeedLibrary YES`: stores a small library (artists, albums, songs, playlists) whose songs play the same tones.
 /// - `-EnsembleTVSeedAccount YES`: signs in a fake Plex account that owns the seeded library, to exercise sign-out.
 ///   A launch without it removes that account again, so runs do not leave it behind.
@@ -26,6 +28,25 @@ enum TVAutomation {
     static var seedsSharedPlaylist: Bool { UserDefaults.standard.bool(forKey: "EnsembleTVSeedSharedPlaylist") }
     static var openTab: String? {
         UserDefaults.standard.string(forKey: "EnsembleTVOpenTab")
+    }
+
+    struct SeedTone {
+        var hz: Double
+        var channel: String
+        var dBFS: Double
+    }
+
+    static var seedTone: SeedTone? {
+        guard let value = UserDefaults.standard.string(forKey: "EnsembleTVSeedTone") else { return nil }
+        let parts = value.split(separator: ":").map(String.init)
+        let channel = parts.count > 1 ? parts[1] : "both"
+        guard let hz = parts.first.flatMap(Double.init), hz > 0, hz < 22_050,
+              ["both", "left", "right"].contains(channel),
+              let dBFS = parts.count > 2 ? Double(parts[2]) : -20, dBFS <= 0 else {
+            TVRoot.logger.error("Ignoring an unreadable -EnsembleTVSeedTone value")
+            return nil
+        }
+        return SeedTone(hz: hz, channel: channel, dBFS: dBFS)
     }
 
     /// True when a scripted run launched the app, so destructive actions can be confined to seeded data.
@@ -241,15 +262,20 @@ enum TVAutomation {
         }
     }
 
-    /// Three 3-minute local tracks. Each is a slow arpeggio, quiet enough to leave running.
+    /// Three 3-minute local tracks. Each is a slow arpeggio, quiet enough to leave running,
+    /// or the `-EnsembleTVSeedTone` sine.
     static func seededTracks() -> [Track] {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("EnsembleTVSeed", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let titles = ["Sample Track One", "Sample Track Two", "Sample Track Three"]
+        let seedTone = seedTone
         return titles.enumerated().map { index, title in
-            let url = directory.appendingPathComponent("seed-\(index + 1).wav")
+            let url = directory.appendingPathComponent(
+                seedTone.map { "tone-\($0.hz)-\($0.channel)-\($0.dBFS).wav" } ?? "seed-\(index + 1).wav"
+            )
             if !FileManager.default.fileExists(atPath: url.path) {
-                try? tone(rootHz: 220 * pow(1.122, Double(index)), seconds: 180).write(to: url)
+                try? (seedTone.map { sine($0, seconds: 180) } ?? tone(rootHz: 220 * pow(1.122, Double(index)), seconds: 180))
+                    .write(to: url)
             }
             return Track(
                 id: "seed-\(index + 1)", key: "/seed/\(index + 1)", title: title,
@@ -273,12 +299,31 @@ enum TVAutomation {
             let envelope = max(0, 1 - (t * 2).truncatingRemainder(dividingBy: 1))
             samples[i] = Int16(sin(2 * .pi * rootHz * ratios[note] * t) * envelope * 0.12 * Double(Int16.max))
         }
+        return wav(samples, rate: rate, channels: 1)
+    }
+
+    /// 16-bit stereo PCM WAV at 44.1 kHz: a steady sine on the chosen channels, silence on the other.
+    private static func sine(_ tone: SeedTone, seconds: Int) -> Data {
+        let rate = 44_100
+        let amplitude = pow(10, tone.dBFS / 20) * Double(Int16.max)
+        var samples = [Int16](repeating: 0, count: rate * seconds * 2)
+        for frame in 0..<(rate * seconds) {
+            let value = Int16(sin(2 * .pi * tone.hz * Double(frame) / Double(rate)) * amplitude)
+            if tone.channel != "right" { samples[frame * 2] = value }
+            if tone.channel != "left" { samples[frame * 2 + 1] = value }
+        }
+        return wav(samples, rate: rate, channels: 2)
+    }
+
+    /// Interleaved 16-bit PCM samples as a WAV file.
+    private static func wav(_ samples: [Int16], rate: Int, channels: Int) -> Data {
+        let byteCount = samples.count * 2
         var data = Data()
         func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + count * 2))
-        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
-        append(UInt32(rate)); append(UInt32(rate * 2)); append(UInt16(2)); append(UInt16(16))
-        data.append(contentsOf: Array("data".utf8)); append(UInt32(count * 2))
+        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + byteCount))
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(channels))
+        append(UInt32(rate)); append(UInt32(rate * channels * 2)); append(UInt16(channels * 2)); append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8)); append(UInt32(byteCount))
         samples.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
     }

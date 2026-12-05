@@ -417,48 +417,59 @@ public final class AudioPlaybackEngine {
         playerNode(for: activePlaybackDeck)
     }
 
-    // MARK: - Live Audio Tap
+    // MARK: - Live Audio Capture
 
     /// Receives mixed output while a visualizer is on screen.
     private var liveAudioFeed: LiveAudioFeed?
-    /// The output unit the feed's render notification is attached to.
-    private var liveAudioUnit: AudioUnit?
+    /// Registered as a render notification on the output unit while capturing. Both decks and
+    /// AutoMix pass through the main mixer into that unit, so it sees exactly what is played.
+    private var liveAudioWriter: LiveAudioFeed.Writer?
 
-    /// Copies each render cycle the output unit delivers into the `LiveAudioFeed` passed as `refCon`.
-    private static let liveAudioRenderNotify: AURenderCallback = { refCon, flags, timeStamp, bus, frameCount, ioData in
-        guard flags.pointee.contains(.unitRenderAction_PostRender), bus == 0, let ioData else { return noErr }
-        let feed = Unmanaged<LiveAudioFeed>.fromOpaque(refCon).takeUnretainedValue()
-        let hostTime = timeStamp.pointee.mFlags.contains(.hostTimeValid) ? timeStamp.pointee.mHostTime : nil
-        feed.ingest(UnsafeMutableAudioBufferListPointer(ioData), frameCount: Int(frameCount), hostTime: hostTime)
-        return noErr
-    }
-
-    /// Feeds each output render cycle to `feed`, or stops when nil. A mixer tap would deliver
-    /// 100 ms chunks, too coarse to keep visuals on the beat.
+    /// Captures the output unit's rendered audio into `feed`, or stops capturing when nil.
     func setLiveAudioFeed(_ feed: LiveAudioFeed?) {
-        if let unit = liveAudioUnit, let current = liveAudioFeed {
-            AudioUnitRemoveRenderNotify(unit, Self.liveAudioRenderNotify, Unmanaged.passUnretained(current).toOpaque())
-        }
-        liveAudioUnit = nil
+        removeLiveAudioWriter()
         liveAudioFeed = feed
         guard let feed else { return }
-        guard let unit = engine.outputNode.audioUnit else {
-            EnsembleLogger.error("[AudioEngine] No output unit for the live audio feed")
+        guard let outputUnit = engine.outputNode.audioUnit else {
+            EnsembleLogger.error("[Visualizer] Live capture unavailable: the output node has no audio unit")
             return
         }
         #if os(macOS)
-        let latency = engine.outputNode.presentationLatency
+        feed.setOutputLatency(engine.outputNode.presentationLatency)
         #else
-        let latency = AVAudioSession.sharedInstance().outputLatency
+        feed.setOutputLatency(AVAudioSession.sharedInstance().outputLatency)
         #endif
-        // The render notification sees the output unit's device-side format.
-        feed.setOutput(sampleRate: engine.outputNode.outputFormat(forBus: 0).sampleRate, latency: latency)
-        let status = AudioUnitAddRenderNotify(unit, Self.liveAudioRenderNotify, Unmanaged.passUnretained(feed).toOpaque())
-        guard status == noErr else {
-            EnsembleLogger.error("[AudioEngine] Live audio feed render notification failed: \(status)")
+
+        var format = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        let formatStatus = AudioUnitGetProperty(outputUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, &size)
+        guard formatStatus == noErr, let writer = feed.makeWriter(format: format) else {
+            EnsembleLogger.error(
+                "[Visualizer] Live capture unavailable: output format status=\(formatStatus)"
+                + " flags=\(format.mFormatFlags) bits=\(format.mBitsPerChannel) channels=\(format.mChannelsPerFrame)"
+            )
             return
         }
-        liveAudioUnit = unit
+        let status = AudioUnitAddRenderNotify(outputUnit, LiveAudioFeed.renderNotify, Unmanaged.passUnretained(writer).toOpaque())
+        guard status == noErr else {
+            EnsembleLogger.error("[Visualizer] Live capture unavailable: render notify status=\(status)")
+            return
+        }
+        liveAudioWriter = writer
+        EnsembleLogger.debug(
+            "[Visualizer] Live capture on output unit: \(format.mSampleRate) Hz channels=\(writer.layout.channelCount)"
+            + " sample=\(writer.layout.sample) interleaved=\(writer.layout.isInterleaved)"
+        )
+    }
+
+    private func removeLiveAudioWriter() {
+        guard let writer = liveAudioWriter else { return }
+        liveAudioWriter = nil
+        if let outputUnit = engine.outputNode.audioUnit {
+            AudioUnitRemoveRenderNotify(outputUnit, LiveAudioFeed.renderNotify, Unmanaged.passUnretained(writer).toOpaque())
+        }
+        // A render already under way may call the old writer once more; keep it alive past that.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { withExtendedLifetime(writer) {} }
     }
 
     private func timePitchNode(for deck: PlaybackDeck) -> AVAudioUnitTimePitch {
@@ -556,7 +567,7 @@ public final class AudioPlaybackEngine {
     /// The engine stops itself on route change. The fixed processing graph stays connected;
     /// file sources are rescheduled and streaming sources resume their existing pipeline.
     private func handleConfigurationChange() {
-        // The route's format and latency may have changed under the tap.
+        // The route's format and latency may have changed under the capture.
         setLiveAudioFeed(liveAudioFeed)
         if smartMixTransition != nil {
             cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
@@ -2653,6 +2664,7 @@ public final class AudioPlaybackEngine {
         playerNode.stop()
         smartMixPlayerNode.stop()
         engine.stop()
+        removeLiveAudioWriter()
     }
 }
 

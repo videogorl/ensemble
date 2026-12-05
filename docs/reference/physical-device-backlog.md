@@ -1423,38 +1423,14 @@ the SE's tracks all resolved to downloads or the stream cache, so a transcoded H
 
 Mac (Minibar, Release build 202611261513.2294, 2026-11-26): after relaunch, a first play of an uncached Plex transcoded HTTP
 track (`kind=transcodedHTTP seekable=false`), a seek 0.5 s in that restarted the stream (still transcoded HTTP), and a track
-change all showed the full Aurora. Keep the display awake when checking the Mac: with the display asleep the `MTKView` display
-link never fires, so Aurora freezes on its last paused frame and looks like the thin band.
+change all showed the full Aurora.
 
 Still owed on the iPhone 16 Pro / iPad:
 
 - A first play of a track with no local or cached file (Plex transcoded HTTP, `seekable=false`) after relaunch shows the full
   Aurora, not the thin band; a seek that restarts the stream keeps it; the next track keeps it.
-- Aurora strength on a loud and a quiet track against the earlier build (the live gain was tuned on the SE only).
-- Locked-screen playback: the live tap stops while backgrounded and Aurora resumes on return.
+- Locked-screen playback: the live capture stops while backgrounded and Aurora resumes on return.
 - Mac: the visualizer and Aurora on together.
-
-## Aurora edges, minimum width and loud songs (2026-12-01, `t3/8603e417`)
-
-Checked offline on the Mac only. The real shader matches the approved look within 1/255. With 48 bands the glow reaches
-11.25% past each side of them (7.1% in Low Power Mode), inside the 12.5% margin; with 24 bands and all three layers (Macs
-with two cores) it reaches 20%, so a faint edge can remain there. The real analysis code, run on four loud Plex songs
-(-10.1 to -6.1 LUFS), dropped from 66-89% of on-screen levels at the ceiling to 0-1%, with 3.4 to 5.2 times the movement.
-Felicity tried the changes up to `3af3b535` and liked them.
-
-After that, the width limit rose from 900 to 1080 pt, large screens went from 48 to 60 bands (phones keep 48), and the
-attack time dropped from 30 to 15 ms. Offline, Aurora reaches 80% of a short burst's height in 43 ms instead of 69 ms,
-and 60 updates a second was no faster. On Minibar, a Retina Mac surface takes 5.15 ms of GPU time a frame, up from
-3.60 ms. With 60 bands the glow reaches 9.4% past each side. These later changes haven't been seen in the running app.
-
-- iPad: scrolling, heat and battery with Aurora on at the new width and band count.
-- Beats look quicker but don't flicker, on both a loud and a quiet song.
-- Mac and iPad, content area wider than about 1,350 pt: both edges of Aurora fade out with no straight cut, with the
-  sidebar open and closed. Aurora stays centered on the mini player and never draws over the sidebar.
-- iPhone, and a Mac or iPad content area narrower than 480 pt: Aurora is cropped evenly on both sides, not squeezed.
-- A loud song keeps moving, and a long loud section settles over a few seconds without visible pumping. A quiet song
-  looks the same as before. Check a loud-to-quiet track change too.
-- Apple TV and external display: Aurora is still centered, and its edges fade out.
 
 ## Save Queue as Playlist and Mac history order (2026-11-28, `test/queue-save-playlist`)
 
@@ -2379,13 +2355,63 @@ already in. Measured the same way:
 - Mac: 22 ms (18–26 ms per window). App CPU stayed at about 17% at 30 and at 60 fps.
 - iPhone SE: 16 ms (10–28 ms), a steady 60 fps over 97 s, with no thermal or Low Power lines.
 
-On the Mac, 60 fps alone gave 50 ms and a 5 ms attack only 2 ms more, so the attack stays at 15 ms. Owed:
+On the Mac, 60 fps alone gave 50 ms and a 5 ms attack only 2 ms more, so the attack stays at 15 ms.
 
-- iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on at 60 fps.
-- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload at 60 fps (see known-issues).
+That curtain renderer has since been replaced by the stereo glow (next section), which keeps this capture path and
+analyses on its own row ticks, so the 60 fps and Aurora-delay figures above describe the old Aurora only. The
+classic visualizer reads the same feed, with its window ending at the sample being heard. Still owed:
 
-- Mac, by eye and ear: Aurora moves with each guitar strum in that song, not after it.
-- Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large.
-- Mac and iPhone: the classic Now Playing visualizer stays on the beat (it reads the same feed; only Aurora was measured).
-- Mac and iPhone: switching output mid-song (speakers to headphones) keeps both visuals moving and on the beat.
+- Mac and iPhone: the classic Now Playing visualizer stays on the beat (only Aurora was measured).
+- Mac and iPhone: switching output mid-song (speakers to headphones) keeps the classic visualizer moving and on the
+  beat.
+- Felicity, not an agent: Bluetooth headphones on the iPhone, where output latency is large, for both visuals.
+- iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on.
+- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload (see known-issues).
 - A physical Apple TV over HDMI; only the simulator ran.
+
+## Stereo glow Aurora (research/zune-aurora-reverse-engineering)
+
+Aurora is now only the Zune-style stereo glow; the old curtain renderer and its debug switch are gone. Base heights are
+180 pt on phones, 136 pt on iPad, Mac and external display, and 220 pt on Apple TV (the tallest tile reaches 1.5 times
+that). The bottom row is the accent colour and the top row the accent turned 35°; Pink and Orange accents are Zune's.
+Capture moved from the main-mixer tap (100 ms chunks, read one chunk behind) to a render notification on the output
+unit, and each row tick analyses a window starting at the audible playhead. On the Mac's built-in output (48 kHz,
+1.25 ms reported latency) a standalone run of the real writer measured 13 to 23 ms of lookahead and a window centre
+-8 to +2 ms from the playhead, against about -121 ms before (plus up to 33 ms from the old 30 Hz timer). Tone checks
+on a tvOS simulator covered tile positions, the stereo split and level heights. Owed on the iPhone and iPad with real
+music:
+
+- The glow shows on every Aurora surface (tab overlay, Now Playing sheet, root backdrop, StageFlow, external display)
+  at the new heights without covering controls badly or clipping; the iPhone SE is the tightest screen. On a real
+  Apple TV it reads as more than a thin band at 10 feet (it was one at the old 102 pt surface).
+- Mac and iPad, content area wider than about 1,350 pt: the bar stays centred on the mini player and never draws over
+  the sidebar. iPhone, and a Mac or iPad content area narrower than 480 pt: the glow is cropped evenly, not squeezed.
+- Left and right react separately on a hard-panned track; bass sits in the middle, treble at the edges.
+- Bottom row is the accent colour (the standout) and the top row its partner, in light and dark mode; Pink gives
+  Zune's pink and orange.
+- Pause settles the tiles to zero over about 0.3 s where the surface stays mounted (tvOS removes the surface at once).
+- Beats land with the sound on the built-in speaker; read the `Aurora timing` log (`agent-runtime-testing.md`) for
+  `windowCentre` and `lookahead` on the iPhone's speaker and on the Mac.
+- AirPlay and Bluetooth: the glow stays in time with the sound (`lookahead` should exceed 46 ms, so `windowCentre`
+  reads +23 ms as Zune's does).
+- A route change while Aurora shows (headphones in and out, AirPlay on and off) keeps the glow live, and AutoMix
+  transitions keep it live across both decks.
+- The live capture is a render notification on the output unit: confirm the `Live capture on output unit` log line
+  on the iPhone (sample format, channels, interleaving) and that no glitches or overloads appear while it runs.
+- CPU while playing on the iPhone SE with Aurora on.
+
+Fixes after the first iPhone check (a pause/resume flicker, a wrong first timing line on AirPlay, a glow that died on
+navigation). The feed no longer reads across a gap in rendering or a latency change, and never moves a window later
+into sound not yet heard (it shows nothing instead); the capture outlives its last surface by 3 s; each surface
+registers under its own ID. Covered by `StereoSpectrumAnalyzerTests` on the Mac; owed on the iPhone:
+
+- Resume after a pause, on the tab overlay and in Now Playing: the tiles rise from zero once, with no on, off, partial,
+  on flicker in the first 150 ms (compare `rec-pause.mp4` near 7.7 s).
+- AirPlay: the first `Aurora timing` line after capture starts, a route change, pause and resume, or a seek reads
+  `windowCentre` +17 to +23 ms and `outputLatency` near 2000 ms (never the speaker's 15 ms after switching to AirPlay);
+  after a resume or a real route change the glow stays at zero for about 2 s, until the sound comes back, and never
+  reacts ahead of it.
+- Switch tabs, push views inside a tab and open and close Now Playing on AirPlay: the glow never blanks or dies on the
+  new view, and Now Playing shows it on its first tick instead of after 2 s.
+- StageFlow (rotate to landscape on Albums, Songs or Playlists) shows the glow, and shows the classic visualizer instead
+  when the visualizer is on.

@@ -132,6 +132,13 @@ store comparisons: `ensemble://debug/sync?mode=full` (`syncAll`) or
 `?mode=incremental` (`syncAllIncremental`). The journey log records
 `syncStarted` and `syncFinished`.
 
+Aurora's audio timing is logged every 5 s while it analyses (debug level, subsystem
+`com.videogorl.ensemble`, category `core`): `[Visualizer] Aurora timing: windowCentre=+…ms
+newestSampleAge=+…ms lookahead=+…ms outputLatency=+…ms`. `windowCentre` is the analysis window's
+centre minus the audible playhead (Zune's is +23 ms at 44.1 kHz); `lookahead` is how far past the
+playhead the newest captured sample is. Read it with
+`log stream --level debug --predicate 'subsystem == "com.videogorl.ensemble" AND eventMessage CONTAINS "Aurora timing"'`.
+
 Start a background refresh without lldb (iOS Debug builds only):
 `ensemble://debug/background-refresh?budget=<s>&delay=<s>`. It runs
 the same handler as the system's `BGAppRefreshTask` (reschedule, handoff,
@@ -223,6 +230,9 @@ takes no app arguments).
   queue (Plex source key, so they carry Plex capabilities). A later account reload prunes them, because the source is
   not real, so do not return to the status screen while they play.
 - `-EnsembleTVOpenNowPlaying YES` opens Now Playing at launch, whatever is playing (the empty state when nothing is).
+- `-EnsembleTVSeedTone <Hz>[:both|left|right][:<dBFS>]` makes the seeded queue a steady 44.1 kHz stereo sine (default
+  `both` at -20 dBFS), for checking Aurora, for example `-EnsembleTVSeedTone 958:left:-20`. The simulator
+  plays it through the Mac's speakers.
 - `-ambientDelay <seconds>` overrides Ambient Mode After for that launch (it is the `@AppStorage` key).
 
 `EnsembleTVUITests` drives the Siri Remote with `XCUIRemote`: build with `build-for-testing` on the `EnsembleTV`

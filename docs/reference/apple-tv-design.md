@@ -43,10 +43,9 @@ Most of the hard parts already exist and carry over:
 - Playback is a plain `AVAudioEngine` graph with gapless and SmartMix
   (`AudioPlaybackEngine.swift`) [code]. Every API it uses exists on tvOS [doc].
 - The classic visualizer reads a main-mixer tap, runs a vDSP FFT and draws
-  with Metal (`LiveAudioFeed.swift`, `VisualizerMetalRenderer.swift`). Aurora
-  plays back precomputed frequency timelines through Metal with a `Canvas`
-  fallback. Both render at half pixel density, so a 4K TV costs about a
-  1080p fill [code].
+  with Metal (`LiveAudioFeed.swift`, `VisualizerMetalRenderer.swift`) at half
+  pixel density, so a 4K TV costs about a 1080p fill. Aurora is a Core
+  Animation stereo glow fed by the same live audio [code].
 - The wide Now Playing layout (`NowPlayingWidePanelLayout`) is already used
   by iPad, the Mac and the AirPlay external display. It is the starting point
   for a 10-foot layout [code].
@@ -168,7 +167,7 @@ device codes arrives.
   branch, with reordering through menu actions.
 - **Lyrics:** auto-scroll first; tap-to-seek on focusable lines later.
 - **Visualizers:** add a `.tvNowPlaying` consumer and a tvOS performance
-  tier. Aurora and the classic visualizer run at 60 fps.
+  tier. Measure the classic visualizer at 60 fps.
   Unknowns: thermals, blur compositing over the Metal view at 4K, and audio
   delay through HDMI or eARC, which `outputLatency` may not report.
 - Dark only, dismissed with the remote's Back button.

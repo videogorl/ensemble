@@ -151,7 +151,6 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var queue: [QueueItem] { get }
     var isShuffleEnabled: Bool { get }
     var repeatMode: RepeatMode { get }
-    var frequencyBands: [Double] { get }
     var isAutoplayEnabled: Bool { get }
     var currentTimePublisher: AnyPublisher<TimeInterval, Never> { get }
     var currentTimeValue: TimeInterval { get }
@@ -160,7 +159,9 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var bufferedProgressValue: Double { get }
     var bufferedProgressPublisher: AnyPublisher<Double, Never> { get }
     var waveformPublisher: AnyPublisher<[Double], Never> { get }
-    var frequencyBandsPublisher: AnyPublisher<[Double], Never> { get }
+    /// Aurora's band levels for the audio being heard now, analysed on each call; silent unless a
+    /// registered Aurora surface is visible in the foreground.
+    @MainActor func currentStereoSpectrumBands() -> StereoSpectrumBands
     func play(track: Track, context: PlaybackStartContext) async
     func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async
     func shufflePlay(tracks: [Track], context: PlaybackStartContext) async
@@ -199,8 +200,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     /// Used by SiriAffinityCoordinator after the server-side rating succeeds.
     func applyRatingLocally(track: Track, rating: Int) async
 
-    /// Register whether an aurora surface is currently onscreen.
-    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, isVisible: Bool)
+    /// Register whether the aurora surface `id` is currently onscreen.
+    @MainActor func setVisualizationConsumer(_ consumer: VisualizationConsumer, id: UUID, isVisible: Bool)
 
     /// Returns facts about the payload currently loaded by the audio engine.
     func currentPlaybackFileInfo() -> PlaybackFileInfo?
@@ -382,14 +383,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         set { snapshot.repeatMode = newValue }
     }
     @Published public internal(set) var waveformHeights: [Double] = []
-    /// Decoupled from @Published to avoid firing objectWillChange at 30Hz.
-    /// Views that need frequency data subscribe via frequencyBandsPublisher instead.
     lazy var liveBands = LiveFrequencyBands(feed: liveAudioFeed)
-    var frequencyBandsSubject: CurrentValueSubject<[Double], Never> { liveBands.subject }
-    public var frequencyBands: [Double] {
-        get { frequencyBandsSubject.value }
-        set { frequencyBandsSubject.send(newValue) }
-    }
 
     public internal(set) var isExternalPlaybackActive: Bool {
         get { snapshot.isExternalPlaybackActive }
@@ -466,8 +460,9 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         $waveformHeights.eraseToAnyPublisher()
     }
 
-    public var frequencyBandsPublisher: AnyPublisher<[Double], Never> {
-        frequencyBandsSubject.eraseToAnyPublisher()
+    @MainActor
+    public func currentStereoSpectrumBands() -> StereoSpectrumBands {
+        liveBands.stereoBands()
     }
 
     /// Returns the duration for the current track.
@@ -484,7 +479,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     /// The unified audio engine for all playback (replaces AVQueuePlayer)
     var audioEngine: AudioPlaybackEngine?
-    /// Live output for full-screen visualizers. The engine taps it only while it has readers.
+    /// Live output for visualizers. The engine captures into it only while it has readers.
     public let liveAudioFeed = LiveAudioFeed()
     let maxCachedFileURLs = 10
     /// Combine subscription for engine time updates

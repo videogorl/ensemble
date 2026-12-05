@@ -127,11 +127,9 @@ final class EnsembleUITests: XCTestCase {
         )
     }
 
-    func testAccentPalettePreservesTheExistingPinkColor() {
-        XCTAssertEqual(
-            AppAccentColor.pink.color,
-            Color(red: 1, green: 0, blue: 1)
-        )
+    func testPinkAndOrangeAccentsAreZunes() {
+        XCTAssertEqual(AppAccentColor.pink.color, Color(red: 238 / 255, green: 47 / 255, blue: 93 / 255))
+        XCTAssertEqual(AppAccentColor.orange.color, Color(red: 236 / 255, green: 105 / 255, blue: 34 / 255))
     }
 
     func testMediaHeaderArtworkIdentityIsSourceScopedAndTracksFallbackRelinking() throws {
