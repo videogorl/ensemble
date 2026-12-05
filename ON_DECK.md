@@ -1887,3 +1887,14 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the page can move on while the picker is open on macOS. Next step: give the picker a delegate and call the
   completion from `sharingServicePicker(_:didChoose:)`.
 
+
+## Confirmed: the mini player disappears after rotating out of StageFlow (2026-12-04)
+
+- Evidence: Felicity's iPhone 16 Pro, build 202612041647.0406 (`research/zune-aurora-reverse-engineering` at
+  f0406455), music playing over AirPlay. Rotating to landscape opens StageFlow; rotating back to portrait left the
+  tab view without its mini player. Switching away from the app and back restored it. Not reproduced by an agent, and
+  not known whether it predates f0406455, which changed StageFlow's background (shared backdrop view) and how
+  Aurora surfaces register.
+- Impact: no mini player, so no transport controls or way into Now Playing, until the app is backgrounded.
+- Next step: reproduce on a simulator by rotating in and out of StageFlow while playing, on f0406455 and on its
+  parent; check `rootChromeSuppressed` in `RootView`/`MainTabView` is cleared when StageFlow dismisses.
