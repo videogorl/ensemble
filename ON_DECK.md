@@ -793,7 +793,7 @@ gain per unit of work. Sizes are S, M or L.
 - **Artwork has its own resolved-image cache beside Nuke's** (`ArtworkLoader.swift`, 988
   lines, M). Next step: check whether Nuke's pipeline cache can hold the resolved images
   while keeping stable identity, offline fallback and targeted invalidation.
-- **Toasts use a separate window** (`ToastView.swift`, 588 lines, M/L) so they appear above
+- **Toasts use a separate window** (`ToastView.swift`, 514 lines, M/L) so they appear above
   sheets (commit `405ecc4f`). A root `.overlay` is simpler but hides toasts behind a sheet.
   Low gain unless that behaviour is relaxed.
 
@@ -1932,5 +1932,19 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   not known whether it predates f0406455, which changed StageFlow's background (shared backdrop view) and how
   Aurora surfaces register.
 - Impact: no mini player, so no transport controls or way into Now Playing, until the app is backgrounded.
-- Next step: reproduce on a simulator by rotating in and out of StageFlow while playing, on f0406455 and on its
-  parent; check `rootChromeSuppressed` in `RootView`/`MainTabView` is cleared when StageFlow dismisses.
+- Not reproduced on a simulator (2026-12-06, iPhone 18 Pro, iOS 27.0, `fix/toast-layout-rotation`): eight
+  round trips into StageFlow on Playlists while playing over the speaker, both landscape sides, quick flips, and one
+  with a cover flipped open. The mini player came back each time. Untried: AirPlay, the Albums and Songs tabs, Aurora
+  on, a toast showing during the rotation.
+- Next step: on the iPhone, when it happens, export the session log and note the tab, the route and whether a cover
+  was open; on iOS 27 the mini player follows the selected tab's `adaptiveTabChrome` registration
+  (`RootNavigationViewModifiers.swift:9`), so log `RootChromeLayout.showsMiniPlayer` and its frame after rotation.
+
+## Suspected: Now Playing's accessibility tree empties once playback starts (2026-12-06)
+
+- Evidence: iPhone 18 Pro simulator, iOS 27.0, `831733d5`. Now Playing listed every control while paused; after tapping
+  Play (and dismissing a toast) Device MCP's `list_elements` returned only the application and one image for over 10 s,
+  while OCR showed the open Now Playing with time advancing (0:18). Closing Now Playing restored the full tree. Seen once.
+- Impact: VoiceOver users may lose Now Playing's controls during playback, and Device MCP or XCUITest can't drive it.
+- Next step: open Now Playing while playing with VoiceOver's Accessibility Inspector, toggle Aurora and the visualizer
+  to find which layer hides the tree.

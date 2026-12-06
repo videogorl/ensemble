@@ -2415,3 +2415,16 @@ registers under its own ID. Covered by `StereoSpectrumAnalyzerTests` on the Mac;
   new view, and Now Playing shows it on its first tick instead of after 2 s.
 - StageFlow (rotate to landscape on Albums, Songs or Playlists) shows the glow, and shows the classic visualizer instead
   when the visualizer is on.
+
+## Toasts at the top of the scene (fix/toast-layout-rotation, `831733d5`)
+
+Toasts are a text-fitting pill (at most 420 pt) under the status bar on iPhone and iPad and under the toolbar on the
+Mac; swiping up dismisses them. On the iPhone 18 Pro simulator (iOS 27.0) the toast measured 240 × 42 pt at y = 70,
+centred, over the tab view and in Now Playing, and `testToastOverlayInteractions` passed (swipe up dismisses, sideways
+does not, outside taps pass through, the toast stays above a sheet). Owed on the iPhone:
+
+- The toast clears the Dynamic Island on the iPhone 16 Pro and the status bar on the iPhone SE, in portrait and in
+  StageFlow landscape.
+- In Now Playing the toast covers the grabber for its few seconds; dragging the sheet down still works once it goes.
+- A long title with an action (the halt toast's Retry) wraps to two lines inside the pill and Retry stays tappable.
+- iPad in Split View and Slide Over: the pill centres in the app's window, not the screen.
