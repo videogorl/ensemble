@@ -939,7 +939,9 @@ public struct EnsembleUtilityRowLabel<Icon: View>: View {
 
     public var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            // Icons stop growing at the largest standard size so accessibility sizes give the text the width.
             icon
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             EnsembleUtilityTextStack(title, subtitle: subtitle)
                 #if !os(tvOS)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
