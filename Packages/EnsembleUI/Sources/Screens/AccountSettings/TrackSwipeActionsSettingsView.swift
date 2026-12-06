@@ -1,3 +1,4 @@
+import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
@@ -55,6 +56,25 @@ public struct TrackSwipeActionsSettingsView: View {
                 case .trailing: trailingSlots.move(fromOffsets: indices, toOffset: newOffset)
                 }
                 persistLayout()
+            }
+            #endif
+
+            #if os(macOS)
+            // Cards can't drag-reorder; swapping is the Mac's reorder for these two slots.
+            if slots.count == 2 {
+                SettingsButtonRow {
+                    switch edge {
+                    case .leading: leadingSlots.swapAt(0, 1)
+                    case .trailing: trailingSlots.swapAt(0, 1)
+                    }
+                    persistLayout()
+                } label: {
+                    EnsembleUtilityRowLabel(
+                        iconSystemName: "arrow.up.arrow.down",
+                        title: "Swap Order",
+                        iconColor: EnsembleDesign.Color.primaryText
+                    )
+                }
             }
             #endif
         }

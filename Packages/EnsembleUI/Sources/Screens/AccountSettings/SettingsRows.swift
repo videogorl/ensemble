@@ -54,6 +54,7 @@ struct SettingsScreen<Content: View>: View {
         } regularContent: {
             content
         }
+        .miniPlayerBottomSpacing()
     }
 }
 

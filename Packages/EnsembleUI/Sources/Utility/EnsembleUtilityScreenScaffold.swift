@@ -59,6 +59,8 @@ public struct EnsembleAdaptiveUtilityScaffold<CompactContent: View, RegularConte
         EnsembleUtilityScreenScaffold(title: title) {
             regularContent
         }
+        // Trailing switches keep toggle rows' icons and labels in the same columns as other rows.
+        .toggleStyle(.switch)
         .navigationTitle(title)
         #else
         compactContent

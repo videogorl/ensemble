@@ -6,12 +6,12 @@ import SwiftUI
 /// Rendered as an inset-grouped list on iOS and as quiet cards in the macOS window.
 public struct ProfileView: View {
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
     private var profileStore: UserProfileStore { dependencies.userProfileStore }
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     private var accountManager: AccountManager { dependencies.accountManager }
 
     @State private var showingPrivacyStorage = false
-    @State private var hasAppliedAutomationRoute = false
     @ScaledMetric(relativeTo: .body) private var avatarDimension: CGFloat = 60
 
     public init() {}
@@ -26,7 +26,10 @@ public struct ProfileView: View {
             .navigationDestination(isPresented: $showingPrivacyStorage) {
                 PrivacyStorageSettingsView()
             }
-            .onAppear(perform: applyAutomationRouteIfNeeded)
+            .onAppear(perform: applyStorageRouteIfNeeded)
+            .onChange(of: navigationCoordinator.pendingSettingsStorageRoute) { _ in
+                applyStorageRouteIfNeeded()
+            }
     }
 
     @ViewBuilder
@@ -140,10 +143,9 @@ public struct ProfileView: View {
     }
 
     private var sourcesSummary: String {
-        let enabledTypes = Set(accountManager.enabledSources().map(\.type))
-        let names = MusicSourceType.allCases.filter(enabledTypes.contains).map { type in
-            type == .plex ? "Plex" : "Apple Music"
-        }
+        var names: [String] = []
+        if !accountManager.plexAccounts.isEmpty { names.append("Plex") }
+        if accountManager.isAppleMusicEnabled { names.append("Apple Music") }
         return names.isEmpty ? "Add a music source" : names.joined(separator: " · ")
     }
 
@@ -203,7 +205,7 @@ public struct ProfileView: View {
     private var nowPlayingBackground: Binding<NowPlayingBackground> {
         Binding(
             get: {
-                if settingsManager.visualizerEnabled && NowPlayingVisualizer.isRendererAvailable {
+                if settingsManager.visualizerEnabled {
                     return .visualizer(settingsManager.visualizerStyle)
                 }
                 return settingsManager.auroraVisualizationEnabled ? .aurora : .artwork
@@ -229,10 +231,8 @@ public struct ProfileView: View {
             Picker(selection: nowPlayingBackground) {
                 Text("Artwork").tag(NowPlayingBackground.artwork)
                 Text("Aurora").tag(NowPlayingBackground.aurora)
-                if NowPlayingVisualizer.isRendererAvailable {
-                    ForEach(VisualizerStyle.allCases) { style in
-                        Text(style.title).tag(NowPlayingBackground.visualizer(style))
-                    }
+                ForEach(VisualizerStyle.allCases) { style in
+                    Text(style.title).tag(NowPlayingBackground.visualizer(style))
                 }
             } label: {
                 EnsembleUtilityRowLabel(
@@ -249,13 +249,10 @@ public struct ProfileView: View {
 
     // MARK: - Automation
 
-    /// `surface=profile-storage` opens the screen that holds the storage actions.
-    private func applyAutomationRouteIfNeeded() {
-        guard !hasAppliedAutomationRoute,
-              AutomationLaunchOptions.current.startSurface == .profileStorage
-        else { return }
-
-        hasAppliedAutomationRoute = true
+    /// `surface=profile-storage`, at launch or by deep link, pushes Privacy & Storage.
+    private func applyStorageRouteIfNeeded() {
+        guard navigationCoordinator.pendingSettingsStorageRoute else { return }
+        navigationCoordinator.pendingSettingsStorageRoute = false
         showingPrivacyStorage = true
         UserJourneyLogger.log(
             context: "automation",

@@ -5,6 +5,28 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: Mac Settings can't reopen when no main window is open (2026-12-06)
+
+- Evidence: Mac runtime check of the Settings redesign (Debug, 2b1c874d). After Cmd-W on the Settings window with
+  no "Home" window open, neither Cmd-, nor Ensemble > Settings… reopens it; once File > New Window opens a main
+  window, Cmd-, works. The app also launched showing only the Settings window. Not checked against the build before
+  the redesign, which only renamed the window, so this is probably older.
+- Impact: Settings is unreachable from the menu in a state that's easy to reach.
+- Next step: trace `NavigationCoordinator.openProfileFromActiveScene` and the Settings command: the window request
+  likely needs a scene's `openWindow`; open the window from the command itself (or an app-level `openWindow`) when
+  no scene coordinator is active.
+
+## Suspected: a failed Apple Music cleanup loses its retry once you leave the screen (2026-12-06)
+
+- Evidence: code review of the Settings redesign. `AppleMusicSourceDetailView` (in `ProfileView.swift`) calls
+  `setAppleMusicEnabled(false)` before `cleanupRemovedSource(.appleMusic)` finishes. If cleanup fails, the screen
+  shows "Tap Remove Source to retry", but going back removes the Apple Music row (it only shows while enabled), so
+  the retry is unreachable. Not reproduced; the behavior predates the redesign.
+- Impact: stale Apple Music rows can stay in the local library with no way to clear them except Clear All Library
+  Data.
+- Next step: force a cleanup failure with the debug failure injection, confirm, then keep a retry reachable (for
+  example a "Finish Removing Apple Music" row while cleanup is pending).
+
 ## Suspected: the Mac Settings card scaffold could be a native grouped Form (2026-12-06)
 
 - Evidence: the Settings redesign (`design/organize-profile-settings`) writes each screen once through
