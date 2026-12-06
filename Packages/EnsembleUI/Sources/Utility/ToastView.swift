@@ -7,39 +7,22 @@ import UIKit
 import AppKit
 #endif
 
-struct ToastLayout {
-    var bottomLimit: CGFloat?
-    var miniPlayerFrame: CGRect?
-}
-
-/// Unobstructed bottom edge and visible mini-player bounds in this scene.
-struct ToastLayoutPreference: PreferenceKey {
-    static let defaultValue = ToastLayout()
-
-    static func reduce(value: inout ToastLayout, nextValue: () -> ToastLayout) {
-        let next = nextValue()
-        if let bottomLimit = next.bottomLimit {
-            value.bottomLimit = value.bottomLimit.map { min($0, bottomLimit) } ?? bottomLimit
-        }
-        if let frame = next.miniPlayerFrame, !frame.isEmpty {
-            value.miniPlayerFrame = frame
-        }
-    }
-}
-
 public struct ToastHostView: View {
     let toastCenter: ToastCenter
     let horizontalPadding: CGFloat
     let bottomPadding: CGFloat
+    let maxBannerWidth: CGFloat?
 
     public init(
         toastCenter: ToastCenter,
         horizontalPadding: CGFloat = EnsembleScaffold.Toast.hostHorizontalPadding,
-        bottomPadding: CGFloat = EnsembleScaffold.Toast.hostBottomPadding
+        bottomPadding: CGFloat = EnsembleScaffold.Toast.hostBottomPadding,
+        maxBannerWidth: CGFloat? = nil
     ) {
         self.toastCenter = toastCenter
         self.horizontalPadding = horizontalPadding
         self.bottomPadding = bottomPadding
+        self.maxBannerWidth = maxBannerWidth
     }
 
     public var body: some View {
@@ -49,6 +32,7 @@ public struct ToastHostView: View {
                     toast: toast,
                     toastCenter: toastCenter
                 )
+                    .frame(maxWidth: maxBannerWidth)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.bottom, bottomPadding)
                     .transition(.opacity)
@@ -61,24 +45,11 @@ public struct ToastHostView: View {
 public extension View {
     @ViewBuilder
     func installGlobalToastWindow(toastCenter: ToastCenter) -> some View {
-        #if os(iOS)
-        overlayPreferenceValue(ToastLayoutPreference.self) { layout in
-            GlobalToastWindowHost(toastCenter: toastCenter, bottomLimit: layout.bottomLimit)
+        #if os(iOS) || os(macOS)
+        background {
+            GlobalToastWindowHost(toastCenter: toastCenter)
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
-        }
-        #elseif os(macOS)
-        overlayPreferenceValue(ToastLayoutPreference.self) { layout in
-            GeometryReader { geometry in
-                let rootFrame = geometry.frame(in: .global)
-                GlobalToastWindowHost(
-                    toastCenter: toastCenter,
-                    bottomInset: layout.bottomLimit.map { max(0, rootFrame.maxY - $0) } ?? 0,
-                    miniPlayerFrame: layout.miniPlayerFrame?.offsetBy(dx: -rootFrame.minX, dy: -rootFrame.minY)
-                )
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-            }
         }
         #else
         self
@@ -91,11 +62,9 @@ public extension View {
 public struct GlobalToastWindowHost: UIViewControllerRepresentable {
     @Environment(DependencyContainer.self) private var dependencies
     private let toastCenter: ToastCenter
-    private let bottomLimit: CGFloat?
 
-    public init(toastCenter: ToastCenter, bottomLimit: CGFloat? = nil) {
+    public init(toastCenter: ToastCenter) {
         self.toastCenter = toastCenter
-        self.bottomLimit = bottomLimit
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -112,15 +81,9 @@ public struct GlobalToastWindowHost: UIViewControllerRepresentable {
     }
 
     public func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        context.coordinator.toastCenter = toastCenter
-        context.coordinator.bottomLimit = bottomLimit
-        context.coordinator.contentWindow = uiViewController.view.window
-        context.coordinator.refreshRootView()
-
         if let probeView = uiViewController.view as? SceneProbeView {
             let coordinator = context.coordinator
             probeView.onSceneChange = { [weak coordinator] window in
-                coordinator?.contentWindow = window
                 coordinator?.attach(to: window?.windowScene)
             }
         }
@@ -141,10 +104,8 @@ public struct GlobalToastWindowHost: UIViewControllerRepresentable {
     }
 
     public final class Coordinator {
-        fileprivate var toastCenter: ToastCenter
+        private let toastCenter: ToastCenter
         private let dependencies: DependencyContainer
-        fileprivate var bottomLimit: CGFloat?
-        fileprivate weak var contentWindow: UIWindow?
         private var overlayWindow: PassthroughWindow?
         private weak var attachedScene: UIWindowScene?
 
@@ -158,11 +119,7 @@ public struct GlobalToastWindowHost: UIViewControllerRepresentable {
                 detach()
                 return
             }
-
-            if attachedScene === scene, overlayWindow != nil {
-                refreshRootView()
-                return
-            }
+            guard attachedScene !== scene || overlayWindow == nil else { return }
 
             detach()
             attachedScene = scene
@@ -171,9 +128,10 @@ public struct GlobalToastWindowHost: UIViewControllerRepresentable {
             window.backgroundColor = .clear
             window.windowLevel = .alert + 1
 
-            let host = UIHostingController(rootView: GlobalToastOverlayRootView(toastCenter: toastCenter, dependencies: dependencies, bottomLimit: bottomLimit, isSheetPresented: { [weak self] in
-                self?.contentWindow?.rootViewController?.presentedViewController != nil
-            }) { [weak window] frame in
+            let host = UIHostingController(rootView: GlobalToastOverlayRootView(
+                toastCenter: toastCenter,
+                dependencies: dependencies
+            ) { [weak window] frame in
                 window?.toastFrame = frame
             })
             host.view.backgroundColor = .clear
@@ -181,16 +139,6 @@ public struct GlobalToastWindowHost: UIViewControllerRepresentable {
             window.isHidden = false
 
             overlayWindow = window
-        }
-
-        fileprivate func refreshRootView() {
-            guard let window = overlayWindow,
-                  let host = window.rootViewController as? UIHostingController<GlobalToastOverlayRootView> else { return }
-            host.rootView = GlobalToastOverlayRootView(toastCenter: toastCenter, dependencies: dependencies, bottomLimit: bottomLimit, isSheetPresented: { [weak self] in
-                self?.contentWindow?.rootViewController?.presentedViewController != nil
-            }) { [weak window] frame in
-                window?.toastFrame = frame
-            }
         }
 
         fileprivate func detach() {
@@ -226,28 +174,21 @@ private struct ToastFramePreference: PreferenceKey {
 private struct GlobalToastOverlayRootView: View {
     let toastCenter: ToastCenter
     let dependencies: DependencyContainer
-    let bottomLimit: CGFloat?
-    let isSheetPresented: () -> Bool
     let onToastFrameChange: (CGRect) -> Void
 
     var body: some View {
-        GeometryReader { geometry in
-            Color.clear
-                .overlay(alignment: .bottom) {
-                    ToastHostView(
-                        toastCenter: toastCenter,
-                        horizontalPadding: EnsembleScaffold.Toast.globalHorizontalPadding,
-                        bottomPadding: max(
-                            0,
-                            isSheetPresented() ? 0 : bottomLimit.map { geometry.frame(in: .global).maxY - $0 } ?? 0
-                        ) + EnsembleScaffold.Toast.hostBottomPadding
-                    )
-                }
-        }
+        // Pinned under the status bar, so it never depends on the scene's bottom chrome.
+        ToastHostView(
+            toastCenter: toastCenter,
+            horizontalPadding: EnsembleScaffold.Toast.globalHorizontalPadding,
+            bottomPadding: 0,
+            maxBannerWidth: EnsembleScaffold.Toast.maxBannerWidth
+        )
+        .padding(.top, EnsembleScaffold.Toast.hostTopPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onPreferenceChange(ToastFramePreference.self, perform: onToastFrameChange)
         .environment(dependencies)
     }
-
 }
 #endif
 
@@ -256,13 +197,9 @@ private struct GlobalToastOverlayRootView: View {
 public struct GlobalToastWindowHost: NSViewRepresentable {
     @Environment(DependencyContainer.self) private var dependencies
     private let toastCenter: ToastCenter
-    private let bottomInset: CGFloat
-    private let miniPlayerFrame: CGRect?
 
-    public init(toastCenter: ToastCenter, bottomInset: CGFloat = 0, miniPlayerFrame: CGRect? = nil) {
+    public init(toastCenter: ToastCenter) {
         self.toastCenter = toastCenter
-        self.bottomInset = bottomInset
-        self.miniPlayerFrame = miniPlayerFrame
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -274,8 +211,6 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.miniPlayerFrame = miniPlayerFrame
-        context.coordinator.update(toastCenter: toastCenter, bottomInset: bottomInset)
         context.coordinator.attach(to: nsView.window)
         (nsView as? SceneProbeView)?.onWindowChange = { [weak coordinator = context.coordinator] window in
             coordinator?.attach(to: window)
@@ -297,24 +232,17 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
 
     @MainActor
     public final class Coordinator {
-        fileprivate var toastCenter: ToastCenter
+        private let toastCenter: ToastCenter
         private let dependencies: DependencyContainer
-        fileprivate var bottomInset: CGFloat = 0
-        fileprivate var miniPlayerFrame: CGRect?
         private weak var contentWindow: NSWindow?
         private weak var targetWindow: NSWindow?
-        private var hostingView: NSHostingView<MacToastOverlayRootView>?
+        // A controller, because only it can measure the banner against a width limit.
+        private var hosting: NSHostingController<MacToastOverlayRootView>?
         private var observerTokens: [NSObjectProtocol] = []
 
         fileprivate init(toastCenter: ToastCenter, dependencies: DependencyContainer) {
             self.toastCenter = toastCenter
             self.dependencies = dependencies
-        }
-
-        fileprivate func update(toastCenter: ToastCenter, bottomInset: CGFloat) {
-            self.toastCenter = toastCenter
-            self.bottomInset = bottomInset
-            refreshOverlay()
         }
 
         fileprivate func attach(to window: NSWindow?) {
@@ -376,78 +304,71 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
                 return
             }
 
-            let width = toastWidth(in: contentView, window: target)
             if targetWindow !== target {
-                hostingView?.removeFromSuperview()
+                hosting?.view.removeFromSuperview()
                 targetWindow = target
             }
 
-            let hostingView = hostingView ?? NSHostingView(rootView: toastRootView(width: width))
-            hostingView.wantsLayer = true
-            hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+            let hosting = hosting ?? NSHostingController(
+                rootView: MacToastOverlayRootView(toastCenter: toastCenter, dependencies: dependencies)
+            )
+            hosting.sizingOptions = []
+            hosting.view.wantsLayer = true
+            hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
             let overlaySuperview = contentView.superview ?? contentView
-            if hostingView.superview !== overlaySuperview {
-                hostingView.removeFromSuperview()
-                overlaySuperview.addSubview(hostingView, positioned: .above, relativeTo: nil)
+            if hosting.view.superview !== overlaySuperview {
+                hosting.view.removeFromSuperview()
+                overlaySuperview.addSubview(hosting.view, positioned: .above, relativeTo: nil)
             }
-            self.hostingView = hostingView
+            self.hosting = hosting
 
             layoutOverlay()
         }
 
-        private func toastRootView(width: CGFloat) -> MacToastOverlayRootView {
-            MacToastOverlayRootView(toastCenter: toastCenter, dependencies: dependencies, width: width)
-        }
-
-        private func toastWidth(in contentView: NSView, window: NSWindow) -> CGFloat {
-            let availableWidth = max(0, contentView.bounds.width - 2 * EnsembleScaffold.Toast.globalHorizontalPadding)
-            if window === contentWindow, let miniPlayerFrame {
-                return min(miniPlayerFrame.width, contentView.bounds.width)
-            }
-            return availableWidth
+        private func toastWidth(in contentView: NSView) -> CGFloat {
+            min(
+                EnsembleScaffold.Toast.maxBannerWidth,
+                max(0, contentView.bounds.width - 2 * EnsembleScaffold.Toast.globalHorizontalPadding)
+            )
         }
 
         private func layoutOverlay() {
-            guard let contentWindow,
-                  let target = targetWindow,
+            guard let target = targetWindow,
                   let contentView = target.contentView,
-                  let hostingView else {
-                hostingView?.isHidden = true
+                  let hosting else {
+                hosting?.view.isHidden = true
                 return
             }
 
-            let width = toastWidth(in: contentView, window: target)
+            let width = toastWidth(in: contentView)
             guard width > 0, toastCenter.currentToast != nil else {
-                hostingView.isHidden = true
+                hosting.view.isHidden = true
                 return
             }
 
-            hostingView.rootView = toastRootView(width: width)
-            hostingView.layoutSubtreeIfNeeded()
-            let size = hostingView.fittingSize
-            guard size.height > 0 else {
-                hostingView.isHidden = true
+            let size = hosting.sizeThatFits(in: NSSize(width: width, height: contentView.bounds.height))
+            guard size.width > 0, size.height > 0 else {
+                hosting.view.isHidden = true
                 return
             }
 
-            let isShowingSheet = target !== contentWindow
-            let chromeInset = isShowingSheet ? 0 : bottomInset
-            let bottomOffset = min(
-                max(0, chromeInset),
+            // Below the toolbar, which a full-size content view reports as its top safe area.
+            let topOffset = min(
+                contentView.safeAreaInsets.top + EnsembleScaffold.Toast.hostTopPadding,
                 max(0, contentView.bounds.height - size.height)
-            ) + EnsembleScaffold.Toast.hostBottomPadding
+            )
             let originY = contentView.isFlipped
-                ? contentView.bounds.maxY - bottomOffset - size.height
-                : contentView.bounds.minY + bottomOffset
+                ? contentView.bounds.minY + topOffset
+                : contentView.bounds.maxY - topOffset - size.height
             let bannerRect = NSRect(
-                x: (isShowingSheet ? contentView.bounds.midX : miniPlayerFrame?.midX ?? contentView.bounds.midX) - size.width / 2,
+                x: contentView.bounds.midX - size.width / 2,
                 y: originY,
                 width: size.width,
                 height: size.height
             )
             let overlaySuperview = contentView.superview ?? contentView
-            hostingView.frame = contentView.convert(bannerRect, to: overlaySuperview)
-            hostingView.isHidden = !(target.isVisible && isActiveWindow(target))
+            hosting.view.frame = contentView.convert(bannerRect, to: overlaySuperview)
+            hosting.view.isHidden = !(target.isVisible && isActiveWindow(target))
         }
 
         private func activeWindow(from window: NSWindow) -> NSWindow {
@@ -465,8 +386,8 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
         }
 
         private func detachOverlay() {
-            hostingView?.removeFromSuperview()
-            hostingView = nil
+            hosting?.view.removeFromSuperview()
+            hosting = nil
             targetWindow = nil
         }
 
@@ -481,12 +402,9 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
 private struct MacToastOverlayRootView: View {
     let toastCenter: ToastCenter
     let dependencies: DependencyContainer
-    let width: CGFloat
 
     var body: some View {
         ToastHostView(toastCenter: toastCenter, horizontalPadding: 0, bottomPadding: 0)
-            .frame(width: width)
-            .fixedSize(horizontal: false, vertical: true)
             .environment(dependencies)
     }
 }
@@ -524,7 +442,9 @@ public struct ToastBannerView: View {
                 }
             }
 
-            Spacer(minLength: EnsembleScaffold.Toast.trailingSpacerMinLength)
+            #if os(tvOS)
+            Spacer(minLength: EnsembleScaffold.Toast.actionLeadingSpacing)
+            #endif
 
             if let action = toast.action {
                 Button(action.title) {
@@ -533,6 +453,9 @@ public struct ToastBannerView: View {
                 .font(EnsembleDesign.Typography.toastAction)
                 .foregroundColor(accentColor)
                 .accessibilityIdentifier("toast.action")
+                #if !os(tvOS)
+                .padding(.leading, EnsembleScaffold.Toast.actionLeadingSpacing)
+                #endif
             }
         }
         .padding(.horizontal, EnsembleScaffold.Toast.horizontalPadding)
@@ -568,8 +491,9 @@ public struct ToastBannerView: View {
         }
     }
 
+    /// Toasts sit at the top of the scene, so they leave upward.
     static func shouldDismiss(for translation: CGSize) -> Bool {
-        translation.width <= -50 && abs(translation.width) > abs(translation.height)
+        translation.height <= -30 && abs(translation.height) > abs(translation.width)
     }
 
     private var iconColor: Color {

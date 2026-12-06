@@ -58,10 +58,12 @@ public enum EnsembleScaffold {
     public enum Toast {
         public static let iconTextSpacing: CGFloat = 10
         public static let textSpacing = EnsembleDesign.Spacing.xxs
-        public static let trailingSpacerMinLength = EnsembleDesign.Spacing.sm
+        public static let actionLeadingSpacing = EnsembleDesign.Spacing.sm
         public static let hostHorizontalPadding = EnsembleDesign.Spacing.lg
         public static let hostBottomPadding = EnsembleDesign.Spacing.lg
+        public static let hostTopPadding = EnsembleDesign.Spacing.sm
         public static let globalHorizontalPadding = EnsembleDesign.Spacing.xl
+        public static let maxBannerWidth: CGFloat = 420
         public static let horizontalPadding: CGFloat = 14
         public static let verticalPadding = EnsembleDesign.Spacing.md
         public static let borderOpacity = 0.4

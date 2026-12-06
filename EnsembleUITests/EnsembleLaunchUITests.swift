@@ -20,18 +20,18 @@ final class EnsembleLaunchUITests: XCTestCase {
         let coveredPoint = app.coordinate(withNormalizedOffset: .zero).withOffset(
             CGVector(dx: banner.frame.midX, dy: banner.frame.midY)
         )
-        toast.swipeRight()
-        XCTAssertTrue(toast.exists, "Right swipe must not dismiss the toast")
+        toast.swipeLeft()
+        XCTAssertTrue(toast.exists, "Sideways swipe must not dismiss the toast")
         let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        before.name = "toast-before-left-swipe"
+        before.name = "toast-before-up-swipe"
         before.lifetime = .keepAlways
         add(before)
-        toast.swipeLeft()
-        XCTAssertTrue(toast.waitForNonExistence(timeout: 3), "Left swipe must dismiss the persistent toast")
+        toast.swipeUp()
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 3), "Up swipe must dismiss the persistent toast")
         XCTAssertTrue(app.staticTexts["No action"].exists, "Swiping must not invoke the action")
         XCTAssertTrue(app.staticTexts["Behind taps: 0"].exists)
         let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        after.name = "toast-after-left-swipe"
+        after.name = "toast-after-up-swipe"
         after.lifetime = .keepAlways
         add(after)
 

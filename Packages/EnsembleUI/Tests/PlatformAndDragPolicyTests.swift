@@ -2,13 +2,13 @@ import XCTest
 @testable import EnsembleUI
 
 final class PlatformAndDragPolicyTests: XCTestCase {
-    func testToastDismissalRequiresLeftwardHorizontalSwipe() {
+    func testToastDismissalRequiresUpwardVerticalSwipe() {
         for (translation, expected) in [
-            (CGSize(width: -50, height: 0), true),
-            (CGSize(width: -100, height: 40), true),
-            (CGSize(width: -49, height: 0), false),
-            (CGSize(width: 100, height: 0), false),
-            (CGSize(width: -50, height: 80), false),
+            (CGSize(width: 0, height: -30), true),
+            (CGSize(width: 20, height: -60), true),
+            (CGSize(width: 0, height: -29), false),
+            (CGSize(width: 0, height: 60), false),
+            (CGSize(width: -60, height: -30), false),
             (CGSize(width: -50, height: -50), false),
             (.zero, false)
         ] {

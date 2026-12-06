@@ -104,12 +104,6 @@ struct RootSceneLayerHost<Content: View>: View {
                         .offset(x: layout.frame.midX + layout.horizontalOffset - proxy.size.width / 2)
                     }
 
-                    Color.clear.preference(
-                        key: ToastLayoutPreference.self,
-                        value: ToastLayout(bottomLimit: layout.hasRenderableFrame
-                            ? proxy.frame(in: .global).minY + layout.frame.maxY - layout.bottomPadding
-                            : nil)
-                    )
                     rootMiniPlayerLayer(layout: layout)
                 }
             }

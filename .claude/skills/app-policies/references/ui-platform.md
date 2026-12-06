@@ -45,7 +45,8 @@
   autoplay. Unresolved links keep the current screen and offer a toast action
   that refreshes visible enabled libraries and retries the original link.
 - Toast bodies dismiss; explicit trailing buttons perform actions or navigation.
-  Toasts clear the current scene's chrome and remain usable above sheets.
+  Toasts sit at the top of the scene, below the status bar or toolbar, swipe up
+  to dismiss, and remain usable above sheets.
 - Get Info source selection keeps each merged playlist's metadata source-exact.
   Lyrics load on expansion without changing playback or Now Playing lyrics.
 - File/library info may expose Plex media paths only outside Demo Mode. It does

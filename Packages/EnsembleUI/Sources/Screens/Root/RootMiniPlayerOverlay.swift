@@ -34,14 +34,6 @@ struct RootMiniPlayerOverlay: View {
             .accentColor(accentColor)
             .frame(width: miniPlayerWidth)
             .fixedSize(horizontal: false, vertical: true)
-            .background {
-                GeometryReader { geometry in
-                    Color.clear.preference(
-                        key: ToastLayoutPreference.self,
-                        value: ToastLayout(bottomLimit: geometry.frame(in: .global).minY)
-                    )
-                }
-            }
             .frame(
                 width: layout.frame.width,
                 height: max(0, layout.frame.maxY - layout.bottomPadding),
