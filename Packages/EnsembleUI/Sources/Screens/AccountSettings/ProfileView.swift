@@ -53,7 +53,6 @@ public struct ProfileView: View {
         }
 
         SettingsSection("Appearance", footer: "Apple Music songs always show artwork.") {
-            // Preview card: follow-up
             accentColorRow
             nowPlayingBackgroundRow
         }
