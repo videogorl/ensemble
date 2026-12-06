@@ -45,9 +45,15 @@ public struct ToastHostView: View {
 public extension View {
     @ViewBuilder
     func installGlobalToastWindow(toastCenter: ToastCenter) -> some View {
-        #if os(iOS) || os(macOS)
+        #if os(iOS)
         background {
             GlobalToastWindowHost(toastCenter: toastCenter)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+        }
+        #elseif os(macOS)
+        background {
+            MacToastWindowInstaller(toastCenter: toastCenter)
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
         }
@@ -193,13 +199,26 @@ private struct GlobalToastOverlayRootView: View {
 #endif
 
 #if os(macOS)
+/// Reads the current toast in its own body, so a new toast re-lays out the overlay
+/// without invalidating the scene content around it.
+private struct MacToastWindowInstaller: View {
+    let toastCenter: ToastCenter
+
+    var body: some View {
+        GlobalToastWindowHost(toastCenter: toastCenter, toastID: toastCenter.currentToast?.id)
+    }
+}
+
 /// Installs a banner-sized overlay in the scene window, or its active sheet.
 public struct GlobalToastWindowHost: NSViewRepresentable {
     @Environment(DependencyContainer.self) private var dependencies
     private let toastCenter: ToastCenter
+    /// Changes with each toast, so SwiftUI calls `updateNSView` to size and show it.
+    private let toastID: UUID?
 
-    public init(toastCenter: ToastCenter) {
+    public init(toastCenter: ToastCenter, toastID: UUID?) {
         self.toastCenter = toastCenter
+        self.toastID = toastID
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -309,9 +328,7 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
                 targetWindow = target
             }
 
-            let hosting = hosting ?? NSHostingController(
-                rootView: MacToastOverlayRootView(toastCenter: toastCenter, dependencies: dependencies)
-            )
+            let hosting = hosting ?? NSHostingController(rootView: toastRootView())
             hosting.sizingOptions = []
             hosting.view.wantsLayer = true
             hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
@@ -323,6 +340,10 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
             self.hosting = hosting
 
             layoutOverlay()
+        }
+
+        private func toastRootView() -> MacToastOverlayRootView {
+            MacToastOverlayRootView(toast: toastCenter.currentToast, toastCenter: toastCenter, dependencies: dependencies)
         }
 
         private func toastWidth(in contentView: NSView) -> CGFloat {
@@ -346,6 +367,8 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
                 return
             }
 
+            // Hand the toast over directly: the hosted view has not observed the change yet.
+            hosting.rootView = toastRootView()
             let size = hosting.sizeThatFits(in: NSSize(width: width, height: contentView.bounds.height))
             guard size.width > 0, size.height > 0 else {
                 hosting.view.isHidden = true
@@ -400,12 +423,15 @@ public struct GlobalToastWindowHost: NSViewRepresentable {
 
 /// Hosted outside the SwiftUI tree, so it injects the container itself.
 private struct MacToastOverlayRootView: View {
+    let toast: ToastPayload?
     let toastCenter: ToastCenter
     let dependencies: DependencyContainer
 
     var body: some View {
-        ToastHostView(toastCenter: toastCenter, horizontalPadding: 0, bottomPadding: 0)
-            .environment(dependencies)
+        if let toast {
+            ToastBannerView(toast: toast, toastCenter: toastCenter)
+                .environment(dependencies)
+        }
     }
 }
 #endif
