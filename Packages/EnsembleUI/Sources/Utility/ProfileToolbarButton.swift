@@ -129,7 +129,7 @@ public struct ProfileToolbarButton: View {
         .buttonStyle(.plain)
         #endif
         .accessibilityIdentifier(AutomationIdentifiers.Sidebar.profileToolbar)
-        .accessibilityLabel("Profile")
+        .accessibilityLabel("Settings and Libraries")
         .help("Profile Focus")
     }
 

@@ -5,6 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Manage Downloads looks unfinished inside the Mac Settings window (2026-12-06)
+
+- Evidence: Settings › Privacy & Storage › Manage Downloads on macOS (Debug 202612061047.2201) pushes `DownloadManagerSettingsView`, which keeps its own `List`. Its footers are cut to one line with an ellipsis ("Applies to new downloads. Use Redownload at Current Quality on a d…"), "Allow Downloading on Cellular" is a checkbox with a divider that starts after the label, and "Original" is in a smaller font than the other sizes.
+- Impact: the one Settings screen that doesn't match the reorganized cards; the help text can't be read.
+- Next step: render it through `SettingsScreen`/`SettingsSection` like the other settings screens, which gives it the trailing switch and wrapping footers; recheck the Downloads window that also shows it.
+
 ## Suspected: Apple Music songs get a flat black Now Playing backdrop (2026-12-06)
 
 - Evidence: on Felicity's iPhone 16 Pro (`3e40c36b`, dark appearance), an Apple Music song ("Lighthouse") with
@@ -16,17 +22,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: Apple Music songs look broken in Now Playing whenever this happens.
 - Next step: play an Apple Music song with Background = Artwork, then Aurora, and check whether the blurred artwork
   appears; if not, trace `artworkProjection` for Apple Music artwork in `BlurredArtworkBackground`.
-
-## Suspected: Mac Settings can't reopen when no main window is open (2026-12-06)
-
-- Evidence: Mac runtime check of the Settings redesign (Debug, 2b1c874d). After Cmd-W on the Settings window with
-  no "Home" window open, neither Cmd-, nor Ensemble > Settings… reopens it; once File > New Window opens a main
-  window, Cmd-, works. The app also launched showing only the Settings window. Not checked against the build before
-  the redesign, which only renamed the window, so this is probably older.
-- Impact: Settings is unreachable from the menu in a state that's easy to reach.
-- Next step: trace `NavigationCoordinator.openProfileFromActiveScene` and the Settings command: the window request
-  likely needs a scene's `openWindow`; open the window from the command itself (or an app-level `openWindow`) when
-  no scene coordinator is active.
 
 ## Suspected: a failed Apple Music cleanup loses its retry once you leave the screen (2026-12-06)
 

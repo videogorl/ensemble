@@ -22,6 +22,12 @@ public enum DownloadError: Error, LocalizedError {
     }
 }
 
+/// Completed download size and song count for one library.
+public struct DownloadUsage: Sendable, Equatable {
+    public var size: Int64
+    public var count: Int
+}
+
 public protocol DownloadManagerProtocol: Sendable {
     func fetchDownloads() async throws -> [CDDownload]
     func repairDownloads() async throws
@@ -67,6 +73,10 @@ public protocol DownloadManagerProtocol: Sendable {
     func getLocalFilePath(forTrackRatingKey trackRatingKey: String, sourceCompositeKey: String) async throws -> String?
 
     func getTotalDownloadSize() async throws -> Int64
+
+    /// Completed download size and song count per library (`sourceCompositeKey`).
+    /// Downloads whose track or source key is missing are grouped under the empty key.
+    func downloadUsageBySource() async throws -> [String: DownloadUsage]
 
     /// Delete all download records for a given source, removing files on disk.
     func deleteDownloads(forSourceCompositeKey sourceCompositeKey: String) async throws
@@ -806,6 +816,34 @@ public final class DownloadManager: DownloadManagerProtocol, @unchecked Sendable
                     let downloads = try context.fetch(request)
                     let totalSize = downloads.reduce(0) { $0 + $1.fileSize }
                     continuation.resume(returning: totalSize)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func downloadUsageBySource() async throws -> [String: DownloadUsage] {
+        try await withCheckedThrowingContinuation { continuation in
+            coreDataStack.performBackgroundTask { context in
+                let request = CDDownload.fetchRequest()
+                request.predicate = NSPredicate(
+                    format: "status == %@ AND filePath != nil AND filePath != ''",
+                    CDDownload.Status.completed.rawValue
+                )
+                request.relationshipKeyPathsForPrefetching = ["track"]
+                request.fetchBatchSize = 200
+
+                do {
+                    var usage: [String: DownloadUsage] = [:]
+                    for download in try context.fetch(request) {
+                        let key = download.track?.sourceCompositeKey ?? ""
+                        var entry = usage[key] ?? DownloadUsage(size: 0, count: 0)
+                        entry.size += download.fileSize
+                        entry.count += 1
+                        usage[key] = entry
+                    }
+                    continuation.resume(returning: usage)
                 } catch {
                     continuation.resume(throwing: error)
                 }

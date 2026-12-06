@@ -144,14 +144,7 @@ struct EnsembleApp: App {
         .commands {
             // Settings shortcut (⌘,) — macOS app menu + iPadOS keyboard shortcut overlay
             CommandGroup(replacing: .appSettings) {
-                Button("Settings…") {
-                    guard EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut else { return }
-                    NavigationCoordinator.openProfileFromActiveScene(
-                        fallback: AppRoot.container.navigationCoordinator
-                    )
-                }
-                .keyboardShortcut(",", modifiers: .command)
-                .disabled(!EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut)
+                SettingsCommandButton()
             }
 
             #if os(iOS)
@@ -1329,3 +1322,24 @@ private struct ToastInteractionFixture: View {
     }
 }
 #endif
+
+/// The Settings… command. On macOS it opens the Settings window directly, so it works with no main window.
+private struct SettingsCommandButton: View {
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
+
+    var body: some View {
+        let isEnabled = EnsemblePlatformFeaturePolicy.currentCommandPolicy.providesSettingsShortcut
+        Button("Settings…") {
+            guard isEnabled else { return }
+            #if os(macOS)
+            openWindow(id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID)
+            #else
+            NavigationCoordinator.openProfileFromActiveScene(fallback: AppRoot.container.navigationCoordinator)
+            #endif
+        }
+        .keyboardShortcut(",", modifiers: .command)
+        .disabled(!isEnabled)
+    }
+}

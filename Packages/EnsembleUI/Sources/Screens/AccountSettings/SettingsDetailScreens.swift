@@ -1,5 +1,6 @@
 import EnsembleDesignTokens
 import EnsembleCore
+import EnsemblePersistence
 import SwiftUI
 
 // MARK: - Playback
@@ -87,16 +88,8 @@ struct PlaybackSettingsView: View {
                 }
                 #endif
             }
-        }
-    }
-}
 
-// MARK: - Gestures & Controls
-
-struct GesturesSettingsView: View {
-    var body: some View {
-        SettingsScreen(title: "Gestures & Controls") {
-            SettingsSection {
+            SettingsSection("Controls") {
                 SettingsNavigationRow {
                     TrackSwipeActionsSettingsView()
                 } label: {
@@ -134,6 +127,7 @@ struct PrivacyStorageSettingsView: View {
     @State private var showingClearListeningHistoryAlert = false
     @State private var showingClearDataAlert = false
     @State private var showingRemoveAllAccountsAlert = false
+    @State private var downloadUsage: [(sourceKey: String, usage: DownloadUsage)] = []
 
     var body: some View {
         SettingsScreen(title: "Privacy & Storage") {
@@ -164,29 +158,64 @@ struct PrivacyStorageSettingsView: View {
                 .accessibilityIdentifier(AutomationIdentifiers.Profile.clearListeningHistory)
             }
 
-            SettingsSection("Storage") {
+            SettingsSection(
+                "Storage",
+                footer: "Streaming Cache keeps recently played songs for quick replay. Ensemble trims it automatically."
+            ) {
+                SettingsRow { StorageUsageHeader(infos: cacheManager.cacheInfos) }
+
+                SettingsRow {
+                    StorageSizeLabel(category: .downloads, size: size(of: .downloads))
+                }
+
+                if downloadUsage.count > 1 {
+                    ForEach(downloadUsage, id: \.sourceKey) { usage in
+                        SettingsRow { downloadUsageLabel(usage) }
+                    }
+                }
+
+                #if !os(tvOS)
+                SettingsNavigationRow {
+                    DownloadManagerSettingsView(dependencies: dependencies)
+                } label: {
+                    EnsembleUtilityRowLabel(
+                        iconSystemName: EnsembleDesign.Icon.download,
+                        title: "Manage Downloads",
+                        iconColor: EnsembleDesign.Color.primaryText
+                    )
+                }
+                #endif
+
                 SettingsButtonRow {
                     showingClearArtworkCacheAlert = true
                 } label: {
-                    EnsembleUtilityRowLabel(
-                        iconSystemName: "photo.on.rectangle.angled",
+                    StorageSizeLabel(
+                        category: .artwork,
                         title: "Clear Artwork Cache…",
+                        size: size(of: .artwork),
                         iconColor: EnsembleDesign.Color.primaryText
                     )
                 }
                 .accessibilityIdentifier(AutomationIdentifiers.Profile.clearArtworkCache)
 
+                SettingsRow {
+                    StorageSizeLabel(category: .streamingCache, size: size(of: .streamingCache))
+                }
+
                 SettingsButtonRow(role: .destructive) {
                     showingClearDataAlert = true
                 } label: {
-                    EnsembleUtilityRowLabel(
-                        iconSystemName: EnsembleDesign.Icon.delete,
+                    StorageSizeLabel(
+                        category: .libraryData,
                         title: "Clear All Library Data…",
+                        size: size(of: .libraryData),
                         iconColor: EnsembleDesign.Color.destructive
                     )
                 }
                 .accessibilityIdentifier(AutomationIdentifiers.Profile.clearAllLibraryData)
+            }
 
+            SettingsSection("Accounts") {
                 SettingsButtonRow(role: .destructive) {
                     showingRemoveAllAccountsAlert = true
                 } label: {
@@ -199,6 +228,7 @@ struct PrivacyStorageSettingsView: View {
                 .accessibilityIdentifier(AutomationIdentifiers.Profile.removeAllAccounts)
             }
         }
+        .task { await refreshStorage() }
         .alert("Clear Artwork Cache", isPresented: $showingClearArtworkCacheAlert) {
             Button("Cancel", role: .cancel) {}
             Button("Clear Artwork Cache", role: .destructive) {
@@ -224,6 +254,7 @@ struct PrivacyStorageSettingsView: View {
                     } catch {
                         EnsembleLogger.debug("PrivacyStorageSettingsView: failed to clear all library data: \(error.localizedDescription)")
                     }
+                    await refreshStorage()
                 }
             }
         } message: {
@@ -236,6 +267,43 @@ struct PrivacyStorageSettingsView: View {
             }
         } message: {
             Text("This removes every Plex account and clears synced library data, downloads, artwork, and playlists from this device.")
+        }
+    }
+
+    // MARK: - Storage
+
+    private func size(of category: StorageCategory) -> Int64? {
+        cacheManager.cacheInfos.isEmpty ? nil : category.size(in: cacheManager.cacheInfos)
+    }
+
+    private func refreshStorage() async {
+        await cacheManager.refreshCacheInfo()
+        do {
+            downloadUsage = try await cacheManager.downloadUsageBySource()
+                .map { (sourceKey: $0.key, usage: $0.value) }
+                .sorted { $0.usage.size > $1.usage.size }
+        } catch {
+            EnsembleLogger.debug("PrivacyStorageSettingsView: failed to read download usage: \(error.localizedDescription)")
+            downloadUsage = []
+        }
+    }
+
+    private func downloadUsageLabel(_ entry: (sourceKey: String, usage: DownloadUsage)) -> some View {
+        let presentation = accountManager.sourcePresentation(for: entry.sourceKey)
+        let songs = entry.usage.count == 1 ? "1 song" : "\(entry.usage.count) songs"
+        return HStack {
+            EnsembleUtilityRowLabel(
+                iconSystemName: EnsembleDesign.Icon.librarySelections,
+                title: presentation?.libraryName ?? "Other",
+                subtitle: presentation?.serverName,
+                iconColor: EnsembleDesign.Color.primaryText
+            )
+            Spacer()
+            VStack(alignment: .trailing) {
+                Text(MediaFormatters.fileBytes(entry.usage.size))
+                Text(songs).font(EnsembleDesign.Typography.rowSecondary)
+            }
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
         }
     }
 
@@ -268,6 +336,7 @@ struct PrivacyStorageSettingsView: View {
             } catch {
                 EnsembleLogger.debug("PrivacyStorageSettingsView: failed to clear cached data after removing all accounts: \(error.localizedDescription)")
             }
+            await refreshStorage()
         }
     }
 
@@ -306,11 +375,12 @@ struct PrivacyStorageSettingsView: View {
         Task {
             do {
                 try await cacheManager.clearArtworkCaches()
+                await refreshStorage()
                 await MainActor.run {
                     dependencies.toastCenter.show(
                         ToastPayload(
                             style: .success,
-                            iconSystemName: EnsembleDesign.Icon.paintPalette,
+                            iconSystemName: "photo.on.rectangle.angled",
                             title: "Artwork Cache Cleared",
                             message: "Artwork will reload as needed."
                         )
@@ -348,7 +418,7 @@ struct AboutSettingsView: View {
 
     var body: some View {
         SettingsScreen(title: "About & Help") {
-            SettingsSection(footer: aboutFooter) {
+            SettingsSection(footer: Self.trademarkNotice) {
                 SettingsRow {
                     HStack {
                         EnsembleUtilityRowLabel(
@@ -382,7 +452,7 @@ struct AboutSettingsView: View {
             }
 
             #if DEBUG
-            SettingsSection("Debug", footer: Self.trademarkNotice) {
+            SettingsSection("Debug") {
                 SettingsRow {
                     Toggle(isOn: Bindable(settingsManager).demoModeEnabled) {
                         EnsembleUtilityRowLabel(
@@ -426,14 +496,5 @@ struct AboutSettingsView: View {
             }
             #endif
         }
-    }
-
-    /// The trademark notice closes the screen: under the last section.
-    private var aboutFooter: String? {
-        #if DEBUG
-        nil
-        #else
-        Self.trademarkNotice
-        #endif
     }
 }

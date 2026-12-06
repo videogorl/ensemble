@@ -81,16 +81,6 @@ public struct ProfileView: View {
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
-
-            SettingsNavigationRow {
-                GesturesSettingsView()
-            } label: {
-                EnsembleUtilityRowLabel(
-                    iconSystemName: "hand.tap",
-                    title: "Gestures & Controls",
-                    iconColor: EnsembleDesign.Color.primaryText
-                )
-            }
         }
 
         SettingsSection {
@@ -148,10 +138,11 @@ public struct ProfileView: View {
     }
 
     private var sourcesSummary: String {
-        var names: [String] = []
-        if !accountManager.plexAccounts.isEmpty { names.append("Plex") }
-        if accountManager.isAppleMusicEnabled { names.append("Apple Music") }
-        return names.isEmpty ? "Add a music source" : names.joined(separator: " · ")
+        switch accountManager.enabledSources().count {
+        case 0: accountManager.hasAnySources ? "No libraries enabled" : "Add a music source"
+        case 1: "1 source"
+        case let count: "\(count) sources"
+        }
     }
 
     // MARK: - Appearance
@@ -236,8 +227,10 @@ public struct ProfileView: View {
             Picker(selection: nowPlayingBackground) {
                 Text("Artwork").tag(NowPlayingBackground.artwork)
                 Text("Aurora").tag(NowPlayingBackground.aurora)
-                ForEach(VisualizerStyle.allCases) { style in
-                    Text(style.title).tag(NowPlayingBackground.visualizer(style))
+                Section("Visualizer") {
+                    ForEach(VisualizerStyle.allCases) { style in
+                        Text(style.title).tag(NowPlayingBackground.visualizer(style))
+                    }
                 }
             } label: {
                 EnsembleUtilityRowLabel(

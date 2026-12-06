@@ -655,6 +655,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         func getTotalDownloadSize() async throws -> Int64 {
             0
         }
+        func downloadUsageBySource() async throws -> [String: DownloadUsage] { [:] }
 
         func deleteDownloads(forSourceCompositeKey _: String) async throws {}
         func deleteAllDownloads() async throws {}

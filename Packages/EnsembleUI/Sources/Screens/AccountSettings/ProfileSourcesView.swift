@@ -132,19 +132,6 @@ struct ProfileSourcesView: View {
             }
             #endif
 
-            if accountManager.enabledSources().count >= 2 {
-                SettingsNavigationRow {
-                    PreferredLibrariesView()
-                } label: {
-                    EnsembleUtilityRowLabel(
-                        iconSystemName: EnsembleDesign.Icon.librarySelections,
-                        title: "Preferred Libraries",
-                        subtitle: "Choose which copy Ensemble uses first",
-                        iconColor: EnsembleDesign.Color.primaryText
-                    )
-                }
-            }
-
             // Navigate within the settings sheet rather than opening a second sheet.
             // iOS doesn't allow stacking sheets — the add-account sheet won't appear
             // while the settings sheet is already presented.
@@ -173,6 +160,19 @@ struct ProfileSourcesView: View {
                     subtitle: "Combine copies found in more than one library",
                     iconColor: EnsembleDesign.Color.primaryText
                 )
+            }
+
+            if accountManager.enabledSources().count >= 2 {
+                SettingsNavigationRow {
+                    PreferredLibrariesView()
+                } label: {
+                    EnsembleUtilityRowLabel(
+                        iconSystemName: EnsembleDesign.Icon.librarySelections,
+                        title: "Preferred Libraries",
+                        subtitle: "Which library plays when a song is in more than one",
+                        iconColor: EnsembleDesign.Color.primaryText
+                    )
+                }
             }
 
             SettingsNavigationRow {

@@ -157,6 +157,12 @@ public final class CacheManager {
         totalCacheSize = infos.values.reduce(0) { $0 + $1.size }
     }
     
+    /// Completed download size and song count per library, keyed by `sourceCompositeKey`.
+    /// The empty key holds downloads whose track or library is unknown.
+    public func downloadUsageBySource() async throws -> [String: DownloadUsage] {
+        try await downloadManager.downloadUsageBySource()
+    }
+
     /// Clear artwork-only caches without deleting library metadata, downloads, lyrics, or account state.
     public func clearArtworkCaches() async throws {
         let before = try await cleanupSnapshot()

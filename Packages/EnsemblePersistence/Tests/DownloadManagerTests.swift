@@ -70,6 +70,22 @@ final class DownloadManagerTests: XCTestCase {
         XCTAssertEqual(row.quality, "original")
     }
 
+    func testDownloadUsageGroupsCompletedDownloadsBySource() async throws {
+        let stack = CoreDataStack.inMemory()
+        let repository = LibraryRepository(coreDataStack: stack)
+        let manager = DownloadManager(coreDataStack: stack)
+        for (key, source, size) in [("a1", sourceA, Int64(10)), ("a2", sourceA, 5), ("b1", sourceB, 7)] {
+            try await seedTrack(ratingKey: key, sourceCompositeKey: source, repository: repository)
+            let row = try await manager.createDownload(forTrackRatingKey: key, sourceCompositeKey: source, quality: "high")
+            try await manager.completeDownload(row.objectID, filePath: "\(key).mp3", fileSize: size, quality: "high")
+        }
+        try await seedTrack(ratingKey: "pending", sourceCompositeKey: sourceA, repository: repository)
+        _ = try await manager.createDownload(forTrackRatingKey: "pending", sourceCompositeKey: sourceA, quality: "high")
+
+        let usage = try await manager.downloadUsageBySource()
+        XCTAssertEqual(usage, [sourceA: DownloadUsage(size: 15, count: 2), sourceB: DownloadUsage(size: 7, count: 1)])
+    }
+
     func testDeferredDownloadDoesNotBlockTheNextTrack() async throws {
         let stack = CoreDataStack.inMemory()
         let repository = LibraryRepository(coreDataStack: stack)
