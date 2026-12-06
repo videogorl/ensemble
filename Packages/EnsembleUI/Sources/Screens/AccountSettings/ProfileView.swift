@@ -13,6 +13,7 @@ public struct ProfileView: View {
 
     @State private var showingPrivacyStorage = false
     @ScaledMetric(relativeTo: .body) private var avatarDimension: CGFloat = 60
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init() {}
 
@@ -55,7 +56,7 @@ public struct ProfileView: View {
             .accessibilityIdentifier("settings.profileAndSources")
         }
 
-        SettingsSection("Appearance", footer: "Apple Music songs always show artwork.") {
+        SettingsSection("Appearance", footer: "Shown behind Now Playing. Apple Music songs always show artwork.") {
             accentColorRow
             nowPlayingBackgroundRow
         }
@@ -118,7 +119,11 @@ public struct ProfileView: View {
     // MARK: - Profile
 
     private var profileRowLabel: some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+        // At accessibility text sizes the avatar sits above the text so the name gets the full width.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.rowSpacing))
+            : AnyLayout(HStackLayout(spacing: TrackListLayoutMetrics.rowInterItemSpacing))
+        return layout {
             ProfileAvatar(profileStore: profileStore, dimension: avatarDimension)
 
             VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.textSpacing) {
@@ -237,7 +242,7 @@ public struct ProfileView: View {
             } label: {
                 EnsembleUtilityRowLabel(
                     iconSystemName: EnsembleDesign.Icon.aurora,
-                    title: "Now Playing Background",
+                    title: "Background",
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
