@@ -56,7 +56,7 @@ public struct ProfileView: View {
             .accessibilityIdentifier("settings.profileAndSources")
         }
 
-        SettingsSection("Appearance", footer: "Shown behind Now Playing. Apple Music songs always show artwork.") {
+        SettingsSection("Appearance", footer: "Shown behind Now Playing. Apple Music songs don't show Aurora or visualizers.") {
             accentColorRow
             nowPlayingBackgroundRow
         }

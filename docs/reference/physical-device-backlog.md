@@ -2431,14 +2431,9 @@ does not, outside taps pass through, the toast stays above a sheet). Owed on the
 
 ## Settings reorganized (design/organize-profile-settings, 2026-12-06)
 
-The Profile panel became Settings: a short root (profile row, Appearance with accessible swatches and one Background
-picker, then links) and focused sub-screens. Checked on iPhone 17 Pro and iPad Pro 13" simulators (iOS 27, stats
-fixture) and the Mac Debug build. Owed on the iPhone, with a real library and a playing track:
+The iPhone 16 Pro check on `3e40c36b` passed the Background picker vs visualizer toggle, both Remove Account entry
+points and real-data layout (see `docs/investigations/2026-12-06-settings-reorganization-device-check.md`). Still owed:
 
-- Background picker vs the Now Playing visualizer button: pick Waves, open Now Playing (visualizer shows), turn it off
-  with the button (Aurora or artwork returns, matching what was chosen before), and Settings then shows Aurora or
-  Artwork. The fixture had no playable track, so this never ran.
-- Pick Aurora, then each visualizer style, on a playing Plex track; then play an Apple Music song: artwork shows.
-- Swipe-to-delete and the "Remove Account…" context menu on a real Plex row both reach the Remove Account alert
-  (Cancel only).
-- With the mini player showing a real track, the last rows of Privacy & Storage and About & Help scroll clear of it.
+- iPad, in the sidebar's Settings destination with a song playing: the last rows of Privacy & Storage and About & Help
+  scroll clear of the floating mini player. (The iPhone shows Settings as a sheet with no mini player.)
+- Each visualizer style (Battery, Bars) on a playing Plex song; only Waves was exercised.

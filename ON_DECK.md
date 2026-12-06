@@ -5,6 +5,18 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: Apple Music songs get a flat black Now Playing backdrop (2026-12-06)
+
+- Evidence: on Felicity's iPhone 16 Pro (`3e40c36b`, dark appearance), an Apple Music song ("Lighthouse") with
+  Background set to Waves showed a near-black backdrop with no artwork tint, while a Plex song's artwork backdrop was
+  tinted (`/private/tmp/claude-501/settings-device/04-nowplaying-waves.jpg` vs `06-visualizer-off.jpg`). Code path:
+  `NowPlayingViewportRoot` should fall back to `artworkBackdrop` (Apple Music has `supportsWaveform: false`), so the
+  blurred artwork may simply not be drawn for Apple Music. Not yet compared with Background = Artwork or Aurora on an
+  Apple Music song.
+- Impact: Apple Music songs look broken in Now Playing whenever this happens.
+- Next step: play an Apple Music song with Background = Artwork, then Aurora, and check whether the blurred artwork
+  appears; if not, trace `artworkProjection` for Apple Music artwork in `BlurredArtworkBackground`.
+
 ## Suspected: Mac Settings can't reopen when no main window is open (2026-12-06)
 
 - Evidence: Mac runtime check of the Settings redesign (Debug, 2b1c874d). After Cmd-W on the Settings window with
