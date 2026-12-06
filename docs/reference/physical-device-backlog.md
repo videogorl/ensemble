@@ -2437,3 +2437,11 @@ points and real-data layout (see `docs/investigations/2026-12-06-settings-reorga
 - iPad, in the sidebar's Settings destination with a song playing: the last rows of Privacy & Storage and About & Help
   scroll clear of the floating mini player. (The iPhone shows Settings as a sheet with no mini player.)
 - Each visualizer style (Battery, Bars) on a playing Plex song; only Waves was exercised.
+
+Added with the storage overview and Controls move (`69cfff85`), checked on the iPhone 17 Pro simulator and the Mac
+with fixture or real-but-empty downloads. Still owed on the iPhone 16 Pro:
+
+- Privacy & Storage with real downloads in two or more libraries: the per-library rows show the right library and
+  server names, and their sizes roughly add up to the Downloads row (that row measures the folder, the library rows add
+  up the size recorded for each download).
+- The storage numbers settle without a visible stall on a large library (sizes are read when the screen opens).
