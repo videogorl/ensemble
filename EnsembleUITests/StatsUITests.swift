@@ -287,7 +287,7 @@ final class StatsUITests: XCTestCase {
     }
 
     private func item8Empty() throws {
-        openLink("open?surface=profile")
+        openLink("open?surface=profile-storage")
         tapProfile("profile.listeningHistory.clear")
         let confirm = app.alerts.buttons["Clear Listening History"]
         check(confirm.waitForExistence(timeout: 10), "the Clear confirmation appears")

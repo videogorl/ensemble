@@ -11,7 +11,7 @@ enum NowPlayingVisualizer {
             && isRendererAvailable
     }
 
-    private static var isRendererAvailable: Bool {
+    static var isRendererAvailable: Bool {
         #if canImport(MetalKit)
         return VisualizerMetalRenderer.isAvailable
         #else

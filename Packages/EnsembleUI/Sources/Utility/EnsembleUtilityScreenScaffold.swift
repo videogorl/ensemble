@@ -96,6 +96,7 @@ public struct EnsembleUtilityCardSection<Content: View>: View {
             VStack(spacing: EnsembleDesign.Spacing.none) {
                 content
             }
+            .clipShape(RoundedRectangle(cornerRadius: EnsembleScaffold.UtilityScreen.cardCornerRadius, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: EnsembleScaffold.UtilityScreen.cardCornerRadius, style: .continuous)
                     .fill(EnsembleScaffold.UtilityScreen.cardBackground)

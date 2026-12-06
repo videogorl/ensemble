@@ -1618,10 +1618,13 @@ extension PhonePlaybackAcceptanceUITests {
 }
 
 extension PhonePlaybackAcceptanceUITests {
-    /// Check 6, first half: Profile > Music Sources > Apple Music > Remove Source, confirming the alert.
+    /// Check 6, first half: Settings > Profile & Sources > Apple Music > Remove Source, confirming the alert.
     /// Removes only Ensemble's Apple Music source and its local rows; Plex is untouched.
     func testM4a_RemoveAppleMusicSource() throws {
         launchEnsemble(surface: "profile", settle: 10)
+        let profileAndSources = app.descendants(matching: .any).matching(identifier: "settings.profileAndSources").firstMatch
+        XCTAssertTrue(profileAndSources.waitForExistence(timeout: 10), "No Profile & Sources row in Settings")
+        profileAndSources.tap()
         let row = app.cells.containing(.staticText, identifier: "Apple Music").firstMatch
         for _ in 0..<8 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .default); Thread.sleep(forTimeInterval: 0.6) }
         XCTAssertTrue(row.exists, "No Apple Music row in Music Sources")

@@ -10,69 +10,61 @@ public struct TrackSwipeActionsSettingsView: View {
     public init() {}
 
     public var body: some View {
-        List {
-            Section {
-                ForEach(Array(leadingSlots.enumerated()), id: \.offset) { index, _ in
-                    Picker("Slot \(index + 1)", selection: slotBinding(edge: .leading, index: index)) {
-                        Text("None").tag(Optional<TrackSwipeAction>.none)
-                        ForEach(TrackSwipeAction.allCases) { action in
-                            Text(action.title).tag(Optional(action))
-                        }
-                    }
-                    .id(slotID(edge: .leading, index: index))
-                }
-                .onMove { indices, newOffset in
-                    leadingSlots.move(fromOffsets: indices, toOffset: newOffset)
-                    persistLayout()
-                }
-            } header: {
-                Text("Leading Swipe")
-            } footer: {
-                Text("Slot 1 executes on full swipe.")
-            }
+        SettingsScreen(title: "Track Swipe Actions") {
+            slotSection("Swipe Right", edge: .leading, slots: leadingSlots)
+            slotSection("Swipe Left", edge: .trailing, slots: trailingSlots)
 
-            Section {
-                ForEach(Array(trailingSlots.enumerated()), id: \.offset) { index, _ in
-                    Picker("Slot \(index + 1)", selection: slotBinding(edge: .trailing, index: index)) {
-                        Text("None").tag(Optional<TrackSwipeAction>.none)
-                        ForEach(TrackSwipeAction.allCases) { action in
-                            Text(action.title).tag(Optional(action))
-                        }
-                    }
-                    .id(slotID(edge: .trailing, index: index))
-                }
-                .onMove { indices, newOffset in
-                    trailingSlots.move(fromOffsets: indices, toOffset: newOffset)
-                    persistLayout()
-                }
-            } header: {
-                Text("Trailing Swipe")
-            } footer: {
-                Text("Slot 1 executes on full swipe.")
-            }
-
-            Section {
-                Button("Reset to Defaults") {
+            SettingsSection {
+                SettingsButtonRow {
                     settingsManager.resetTrackSwipeLayoutToDefaults()
                     syncFromSettings()
+                } label: {
+                    Text("Reset to Defaults")
                 }
             }
         }
         #if os(iOS)
-        .listStyle(.insetGrouped)
-        #elseif os(macOS)
-        .listStyle(.inset)
-        #endif
-        .navigationTitle("Track Swipe Actions")
         .toolbar {
-            #if os(iOS)
             ToolbarItem(placement: .navigationBarTrailing) {
                 EditButton()
             }
-            #endif
         }
+        #endif
         .onAppear {
             syncFromSettings()
+        }
+    }
+
+    private func slotSection(_ title: String, edge: TrackSwipeEdge, slots: [TrackSwipeAction?]) -> some View {
+        SettingsSection(title) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { index, _ in
+                SettingsRow {
+                    Picker(slotTitle(index), selection: slotBinding(edge: edge, index: index)) {
+                        Text("None").tag(Optional<TrackSwipeAction>.none)
+                        ForEach(TrackSwipeAction.allCases) { action in
+                            Text(action.title).tag(Optional(action))
+                        }
+                    }
+                    .id(slotID(edge: edge, index: index))
+                }
+            }
+            #if os(iOS)
+            .onMove { indices, newOffset in
+                switch edge {
+                case .leading: leadingSlots.move(fromOffsets: indices, toOffset: newOffset)
+                case .trailing: trailingSlots.move(fromOffsets: indices, toOffset: newOffset)
+                }
+                persistLayout()
+            }
+            #endif
+        }
+    }
+
+    private func slotTitle(_ index: Int) -> String {
+        switch index {
+        case 0: return "Full Swipe"
+        case 1: return "Second Action"
+        default: return "Action \(index + 1)"
         }
     }
 

@@ -195,7 +195,7 @@ struct EnsembleApp: App {
             #endif
         }
         #if os(macOS)
-        Window("Profile", id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID) {
+        Window("Settings", id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID) {
             ProfilePresentationContainer()
                 .environment(AppRoot.container)
                 .environment(AppRoot.container.navigationCoordinator)
