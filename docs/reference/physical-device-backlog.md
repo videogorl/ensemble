@@ -2415,3 +2415,17 @@ registers under its own ID. Covered by `StereoSpectrumAnalyzerTests` on the Mac;
   new view, and Now Playing shows it on its first tick instead of after 2 s.
 - StageFlow (rotate to landscape on Albums, Songs or Playlists) shows the glow, and shows the classic visualizer instead
   when the visualizer is on.
+
+## Settings reorganized (design/organize-profile-settings, 2026-12-06)
+
+The Profile panel became Settings: a short root (profile row, Appearance with accessible swatches and one Background
+picker, then links) and focused sub-screens. Checked on iPhone 17 Pro and iPad Pro 13" simulators (iOS 27, stats
+fixture) and the Mac Debug build. Owed on the iPhone, with a real library and a playing track:
+
+- Background picker vs the Now Playing visualizer button: pick Waves, open Now Playing (visualizer shows), turn it off
+  with the button (Aurora or artwork returns, matching what was chosen before), and Settings then shows Aurora or
+  Artwork. The fixture had no playable track, so this never ran.
+- Pick Aurora, then each visualizer style, on a playing Plex track; then play an Apple Music song: artwork shows.
+- Swipe-to-delete and the "Remove Account…" context menu on a real Plex row both reach the Remove Account alert
+  (Cancel only).
+- With the mini player showing a real track, the last rows of Privacy & Storage and About & Help scroll clear of it.
