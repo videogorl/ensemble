@@ -5,6 +5,28 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the Mac Settings card scaffold could be a native grouped Form (2026-12-06)
+
+- Evidence: the Settings redesign (`design/organize-profile-settings`) writes each screen once through
+  `SettingsRows.swift`, which renders a `List` on iOS and hand-rolled cards (`EnsembleUtilityCardSection`,
+  `EnsembleUtilityCardRow`, a hover modifier, manual dividers via `Group(subviews:)`) on macOS. The older settings
+  sub-screens (Audio Quality, SmartMix, Merging, Connection Security) still carry two copies of their content
+  through `EnsembleAdaptiveUtilityScaffold`.
+- Impact: `Form { }.formStyle(.grouped)` on macOS draws the System Settings look with whole-row targets, trailing
+  switches, focus and hover for free, and would let iOS and Mac share one body with no card machinery. Felicity
+  chose to keep the current window for now, so this was not done.
+- Next step: prototype one sub-screen (Merging) as a grouped `Form` on macOS 15, compare it with the card version,
+  and propose removing the card path if it reads well.
+
+## Suspected: the Mac Settings sources list never shows Apple Music (2026-12-06)
+
+- Evidence: the Apple Music source row and its detail screen are inside `#if os(iOS)` (now in
+  `ProfileSourcesView.swift`), and the old Mac empty-sources footer keyed off `plexAccounts` rather than
+  `hasAnySources`. Found during the 2026-12-06 Settings critique; not checked against whether the Mac app can use
+  Apple Music at all.
+- Impact: if the Mac app syncs an Apple Music library, Settings gives no way to see its status or remove it.
+- Next step: check whether Apple Music is enabled as a source on macOS; if it is, drop the iOS-only guard.
+
 ## Idea from Felicity: one kind of playlist, with sharing switched on (2026-12-04)
 
 - Evidence: the playlist critique of 2026-12-04 (finding F1) found that creating a playlist asks where it lives:
