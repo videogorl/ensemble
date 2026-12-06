@@ -40,15 +40,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: prototype one sub-screen (Merging) as a grouped `Form` on macOS 15, compare it with the card version,
   and propose removing the card path if it reads well.
 
-## Suspected: the Mac Settings sources list never shows Apple Music (2026-12-06)
-
-- Evidence: the Apple Music source row and its detail screen are inside `#if os(iOS)` (now in
-  `ProfileSourcesView.swift`), and the old Mac empty-sources footer keyed off `plexAccounts` rather than
-  `hasAnySources`. Found during the 2026-12-06 Settings critique; not checked against whether the Mac app can use
-  Apple Music at all.
-- Impact: if the Mac app syncs an Apple Music library, Settings gives no way to see its status or remove it.
-- Next step: check whether Apple Music is enabled as a source on macOS; if it is, drop the iOS-only guard.
-
 ## Idea from Felicity: one kind of playlist, with sharing switched on (2026-12-04)
 
 - Evidence: the playlist critique of 2026-12-04 (finding F1) found that creating a playlist asks where it lives:
