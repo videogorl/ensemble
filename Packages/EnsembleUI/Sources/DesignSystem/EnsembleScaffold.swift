@@ -218,6 +218,7 @@ public enum EnsembleScaffold {
     public enum UtilityRow {
         public static let iconLaneWidth = EnsembleScaffold.AccountSetup.rowIconWidth
         public static let inlineIconWidth: CGFloat = 14
+        public static let sourceTileDimension: CGFloat = 30
         public static let chevronLaneWidth: CGFloat = 12
         public static let statusIconWidth: CGFloat = 24
         public static let compactArtworkDimension: CGFloat = 40
@@ -799,18 +800,20 @@ public struct EnsembleUtilitySectionHeader: View {
     }
 }
 
-/// Fixed-width icon lane used by profile/settings/downloads utility rows.
+/// Fixed-width icon lane used by profile/settings/downloads utility rows. The default lane
+/// scales with Dynamic Type; callers that pass an explicit width keep it fixed.
 public struct EnsembleUtilityIcon: View {
     private let systemName: String
     private let color: Color
     private let font: Font?
-    private let width: CGFloat
+    private let width: CGFloat?
+    @ScaledMetric(relativeTo: .body) private var scaledWidth = EnsembleScaffold.UtilityRow.iconLaneWidth
 
     public init(
         _ systemName: String,
         color: Color = EnsembleDesign.Color.accent,
         font: Font? = nil,
-        width: CGFloat = EnsembleScaffold.UtilityRow.iconLaneWidth
+        width: CGFloat? = nil
     ) {
         self.systemName = systemName
         self.color = color
@@ -822,7 +825,33 @@ public struct EnsembleUtilityIcon: View {
         Image(systemName: systemName)
             .font(font)
             .foregroundColor(color)
-            .frame(width: width)
+            .frame(width: width ?? scaledWidth)
+    }
+}
+
+/// A source brand tile centered in the same scaled icon lane as `EnsembleUtilityIcon`.
+public struct EnsembleUtilitySourceTile: View {
+    private let imageName: String
+    private let background: Color
+    private let inset: CGFloat
+    @ScaledMetric(relativeTo: .body) private var lane = EnsembleScaffold.UtilityRow.iconLaneWidth
+    @ScaledMetric(relativeTo: .body) private var tile = EnsembleScaffold.UtilityRow.sourceTileDimension
+
+    public init(imageName: String, background: Color = .clear, inset: CGFloat = 0) {
+        self.imageName = imageName
+        self.background = background
+        self.inset = inset
+    }
+
+    public var body: some View {
+        Image(imageName)
+            .resizable()
+            .scaledToFit()
+            .padding(inset)
+            .frame(width: tile, height: tile)
+            .background(background)
+            .clipShape(RoundedRectangle(cornerRadius: tile * 7 / 30, style: .continuous))
+            .frame(width: lane)
     }
 }
 
@@ -896,32 +925,43 @@ public struct EnsembleUtilityTextStack: View {
     }
 }
 
-/// Shared icon + title/subtitle row for lightweight settings and profile lists.
-public struct EnsembleUtilityRowLabel: View {
-    private let iconSystemName: String
+/// Shared icon + title/subtitle row for lightweight settings and profile lists. The icon is an
+/// SF Symbol by default; any view can fill the icon slot and is laid out in the same lane. On
+/// iOS lists the text column also anchors the row separator, so separators start at the label.
+public struct EnsembleUtilityRowLabel<Icon: View>: View {
+    private let icon: Icon
     private let title: String
     private let subtitle: String?
-    private let iconColor: Color
-    private let iconFont: Font?
 
-    public init(
+    public init(title: String, subtitle: String? = nil, @ViewBuilder icon: () -> Icon) {
+        self.icon = icon()
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    public var body: some View {
+        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            // Icons stop growing at the largest standard size so accessibility sizes give the text the width.
+            icon
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            EnsembleUtilityTextStack(title, subtitle: subtitle)
+                #if !os(tvOS)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                #endif
+        }
+    }
+}
+
+public extension EnsembleUtilityRowLabel where Icon == EnsembleUtilityIcon {
+    init(
         iconSystemName: String,
         title: String,
         subtitle: String? = nil,
         iconColor: Color = EnsembleDesign.Color.accent,
         iconFont: Font? = nil
     ) {
-        self.iconSystemName = iconSystemName
-        self.title = title
-        self.subtitle = subtitle
-        self.iconColor = iconColor
-        self.iconFont = iconFont
-    }
-
-    public var body: some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+        self.init(title: title, subtitle: subtitle) {
             EnsembleUtilityIcon(iconSystemName, color: iconColor, font: iconFont)
-            EnsembleUtilityTextStack(title, subtitle: subtitle)
         }
     }
 }

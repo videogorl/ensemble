@@ -8,25 +8,15 @@ import SwiftUI
 struct MusicSourceAccountRow: View {
     let sourceType: MusicSourceType
     let sourceName: String
-    let accountIdentifier: String
+    let subtitle: String?
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sourceName)
-                Text(accountIdentifier)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } icon: {
-            Image(sourceType == .plex ? "PlexSourceIcon" : "AppleMusicSourceIcon")
-                .resizable()
-                .scaledToFit()
-                .padding(sourceType == .plex ? 3 : 0)
-                .frame(width: 30, height: 30)
-                .background(sourceType == .plex ? Color.black : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .frame(width: EnsembleScaffold.UtilityRow.iconLaneWidth)
+        EnsembleUtilityRowLabel(title: sourceName, subtitle: subtitle) {
+            EnsembleUtilitySourceTile(
+                imageName: sourceType == .plex ? "PlexSourceIcon" : "AppleMusicSourceIcon",
+                background: sourceType == .plex ? .black : .clear,
+                inset: sourceType == .plex ? 3 : 0
+            )
         }
     }
 }

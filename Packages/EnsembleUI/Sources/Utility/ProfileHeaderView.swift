@@ -79,35 +79,8 @@ public struct ProfileHeaderView: View {
 
     // MARK: - Subviews
 
-    @ViewBuilder
     private var profileImageView: some View {
-        if let imageURL = profileStore.profileImageURL {
-            // Load local image from file URL
-            LocalProfileImage(
-                url: imageURL,
-                reloadToken: profileStore.profile.lastModified
-            ) {
-                EnsembleDesign.Color.secondaryText.opacity(EnsembleScaffold.ProfileHeader.imageLoadingOpacity)
-            }
-                .frame(
-                    width: EnsembleScaffold.ProfileHeader.imageDimension,
-                    height: EnsembleScaffold.ProfileHeader.imageDimension
-                )
-                .clipShape(Circle())
-        } else {
-            placeholderImage
-        }
-    }
-
-    private var placeholderImage: some View {
-        Image(systemName: EnsembleDesign.Icon.signIn)
-            .resizable()
-            .aspectRatio(contentMode: .fit)
-            .frame(
-                width: EnsembleScaffold.ProfileHeader.imageDimension,
-                height: EnsembleScaffold.ProfileHeader.imageDimension
-            )
-            .foregroundColor(EnsembleDesign.Color.secondaryText.opacity(EnsembleScaffold.ProfileHeader.placeholderOpacity))
+        ProfileAvatar(profileStore: profileStore, dimension: EnsembleScaffold.ProfileHeader.imageDimension)
     }
 
     private var nameView: some View {
@@ -120,6 +93,32 @@ public struct ProfileHeaderView: View {
                     .font(EnsembleDesign.Typography.profilePlaceholderName)
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
+        }
+    }
+}
+
+/// The profile photo, or a placeholder glyph, at a given size.
+struct ProfileAvatar: View {
+    let profileStore: UserProfileStore
+    let dimension: CGFloat
+
+    var body: some View {
+        if let imageURL = profileStore.profileImageURL {
+            // Load local image from file URL
+            LocalProfileImage(
+                url: imageURL,
+                reloadToken: profileStore.profile.lastModified
+            ) {
+                EnsembleDesign.Color.secondaryText.opacity(EnsembleScaffold.ProfileHeader.imageLoadingOpacity)
+            }
+            .frame(width: dimension, height: dimension)
+            .clipShape(Circle())
+        } else {
+            Image(systemName: EnsembleDesign.Icon.signIn)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: dimension, height: dimension)
+                .foregroundColor(EnsembleDesign.Color.secondaryText.opacity(EnsembleScaffold.ProfileHeader.placeholderOpacity))
         }
     }
 }

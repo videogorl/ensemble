@@ -59,6 +59,8 @@ public struct EnsembleAdaptiveUtilityScaffold<CompactContent: View, RegularConte
         EnsembleUtilityScreenScaffold(title: title) {
             regularContent
         }
+        // Trailing switches keep toggle rows' icons and labels in the same columns as other rows.
+        .toggleStyle(TrailingSwitchToggleStyle())
         .navigationTitle(title)
         #else
         compactContent
@@ -96,6 +98,7 @@ public struct EnsembleUtilityCardSection<Content: View>: View {
             VStack(spacing: EnsembleDesign.Spacing.none) {
                 content
             }
+            .clipShape(RoundedRectangle(cornerRadius: EnsembleScaffold.UtilityScreen.cardCornerRadius, style: .continuous))
             .background(
                 RoundedRectangle(cornerRadius: EnsembleScaffold.UtilityScreen.cardCornerRadius, style: .continuous)
                     .fill(EnsembleScaffold.UtilityScreen.cardBackground)
@@ -141,3 +144,20 @@ public struct EnsembleUtilityCardDivider: View {
             .padding(.leading, EnsembleScaffold.UtilityScreen.dividerLeadingPadding)
     }
 }
+
+#if os(macOS)
+/// The label on the leading edge and a switch on the trailing edge, as in System Settings.
+/// The macOS `.switch` style hugs its label, so short labels left the switch mid-row.
+private struct TrailingSwitchToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+                .accessibilityHidden(true)
+            Spacer(minLength: EnsembleDesign.Spacing.sm)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+    }
+}
+#endif

@@ -381,6 +381,10 @@ private struct LibrarySyncStatusRow: View {
     let row: MusicSourceAccountDetailViewModel.LibraryRow
     let onToggle: () -> Void
 
+    #if os(macOS)
+    private static let macMinimumHitHeight: CGFloat = 28
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
             Button(action: onToggle) {
@@ -400,6 +404,9 @@ private struct LibrarySyncStatusRow: View {
                             .foregroundColor(EnsembleDesign.Color.accent)
                     }
                 }
+                #if os(macOS)
+                .frame(maxWidth: .infinity, minHeight: Self.macMinimumHitHeight, alignment: .leading)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

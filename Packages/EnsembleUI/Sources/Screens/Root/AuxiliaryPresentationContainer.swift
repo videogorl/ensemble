@@ -6,16 +6,12 @@ private struct AuxiliaryDismissToolbarModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            content.toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Done") {
-                        navigationCoordinator.dismissAuxiliaryPresentation()
-                    }
+        content.toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("Done") {
+                    navigationCoordinator.dismissAuxiliaryPresentation()
                 }
             }
-        } else {
-            content
         }
         #else
         content

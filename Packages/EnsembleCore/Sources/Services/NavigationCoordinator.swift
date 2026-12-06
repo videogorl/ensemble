@@ -474,6 +474,9 @@ public final class NavigationCoordinator {
         return true
     }
 
+    /// Set by `surface=profile-storage`; Settings pushes Privacy & Storage and clears it.
+    public var pendingSettingsStorageRoute = false
+
     /// Open the profile sheet/window.
     public func openProfile() {
         requestAuxiliaryPresentation(.profile)
@@ -495,7 +498,11 @@ public final class NavigationCoordinator {
         case .addSource:
             showingAddAccount = true
             return true
-        case .profile, .profileStorage:
+        case .profile:
+            openProfile()
+            return true
+        case .profileStorage:
+            pendingSettingsStorageRoute = true
             openProfile()
             return true
         case .downloads:

@@ -163,7 +163,7 @@ final class ListeningLogUITests: XCTestCase {
         transport("pause")
 
         // 5. Switch off: playing writes no row. Switch it back on afterwards.
-        openLink("open?surface=profile")
+        openLink("open?surface=profile-storage")
         setListeningHistory(on: false)
         let offCount = try XCTUnwrap(read()).ensemble
         play([tracks[0], tracks[1]])
