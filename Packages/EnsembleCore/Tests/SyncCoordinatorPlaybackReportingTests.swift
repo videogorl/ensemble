@@ -80,7 +80,7 @@ final class SyncCoordinatorPlaybackReportingTests: XCTestCase {
     }
 
     private func makeCoordinator(providers: [RecordingReportingProvider]) -> SyncCoordinator {
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let accountManager = AccountManager(keychain: TestKeychain(), networkMonitor: networkMonitor)
         let coordinator = SyncCoordinator(
             accountManager: accountManager,

@@ -196,6 +196,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         let libraryRepository = EmptyLibraryRepository()
         let playlistRepository = EmptyPlaylistRepository()
         let networkMonitor = suppliedNetworkMonitor ?? NetworkMonitor(
+                defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -262,6 +263,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
     func testLowDataModePausesActiveDownloads() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.low-data"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -347,7 +349,12 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             let manager = MockDownloadManager()
             manager.pendingCount = 3
             let background = MockBackgroundExecutionCoordinator()
-            let network = NetworkMonitor(debounceNanoseconds: 0, monitorQueue: DispatchQueue(label: "grant-policy"), monitorFactory: { SystemNetworkPathMonitor() })
+            let network = NetworkMonitor(
+                defaults: .isolated(),
+                debounceNanoseconds: 0,
+                monitorQueue: DispatchQueue(label: "grant-policy"),
+                monitorFactory: { SystemNetworkPathMonitor() }
+            )
             let service = await makeService(downloadManager: manager, backgroundCoordinator: background, networkMonitor: network)
             if offline { network.simulateOffline(true) } else { await service.pauseQueue() }
             await service.handleAppDidEnterBackground()
@@ -400,6 +407,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
     func testResumeTemporarilyOverridesLowDataModeAndExpires() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.low-data-override"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -453,6 +461,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
 
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.cellular-override"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -485,6 +494,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
     func testResumeDoesNotOverrideOfflinePolicy() async {
         let downloadManager = MockDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.offline-override"),
             monitorFactory: { SystemNetworkPathMonitor() }

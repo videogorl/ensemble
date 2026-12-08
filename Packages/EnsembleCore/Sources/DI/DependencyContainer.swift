@@ -472,7 +472,7 @@ public final class DependencyContainer: @unchecked Sendable {
     }
 
     private static func buildNetworkBootstrap(core: CoreBootstrap) -> NetworkBootstrap {
-        let networkMonitor = MainActor.assumeIsolated { NetworkMonitor() }
+        let networkMonitor = MainActor.assumeIsolated { NetworkMonitor(defaults: .standard) }
         let accountManager = MainActor.assumeIsolated {
             AccountManager(
                 keychain: core.keychain,

@@ -20,6 +20,7 @@ final class NetworkMonitorTests: XCTestCase {
 
     func testCachedStateIsNotLiveUntilTheMonitorDeliversAPath() async {
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.live"),
             monitorFactory: { FakePathMonitor() }
@@ -41,6 +42,7 @@ final class NetworkMonitorTests: XCTestCase {
     func testStopStartCycleCreatesFreshMonitor() {
         var createdMonitors: [FakePathMonitor] = []
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network"),
             monitorFactory: {
@@ -70,6 +72,7 @@ final class NetworkMonitorTests: XCTestCase {
     func testStartStopAreIdempotent() {
         var createdMonitors: [FakePathMonitor] = []
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.idempotent"),
             monitorFactory: {
@@ -91,6 +94,7 @@ final class NetworkMonitorTests: XCTestCase {
 
     func testDebouncedStateUpdatePublishesLatestState() async {
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 50_000_000,
             monitorQueue: DispatchQueue(label: "test.network.debounce"),
             monitorFactory: { FakePathMonitor() }
@@ -116,6 +120,7 @@ final class NetworkMonitorTests: XCTestCase {
 
     func testConstrainedStateIsPublishedSeparatelyFromConnectivity() {
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 0,
             monitorQueue: DispatchQueue(label: "test.network.constrained"),
             monitorFactory: { FakePathMonitor() }
@@ -132,6 +137,7 @@ final class NetworkMonitorTests: XCTestCase {
     /// reported once after the debounce however many updates arrive.
     func testPathChangeIsDebouncedAndIndependentOfTheSnapshot() async {
         let sut = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 30_000_000,
             monitorQueue: DispatchQueue(label: "test.network.path"),
             monitorFactory: { FakePathMonitor() }
@@ -179,6 +185,7 @@ final class NetworkMonitorTests: XCTestCase {
 
         for row in rows {
             let sut = NetworkMonitor(
+                defaults: .isolated(),
                 debounceNanoseconds: 0,
                 monitorQueue: DispatchQueue(label: "test.network.snapshots"),
                 monitorFactory: { FakePathMonitor() }

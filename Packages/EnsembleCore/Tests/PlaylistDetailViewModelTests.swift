@@ -395,24 +395,8 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
     }
 
-    override func setUp() async throws {
-        try await super.setUp()
-        let defaults = UserDefaults.standard
-        let savedNetworkState = ["lastKnownNetworkState", "lastKnownNetworkWasConstrained"].map {
-            (key: $0, value: defaults.object(forKey: $0))
-        }
-        addTeardownBlock {
-            for saved in savedNetworkState {
-                if let value = saved.value { defaults.set(value, forKey: saved.key) }
-                else { defaults.removeObject(forKey: saved.key) }
-            }
-        }
-    }
-
-    /// A new monitor starts from the state the last monitor saved, which an earlier
-    /// offline test may have left behind. Start each test from a known online state.
     private func makeOnlineNetworkMonitor() -> NetworkMonitor {
-        let monitor = NetworkMonitor()
+        let monitor = NetworkMonitor(defaults: .isolated())
         monitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         return monitor
     }
@@ -1112,7 +1096,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             await model.service.refresh(.listOpened)
             let generation = try XCTUnwrap(model.service.generation)
             let stack = CoreDataStack.inMemory()
-            let network = NetworkMonitor()
+                let network = NetworkMonitor(defaults: .isolated())
             let accounts = AccountManager(keychain: TestKeychain())
             let mutations = MutationCoordinator(
                 repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
@@ -1175,7 +1159,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             let before = try XCTUnwrap(read).snapshot.items
             let removed = before[1]
             let stack = CoreDataStack.inMemory()
-            let network = NetworkMonitor()
+                let network = NetworkMonitor(defaults: .isolated())
             let accounts = AccountManager(keychain: TestKeychain())
             let mutations = MutationCoordinator(
                 repository: PendingMutationRepository(coreDataStack: stack), coreDataStack: stack, toastCenter: ToastCenter(),
@@ -2457,7 +2441,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
 
     func testOptimisticPlaylistAddImmediatelyRemembersItsTarget() async throws {
         let syncCoordinator = makeSyncCoordinator()
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.simulateOffline(true)
         let mutationCoordinator = MutationCoordinator(
             repository: MockPendingMutationRepository(),
@@ -2820,7 +2804,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let stack = CoreDataStack.inMemory()
         let ratingStore = TrackRatingLocalStore(coreDataStack: stack)
         let sync = makeSyncCoordinator(providers: [])
-        let network = NetworkMonitor()
+            let network = NetworkMonitor(defaults: .isolated())
         network.injectNetworkStateForTesting(isOffline ? .offline : .online(.wifi), debounced: false)
         let artwork = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: EmptyArtworkDownloadManager())
         let playback = PlaybackService(
@@ -3316,7 +3300,7 @@ extension PlaylistDetailViewModelTests {
         let sync = makeSyncCoordinator(providers: [provider])
         sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         await sync.handleAppWillEnterForeground()
-        let neverConnectedQueueMonitor = NetworkMonitor()
+        let neverConnectedQueueMonitor = NetworkMonitor(defaults: .isolated())
         neverConnectedQueueMonitor.injectNetworkStateForTesting(.unknown, debounced: false)
         let coordinator = MutationCoordinator(
             repository: repository, coreDataStack: stack, toastCenter: ToastCenter(),

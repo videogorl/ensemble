@@ -96,6 +96,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         )
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -221,6 +222,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         )
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }

@@ -76,6 +76,7 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
 
     private func makeCoordinator(initialState: NetworkState? = nil) -> (SyncCoordinator, NetworkMonitor) {
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.network.monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }

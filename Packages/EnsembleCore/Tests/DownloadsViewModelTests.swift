@@ -59,6 +59,7 @@ final class DownloadsViewModelTests: XCTestCase {
         let targetRepository = OfflineDownloadTargetRepository(coreDataStack: stack)
         let accountManager = makeAccountManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "downloads.view.model.test.network"),
             monitorFactory: { SystemNetworkPathMonitor() }

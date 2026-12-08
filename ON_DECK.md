@@ -5,24 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: every `swift test` process shares NetworkMonitor's cached network state (2026-12-08)
-
-- Evidence: `NetworkMonitor.init` seeds its state from `UserDefaults.standard` `lastKnownNetworkState`
-  (`NetworkMonitor.swift:140-153`), and every state change writes it back. Under `swift test` that is the
-  machine-wide `com.apple.dt.xctest.tool` domain (`defaults read com.apple.dt.xctest.tool lastKnownNetworkState`),
-  shared by every package, worktree and concurrent test run. A test that goes offline
-  (`OfflineDownloadServicePolicyTests.swift:352`, several in `PlaylistDetailViewModelTests`) leaves `offline`
-  behind, and every later `NetworkMonitor()` starts offline. That made `SyncCoordinator.performStartupSync`
-  return before its health check, which explains the full-suite hang in
-  `testStartupKeepsCapturedProviderAcrossHealthAndFallback` and the missing-events failure in
-  `testReconciliationPreparationFinishesBeforeProviderCapture`. Both tests now force their monitor online, and
-  `PlaylistDetailViewModelTests` restores the key after each test. Inferred from the code path; not reproduced,
-  because seeding the shared domain would have disturbed another agent's run.
-- Impact: any test that builds a `NetworkMonitor()` without forcing its state can still flake when another
-  process, or an earlier test in another class, leaves `offline` behind.
-- Next step: inject the cache (a `UserDefaults` suite or a small store) into `NetworkMonitor` so tests use a
-  private one, then drop the per-test online overrides.
-
 ## Suspected: the Watch's own Plex catalog drops items after a partial server response (2026-12-08)
 
 - Evidence: `EnsemblePlex.swift:454-500` replaces each library's artists, albums, tracks, genres and playlists with

@@ -326,6 +326,7 @@ final class LibraryViewModelConcurrencyTests: XCTestCase {
         let playlistRepository = PlaylistRepository(coreDataStack: stack)
         let artworkDownloadManager = ArtworkDownloadManager()
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.library-concurrency.network"),
             monitorFactory: { SystemNetworkPathMonitor() }

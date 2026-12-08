@@ -5,15 +5,6 @@ import EnsembleAPI
 @MainActor
 final class ServerHealthCheckerClassificationTests: XCTestCase {
     func testFailedConnectionsPreserveUsefulAvailabilityReasons() async {
-        let defaults = UserDefaults.standard
-        let savedState = defaults.object(forKey: "lastKnownNetworkState")
-        let savedConstrained = defaults.object(forKey: "lastKnownNetworkWasConstrained")
-        defer {
-            if let savedState { defaults.set(savedState, forKey: "lastKnownNetworkState") }
-            else { defaults.removeObject(forKey: "lastKnownNetworkState") }
-            if let savedConstrained { defaults.set(savedConstrained, forKey: "lastKnownNetworkWasConstrained") }
-            else { defaults.removeObject(forKey: "lastKnownNetworkWasConstrained") }
-        }
         let cases: [(name: String, local: Bool, relay: Bool, error: URLError.Code, reason: ServerConnectionFailureReason)] = [
             ("tls", false, false, .secureConnectionFailed, .tlsPolicyBlocked),
             ("local-only", true, false, .timedOut, .localOnlyReachable),
@@ -26,7 +17,7 @@ final class ServerHealthCheckerClassificationTests: XCTestCase {
                 throw URLError(testCase.error)
             }
             defer { fixture.close() }
-            let monitor = NetworkMonitor()
+            let monitor = NetworkMonitor(defaults: .isolated())
             monitor.injectNetworkStateForTesting(.online(.cellular), debounced: false)
             let accountManager = AccountManager(keychain: TestKeychain(), networkMonitor: monitor, urlSession: fixture.session)
             let url = "https://\(testCase.name).invalid"

@@ -248,7 +248,7 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
             )
         }
 
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let coordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: EmptyLibraryRepository(),
@@ -303,7 +303,12 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
         for store in reopened.persistentStores { try reopened.remove(store) }
         try reopened.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil, at: storeURL, options: nil)
         let repository = PendingMutationRepository(coreDataStack: stack)
-        let network = NetworkMonitor(debounceNanoseconds: 0, monitorQueue: DispatchQueue(label: "aged-replay"), monitorFactory: { SystemNetworkPathMonitor() })
+        let network = NetworkMonitor(
+            defaults: .isolated(),
+            debounceNanoseconds: 0,
+            monitorQueue: DispatchQueue(label: "aged-replay"),
+            monitorFactory: { SystemNetworkPathMonitor() }
+        )
         network.simulateOffline(true)
         let sync = makeCoordinator()
         let provider = RecordingPlaylistProvider()
@@ -977,7 +982,8 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
         // The production path: rename while offline queues the mutation and renames the cached row.
         await coordinator.handleObservedNetworkStateForTesting(.offline)
         let mutations = MutationCoordinator(
-            repository: pending, coreDataStack: stack, toastCenter: ToastCenter(), networkMonitor: NetworkMonitor(),
+            repository: pending, coreDataStack: stack, toastCenter: ToastCenter(),
+            networkMonitor: NetworkMonitor(defaults: .isolated()),
             syncCoordinator: coordinator, playlistRepository: playlists
         )
         let playlist = Playlist(
@@ -1092,7 +1098,12 @@ final class SyncCoordinatorPlaylistMutationTests: XCTestCase {
             payload: try JSONEncoder().encode(PlaylistDeleteMutationPayload(playlistRatingKey: "playlist-1", playlistSourceCompositeKey: scope)),
             sourceCompositeKey: scope
         )
-        let network = NetworkMonitor(debounceNanoseconds: 0, monitorQueue: DispatchQueue(label: "delete-replay"), monitorFactory: { SystemNetworkPathMonitor() })
+        let network = NetworkMonitor(
+            defaults: .isolated(),
+            debounceNanoseconds: 0,
+            monitorQueue: DispatchQueue(label: "delete-replay"),
+            monitorFactory: { SystemNetworkPathMonitor() }
+        )
         network.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let mutations = MutationCoordinator(repository: pending, coreDataStack: stack, toastCenter: ToastCenter(), networkMonitor: network, syncCoordinator: replayCoordinator)
         let drain = Task { await mutations.drainQueue() }

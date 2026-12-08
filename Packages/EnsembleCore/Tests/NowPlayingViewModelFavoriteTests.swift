@@ -676,7 +676,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let playlistRepository = MockPlaylistRepository()
         let accountManager = AccountManager(keychain: TestKeychain())
         let playbackService = MockPlaybackService(initialTrack: initialTrack)
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let serverHealthChecker = ServerHealthChecker(accountManager: accountManager, networkMonitor: networkMonitor)
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,

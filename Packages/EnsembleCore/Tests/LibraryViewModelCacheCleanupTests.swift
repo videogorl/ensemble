@@ -1670,6 +1670,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         temporaryArtworkDirectories.append(artworkDirectory)
         let artworkDownloadManager = ArtworkDownloadManager(storageDirectory: artworkDirectory)
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.library-cache-cleanup.network"),
             monitorFactory: { SystemNetworkPathMonitor() }

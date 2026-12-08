@@ -551,6 +551,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         libraryRepository: LibraryRepositoryProtocol
     ) -> SyncCoordinator {
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.merged-artist.network"),
             monitorFactory: { SystemNetworkPathMonitor() }

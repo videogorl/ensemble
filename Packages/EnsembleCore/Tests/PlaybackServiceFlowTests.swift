@@ -997,6 +997,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
             )
         )
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.playback-flow.network-monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }

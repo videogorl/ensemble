@@ -228,6 +228,7 @@ final class SyncCoordinatorArtworkCachingTests: XCTestCase {
     ) -> SyncCoordinator {
         let accountManager = AccountManager(keychain: TestKeychain())
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.artwork-cache.network"),
             monitorFactory: { SystemNetworkPathMonitor() }

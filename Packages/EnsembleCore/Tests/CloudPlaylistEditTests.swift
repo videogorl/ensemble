@@ -148,7 +148,7 @@ final class CloudPlaylistEditTests: XCTestCase {
 
         let stack = CoreDataStack.inMemory()
         let toasts = ToastCenter()
-        let network = NetworkMonitor()
+            let network = NetworkMonitor(defaults: .isolated())
         let accounts = AccountManager(keychain: TestKeychain())
         let sync = SyncCoordinator(
             accountManager: accounts, libraryRepository: EmptyLibraryRepository(), playlistRepository: EmptyPlaylistRepository(),

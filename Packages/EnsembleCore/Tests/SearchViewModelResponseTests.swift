@@ -722,7 +722,7 @@ final class SearchViewModelResponseTests: XCTestCase {
         let moodRepository = MoodRepository(coreDataStack: stack)
         let visibilityStore = LibraryVisibilityStore(userDefaults: defaults)
         let settings = SettingsManager(defaults: defaults)
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: libraryRepository,

@@ -81,7 +81,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let stack = CoreDataStack.inMemory()
         let accountManager = AccountManager(keychain: TestKeychain())
-        let network = NetworkMonitor()
+        let network = NetworkMonitor(defaults: .isolated())
         let sync = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: LibraryRepository(coreDataStack: stack),

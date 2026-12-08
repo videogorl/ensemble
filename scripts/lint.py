@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Repository rules that a search can prove. Run: python3 scripts/lint.py
 
-Each rule names the fix. The git pre-commit hook (.githooks) runs this. Mark a deliberate
+Staged rules ratchet legacy debt: they check only lines added to the index. Each rule names the fix. The git pre-commit hook (.githooks) runs this. Mark a deliberate
 exception on its line with `lint:allow <rule>` and say why.
 """
 
@@ -38,6 +38,31 @@ SEARCH_RULES = [
     ("simctl-driving-in-docs", r"simctl (launch|openurl|terminate|io|ui|location|status_bar|push)\b", AGENT_DOCS, [],
      "Show simulator driving through Device MCP (launch_app, open_url, take_screenshot); the command guard blocks simctl."),
 ]
+
+
+STAGED_RULES = [
+    ("raw-user-defaults", r"\bUserDefaults\.standard\b|\bUserDefaults\s*=\s*\.standard\b", PRODUCTION,
+     NOT_PRODUCTION + ["**/DI/DependencyContainer.swift"],
+     "Take `defaults: UserDefaults` in the initializer with no default value. Only DependencyContainer passes "
+     "`.standard`; tests pass `.isolated()`."),
+]
+
+
+def staged_additions(pattern, globs, excluded):
+    pathspecs = [f":(glob){glob}" for glob in globs] + [f":(glob,exclude){glob}" for glob in excluded]
+    diff = subprocess.run(["git", "diff", "--cached", "-U0", "--diff-filter=AMR", "--no-color", "--", *pathspecs],
+                          cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    hits, path, number = [], None, 0
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            number = int(re.search(r"\+(\d+)", line).group(1))
+        elif line.startswith("+") and path:
+            if re.search(pattern, line[1:]):
+                hits.append(f"./{path}:{number}:{line[1:].strip()}")
+            number += 1
+    return hits
 
 
 def search(pattern, globs, excluded):
@@ -107,7 +132,8 @@ CODE_RULES = [
 def main():
     failed = False
     checks = [(name, lambda p=p, g=g, x=x: search(p, g, x), fix) for name, p, g, x, fix in SEARCH_RULES]
-    for name, check, fix in checks + CODE_RULES:
+    staged = [(name, lambda p=p, g=g, x=x: staged_additions(p, g, x), fix) for name, p, g, x, fix in STAGED_RULES]
+    for name, check, fix in checks + staged + CODE_RULES:
         hits = [hit for hit in check() if not re.search(rf"lint:allow {re.escape(name)}\b", hit)]
         if hits:
             failed = True

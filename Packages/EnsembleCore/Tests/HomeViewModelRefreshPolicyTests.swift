@@ -201,6 +201,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             accountManager.addPlexAccount(account)
         }
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.home.network"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -294,6 +295,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         let accountManager = AccountManager(keychain: TestKeychain())
         accountManager.addPlexAccount(enabledAccount)
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.home.network.custom"),
             monitorFactory: { SystemNetworkPathMonitor() }

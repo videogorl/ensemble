@@ -594,7 +594,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         cursors: SyncCursorRepositoryProtocol? = nil,
         libraryChanges: LibraryChanges? = nil
     ) -> SyncCoordinator {
-        let network = NetworkMonitor()
+        let network = NetworkMonitor(defaults: .isolated())
         network.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let accounts = AccountManager(keychain: TestKeychain(), networkMonitor: network)
         for accountID in Set(sources.filter { $0.type == .plex }.map(\.accountId)).sorted() {

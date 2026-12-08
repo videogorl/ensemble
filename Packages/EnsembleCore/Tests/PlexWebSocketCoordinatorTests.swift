@@ -8,7 +8,7 @@ final class PlexWebSocketCoordinatorTests: XCTestCase {
     private func makeCoordinator(
         accountManager: AccountManager? = nil
     ) -> (PlexWebSocketCoordinator, NetworkMonitor) {
-        let monitor = NetworkMonitor()
+        let monitor = NetworkMonitor(defaults: .isolated())
         let coordinator = PlexWebSocketCoordinator(
             accountManager: accountManager ?? AccountManager(keychain: TestKeychain()),
             networkMonitor: monitor,

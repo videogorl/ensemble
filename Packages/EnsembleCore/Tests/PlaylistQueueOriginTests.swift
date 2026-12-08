@@ -160,7 +160,7 @@ final class PlaylistQueueOriginTests: XCTestCase {
         let stack = CoreDataStack.inMemory()
         let repository = PlaylistRepository(coreDataStack: stack)
         let accountManager = AccountManager(keychain: TestKeychain())
-        let networkMonitor = NetworkMonitor()
+        let networkMonitor = NetworkMonitor(defaults: .isolated())
         networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let sync = SyncCoordinator(
             accountManager: accountManager,

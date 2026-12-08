@@ -98,6 +98,7 @@ public final class NetworkMonitor {
     private let monitorFactory: () -> any NetworkPathMonitoring
     private let monitorQueue: DispatchQueue
     private let debounceNanoseconds: UInt64
+    private let defaults: UserDefaults
 
     @ObservationIgnored private var monitor: (any NetworkPathMonitoring)?
     private var isMonitoring = false
@@ -124,8 +125,9 @@ public final class NetworkMonitor {
     }
     internal var isMonitoringForTesting: Bool { isMonitoring }
 
-    public convenience init() {
+    public convenience init(defaults: UserDefaults) {
         self.init(
+            defaults: defaults,
             debounceNanoseconds: 1_000_000_000,
             monitorQueue: DispatchQueue(label: "com.ensemble.networkmonitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
@@ -133,22 +135,24 @@ public final class NetworkMonitor {
     }
 
     internal init(
+        defaults: UserDefaults,
         debounceNanoseconds: UInt64,
         monitorQueue: DispatchQueue,
         monitorFactory: @escaping () -> any NetworkPathMonitoring
     ) {
         self.debounceNanoseconds = debounceNanoseconds
+        self.defaults = defaults
         self.monitorQueue = monitorQueue
         self.monitorFactory = monitorFactory
 
         // Seed initial state from cached value so dependents don't wait for
         // NWPathMonitor's first callback (~1-5s). The monitor will correct
         // this if the real state differs.
-        let cached = Self.loadCachedState()
+        let cached = loadCachedState()
         if cached != .unknown {
             snapshot = NetworkSnapshot(
                 state: cached,
-                isConstrained: UserDefaults.standard.bool(forKey: Self.cachedConstrainedKey)
+                isConstrained: defaults.bool(forKey: Self.cachedConstrainedKey)
             )
             EnsembleLogger.debug("📡 NetworkMonitor: Restored cached state: \(cached.description)")
         }
@@ -171,13 +175,13 @@ public final class NetworkMonitor {
         case .limited: raw = "limited"
         case .unknown: raw = "unknown"
         }
-        UserDefaults.standard.set(raw, forKey: Self.cachedStateKey)
-        UserDefaults.standard.set(isConstrained, forKey: Self.cachedConstrainedKey)
+        defaults.set(raw, forKey: Self.cachedStateKey)
+        defaults.set(isConstrained, forKey: Self.cachedConstrainedKey)
     }
 
     /// Load cached network state from UserDefaults
-    private static func loadCachedState() -> NetworkState {
-        guard let raw = UserDefaults.standard.string(forKey: cachedStateKey) else {
+    private func loadCachedState() -> NetworkState {
+        guard let raw = defaults.string(forKey: Self.cachedStateKey) else {
             return .unknown
         }
         switch raw {
@@ -238,23 +242,23 @@ public final class NetworkMonitor {
     // MARK: - Testing Helpers
 
     #if DEBUG
-    /// Simulate an offline or online state for manual testing from the Settings Developer section.
-    /// Sets a flag so NWPathMonitor updates don't overwrite the simulated state.
-    public func simulateOffline(_ offline: Bool) {
-        isSimulatingOffline = offline
-        let state: NetworkState = offline ? .offline : .online(.wifi)
-        injectNetworkStateForTesting(state, isConstrained: false, debounced: false)
-    }
-
-    /// Re-apply debug simulation on cold start if the toggle was left on.
-    /// Called from `startMonitoring()` after the monitor is up.
-    public func restoreDebugSimulationIfNeeded() {
-        let persisted = UserDefaults.standard.bool(forKey: "debugSimulateOffline")
-        if persisted {
-            EnsembleLogger.debug("📡 NetworkMonitor: Restoring debug offline simulation from cold start")
-            simulateOffline(true)
+        /// Simulate an offline or online state for manual testing from the Settings Developer section.
+        /// Sets a flag so NWPathMonitor updates don't overwrite the simulated state.
+        public func simulateOffline(_ offline: Bool) {
+            isSimulatingOffline = offline
+            let state: NetworkState = offline ? .offline : .online(.wifi)
+            injectNetworkStateForTesting(state, isConstrained: false, debounced: false)
         }
-    }
+
+        /// Re-apply debug simulation on cold start if the toggle was left on.
+        /// Called from `startMonitoring()` after the monitor is up.
+        public func restoreDebugSimulationIfNeeded() {
+            let persisted = defaults.bool(forKey: "debugSimulateOffline")
+            if persisted {
+                EnsembleLogger.debug("📡 NetworkMonitor: Restoring debug offline simulation from cold start")
+                simulateOffline(true)
+            }
+        }
     #endif
 
     internal func injectNetworkStateForTesting(

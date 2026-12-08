@@ -821,6 +821,7 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         }
 
         let networkMonitor = NetworkMonitor(
+            defaults: .isolated(),
             debounceNanoseconds: 1_000,
             monitorQueue: DispatchQueue(label: "test.artwork.network-monitor"),
             monitorFactory: { SystemNetworkPathMonitor() }
