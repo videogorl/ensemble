@@ -354,7 +354,7 @@ public actor CloudPlaylistMemoryCloud {
                 }
                 let stored = Self.copy(record, as: canonical)
                 for field in stored.allKeys() {
-                    guard let url = (stored[field] as? CKAsset)?.fileURL, url.deletingLastPathComponent() != assets
+                    guard let url = (stored[field] as? CKAsset)?.fileURL, !url.path.hasPrefix(assets.path + "/")
                     else { continue }
                     let owned = assets.appendingPathComponent(UUID().uuidString)
                     try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
