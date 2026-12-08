@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import Combine
 import EnsembleCloud
@@ -419,11 +420,16 @@ final class EnsembleWatchCoreTests: XCTestCase {
     }
 
     @MainActor
-    func testWatchPlaybackControllerAutomaticallyAdvancesToPreloadedTrack() async {
+    func testWatchPlaybackControllerAutomaticallyAdvancesToPreloadedTrack() async throws {
         let playback = WatchPlaybackController()
         let first = makeTrack(id: "first")
         let second = makeTrack(id: "second")
-        let audioURL = URL(fileURLWithPath: "/System/Library/Sounds/Glass.aiff")
+        let audioURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: audioURL) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let silence = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 800))
+        silence.frameLength = 800
+        try AVAudioFile(forWriting: audioURL, settings: format.settings).write(from: silence)
         let advanced = expectation(description: "Preloaded track became current")
         playback.playbackAdvancedHandler = { track in
             if track.id == second.id { advanced.fulfill() }

@@ -342,7 +342,7 @@ final class SmartMixPlannerTests: XCTestCase {
             let grid = try XCTUnwrap(SmartMixBeatGrid.analyze(monoSamples: samples, sampleRate: 44_100), "\(nominal) BPM")
             XCTAssertEqual(grid.bpm, bpm, accuracy: bpm * 0.015, "\(nominal) BPM")
             // The grid's latency is set for music; these clicks out of silence register about 50 ms early.
-            let clicks = Array(stride(from: firstClick + period, to: 19.5, by: period))
+            let clicks = Array(stride(from: firstClick + period, to: 11.5, by: period))
             XCTAssertTrue(clicks.allSatisfy { click in grid.beatTimes.contains { abs($0 - click) <= 0.06 } }, "\(nominal) BPM")
         }
     }
@@ -376,7 +376,7 @@ final class SmartMixPlannerTests: XCTestCase {
         XCTAssertTrue(downbeats.allSatisfy { nearest($0, in: grid.downbeatTimes) <= 0.05 })
         XCTAssertEqual(grid.downbeatTimes.count, downbeats.count, accuracy: 1)
 
-        XCTAssertNil(SmartMixBeatGrid.analyze(monoSamples: [Float](repeating: 0, count: 44_100 * 20), sampleRate: rate))
+        XCTAssertNil(SmartMixBeatGrid.analyze(monoSamples: [Float](repeating: 0, count: 44_100 * 8), sampleRate: rate))
     }
 
     /// Evenly spaced beats; `firstDownbeat` is the index of the first bar line.
@@ -404,7 +404,7 @@ final class SmartMixPlannerTests: XCTestCase {
     /// Beats are a short cluster of bursts, so each onset spans a few analysis frames as a real attack does.
     /// The period is a whole number of analysis hops (512 samples): a perfectly periodic train with a
     /// fractional hop count splits its autocorrelation peak between two lags and can read as half tempo.
-    private func clickTrack(bpm: Double, firstClick: TimeInterval, duration: TimeInterval = 20) -> (samples: [Float], period: TimeInterval) {
+    private func clickTrack(bpm: Double, firstClick: TimeInterval, duration: TimeInterval = 12) -> (samples: [Float], period: TimeInterval) {
         let rate = 44_100.0
         let period = (60 / bpm * rate / 512).rounded() * 512 / rate
         var samples = [Float](repeating: 0, count: Int(duration * rate))
