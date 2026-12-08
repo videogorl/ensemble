@@ -566,7 +566,6 @@ public actor CloudPlaylistStore {
                     if recordID == id.rootID { shareID = nil }
                     shares[recordID] = nil
                     deleted.insert(recordID)
-                    seen.remove(recordID.recordName)
                     file.apply(nil, name: recordID.recordName)
                 }
                 summary.deletionsRead += page.deleted.lazy.filter { CloudPlaylistRecord.isPlaylistRecordName($0.recordName) }.count

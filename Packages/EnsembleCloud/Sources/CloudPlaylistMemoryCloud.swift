@@ -200,9 +200,9 @@ public actor CloudPlaylistMemoryCloud {
     }
 
     private func ownedAssets(of record: CKRecord?) -> Set<URL> {
-        Set(
-            record?.allKeys().compactMap { (record?[$0] as? CKAsset)?.fileURL }
-                .filter { $0.path.hasPrefix(assets.path + "/") } ?? [])
+        guard let record else { return [] }
+        let urls = record.allKeys().compactMap { (record[$0] as? CKAsset)?.fileURL }
+        return Set(urls.filter { $0.path.hasPrefix(assets.path + "/") })
     }
 
     /// The owner and zone name a request names, whichever database it came through.
