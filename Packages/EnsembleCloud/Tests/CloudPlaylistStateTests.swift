@@ -19,9 +19,11 @@ final class CloudPlaylistStateTests: XCTestCase {
         }
 
         let start = Date(timeIntervalSince1970: 1_796_153_502.4074)
-        let stamped = CloudPlaylistItem.stamped(Array(repeating: CloudPlaylistItem(addedAt: start, title: "Song"), count: 200), from: start)
+        let ranked = CloudPlaylistItem(addedAt: start, title: "Song", position: 3)
+        let stamped = CloudPlaylistItem.stamped(Array(repeating: ranked, count: 200), from: start)
         XCTAssertEqual(stamped.map { Int64(($0.addedAt.timeIntervalSince1970 * 1000).rounded()) },
                        Array(Int64(1_796_153_502_407)..<1_796_153_502_607))
+        XCTAssertTrue(stamped.allSatisfy { $0.position == nil }, "An added song follows the songs already there")
     }
 
     func testASummaryCarriesWhatSortingNeedsAndAnOlderOneStillDecodes() throws {

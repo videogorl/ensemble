@@ -1261,6 +1261,42 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(readable?.items.map(\.recordName), [cachedSong])
     }
 
+    func testAReorderFromAStaleCopyUsesTheLiveOrderAndWritesAtomically() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cloud = CloudPlaylistMemoryCloud(user: "_a")
+        let server = cloud.transport(shared: false)
+        let calls = Calls()
+        var transport = server
+        transport.modify = { saves, deletes, atomic in
+            await calls.count(atomic ? "atomic" : "separate")
+            return try await server.modify(saves, deletes, atomic)
+        }
+        let store = CloudPlaylistStore(
+            transport: transport, sharedTransport: cloud.transport(shared: true), directory: directory)
+        let id = await cloud.seed(
+            user: "_a", title: "Mix", items: (0..<5).map { CloudPlaylistItem(addedAt: Date(), title: "\($0)") })
+        _ = try await store.checkAccount()
+        _ = try await store.fetch()
+        let generation = await store.summaries().generation
+        let seeded = await store.playlist(id: id).value?.items.map(\.recordName) ?? []
+        let (a, b, c, d, e) = (seeded[0], seeded[1], seeded[2], seeded[3], seeded[4])
+        try await store.reorder(seeded, in: id, generation: generation)
+
+        let moved = try await server.record(CKRecord.ID(recordName: d, zoneID: id.zoneID))
+        moved[CloudPlaylistRecord.Field.position] = 1.5
+        _ = try await server.modify([moved], [], false)
+        try await store.reorder([a, e, b, c, d], in: id, generation: generation)
+        _ = try await store.fetch()
+
+        let read = await store.playlist(id: id).value
+        let positions = read?.items.compactMap(\.value.position) ?? []
+        XCTAssertEqual(read?.items.map(\.recordName), [a, e, b, c, d])
+        XCTAssertEqual(Set(positions).count, 5, "No two songs share a position")
+        let separate = await calls.total("separate")
+        XCTAssertEqual(separate, 0)
+    }
+
     func testAThreeThousandSongZoneReadsEveryMoreComingPage() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

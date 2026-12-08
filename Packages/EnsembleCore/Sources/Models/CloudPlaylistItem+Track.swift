@@ -51,6 +51,7 @@ extension CloudPlaylistItem {
         items.enumerated().map { index, item in
             var copy = item
             copy.addedAt = now.addingTimeInterval(Double(index) / 1000)
+            copy.position = nil
             return copy
         }
     }

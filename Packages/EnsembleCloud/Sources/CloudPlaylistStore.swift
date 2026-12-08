@@ -903,34 +903,15 @@ public actor CloudPlaylistStore {
 
     private func performReorder(_ order: [String], id: CloudPlaylistID, folder: String, ticket: Ticket) async throws {
         var file = try editableFile(id, folder: folder, ticket: ticket)
-        var seen: Set<String> = []
-        let names = order.filter { file.items[$0] != nil && seen.insert($0).inserted }
-        let positions = CloudPlaylistItem.positions(for: names, in: file.items)
-        if positions.isEmpty { return }
-        let transport = transport(id.database)
-        let field = CloudPlaylistRecord.Field.position
         var saved: [CKRecord] = []
         do {
-            for batch in Self.batches(try await liveItems(Set(positions.keys), id: id, ticket: ticket)) {
-                try await confirmSharedAccount(id, ticket)
-                for record in batch { record[field] = positions[record.recordID.recordName] }
-                let responses = try await cloud(ticket.generation) {
-                    try await transport.modify(Array(batch), [], false)
-                }
-                for record in batch {
-                    switch responses.saveResults[record.recordID] {
-                    case let .success(server)?: saved.append(server)
-                    case let .failure(error as CKError)? where error.code == .unknownItem: continue
-                    case let .failure(error as CKError)? where error.code == .serverRecordChanged:
-                        guard let server = error.serverRecord, server.recordID == record.recordID,
-                            case .item = Self.decode(server)
-                        else { throw error }
-                        server[field] = positions[record.recordID.recordName]
-                        try await confirmSharedAccount(id, ticket)
-                        saved.append(try await saveRecord(server, in: id, ticket: ticket))
-                    case let .failure(error)?: throw error
-                    case nil: throw CloudPlaylistStoreError.unexpectedResponse
-                    }
+            for attempt in 0...1 {
+                do {
+                    try await writeOrder(order, id: id, ticket: ticket, saved: &saved)
+                    break
+                } catch  where Self.isWriteConflict(error) {
+                    try requireCurrent(ticket.generation)
+                    if attempt == 1 { throw CloudPlaylistStoreError.unexpectedResponse }
                 }
             }
         } catch {
@@ -945,27 +926,59 @@ public actor CloudPlaylistStore {
         cacheEdit(file, folder: folder, ticket: ticket)
     }
 
-    private func liveItems(_ names: Set<String>, id: CloudPlaylistID, ticket: Ticket) async throws -> [CKRecord] {
+    private func writeOrder(_ order: [String], id: CloudPlaylistID, ticket: Ticket, saved: inout [CKRecord])
+        async throws
+    {
+        let live = try await liveItems(id, ticket: ticket)
+        let items = live.compactMapValues { record -> CloudPlaylistItem? in
+            guard case let .item(item) = Self.decode(record) else { return nil }
+            return item
+        }
+        var seen: Set<String> = []
+        let names = order.filter { items[$0] != nil && seen.insert($0).inserted }
+        let positions = CloudPlaylistItem.positions(for: names, in: items)
         let transport = transport(id.database)
-        var records: [String: CKRecord] = [:]
-        if names.count <= 20 {
-            for name in names.sorted() {
-                let recordID = CKRecord.ID(recordName: name, zoneID: id.zoneID)
-                do {
-                    records[name] = try await cloud(ticket.generation) { try await transport.record(recordID) }
-                } catch let error as CKError where error.code == .unknownItem { continue }
-            }
-        } else {
-            _ = try await zonePages(id, from: nil, ticket: ticket) { page in
-                for (recordID, result) in page.records where names.contains(recordID.recordName) {
-                    records[recordID.recordName] = try result.get()
+        for batch in Self.batches(names.filter { positions[$0] != nil }) {
+            try await confirmSharedAccount(id, ticket)
+            let records = batch.compactMap { name in
+                live[name].map { record in
+                    record[CloudPlaylistRecord.Field.position] = positions[name]
+                    return record
                 }
             }
+            let responses = try await cloud(ticket.generation) { try await transport.modify(records, [], true) }
+            let results = records.map { responses.saveResults[$0.recordID] }
+            let errors = results.compactMap { result -> Error? in
+                if case let .failure(error)? = result { return error }
+                return nil
+            }
+            if let error = errors.first(where: { ($0 as? CKError)?.code != .batchRequestFailed }) ?? errors.first {
+                throw error
+            }
+            let batchSaved = results.compactMap { try? $0?.get() }
+            guard batchSaved.count == records.count else { throw CloudPlaylistStoreError.unexpectedResponse }
+            saved += batchSaved
         }
-        return records.values.filter {
-            if case .item = Self.decode($0) { return true }
-            return false
+    }
+
+    private func liveItems(_ id: CloudPlaylistID, ticket: Ticket) async throws -> [String: CKRecord] {
+        var records: [String: CKRecord] = [:]
+        _ = try await zonePages(id, from: nil, ticket: ticket) { page in
+            for (recordID, result) in page.records where CloudPlaylistRecord.isItemName(recordID.recordName) {
+                records[recordID.recordName] = try result.get()
+            }
+            for recordID in page.deleted { records[recordID.recordName] = nil }
         }
+        return records
+    }
+
+    private static func isWriteConflict(_ error: Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        let conflicts: Set<CKError.Code> = [.serverRecordChanged, .unknownItem]
+        return conflicts.contains(error.code)
+            || error.partialErrorsByItemID?.values.contains {
+                ($0 as? CKError).map { conflicts.contains($0.code) } == true
+            } == true
     }
 
     /// Owner only: deletes the zone for everyone it is shared with.

@@ -175,6 +175,7 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
         return items.enumerated().map { offset, item in
             var item = item
             item.addedAt = Date(timeIntervalSince1970: Double(startMs + Int64(offset)) / 1000)
+            item.position = nil
             return item
         }
     }
@@ -200,7 +201,8 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
         }
         let values = assigned.compactMap { $0 }
         if zip(values, values.dropFirst()).contains(where: { $0 >= $1 }) {
-            assigned = order.indices.map { Double($0 + 1) }
+            let lowest = items.values.compactMap(\.position).min() ?? Double(order.count + 1)
+            assigned = order.indices.map { lowest - Double(order.count - $0) }
         }
         var changes: [String: Double] = [:]
         for (name, position) in zip(order, assigned) where position != items[name]?.position {
