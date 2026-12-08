@@ -27,6 +27,11 @@ final class DownloadTargetReconciler {
         let downloadManager: DownloadManagerProtocol
         let currentDownloadQuality: @MainActor () -> String
         let didRemoveDownloads: ([OfflineTrackReference]) async -> Void
+        var sharedPlaylistTracks: @MainActor (String) async -> [Track]? = { _ in nil }
+    }
+
+    enum ReconcileError: Error {
+        case sharedPlaylistUnavailable
     }
 
     private let dependencies: Dependencies
@@ -110,6 +115,12 @@ final class DownloadTargetReconciler {
             return normalizedTrackReferences(from: tracks, for: target)
 
         case .playlist:
+            if target.sourceCompositeKey == Playlist.cloudPlaylistKey, let rowID = target.ratingKey {
+                guard let tracks = await dependencies.sharedPlaylistTracks(rowID) else {
+                    throw ReconcileError.sharedPlaylistUnavailable
+                }
+                return normalizedTrackReferences(from: tracks.map { ($0.id, $0.sourceCompositeKey) }, for: target)
+            }
             guard let ratingKey = target.ratingKey,
                   let sourceKey = target.sourceCompositeKey,
                   MediaSourceIdentity.parse(sourceKey) != nil else { return nil }
@@ -129,6 +140,13 @@ final class DownloadTargetReconciler {
 
     private func normalizedTrackReferences(
         from tracks: [CDTrack],
+        for target: TargetDescriptor
+    ) -> [OfflineTrackReference] {
+        normalizedTrackReferences(from: tracks.map { ($0.ratingKey, $0.sourceCompositeKey) }, for: target)
+    }
+
+    private func normalizedTrackReferences(
+        from tracks: [(ratingKey: String, sourceCompositeKey: String?)],
         for target: TargetDescriptor
     ) -> [OfflineTrackReference] {
         let references = tracks.compactMap { track -> OfflineTrackReference? in
@@ -159,7 +177,8 @@ final class DownloadTargetReconciler {
 
         switch target.kind {
         case .playlist:
-            return trackSourceCompositeKey == targetSourceCompositeKey
+            return targetSourceCompositeKey == Playlist.cloudPlaylistKey
+                || trackSourceCompositeKey == targetSourceCompositeKey
                 || MediaSourceIdentity.isSameServer(trackSourceCompositeKey, targetSourceCompositeKey)
         case .library, .album, .artist:
             return trackSourceCompositeKey == targetSourceCompositeKey

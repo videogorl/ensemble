@@ -1,4 +1,5 @@
 import Combine
+import EnsembleCloud
 import EnsemblePersistence
 import EnsembleSupport
 import Foundation
@@ -39,6 +40,7 @@ public final class HiddenMediaViewModel {
     private let libraryRepository: LibraryRepositoryProtocol
     private let playlistRepository: PlaylistRepositoryProtocol
     private let accountManager: AccountManager
+    private let cloudPlaylistService: CloudPlaylistService?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
@@ -47,12 +49,14 @@ public final class HiddenMediaViewModel {
         store: HiddenMediaStore,
         libraryRepository: LibraryRepositoryProtocol,
         playlistRepository: PlaylistRepositoryProtocol,
-        accountManager: AccountManager
+        accountManager: AccountManager,
+        cloudPlaylistService: CloudPlaylistService? = nil
     ) {
         self.store = store
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.accountManager = accountManager
+        self.cloudPlaylistService = cloudPlaylistService
     }
 
     /// Starts observing hidden-media changes. Safe to call on every appearance.
@@ -98,6 +102,9 @@ public final class HiddenMediaViewModel {
                 sourceCompositeKey: identity.sourceCompositeKey
             ).lookupKey
             switch identity.kind {
+            case .playlist where identity.sourceCompositeKey == Playlist.cloudPlaylistKey:
+                return cloudPlaylistService?.playlists.first { $0.id.playlistRowID == identity.itemID }
+                    .flatMap(Playlist.init(cloudPlaylist:)).map { .playlist($0) }
             case .playlist: return playlists[lookupKey].map { .playlist(Playlist(from: $0)) }
             case .artist: return artists[lookupKey].map { .artist(Artist(from: $0)) }
             case .album: return albums[lookupKey].map { .album(Album(from: $0)) }
@@ -107,6 +114,7 @@ public final class HiddenMediaViewModel {
     }
 
     private func sourceIsEnabled(_ identity: HiddenMediaIdentity) -> Bool {
+        if identity.sourceCompositeKey == Playlist.cloudPlaylistKey { return true }
         let enabledKeys = accountManager.sourceConfigurationSnapshot.enabledSourceKeys
         if enabledKeys.contains(identity.sourceCompositeKey) { return true }
         guard let parsed = MediaSourceIdentity.parse(identity.sourceCompositeKey), parsed.isServerScoped else {

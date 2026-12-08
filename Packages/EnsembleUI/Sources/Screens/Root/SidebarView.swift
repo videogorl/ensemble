@@ -1363,7 +1363,8 @@ public struct SidebarView: View {
                             deps.pinManager.pin(id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title)
                         }
                     },
-                    presentPlaylistPicker: { playlistActionRequest = $0 }
+                    presentPlaylistPicker: { playlistActionRequest = $0 },
+                    onGetInfo: { libraryItemInfoRequest = .playlist(playlist) }
                 )
             } else if let group = DisplayPlaylist.displayedGroup(
                 for: playlist,
@@ -1488,7 +1489,8 @@ public struct SidebarView: View {
                     SharedPlaylistActionsMenu(
                         playlist: row, nowPlayingVM: nowPlayingVM,
                         renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
-                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                        presentPlaylistPicker: { playlistActionRequest = $0 },
+                        onGetInfo: { libraryItemInfoRequest = .playlist(row) }
                     )
                 }
             }

@@ -165,6 +165,7 @@ public extension Artist {
 
 public extension Playlist {
     func actionAvailability(for action: MusicItemAction) -> MusicItemActionAvailability {
+        if cloudPlaylistID != nil, action == .download { return .available }
         guard let sourceCapabilities else { return unknownSourceAvailability }
         switch action {
         case .addItems:

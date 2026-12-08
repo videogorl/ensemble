@@ -227,7 +227,7 @@ public extension HiddenMediaIdentity {
     }
 
     init?(_ playlist: Playlist) {
-        guard let sourceKey = playlist.sourceCompositeKey, !sourceKey.isEmpty else { return nil }
+        guard let sourceKey = playlist.itemSourceKey, !sourceKey.isEmpty else { return nil }
         self.init(kind: .playlist, itemID: playlist.id, sourceCompositeKey: sourceKey)
     }
 }

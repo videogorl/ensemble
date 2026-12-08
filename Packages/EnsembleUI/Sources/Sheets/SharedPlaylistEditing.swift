@@ -222,18 +222,24 @@ struct SharedPlaylistActionsMenu: View {
     /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
     var customPinAction: ((Bool) -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var onGetInfo: (() -> Void)? = nil
     @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
         if let id = playlist.cloudPlaylistID {
             let isPinned = deps.pinManager.isPinned(id: playlist.id, sourceKey: "")
+            let hiddenIdentity = HiddenMediaIdentity(playlist)
+            let isHidden = hiddenIdentity.map(deps.hiddenMediaStore.snapshot.contains) ?? false
             SwiftUIMediaMenuRenderer(
                 sections: MediaMenuCatalog.sections(
                     for: .playlist(isSmart: false),
                     context: .library,
-                    availability: MediaMenuAvailability(canGetInfo: false, canShareEnsembleLink: false, canDownload: false)
+                    availability: MediaMenuAvailability(canGetInfo: onGetInfo != nil, canShareEnsembleLink: false)
                 ),
-                state: MediaMenuState(isPinned: isPinned),
+                state: MediaMenuState(
+                    isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled(playlist), isPinned: isPinned,
+                    isHidden: isHidden
+                ),
                 handlers: MediaMenuHandlers(
                     play: { withTracks(of: id) { nowPlayingVM.play(tracks: $0) } },
                     shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
@@ -246,6 +252,8 @@ struct SharedPlaylistActionsMenu: View {
                             }
                         }
                     },
+                    getInfo: onGetInfo,
+                    download: { Task { await deps.offlineDownloadService.toggleDownloads(for: [playlist]) } },
                     pin: {
                         if let customPinAction {
                             customPinAction(isPinned)
@@ -254,6 +262,9 @@ struct SharedPlaylistActionsMenu: View {
                                 id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title, isPinned: isPinned
                             )
                         }
+                    },
+                    toggleHidden: hiddenIdentity.map { identity in
+                        { deps.hiddenMediaStore.setHidden(!isHidden, identity: identity) }
                     }
                 )
             )

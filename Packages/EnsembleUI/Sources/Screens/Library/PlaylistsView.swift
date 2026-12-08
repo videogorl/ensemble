@@ -538,7 +538,8 @@ public struct PlaylistsView: View {
         SharedPlaylistActionsMenu(
             playlist: playlist.primaryPlaylist, nowPlayingVM: nowPlayingVM,
             renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
-            presentPlaylistPicker: { playlistActionRequest = $0 }
+            presentPlaylistPicker: { playlistActionRequest = $0 },
+            onGetInfo: { libraryItemInfoRequest = .playlist(playlist.primaryPlaylist) }
         )
     }
 

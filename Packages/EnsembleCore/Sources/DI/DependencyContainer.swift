@@ -1,4 +1,5 @@
 import EnsembleAPI
+import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
 import EnsembleSupport
@@ -989,6 +990,14 @@ public final class DependencyContainer: @unchecked Sendable {
     @MainActor
     private func wireOfflineCallbacks() {
         let offlineDownloadService = activeOfflineDownloadService
+        offlineDownloadService?.sharedPlaylistTracks = {
+            [weak cloudPlaylistService, cloudPlaylistResolverContext, settingsManager, libraryChanges] rowID in
+            guard let cloudPlaylistService, let id = CloudPlaylistID(playlistRowID: rowID) else { return nil }
+            return await cloudPlaylistResolverContext.downloadableTracks(
+                of: id, service: cloudPlaylistService, preferences: settingsManager.mergingPreferences,
+                libraryChanges: libraryChanges
+            )
+        }
         syncCoordinator.onRefreshRecoveryStarted = { [weak systemMediaIntegrationService] in
             await systemMediaIntegrationService?.refreshSiriCatalog() ?? false
         }

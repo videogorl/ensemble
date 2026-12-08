@@ -76,9 +76,9 @@ struct CloudPlaylistDetailView: View {
                 nowPlayingVM: nowPlayingVM,
                 headerData: MediaHeaderData(
                     title: viewModel.title,
-                    subtitle: target?.summary.summary ?? sharingLine(target?.summary),
+                    subtitle: target?.summary.summary ?? target?.summary.sharingLine,
                     metadataLine: metadataLine(
-                        sharing: target?.summary.summary == nil ? nil : sharingLine(target?.summary)),
+                        sharing: target?.summary.summary == nil ? nil : target?.summary.sharingLine),
                     artworkPath: nil,
                     sourceKey: nil,
                     titleIdentifier: "cloudPlaylist.detail.title"
@@ -140,17 +140,15 @@ struct CloudPlaylistDetailView: View {
         viewModel.playingRow.queueChanged(queue.queue, currentIndex: queue.currentQueueIndex)
     }
 
-    private func sharingLine(_ summary: CloudPlaylistSummary?) -> String? {
-        guard let summary else { return nil }
-        if !summary.id.isOwned {
-            return summary.ownerName.map { "Shared by \($0)" }
-        }
-        return summary.ownerSharingText
-    }
-
     private func metadataLine(sharing: String?) -> String {
         let count = PlaylistActionService.songCount(viewModel.tracks.count)
         return (["Shared Playlist", sharing, count, viewModel.totalDuration] as [String?]).compactMap { $0 }
             .joined(separator: " · ")
+    }
+}
+
+extension CloudPlaylistSummary {
+    var sharingLine: String? {
+        id.isOwned ? ownerSharingText : ownerName.map { "Shared by \($0)" }
     }
 }
