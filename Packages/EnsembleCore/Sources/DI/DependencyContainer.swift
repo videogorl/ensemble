@@ -239,9 +239,6 @@ public final class DependencyContainer: @unchecked Sendable {
             )
         }
         ensemblePermalinkResolver = permalinkResolver
-        sharedWithYouStore = MainActor.assumeIsolated {
-            SharedWithYouStore(resolver: permalinkResolver)
-        }
         appReadinessCoordinator = builtAppReadinessCoordinator
         foregroundWorkScheduler = builtForegroundWorkScheduler
         hubOrderManager = core.hubOrderManager
@@ -256,8 +253,12 @@ public final class DependencyContainer: @unchecked Sendable {
         cloudSyncService = core.cloudSyncService
         syncSettingsManager = core.syncSettingsManager
         kvsSyncService = core.kvsSyncService
-        cloudPlaylistService = MainActor.assumeIsolated {
+        let cloudPlaylists = MainActor.assumeIsolated {
             CloudPlaylistService(cloudSync: core.cloudSyncService, syncSettings: core.syncSettingsManager)
+        }
+        cloudPlaylistService = cloudPlaylists
+        sharedWithYouStore = MainActor.assumeIsolated {
+            SharedWithYouStore(resolver: permalinkResolver, cloudPlaylists: cloudPlaylists)
         }
 
         accountManager = network.accountManager

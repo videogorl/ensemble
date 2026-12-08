@@ -1,3 +1,5 @@
+import CloudKit
+import EnsembleCloud
 import EnsembleSiriShared
 import Foundation
 import Observation
@@ -8,17 +10,28 @@ import SharedWithYou
 @Observable
 public final class SharedWithYouStore {
     public struct Entry: Identifiable, Equatable {
+        public enum Content: Equatable {
+            case library(DisplayHubItem)
+            case sharedPlaylist(SharedPlaylistInvitation)
+        }
+
         public let url: URL
-        public let displayItem: DisplayHubItem
+        public let content: Content
         /// The system highlight that drives the sender attribution. Nil only for debug-injected links.
         public let highlight: SWHighlight?
 
-        public var id: String { displayItem.id }
+        public var id: String {
+            switch content {
+            case let .library(displayItem): displayItem.id
+            case let .sharedPlaylist(invitation): "sharedPlaylist:\(invitation.playlistID.playlistRowID)"
+            }
+        }
 
-        /// The same link backed only by `items`, or nil when none remain.
-        func keeping(_ items: [HubItem]) -> Entry? {
+        func keeping(_ isVisible: (HubItem) -> Bool) -> Entry? {
+            guard case let .library(displayItem) = content else { return self }
+            let items = displayItem.items.filter(isVisible)
             guard !items.isEmpty else { return nil }
-            return Entry(url: url, displayItem: DisplayHubItem(items: items), highlight: highlight)
+            return Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: highlight)
         }
     }
 
@@ -31,12 +44,14 @@ public final class SharedWithYouStore {
     public private(set) var entries: [Entry] = []
 
     @ObservationIgnored private let resolver: EnsemblePermalinkResolver
+    @ObservationIgnored private let cloudPlaylists: CloudPlaylistService
     @ObservationIgnored private var resolveTask: Task<Void, Never>?
     @ObservationIgnored private var center: SWHighlightCenter?
     @ObservationIgnored private var centerDelegate: CenterDelegate?
 
-    public init(resolver: EnsemblePermalinkResolver) {
+    public init(resolver: EnsemblePermalinkResolver, cloudPlaylists: CloudPlaylistService) {
         self.resolver = resolver
+        self.cloudPlaylists = cloudPlaylists
     }
 
     /// The Feed section for `entries`, or nil when there are none.
@@ -46,7 +61,10 @@ public final class SharedWithYouStore {
             id: Self.hubID,
             title: Self.title,
             type: "mixed",
-            items: entries.flatMap(\.displayItem.items),
+            items: entries.flatMap { entry -> [HubItem] in
+                guard case let .library(displayItem) = entry.content else { return [] }
+                return displayItem.items
+            },
             semanticKind: HubSemanticKind(rawValue: Self.hubID),
             sourceScope: .global
         )
@@ -72,10 +90,12 @@ public final class SharedWithYouStore {
         if remaining != entries { entries = remaining }
 
         resolveTask?.cancel()
-        resolveTask = Task { [resolver] in
-            var resolved: [Entry] = []
-            var seen = Set<String>()
-            for link in links.prefix(Self.maximumLookups) where resolved.count < Self.maximumEntries {
+        resolveTask = Task { [resolver, cloudPlaylists] in
+            let shareURLs = links.lazy.map(\.url).filter(Self.isShareURL).prefix(Self.maximumEntries)
+            async let invitations = cloudPlaylists.invitations(for: Array(shareURLs))
+            var found: [Int: Entry] = [:]
+            for (index, link) in links.prefix(Self.maximumLookups).enumerated() where found.count < Self.maximumEntries
+            {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
                 do {
                     let items = try await resolver.resolveHubItems(permalink)
@@ -83,18 +103,33 @@ public final class SharedWithYouStore {
                         EnsembleLogger.debug("SHARED_WITH_YOU: no match kind=\(permalink.kind.rawValue)")
                         continue
                     }
-                    let entry = Entry(url: link.url, displayItem: DisplayHubItem(items: items), highlight: link.highlight)
-                    if seen.insert(entry.id).inserted { resolved.append(entry) }
+                    found[index] = Entry(
+                        url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
                 } catch is CancellationError {
                     return
                 } catch {
                     EnsembleLogger.debug("SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
                 }
             }
+            let invited = await invitations
+            for (index, link) in links.enumerated() {
+                if let invitation = invited[link.url] ?? Self.debugInvitation(link.url) {
+                    found[index] = Entry(url: link.url, content: .sharedPlaylist(invitation), highlight: link.highlight)
+                }
+            }
             guard !Task.isCancelled else { return }
-            EnsembleLogger.info("SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count)")
-            if resolved != entries { entries = resolved }
+            var seen = Set<String>()
+            let resolved = found.keys.sorted().compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
+                .prefix(Self.maximumEntries)
+            EnsembleLogger.info(
+                "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
+            if Array(resolved) != entries { entries = Array(resolved) }
         }
+    }
+
+    static func isShareURL(_ url: URL) -> Bool {
+        url.scheme == "https" && ["www.icloud.com", "icloud.com"].contains(url.host?.lowercased())
+            && url.pathComponents.dropFirst().first == "share"
     }
 
     private func currentLinks() -> [(url: URL, highlight: SWHighlight?)] {
@@ -104,6 +139,61 @@ public final class SharedWithYouStore {
         }
         #endif
         return (center?.highlights ?? []).map { ($0.url, $0) }
+    }
+
+    private static func debugInvitation(_ url: URL) -> SharedPlaylistInvitation? {
+        #if DEBUG
+            guard isShareURL(url), let uuid = UUID(uuidString: url.lastPathComponent),
+                let fields = ProcessInfo.processInfo.environment["ENSEMBLE_AUTOMATION_SHARED_PLAYLIST_INVITATION"]?
+                    .split(separator: "|", omittingEmptySubsequences: false).map(String.init),
+                fields.count == 3
+            else { return nil }
+            return SharedPlaylistInvitation(
+                url: url, playlistID: CloudPlaylistID(uuid: uuid, owner: "_debugOwner"),
+                title: fields[0], ownerName: fields[1], isAccepted: fields[2] == "accepted", metadata: nil
+            )
+        #else
+            return nil
+        #endif
+    }
+}
+
+public struct SharedPlaylistInvitation: Equatable {
+    public let url: URL
+    public let playlistID: CloudPlaylistID
+    public let title: String?
+    public let ownerName: String?
+    public let isAccepted: Bool
+    public let metadata: CKShare.Metadata?
+
+    init?(url: URL, playlistID: CloudPlaylistID, metadata: CKShare.Metadata) {
+        guard metadata.participantStatus != .removed else { return nil }
+        self.init(
+            url: url, playlistID: playlistID,
+            title: metadata.share[CKShare.SystemFieldKey.title] as? String,
+            ownerName: metadata.ownerIdentity.nameComponents.map {
+                PersonNameComponentsFormatter.localizedString(from: $0, style: .default)
+            },
+            isAccepted: metadata.participantRole == .owner || metadata.participantStatus == .accepted,
+            metadata: metadata
+        )
+    }
+
+    init(
+        url: URL, playlistID: CloudPlaylistID, title: String?, ownerName: String?, isAccepted: Bool,
+        metadata: CKShare.Metadata?
+    ) {
+        self.url = url
+        self.playlistID = playlistID
+        self.title = title
+        self.ownerName = ownerName
+        self.isAccepted = isAccepted
+        self.metadata = metadata
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        (lhs.url, lhs.playlistID, lhs.title, lhs.ownerName, lhs.isAccepted)
+            == (rhs.url, rhs.playlistID, rhs.title, rhs.ownerName, rhs.isAccepted)
     }
 }
 

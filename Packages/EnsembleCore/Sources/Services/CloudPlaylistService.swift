@@ -448,6 +448,23 @@ public final class CloudPlaylistService {
         await join { store, generation in try await store.accept(metadata, generation: generation) }
     }
 
+    public func invitations(for urls: [URL]) async -> [URL: SharedPlaylistInvitation] {
+        guard availability == .available, let store, !urls.isEmpty else { return [:] }
+        let operation = CKFetchShareMetadataOperation(shareURLs: urls)
+        operation.shouldFetchRootRecord = false
+        return await withCheckedContinuation { continuation in
+            var found: [URL: SharedPlaylistInvitation] = [:]
+            operation.perShareMetadataResultBlock = { url, result in
+                guard case let .success(metadata) = result, let id = store.playlistID(sharedBy: metadata) else {
+                    return
+                }
+                found[url] = SharedPlaylistInvitation(url: url, playlistID: id, metadata: metadata)
+            }
+            operation.fetchShareMetadataResultBlock = { _ in continuation.resume(returning: found) }
+            CKContainer(identifier: Self.containerIdentifier).add(operation)
+        }
+    }
+
     /// `CKShare.Metadata` can't be built offline, so tests supply the store call.
     func join(_ accepting: (CloudPlaylistStore, Int) async throws -> CloudPlaylistID) async -> CloudPlaylistJoinOutcome {
         let outcome = await joinOutcome(accepting)
