@@ -206,6 +206,7 @@ public actor CloudPlaylistStore {
     /// A failed index write can only be retried in memory until the filesystem recovers.
     private var repairs: [String: [CloudPlaylistID: CloudPlaylistIndex.Work]] = [:]
     private var stagedCovers = CloudPlaylistStagedCovers()
+    public private(set) var commitRevision = 0
 
     public init(container: CKContainer, directory: URL? = nil, isSyncAllowed: @escaping @Sendable () async -> Bool = { true }) {
         self.init(
@@ -609,9 +610,10 @@ public actor CloudPlaylistStore {
         try requireCurrent(ticket.generation)
         let cached = file.summary
         if cached != nil {
-            try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+            try saveFile(file, folder: folder)
+        } else {
+            try removeFile(id, folder: folder, ticket: ticket)
         }
-        else { try removeFile(id, folder: folder, ticket: ticket) }
         summary.zonesRead += 1
         return cached.map { .init(summary: $0, token: stagedCovers.isMissingAsset ? nil : end) }
     }
@@ -1282,13 +1284,23 @@ public actor CloudPlaylistStore {
 
     private func writeIndex(_ index: CloudPlaylistIndex, folder: String, database: CloudPlaylistDatabase, ticket: Ticket) throws {
         try requireCurrent(ticket.generation)
+        let previous = files.loadIndex(folder: folder, database: database)
         try files.saveIndex(index, folder: folder, database: database)
         repairs[folder] = repairs[folder]?.filter { $0.key.database != database }
+        if previous?.zones != index.zones || previous?.work != index.work || previous?.removed != index.removed {
+            commitRevision &+= 1
+        }
+    }
+
+    private func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
+        try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+        commitRevision &+= 1
     }
 
     private func removeFile(_ id: CloudPlaylistID, folder: String, ticket: Ticket) throws {
         try requireCurrent(ticket.generation)
         try files.removeFile(id, folder: folder)
+        commitRevision &+= 1
     }
 
     private func queueRepair(_ id: CloudPlaylistID, folder: String, ticket: Ticket, work: CloudPlaylistIndex.Work = .fetch) {
@@ -1306,7 +1318,7 @@ public actor CloudPlaylistStore {
             try requireCurrent(ticket.generation)
             if index.work[id.key] == .delete { return }
             guard let summary = file.summary else { throw CloudPlaylistStoreError.unexpectedResponse }
-            try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+            try saveFile(file, folder: folder)
             index.setZone(.init(summary: summary, token: index.zones[id.key]?.token), for: id)
             if index.zones[id.key]?.token == nil { index.invalidate(id) }
             try writeIndex(index, folder: folder, database: id.database, ticket: ticket)

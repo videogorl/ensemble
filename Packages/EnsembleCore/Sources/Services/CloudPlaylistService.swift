@@ -168,6 +168,7 @@ public final class CloudPlaylistService {
     private var list: CloudPlaylistRead<[CloudPlaylistSummary]>?
     private var canPublishCache = false
     private var hiddenGeneration: Int?
+    private var storeCommitRevision: Int?
     private var visibleList: CloudPlaylistRead<[CloudPlaylistSummary]>? {
         guard canPublishCache || availability != .available, let list,
               store?.isCurrent(generation: list.generation) == true else { return nil }
@@ -413,10 +414,15 @@ public final class CloudPlaylistService {
     private func reload() async {
         guard let store else { return }
         let read = await store.summaries()
+        let commitRevision = await store.commitRevision
         guard read.generation != hiddenGeneration, store.isCurrent(generation: read.generation) else { return }
         let before = visibleList
         list = read
-        if before?.generation != read.generation || before?.value != read.value { onSavedCopyChanged?() }
+        if before?.generation != read.generation || before?.value != read.value || storeCommitRevision != commitRevision
+        {
+            onSavedCopyChanged?()
+        }
+        storeCommitRevision = commitRevision
         // Within one account generation a row only leaves on authoritative evidence. A joined one that
         // did, and that this device didn't just leave, was unshared, removed or deleted by its owner.
         if let before, before.generation == read.generation {
