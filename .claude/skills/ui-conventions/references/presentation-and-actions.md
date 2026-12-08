@@ -19,9 +19,6 @@
   meaningful distinction, such as Album Artist sorting inside one artist's
   detail. Keep globally useful options in global views, and distinguish an
   irrelevant option from a relevant but unavailable action with a disabled reason.
-- Present add-to-playlist follow-up UI through
-  `PlaylistActionPresentationHost`; do not duplicate picker payloads or recent
-  playlist mutation logic.
 - Track rows use the shared configured swipe layout and native table delegates.
   Do not restore custom SwiftUI swipe containers or give card/shelf interfaces
   row gestures.

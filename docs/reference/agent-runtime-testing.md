@@ -57,8 +57,10 @@ deliberately cold-launches and replaces the installed Debug app.
 
 These hold for every agent and thread; a request in the current conversation can change them.
 
-- **Never:** use iPhone Mirroring; type at a sign-in, password or passcode prompt (ask Felicity to unlock instead);
-  sign out of or remove the Plex account; change data you did not create.
+- **Never:** type at a sign-in, password or passcode prompt (ask Felicity to unlock instead); sign out of or remove
+  the Plex account; change data you did not create.
+- **iPhone Mirroring:** physical devices only, as a last resort when Device MCP, Xcode and scripted tests can't do
+  the check, and only while holding the `mac-gui` device lock.
 - **Plex library:** read freely; check with Felicity before anything that mutates it (ratings, playlists other than
   disposable ones, deletions).
 - **Disposable test data:** playlists and shortcuts named "ZZ Test…" may be created and must be deleted afterwards.
@@ -97,30 +99,21 @@ worktrees.
 
 ## Use Ensemble As The Control Plane
 
-Launch directly into a stable surface:
+Launch directly into a stable surface with Device MCP `launch_app` (device =
+the simulator UDID, bundle `com.videogorl.ensemble`, `relaunch: true`) and
+`arguments: ["-EnsembleAutomationMode", "YES", "-EnsembleAutomationStartSurface",
+"albums", "-EnsembleAutomationDisableAnimations", "YES"]`, or the same settings
+as `environment` (`ENSEMBLE_AUTOMATION_MODE=1`,
+`ENSEMBLE_AUTOMATION_START_SURFACE=albums`,
+`ENSEMBLE_AUTOMATION_DISABLE_ANIMATIONS=1`).
 
-```bash
-xcrun simctl launch "$ENSEMBLE_SIMULATOR_UDID" com.videogorl.ensemble \
-  -EnsembleAutomationMode YES \
-  -EnsembleAutomationStartSurface albums \
-  -EnsembleAutomationDisableAnimations YES
-```
+Move between supported roots without pointer input: Device MCP `open_url` with
+`ensemble://debug/open?surface=playlists`.
 
-Move between supported roots without pointer input:
-
-```bash
-xcrun simctl openurl "$ENSEMBLE_SIMULATOR_UDID" \
-  'ensemble://debug/open?surface=playlists'
-```
-
-Open Now Playing on a page and set its modes without swipes. Each parameter
-is optional; omitted state is left alone, and an unrecognised value rejects
-the whole link:
-
-```bash
-xcrun simctl openurl "$ENSEMBLE_SIMULATOR_UDID" \
-  'ensemble://debug/now-playing?page=queue&shuffle=off&repeat=one&autoplay=on'
-```
+Open Now Playing on a page and set its modes without swipes with `open_url`
+and `ensemble://debug/now-playing?page=queue&shuffle=off&repeat=one&autoplay=on`.
+Each parameter is optional; omitted state is left alone, and an unrecognised
+value rejects the whole link.
 
 `page` is `queue`, `controls`, `lyrics`, or `info`; `shuffle` and `autoplay`
 are `on` or `off`; `repeat` is `off`, `all`, or `one`. The modes go through
@@ -172,8 +165,7 @@ On Apple TV, seed the in-memory Shared Playlist with the Debug launch argument
 
 Sign a fresh simulator in to Plex without the PIN screen (Debug builds only, compiled
 out of Release): launch an automation run with `ENSEMBLE_AUTOMATION_PLEX_TOKEN` set to a
-Plex token (`SIMCTL_CHILD_ENSEMBLE_AUTOMATION_PLEX_TOKEN`, or `launchEnvironment` in a UI
-test). When the app has no account, it discovers the account for that token and adds the
+Plex token (Device MCP `launch_app`'s `environment`, or `launchEnvironment` in a UI test). When the app has no account, it discovers the account for that token and adds the
 first music library of the first owned server through the same code as Add Plex Account,
 then syncs. The token comes from the 1Password-backed `.env` at run time, passed through the
 caller's environment (for example `op run`); it is never written to the repo, a log or a
@@ -238,7 +230,7 @@ takes no app arguments).
 `EnsembleTVUITests` drives the Siri Remote with `XCUIRemote`: build with `build-for-testing` on the `EnsembleTV`
 scheme and a tvOS simulator UUID, then `test-without-building -only-testing:EnsembleTVUITests/TVWalkthroughUITests/<method>`.
 Build and run with code signing on: the CloudKit container crashes the app without its entitlements. Record a clip
-with `xcrun simctl io <udid> recordVideo` around one method. XCUITest cannot send touch-surface swipes.
+with Device MCP `start_recording` / `stop_recording` around one method. XCUITest cannot send touch-surface swipes.
 
 ## Extend The Debug Framework
 
@@ -261,8 +253,8 @@ combined. Keep pool baselines free of persisted automation values and leave the
 Developer offline toggle disabled unless that runner owns an offline test.
 
 For playback recovery checks, Debug builds support a bounded, process-local TLS
-failure at `startup` or `prefetch`. Launch with `SIMCTL_CHILD_` environment
-variables (or the unprefixed names in another launcher):
+failure at `startup` or `prefetch`. Pass these in Device MCP `launch_app`'s
+`environment` (or `launchEnvironment` in a UI test):
 
 ```text
 ENSEMBLE_AUTOMATION_MODE=1
@@ -314,9 +306,9 @@ If Device MCP can't do the check, stop and report it. Don't switch tools.
 | Device MCP, pinned to a simulator UUID | Current element references or device coordinates | The only way to drive a simulator by hand; verify every action on that UUID. |
 | Device Hub canvas | Mac pointer and trackpad events translated into remote device touch | Reacquire the canvas after any resize, zoom, rotation, sidebar, or window change. The device UI isn't exposed as Mac accessibility elements. |
 | Device Hub, Apple TV | Keyboard navigation with Capture Keyboard on: arrow keys, Enter for Select, Escape for Back | Hold Enter to long-press (context menus, Home Screen edit). The on-screen remote buttons have no long-press. The view lags 2-4 s, so confirm each press with a screenshot. |
-| iPhone Mirroring | Regular Mac pointer and trackpad interaction, including scrolling | Use its current window geometry and Mac interaction semantics, not coordinates copied from Device Hub. It remains useful while the physical phone is locked or Device Hub's input channel is stale. |
+| iPhone Mirroring | Regular Mac pointer and trackpad interaction, including scrolling | Physical devices only, last resort, holding `mac-gui`. Use its current window geometry, not coordinates copied from Device Hub. |
 
-Use one coordinator-owned GUI lease for Mac GUI automation because focus and
+Hold the `mac-gui` device lock for Mac GUI automation because focus and
 window geometry are shared state. Device Hub tabs or standalone compact windows
 help humans observe several devices, but every Device Hub window belongs to one
 process and uses the same underlying device services. A pop-out is neither an
@@ -331,7 +323,7 @@ resolve the toggle from fresh accessibility state instead of reusing a toolbar
 coordinate.
 
 For physical devices, use `devicectl` for discovery, installation, launch,
-process, log, and lock evidence. Give the GUI lease to one agent only for actions
+process, log, and lock evidence. Give the `mac-gui` lock to one agent only for actions
 that require the mirrored screen. Finish physical testing with playback paused
 and the device locked when the applicable project instructions require it.
 
@@ -349,8 +341,8 @@ When an action appears ignored:
    `CoreDeviceError 15004`, `XPCError 1001`, or `connection was invalidated`.
 5. Refresh or reopen only the affected device view. A pop-out may confirm the
    same failure but does not create a new HID connection.
-6. Continue physical interaction in iPhone Mirroring, or use one narrow
-   XCUITest, when Device Hub's remote channel remains stale.
+6. Use one narrow XCUITest, or as a last resort iPhone Mirroring under the
+   `mac-gui` lock, when Device Hub's remote channel remains stale.
 7. Restart Device Hub only after every active Device Hub runner releases its
    windows. A process restart is warranted when the window remains responsive
    but Device Hub repeatedly reuses an invalidated HID service.

@@ -1096,10 +1096,10 @@ A screen accessible from DownloadsView that displays pending and failed offline 
 
 ---
 
-## ToastView
+## Toast
 
-- **View name:** `ToastView` / `ToastBannerView`
-- **Canonical name:** ToastView
+- **View name:** `ToastBannerView`
+- **Canonical name:** Toast
 - **Area:** Shared
 - **Platform:** iOS, iPadOS, macOS
 - **Definition status:** Draft
@@ -1177,10 +1177,5 @@ A screen accessible from DownloadsView that displays pending and failed offline 
 
 ## Maintenance
 
-This document should be updated when:
-- A new View is added to `Packages/EnsembleUI/Sources/Screens/` or `Components/`
-- New UI elements are added to existing views
-- Element names or behaviors change
-- Elements are removed or deprecated
-
-See `CLAUDE.md` for the update protocol.
+Update this document when a user-facing term changes, or a view a term maps to
+is renamed or removed. Record durable user terminology, not implementation detail.

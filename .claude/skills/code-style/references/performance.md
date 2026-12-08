@@ -6,7 +6,7 @@ Load this reference only for performance-sensitive Swift or SwiftUI work.
   broad high-frequency singleton objects. Guard assignments so unchanged values
   do not publish.
 - Keep per-frame waveform, FFT, Canvas, TimelineView, and Metal buffers outside
-  `@State`, `@Published`, and broad `ObservableObject` invalidation. Let the
+  `@State` and observed `@Observable` properties. Let the
   renderer read a stable non-publishing snapshot.
 - Cache O(n) or sorting projections outside `body`; precompute sort keys and use
   deterministic tie-breakers. Prefer existing filtering/sorting engines.

@@ -1,8 +1,5 @@
 # Navigation And Platform UI
 
-- `RootView` owns the scene `NavigationCoordinator`; root tab/sidebar shells
-  inject it. Use typed destinations and existing path helpers. Do not reach into
-  `DependencyContainer.shared.navigationCoordinator` for user-driven routing.
 - Route media links, cards, relationship links, menus, and deep links through
   `NavigationCoordinator`. When a concrete model is available, push the concrete
   detail rather than an ID loader. A sheet-to-route handoff uses pending
@@ -22,16 +19,10 @@
 - Keep persistent navigation and scroll roots structurally stable across runtime
   environment changes; pass changing values into modifiers instead of choosing
   conditional modifier branches.
-- On macOS, `NativeBrowseSection` keeps one permanent three-column
-  `NavigationSplitView` for every root selection; single-pane sections give the
-  middle column zero width. Never swap two- and three-column containers: it
-  rebuilds the sidebar and measured far slower. Each column owns its own
-  toolbar items: sidebar items sit above the sidebar, list search and controls
-  over the list. A window holds one toolbar search field (two crash macOS 27),
-  so a detail beside a list uses `detailSearchable`, which becomes an inline
-  find field while `isBesideBrowseList` is set. Shared browse controls own their
-  Filter/New Playlist sheets. Commit macOS sidebar coordinator changes after the
-  native List's binding update, distinguishing input from routed paths.
+- On macOS, never swap two- and three-column split containers: it rebuilds the
+  sidebar and measured far slower. A window holds one toolbar search field (two
+  crash macOS 27). Commit macOS sidebar coordinator changes after the native
+  List's binding update, distinguishing input from routed paths.
 - StageFlow is iPhone-only and requires compact height plus landscape geometry.
   `MainTabView` owns activation, orientation support, and root chrome suppression. Browse screens only consume
   `isStageFlowActive`; do not add local rotation detection or delay timers.

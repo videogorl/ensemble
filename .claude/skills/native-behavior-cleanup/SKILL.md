@@ -9,7 +9,7 @@ description: "Use when auditing, simplifying, or removing SwiftUI/UIKit/AppKit U
 
 Audit UI workaround code with a deletion-first bias: remove proven-dead or redundant code, let native SwiftUI/UIKit/AppKit behavior own the result, and defer high-risk adapters unless before/after runtime proof supports removal.
 
-Load the relevant project skills before changing code. Broad cleanup usually needs `architecture`, `project-structure`, `known-issues`, `code-style`, `ui-conventions`, `testing`, and `simulator-test`. Load `plex-api` only when a flow needs live Plex endpoint checks.
+Load the relevant project skills before changing code. Broad cleanup usually needs `architecture`, `known-issues`, `code-style`, `ui-conventions`, `testing`, and `simulator-test`. Load `plex-api` only when a flow needs live Plex endpoint checks.
 
 ## Workflow
 
@@ -93,8 +93,8 @@ simulator. Resolve and assign exact UUIDs first; use the UUID in Device MCP,
 Required closeout checks for broad cleanup:
 
 ```bash
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-cleanup-iphone build
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS' build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-cleanup-iphone build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS' build
 ```
 
 Capture simulator screenshots or logs for visible/presentation/layout changes. If credentials, simulator state, or platform support blocks a check, document the blocker and do not call the behavior verified.

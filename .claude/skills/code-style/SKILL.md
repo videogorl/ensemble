@@ -15,14 +15,13 @@ native framework, or installed dependency before adding code.
   intent, invariants, or algorithms; document public API when its contract is
   not obvious from its declaration.
 - Use package `AppLogger` / `EnsembleLogger` category loggers and intentional
-  levels. Never use `print` in production paths or hide `Logger` calls behind
-  `#if DEBUG`.
+  levels. Don't hide `Logger` calls behind `#if DEBUG`.
 - Log success only after checking the outcome the line claims. A "completed"
   line for work that may not have had its effect (a sync that did not return
   the item just added) hides the failure; log what was observed instead.
 - Treat logs as production data. Route URLs, headers, query strings, auth data,
   filesystem paths, and token-like values through the existing redaction path.
-- Deployment floors are iOS/iPadOS 17, macOS 15, and watchOS 10. Do not add
+- Deployment floors are iOS/iPadOS 17, macOS 15, watchOS 10, and tvOS 26. Do not add
   availability checks or fallbacks for anything at or below them. Remove
   obsolete internal compatibility paths; do not remove user features or stored
   data without explicit authorization.
@@ -32,10 +31,9 @@ native framework, or installed dependency before adding code.
 - Keep UI in `EnsembleUI`, orchestration/ViewModels in `EnsembleCore`, transport
   in API/provider owners, and persistence in `EnsemblePersistence`. Load
   `architecture` before changing those boundaries.
-- ViewModels are `@MainActor` `@Observable` classes with injected dependencies,
-  an effect-free init, and an idempotent `start()`; do not hide business logic
-  in views. Views read the container from the environment
-  (`@Environment(DependencyContainer.self)`); there is no global.
+- ViewModels take injected dependencies, have an effect-free init and an
+  idempotent `start()`; do not hide business logic in views. Views read the
+  container from the environment (`@Environment(DependencyContainer.self)`).
 - Guard high-frequency publications and expensive work. Keep I/O and CPU-heavy
   work off the main actor, but do not use detached work that escapes ownership
   or can write after cancellation/source removal.

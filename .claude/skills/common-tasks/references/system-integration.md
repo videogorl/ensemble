@@ -5,7 +5,7 @@
 - Put pure identity, payload, normalization, scoring, and index codecs in
   `EnsembleSiriShared`.
 - Keep extensions thin: resolve/disambiguate, encode a versioned handoff, and
-  return to the app. Playback executes in `SiriPlaybackCoordinator`.
+  return to the app; playback runs in the app.
 - Direct IDs require exact source identity. Source-less requests may fuzzy-match
   within enabled sources but never infer ownership from a media ID.
 - `SystemMediaIntegrationService` owns donations and Spotlight deltas;

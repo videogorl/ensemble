@@ -2,17 +2,16 @@
 
 ## ViewModel
 
-1. Place it in `EnsembleCore/Sources/ViewModels`.
-2. Use `@MainActor` + `ObservableObject` with initializer-injected dependencies.
-3. Add a `DependencyContainer` factory only when callers need construction.
-4. Keep persistence/network work in existing repositories/services.
+1. Place it in `EnsembleCore/Sources/ViewModels`, with initializer-injected
+   dependencies.
+2. Add a `DependencyContainer` factory only when callers need construction.
+3. Keep persistence/network work in existing repositories/services.
 
 ## SwiftUI View
 
 1. Place screens/components under the matching `EnsembleUI` feature folder.
 2. Reuse the neighboring screen's dependency injection and shared scaffold.
-3. Route through scene-local typed `NavigationCoordinator` destinations.
-4. Use shared state, action, and list/detail owners before adding local helpers.
+3. Use shared state, action, and list/detail owners before adding local helpers.
 
 ## Detail Loading
 

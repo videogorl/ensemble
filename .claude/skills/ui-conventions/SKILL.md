@@ -1,6 +1,6 @@
 ---
 name: ui-conventions
-description: "Load when building or modifying Ensemble SwiftUI, navigation, presentation, loading/error states, shared actions, or visual behavior on iOS, iPadOS, macOS, or watchOS."
+description: "Load when building or modifying Ensemble SwiftUI, navigation, presentation, loading/error states, shared actions, or visual behavior on iOS, iPadOS, macOS, watchOS, or tvOS."
 ---
 
 # Ensemble UI Router
@@ -14,7 +14,7 @@ behavior is insufficient.
 
 - Keep navigation and presentation scene/window-scoped. Do not route user UI
   through shared singleton navigation state.
-- Floors are iOS/iPadOS 17, macOS 15, and watchOS 10. Use native APIs available
+- Floors are iOS/iPadOS 17, macOS 15, watchOS 10, and tvOS 26. Use native APIs available
   at those floors directly; gate only newer-OS behavior with availability
   checks, and prefer native APIs over broad appearance overrides.
 - Reuse shared scaffolds, design tokens, menu/action catalogs, track-list hosts,

@@ -1,8 +1,5 @@
 # Downloads Policy
 
-- `OfflineDownloadService` is the target and persistent queue source of truth.
-  App lifecycle and URLSession events enter through its coordinators rather than
-  creating alternate workers.
 - Downloads are source-scoped targets whose memberships may overlap. New work is
   admitted only when the provider capability and target scope allow it.
   Capability loss never disables removal of existing local data.

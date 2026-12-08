@@ -20,8 +20,7 @@
   settles or connectivity recovers.
 - Known device-offline Plex requests fail before URLSession and failover work.
   Online requests may recover through endpoint failover.
-- Plex endpoint preference is local secure, remote secure, local insecure,
-  remote insecure, then relay, subject to the user's insecure-connection policy.
+- Plex endpoint selection respects the user's insecure-connection policy.
   Cooldowns may avoid a recently failed endpoint when another candidate exists,
   but must not make all candidates permanently unreachable.
 - A health-selected endpoint seeds later requests. Request-time success and

@@ -22,8 +22,8 @@ an Apple Account. It has no server, source, or Core Data entity. Code calls it
 
 ## Songs And Playback
 
-- An item records the song (title, artist, album, numbers, duration) plus optional
-  hints to a Plex or Apple Music copy. It never stores a source key or merge key.
+- An item never stores a source key or merge key, only descriptive metadata and
+  optional copy hints.
 - Where a song was added from never decides where it plays. The copy is chosen at
   tap time, with the merged-library matcher and this device's Preferred Libraries
   order, among enabled, unhidden sources. The choice is never saved.

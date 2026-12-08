@@ -62,64 +62,31 @@ library://{libraryUUID}/directory//library/metadata/{ratingKey}/allLeaves
 
 ## Library Section Keys
 
-Plex assigns section keys as **per-server sequential integers** (e.g., "3", "5", "7"). The same key can refer to completely different libraries on different servers. A single Plex account can have multiple servers, so when resolving a library key to a title, **always match on server ID + library key together**.
-
-Example from a real setup (one account, two servers):
-- Hiigel-Server: key=5 → "Music"
-- Minibar: key=5 → "Christian Music", key=3 → "Music"
-
-Hub IDs encode this as `plex:{accountId}:{serverId}:{libraryKey}:{hubIdentifier}`. Extract `serverId` (component 2) and `libraryKey` (component 3) together when looking up library metadata.
+Section keys are per-server integers: the same key names different libraries on
+different servers of one account. Always match server ID and library key together.
 
 
 ## CRITICAL: Test Endpoints with curl FIRST
 
-**Before making ANY code changes to streaming or playback, test the Plex endpoints with curl.** This is non-negotiable. Set up the test credentials below first.
+**Before changing streaming or playback code, test the exact PMS endpoint with curl.**
 
-### Known Streaming Facts (curl-verified 2026-05-13)
+### Known Streaming Facts (observed 2026-05-13 on Minibar's PMS)
 
-- **Universal transcode endpoint WORKS** — returns 200, valid audio/mpeg
-- **Direct file stream (`/library/parts/...`) can work for compatible originals** — current Minibar test returned 206 for a ranged `/library/parts/...` request. Keep direct stream as a decision/fallback path; do not assume it is always unavailable.
-- **DO NOT "disable universal endpoint" as a fix** — that cooldown/fallback switch was removed because the current playback path either uses decision-based direct/progressive routing or falls back to a concrete direct stream URL.
-- The "resource unavailable" AVPlayer error is an **AVPlayer-specific issue** with how it handles the response, not a server problem
-- Universal response headers: `Transfer-Encoding: chunked`, `Accept-Ranges: none`, `Connection: close`, no `Content-Length`
-- Decision endpoint MUST be called before `start.mp3` (returns 400 without it)
-- **Decision endpoint rejects `X-Plex-Platform=macOS`** — returns 400. PMS assumes macOS clients handle all codecs natively. Fix: all transcode endpoints override the platform header/query to `iOS` since AVAudioEngine has identical codec support on both platforms. General Plex headers still report the real platform.
-- Concurrent transcode sessions work fine; no cookies needed
-- If `PLEX_SERVER_URL` times out on Minibar, try the same port on `127.0.0.1`. Otherwise, discover reachable server connections through `https://plex.tv/api/v2/resources` with `PLEX_PASS_ACCESS_TOKEN`, then use the returned per-server `accessToken` for PMS calls.
+- Universal transcode and direct file streams (`/library/parts/...`, ranged 206)
+  are both valid paths. Never disable either as a fix.
+- The decision endpoint must be called before `start.mp3` (400 without it).
+- The decision endpoint rejects `X-Plex-Platform=macOS` (400); transcode calls
+  send `iOS` while general headers report the real platform.
+- Universal responses are chunked with `Accept-Ranges: none` and no `Content-Length`.
+- Concurrent transcode sessions work; no cookies needed.
 
 ### Getting Test Credentials
 
-```bash
-# Set PLEX_SERVER_URL and PLEX_ACCESS_TOKEN at runtime from 1Password (op run or
-# op read) or T3's request_secret. Don't read .env: Claude's permission rules block it.
-
-# Or get from plex.tv (uses account token from browser console)
-ACCOUNT_TOKEN="<from localStorage.getItem('myPlexAccessToken') in plex.tv>"
-curl -s "https://plex.tv/api/v2/resources?includeHttps=1&X-Plex-Token=${ACCOUNT_TOKEN}&X-Plex-Client-Identifier=claude-test" \
-  -H "Accept: application/json" | python3 -c "
-import json, sys
-for r in json.load(sys.stdin):
-    if r.get('provides') == 'server':
-        print(f\"Server: {r['name']}\")
-        print(f\"Token: {r['accessToken']}\")
-        for c in r.get('connections', []):
-            if c.get('local'): print(f\"  URL: {c['uri']}\")"
-```
-
-### Basic Endpoint Testing
-
-```bash
-# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
-
-# Test basic connectivity
-curl -s -k "${PLEX_SERVER_URL}/identity"
-
-# List library sections
-curl -s -k "${PLEX_SERVER_URL}/library/sections?X-Plex-Token=${PLEX_ACCESS_TOKEN}" -H "Accept: application/json"
-
-# Search for a track
-curl -s -k "${PLEX_SERVER_URL}/library/sections/3/search?type=10&query=SongName&X-Plex-Token=${PLEX_ACCESS_TOKEN}" -H "Accept: application/json"
-```
+Set `PLEX_SERVER_URL` and `PLEX_ACCESS_TOKEN` at runtime from 1Password (`op run`
+or `op read`) or T3's `request_secret`; never print, log or save a token. Don't
+read `.env`: Claude's permission rules block it. If the saved URL times out on
+Minibar, try the same port on `127.0.0.1`; otherwise discover connections with
+`https://plex.tv/api/v2/resources` and use each server's own `accessToken`.
 
 ### Testing Transcode Endpoints
 
@@ -137,18 +104,6 @@ curl -s -k "${PLEX_SERVER_URL}/music/:/transcode/universal/decision?path=/librar
 # Step 2: Now call start.mp3 (will return 400 without step 1!)
 curl -s -k -o /dev/null -w "HTTP %{http_code}, Size: %{size_download} bytes\n" \
   "${PLEX_SERVER_URL}/music/:/transcode/universal/start.mp3?path=/library/metadata/${RATING_KEY}&protocol=http&mediaIndex=0&partIndex=0&directPlay=0&directStream=1&directStreamAudio=1&hasMDE=1&musicBitrate=128&audioBitrate=128&X-Plex-Token=${PLEX_ACCESS_TOKEN}&X-Plex-Client-Identifier=${CLIENT}&X-Plex-Session-Identifier=${SESSION}&session=${SESSION}&X-Plex-Product=Ensemble&X-Plex-Platform=iOS&X-Plex-Client-Profile-Extra=${PROFILE}"
-```
-
-### Managing Transcode Sessions
-
-```bash
-# Uses PLEX_SERVER_URL and PLEX_ACCESS_TOKEN; see Getting Test Credentials in SKILL.md
-
-# List active transcode sessions
-curl -s -k "${PLEX_SERVER_URL}/transcode/sessions?X-Plex-Token=${PLEX_ACCESS_TOKEN}" -H "Accept: application/json"
-
-# Kill a stuck session
-curl -s -k -X DELETE "${PLEX_SERVER_URL}/transcode/sessions/${SESSION_KEY}?X-Plex-Token=${PLEX_ACCESS_TOKEN}"
 ```
 
 ### What to Document After Testing

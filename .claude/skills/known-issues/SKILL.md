@@ -49,13 +49,6 @@ No unresolved critical issues are currently documented.
 - **Status:** Home now requests native toolbar material; macOS 27.0.1 cold and warm scrolling protects the title over artwork. The earlier macOS 26 color-sampling limitation has not been rechecked on that runtime.
 - **Rule:** Use the shared native toolbar material on Home and keep its normal hosting safe area. Do not restore forced transparency or add custom scroll padding/window-wide backgrounds to repair sampling.
 
-### watchOS Standalone V1 Scope
-
-- **Area:** `EnsembleDomain`, `EnsemblePlex`, `EnsembleWatchCore`, `EnsembleWatch/Views/WatchRootView.swift`
-- **Status:** Watch has standalone Plex Link/iCloud credential bootstrap, selected-library browsing, watch-local playback, and phone remote Now Playing, but remains a compact V1 implementation.
-- **Limitations:** Downloads are not included.
-- **Build note:** Build/run Watch directly with `EnsembleWatch` for simulator testing. The iOS `Ensemble` target embeds the independent Watch app for device archives and TestFlight distribution.
-
 ### iOS 26 Keyboard Presenter Guardrails
 
 - **Area:** Text input sheets, `MainTabView`, browse screens, metadata editors, filter screens.
@@ -74,12 +67,6 @@ No unresolved critical issues are currently documented.
 - **Status:** macOS `AUSoundIsolation` isolates vocals only; direct instrumental output is not equivalent to iOS.
 - **Current approach:** Use high-quality voice model plus complement (`wetDryMix=-100`) and dereverb. Expect occasional vocal bleed during loud sections.
 - **Rule:** Revisit only if Apple ships direct instrumental output on macOS or new model files change behavior.
-
-### Lyrics Stream 404s
-
-- **Area:** `LyricsService`, `PlexAPIClient.getLyricsContent(streamKey:)`
-- **Status:** Some tracks report a lyrics stream in metadata but `/library/streams/{streamKey}` returns 404.
-- **Rule:** Treat confirmed 404s as signature-scoped server absence and persist the unavailable outcome. Retry only after an explicit user retry or stream/track signature change; keep transport and 5xx failures retryable.
 
 ### Background Downloads Are Best-Effort
 
@@ -100,12 +87,6 @@ No unresolved critical issues are currently documented.
 - **Rule:** WebSocket events are acceleration hints. Polling timers and circuit breakers must remain as fallback.
 
 ## Watchlist
-
-### Plex Prepared Download Media Timeouts
-
-- **Area:** `PlexAPIClient+Downloads`, `BackgroundDownload`, `OfflineDownloadService`.
-- **Status:** During the 2026-10-07 physical Background Refresh verification, two high-quality playlist downloads timed out after 60 seconds with zero received bytes, including an uninterrupted foreground attempt. Their queue state remained retryable. Both original FLACs subsequently decoded and matched embedded PCM MD5s; independent fetches of the same prepared jobs succeeded. Fresh same-code phone probes through the production immediate-session path also completed, with bodies matching the independent fetches and full audio decode. The stall did not reproduce; its historical cause remains unknown. See [the refresh investigation](../../../docs/investigations/2026-10-07-background-refresh-recovery.md).
-- **Next step:** If the stall recurs, capture native task metrics, sanitized PMS queue/item status, and received/expected bytes during the failed uninterrupted transfer. Distinguish server/media-response delays from connection/session behavior before changing fallback or lifecycle handling.
 
 ### Plex Membership Reconciliation Verification
 
@@ -131,23 +112,11 @@ No unresolved critical issues are currently documented.
 - **Status:** A TestFlight iPhone SE 2 froze while opening a merged playlist only after a second music source became visible. Concurrent delete-and-replace playlist membership saves had created exact duplicate rows and doubled the rendered body. Playlist membership rows are now unique per playlist position: model 12 constrains (`playlistSourceCompositeKey`, `playlistRatingKey`, `order`), the body writer reuses the row at each position, and a launch-time backfill (`PlaylistMembershipBackfill`) removes exact duplicates and fills the keys of existing rows. `CDPlaylist.playlistItemsArray` keeps an exact-duplicate guard only for a store whose backfill has not finished. `HubRepository` replacement writes and `DownloadManager` record creation are also serialized, `LibraryViewModel` coalesces overlapping full loads, detail view models suppress unchanged snapshots, and the native track tables compare identities and details in one pass, reading favourite state from the ratings revision instead of scanning tracks. No real store tested for step 3 held duplicates, and the simulator store with 2,840 legacy groups no longer exists, so the repair is proved by tests and synthetic stores, not by that store.
 - **Rule:** Follow the durable [multi-source persistence checks](../testing/references/persistence-and-unchanged-work.md#multiple-sources-and-large-collections). Keep this watchlist item open until a real migrated store and constrained hardware (an iPhone SE 2) are verified; the SE's migrated store is checked, the SE 2 is not.
 
-### AirPlay Glitch During Health Probes
-
-- **Area:** `ServerHealthChecker`, AirPlay playback.
-- **Status:** One observed mid-track AirPlay glitch correlated with foreground health probes.
-- **Mitigation if reproducible:** Limit concurrent health probes while AirPlay is active or defer health checks during active AirPlay playback.
-
 ### Wall-Clock Boundary Timer Over High-Latency Routes
 
 - **Area:** `PlaybackService` wall-clock boundary fallback.
 - **Status:** Timer may fire early for the last track over high-latency outputs. Gapless transitions are protected.
 - **Mitigation if reproducible:** Increase grace period or route-aware suppression.
-
-### Feed Shows "Loading..." After Cold Launch On Mac
-
-- **Area:** `HomeView`, hub loader, `AppReadinessCoordinator`.
-- **Status:** On 2026-10-13 two cold launches of the macOS Debug build showed the Feed's "Loading..." state for about 40 seconds before hubs appeared, although the hub loader later saved a last-good snapshot of 17 hubs. Sidebar, pins, and the restored mini player appeared at once. The Mac was switching between Ethernet and Wi-Fi during the run. Not compared against `pre-step-0`, so it is unknown whether the floor raise or cleanup changed it. See [the step 0 note](../../../docs/investigations/2026-10-13-step-0-verification.md).
-- **Next step:** Repeat on a stable network and on the `pre-step-0` tag. Check whether the last-good Feed snapshot is read before the first health refresh completes.
 
 ### Large Track Lists Stall Under Accessibility Traversal
 
@@ -167,18 +136,6 @@ No unresolved critical issues are currently documented.
 - **Area:** `NavigationCoordinator` external routes, `NativeBrowseSection` Artists detail stack, iPadOS.
 - **Status:** Suspected, not confirmed as a defect. On 2026-11-09 and 2026-11-10 the iPad Pro 11 simulator (iOS 27.0, `d27961ee`, heavily loaded Mac) logged `externalRoute destination=artist`, `tabChanged from=Search to=Artists` and `push depth=0->1 destination=artist`, yet showed "Select an Artist" in portrait and landscape. The same UI test opened Au4's detail on `b6d82488` (step 6d part 1), and routing code is unchanged between them. Hypothesis: the push lands before the Artists detail stack's path binding is active (it requires `rootSelection == .library(.artists)`), so the path is dropped; timing would explain the difference.
 - **Next step:** Repeat on an idle Mac with the `a5c23da7` baseline, then log the path binding's set calls around the route. Opening an artist from the Artists list is unaffected.
-
-### Queue Order Differs From The Songs List On Mac
-
-- **Area:** macOS Songs table, `LibraryViewModel` track sorting, queue construction from Songs.
-- **Status:** On 2026-10-13, after double-clicking "(Anesthesia) – Pulling Teeth" in Songs, the Queue page listed "(Big) Wish" next while the Songs list showed "[Anthems]", "[Anthems2]", "À quai", and "A.D.D." next. The list and the queue appear to order titles with leading punctuation or diacritics differently. Seen once on the macOS Debug build; not checked on iOS and not investigated.
-- **Next step:** Compare the sort key used for the displayed Songs rows with the order handed to the queue, and check whether iOS shows the same mismatch.
-
-### Share Link Requests Apple Music Access
-
-- **Area:** `SongLinkService`, track and album Share Link.
-- **Status:** By design, Share Link looks the item up in the Apple Music catalogue and passes that URL to song.link, so the first use asks for Apple Music access. On 2026-10-13 the prompt appeared on the Mac for a Plex track with no explanation in the app. The sharing picker opened normally once access was allowed. The denied path was not exercised.
-- **Next step:** Confirm what Share Link produces when access is denied, and decide whether the prompt needs in-app context first.
 
 ## When To Update This Skill
 

@@ -38,14 +38,6 @@ Create a new playlist.
 - `uri` (optional): Content URI to initialize with
 - `playQueueID` (optional): Create from existing play queue
 
-**Example - create empty playlist:**
-```
-POST /playlists
-Content-Type: application/x-www-form-urlencoded
-
-title=My%20Playlist&type=audio
-```
-
 ---
 
 ### `PUT /playlists/{playlistId}`
@@ -54,11 +46,6 @@ Edit playlist metadata (rename).
 **Parameters:**
 - `playlistId` (required): Playlist ID
 - `title` (optional): New title
-
-**Example - rename playlist:**
-```
-PUT /playlists/12345?title=New%20Name
-```
 
 
 ## Add & Remove Items

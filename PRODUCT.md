@@ -25,8 +25,7 @@ about how it is stored, while the collector can still see and shape everything.
 
 ## Positioning
 
-- **Native on every Apple device.** A SwiftUI app for iPhone, iPad, Mac, Apple Watch and Apple TV that follows each
-  platform's conventions rather than a cross-platform shell.
+- **Native on every Apple device.** Follows each platform's conventions rather than a cross-platform shell.
 - **Plex and Apple Music as one.** One merged library, one mixed queue with handoffs between the two players, and
   combined listening stats across both sources.
 - **Information-dense for nerds.** Rich metadata, filtering, stats and insights for people who care about their
@@ -45,19 +44,13 @@ about how it is stored, while the collector can still see and shape everything.
 
 ## Capabilities and Constraints
 
-- Sources: Plex (multiple accounts, servers and libraries) and Apple Music (device library, catalog search,
-  MusicKit playback). Features that exist for one source should exist for the other where the source allows it.
-- Browsing by artists, albums, genres, playlists, favorites and a hub-based Home feed; search; filtering; offline
-  downloads; a mixed queue; Now Playing with lyrics and visuals; Stats, Insights and a highlights reel; shareable
-  Ensemble links.
+- Features that exist for one source should exist for the other where the source allows it.
 - **Native controls first.** Standard platform components and system materials (Liquid Glass where available)
   before custom ones. Custom controls only where the platform has nothing suitable.
 - **The accent colour is the user's.** The user's chosen accent colour and profile image drive colour inside the
   app. The interface has no fixed brand colour of its own.
 - **Offline and privacy rules.** The app works from cached data without a network, never treats a missing or
   incomplete response as a reason to delete, and sends third parties only the minimum a feature needs.
-- Current support, as a fact rather than a fixed design constraint: iOS and iPadOS 17+, macOS 15+, watchOS 10+,
-  and tvOS.
 - Terminology lives in `VOCABULARY.md`; durable behaviour contracts live in the `app-policies` skill.
 
 ## Brand Commitments

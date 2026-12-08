@@ -84,6 +84,5 @@ Apple Music authorization/DRM, system Now Playing, AirPlay, background/locked
 handoffs, and live provider mutations require physical-device evidence when
 those contracts change. Report an unavailable environment as residual risk.
 
-Keep mocks at protocol boundaries and use in-memory CoreData stacks; never use
-`CoreDataStack.shared` in tests. Treat a flaky asynchronous failure as evidence
+Keep mocks at protocol boundaries. Treat a flaky asynchronous failure as evidence
 to investigate, not a reason to add sleeps or duplicate retries blindly.

@@ -1,8 +1,7 @@
 # Playback And Queue Policy
 
-- `PlaybackService` owns one provider-neutral logical queue, current index,
-  sections, history, shuffle, repeat, and autoplay. Transport adapters and pure
-  collaborators never publish a second live queue.
+- There is one provider-neutral logical queue (index, sections, history,
+  shuffle, repeat, autoplay). Transport adapters never publish a second one.
 - On iOS/iPadOS 18+, Apple Music and Plex may coexist in logical order. Finite
   Apple items use disposable MusicKit transport segments; Plex uses Ensemble's
   engine. Automatic advance, explicit navigation, restoration, and mutations

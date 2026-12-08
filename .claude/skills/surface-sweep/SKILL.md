@@ -39,9 +39,9 @@ mkdir -p "$ARTIFACT_ROOT"/{iphone,ipad,macos,logs}
    device name or `booted` during a multi-runner sweep:
 
 ```bash
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-iphone build
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<ipad-uuid>' -derivedDataPath /tmp/ensemble-derived-ipad build
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS,arch=arm64' build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<iphone-uuid>' -derivedDataPath /tmp/ensemble-derived-iphone build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,id=<ipad-uuid>' -derivedDataPath /tmp/ensemble-derived-ipad build
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=macOS,arch=arm64' build
 ```
 
 If a destination is unavailable, run `xcodebuild -showdestinations -workspace Ensemble.xcworkspace -scheme Ensemble`, choose the current device class, and copy its exact UUID into the runner assignment.

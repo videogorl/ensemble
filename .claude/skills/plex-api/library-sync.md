@@ -30,14 +30,10 @@ Get all items in a section. Primary endpoint for fetching library content.
 - `X-Plex-Container-Start`: Offset
 - `X-Plex-Container-Size`: Page size
 
-**Timestamp filters (for incremental sync):**
-- `addedAt>=`: Items added on/after Unix timestamp
-- `updatedAt>=`: Items updated on/after Unix timestamp
-
-**Example - incremental artist sync:**
-```
-GET /library/sections/1/all?type=8&addedAt>=1709251200
-```
+**Timestamp filters (incremental sync):** `addedAt>=` / `updatedAt>=` with Unix
+seconds. With `URLQueryItem`, put the operator in the name (`addedAt>`); the
+delimiter supplies `=`. A name ending in `>=` is ignored by PMS. `updatedAt`
+catches metadata changes only when PMS advances it.
 
 ---
 
@@ -77,24 +73,3 @@ Get all leaf items (tracks) for an artist or album.
 - Fetch all tracks for an artist (grandchildren)
 - Fetch all tracks for an album (children)
 
-
-## Incremental Sync Patterns
-
-For efficient incremental sync, use timestamp filters:
-
-```
-# Artists added since timestamp
-GET /library/sections/{id}/all?type=8&addedAt>={timestamp}
-
-# Albums updated since timestamp
-GET /library/sections/{id}/all?type=9&updatedAt>={timestamp}
-
-# Tracks added since timestamp
-GET /library/sections/{id}/all?type=10&addedAt>={timestamp}
-```
-
-**Notes:**
-- Timestamps are Unix epoch seconds
-- With `URLQueryItem`, use the comparison operator as part of the name (`addedAt>` or `updatedAt>`). The query delimiter supplies the final `=`, producing `addedAt>=...` on the wire. A name ending in `>=` is ignored by PMS.
-- Combine with pagination for large result sets
-- `updatedAt` catches metadata changes only when PMS advances the timestamp; `addedAt` catches new items

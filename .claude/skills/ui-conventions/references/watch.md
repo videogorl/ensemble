@@ -8,9 +8,8 @@
 - Watch Albums use native searchable lists with alphabetical section indexing
   and system-owned Digital Crown scrolling. Do not add a custom album stack,
   drag recognizer, or manual Crown offset tracker.
-- Album and playlist details use the native vertical-page `TabView`: fixed hero
-  page followed by the native track list. Keep requests scoped/cancellable so an
-  older destination cannot replace the active detail.
+- Keep detail requests scoped and cancellable so an older destination cannot
+  replace the active detail.
 - Every Play, Shuffle, or track tap starts its scoped queue and presents the
   single root-owned Now Playing sheet. Native toolbars own close, transport, and
   More actions; `WKInterfaceVolumeControl` owns Crown volume.
