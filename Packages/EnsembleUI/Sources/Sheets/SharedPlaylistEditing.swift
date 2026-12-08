@@ -35,18 +35,12 @@ extension CloudPlaylistSummary {
 
 /// Confirmation alerts use the target captured when the menu opened.
 private struct SharedPlaylistEditing: ViewModifier {
-    @Binding var renaming: SharedPlaylistActionTarget?
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
     @Environment(DependencyContainer.self) private var deps
 
     func body(content: Content) -> some View {
         content
-            .playlistDetailsEditing(
-                Binding(
-                    get: { renaming.map(PlaylistDetailsTarget.shared) }, set: { if $0 == nil { renaming = nil } }
-                )
-            )
             .alert("Delete Playlist?", isPresented: isPresented($deleting), presenting: deleting) { target in
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { delete(target) }
@@ -97,11 +91,9 @@ private struct SharedPlaylistEditing: ViewModifier {
 
 extension View {
     func sharedPlaylistEditing(
-        renaming: Binding<SharedPlaylistActionTarget?>,
-        deleting: Binding<SharedPlaylistActionTarget?>,
-        leaving: Binding<SharedPlaylistActionTarget?>
+        deleting: Binding<SharedPlaylistActionTarget?>, leaving: Binding<SharedPlaylistActionTarget?>
     ) -> some View {
-        modifier(SharedPlaylistEditing(renaming: renaming, deleting: deleting, leaving: leaving))
+        modifier(SharedPlaylistEditing(deleting: deleting, leaving: leaving))
     }
 }
 
@@ -110,7 +102,7 @@ extension View {
 struct SharedPlaylistEditButtons: View {
     let target: SharedPlaylistActionTarget
     var identifierPrefix = "cloudPlaylist.menu"
-    @Binding var renaming: SharedPlaylistActionTarget?
+    @Binding var editingDetails: PlaylistDetailsTarget?
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
     @Environment(DependencyContainer.self) private var deps
@@ -166,7 +158,7 @@ struct SharedPlaylistEditButtons: View {
 
     private var renameButton: some View {
         Button {
-            renaming = target
+            editingDetails = .shared(target)
         } label: {
             MediaActionLabel(kind: .rename)
         }
@@ -216,7 +208,7 @@ struct SharedPlaylistActionsMenu: View {
     let playlist: Playlist
     let nowPlayingVM: NowPlayingViewModel
     var identifierPrefix = "cloudPlaylist.menu"
-    @Binding var renaming: SharedPlaylistActionTarget?
+    @Binding var editingDetails: PlaylistDetailsTarget?
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
     /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
@@ -282,7 +274,7 @@ struct SharedPlaylistActionsMenu: View {
             if let target = SharedPlaylistActionTarget(id: id, service: deps.cloudPlaylistService) {
                 SharedPlaylistEditButtons(
                     target: target, identifierPrefix: identifierPrefix,
-                    renaming: $renaming, deleting: $deleting, leaving: $leaving
+                    editingDetails: $editingDetails, deleting: $deleting, leaving: $leaving
                 )
                 MediaMenuInfoSections.sharedPlaylist(target.summary)
             }

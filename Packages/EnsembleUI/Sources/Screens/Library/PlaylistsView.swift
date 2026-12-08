@@ -85,7 +85,6 @@ public struct PlaylistsView: View {
     @State private var playlistForEditSheet: Playlist?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var detailsTarget: PlaylistDetailsTarget?
-    @State private var sharedRenaming: SharedPlaylistActionTarget?
     @State private var sharedDeleting: SharedPlaylistActionTarget?
     @State private var sharedLeaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -260,7 +259,7 @@ public struct PlaylistsView: View {
                 .nativeSheetNavigationContainer()
             }
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
-            .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
+        .sharedPlaylistEditing(deleting: $sharedDeleting, leaving: $sharedLeaving)
             .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .sheet(item: $sourceCreate) { request in
                 CreatePlaylistView(
@@ -548,7 +547,7 @@ public struct PlaylistsView: View {
     private func sharedActionsMenu(for playlist: DisplayPlaylist) -> some View {
         SharedPlaylistActionsMenu(
             playlist: playlist.primaryPlaylist, nowPlayingVM: nowPlayingVM,
-            renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+            editingDetails: $detailsTarget, deleting: $sharedDeleting, leaving: $sharedLeaving,
             presentPlaylistPicker: { playlistActionRequest = $0 },
             onGetInfo: { libraryItemInfoRequest = .playlist(playlist.primaryPlaylist) }
         )

@@ -8,7 +8,7 @@ public struct PlaylistCard: View {
     let onTap: (() -> Void)?
     let allowsDragExport: Bool
     @Environment(DependencyContainer.self) private var deps
-    @State private var renaming: SharedPlaylistActionTarget?
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -56,12 +56,13 @@ public struct PlaylistCard: View {
             view.contextMenu {
                 SharedPlaylistActionsMenu(
                     playlist: playlist, nowPlayingVM: nowPlayingVM,
-                    renaming: $renaming, deleting: $deleting, leaving: $leaving,
+                    editingDetails: $detailsTarget, deleting: $deleting, leaving: $leaving,
                     presentPlaylistPicker: { playlistActionRequest = $0 },
                     onGetInfo: { libraryItemInfoRequest = .playlist(playlist) }
                 )
             }
-            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
+            .sharedPlaylistEditing(deleting: $deleting, leaving: $leaving)
+            .playlistDetailsEditing($detailsTarget)
             .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         }
