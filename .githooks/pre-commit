@@ -3,7 +3,7 @@
 set -eu
 root="$(git rev-parse --show-toplevel)"
 python3 "$root/scripts/lint.py"
-if git hook list pre-commit 2>/dev/null | grep -Fxq personal-swift-lint; then
+if git hook list pre-commit 2>/dev/null | grep -Eq '^(personal-project-lint|personal-swift-lint)$'; then
     exit 0
 fi
 exec python3 "$root/scripts/lint_swift.py" --staged
