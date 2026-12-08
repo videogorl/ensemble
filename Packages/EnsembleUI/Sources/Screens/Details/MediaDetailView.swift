@@ -108,6 +108,8 @@ public struct CloudDetailMenuActions {
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
     let onAddToPlaylist: () -> Void
+    let edit: MusicItemActionAvailability?
+    let onEdit: () -> Void
     let editing: SharedPlaylistEditButtons?
 }
 
@@ -901,8 +903,38 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             }
             .accessibilityIdentifier("cloudPlaylist.detail.menu.pin")
 
+            let row = Playlist(id: actions.pinID, key: Playlist.cloudPlaylistKey, title: headerData.title)
+            #if !os(tvOS)
+            Button {
+                Task { await deps.offlineDownloadService.toggleDownloads(for: [row]) }
+            } label: {
+                MediaActionLabel(
+                    kind: .download(isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled(row)))
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.download")
+            #endif
+
+            Divider()
+            Button {
+                libraryItemInfoRequest = .playlist(row)
+            } label: {
+                MediaActionLabel(kind: .getInfo)
+            }
+            .accessibilityIdentifier("cloudPlaylist.detail.menu.getInfo")
+            HiddenMediaDetailMenuButton(candidates: [], identity: HiddenMediaIdentity(row))
+
             if let editing = actions.editing {
                 Divider()
+                if let edit = actions.edit {
+                    Button {
+                        actions.onEdit()
+                    } label: {
+                        MediaActionLabel(kind: .editPlaylist)
+                    }
+                    .disabled(!edit.isAvailable || viewModel.tracks.isEmpty)
+                    .accessibilityHint(edit.reason ?? "")
+                    .accessibilityIdentifier("cloudPlaylist.detail.menu.edit")
+                }
                 editing
             }
 

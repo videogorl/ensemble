@@ -483,6 +483,15 @@ public final class MutationCoordinator {
     }
 
     /// Siri and Shortcuts list playlists from the shared media index, so a local playlist change rebuilds it.
+    public func editPlaylistDetails(_ playlist: Playlist, summary: String?, cover: PlaylistDetailsEdit.Cover)
+        async throws
+    {
+        _ = try requireSourceKey(for: playlist)
+        if syncCoordinator.isOffline { throw MutationError.unavailableOffline("Edit playlist details") }
+        try await syncCoordinator.editPlaylistDetails(playlist, summary: summary, cover: cover)
+        playlistCatalogChanged()
+    }
+
     private func playlistCatalogChanged() {
         libraryChanges?.send(.catalogChanged)
     }
@@ -623,12 +632,9 @@ public final class MutationCoordinator {
     /// Only a source that removes by identifier is accepted; one that rewrites the whole body would receive
     /// the stored list as the playlist's new contents.
     public func removePlaylistEntry(from origin: PlaylistQueueOrigin, track: Track) async throws {
-        guard let cached = try await playlistRepository?.fetchPlaylist(
-            ratingKey: origin.playlistID,
-            sourceCompositeKey: origin.sourceCompositeKey
-        ) else {
-            throw PlaylistMutationError.playlistNotFound
-        }
+        guard case let .source(playlistID, sourceKey) = origin.target else { throw PlaylistMutationError.invalidSource }
+        let cached = try await playlistRepository?.fetchPlaylist(ratingKey: playlistID, sourceCompositeKey: sourceKey)
+        guard let cached else { throw PlaylistMutationError.playlistNotFound }
         let playlist = Playlist(from: cached)
         guard playlist.supportsPlaylistEditing else { throw PlaylistMutationError.smartPlaylistReadOnly }
         guard playlist.sourceType?.capabilities.playlistEditsRequireItemIdentifiers == true else {

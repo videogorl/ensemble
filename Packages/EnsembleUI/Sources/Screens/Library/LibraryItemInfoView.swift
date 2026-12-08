@@ -1,3 +1,4 @@
+import EnsembleCloud
 import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
@@ -86,19 +87,30 @@ public struct LibraryItemInfoView: View {
         #endif
     }
 
+    private var sharedPlaylist: CloudPlaylistSummary? {
+        guard case .playlist(let playlist, _) = viewModel.request, let id = playlist.cloudPlaylistID else { return nil }
+        return deps.cloudPlaylistService.playlists.first { $0.id == id }
+    }
+
     private var header: some View {
         HStack(alignment: .center, spacing: EnsembleDesign.Spacing.md) {
-            ArtworkView(
-                path: viewModel.resolvedArtworkPath,
-                sourceKey: viewModel.request.sourceCompositeKey,
-                ratingKey: viewModel.resolvedArtworkRatingKey,
-                fallbackPath: viewModel.request.artworkFallbackPath,
-                fallbackRatingKey: viewModel.request.artworkFallbackRatingKey,
-                identity: artworkIdentity,
-                fallbackIdentity: fallbackArtworkIdentity,
-                size: .card,
-                isResponsive: true
-            )
+            Group {
+                if let sharedPlaylist {
+                    SharedPlaylistArtwork(id: sharedPlaylist.id, size: .card, isResponsive: true)
+                } else {
+                    ArtworkView(
+                        path: viewModel.resolvedArtworkPath,
+                        sourceKey: viewModel.request.sourceCompositeKey,
+                        ratingKey: viewModel.resolvedArtworkRatingKey,
+                        fallbackPath: viewModel.request.artworkFallbackPath,
+                        fallbackRatingKey: viewModel.request.artworkFallbackRatingKey,
+                        identity: artworkIdentity,
+                        fallbackIdentity: fallbackArtworkIdentity,
+                        size: .card,
+                        isResponsive: true
+                    )
+                }
+            }
             .frame(width: Self.headerArtworkSide, height: Self.headerArtworkSide)
 
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
@@ -170,7 +182,8 @@ public struct LibraryItemInfoView: View {
 
             case .playlist(let playlist, _):
                 infoRow(label: "Title", value: playlist.title)
-                infoRow(label: "Type", value: playlist.isSmart ? "Smart Playlist" : "Playlist")
+                infoRow(label: "Type", value: itemKindTitle)
+                optionalRow(label: "Description", value: playlist.summary)
                 infoRow(label: "Tracks", value: String(playlistTrackCount(for: playlist)))
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration ?? playlist.duration))
                 optionalRow(label: "Added", value: formatDate(playlist.dateAdded))
@@ -221,13 +234,31 @@ public struct LibraryItemInfoView: View {
         }
     }
 
+    @ViewBuilder
     private var sourceSection: some View {
-        infoSection(title: "Source") {
-            optionalRow(
-                label: "Server",
-                value: displayServerName(viewModel.sourceContext.serverName)
-            )
-            optionalRow(label: "Library", value: viewModel.sourceContext.libraryName)
+        if let sharedPlaylist {
+            infoSection(title: "Sharing") {
+                infoRow(
+                    label: "Owner", value: sharedPlaylist.id.isOwned ? "You" : sharedPlaylist.ownerName ?? "Unknown")
+                infoRow(label: "Access", value: Self.accessTitle(sharedPlaylist.access))
+                optionalRow(label: "Shared", value: sharedPlaylist.id.isOwned ? sharedPlaylist.ownerSharingText : nil)
+            }
+        } else {
+            infoSection(title: "Source") {
+                optionalRow(
+                    label: "Server",
+                    value: displayServerName(viewModel.sourceContext.serverName)
+                )
+                optionalRow(label: "Library", value: viewModel.sourceContext.libraryName)
+            }
+        }
+    }
+
+    private static func accessTitle(_ access: CloudPlaylistAccess) -> String {
+        switch access {
+        case .owner: "Owner"
+        case .edit: "Can make changes"
+        case .view: "View only"
         }
     }
 
@@ -238,6 +269,7 @@ public struct LibraryItemInfoView: View {
         case .album:
             return "Album"
         case .playlist(let playlist, _):
+            if playlist.cloudPlaylistID != nil { return "Shared Playlist" }
             return playlist.isSmart ? "Smart Playlist" : "Playlist"
         }
     }

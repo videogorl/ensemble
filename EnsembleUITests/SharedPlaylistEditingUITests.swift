@@ -83,12 +83,12 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         // Rename from the page's menu.
         app.buttons["cloudPlaylist.detail.menu"].tap()
         app.buttons["cloudPlaylist.detail.menu.rename"].tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "No rename alert")
+        let field = app.textFields["playlistDetails.name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No Edit Details sheet")
         field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         field.typeText("ZZ Test Edit Renamed")
-        XCTAssertEqual(field.value as? String, "ZZ Test Edit Renamed", "The rename field kept the old text")
-        app.alerts.buttons["Save"].tap()
+        XCTAssertEqual(field.value as? String, "ZZ Test Edit Renamed", "The name field kept the old text")
+        app.buttons["playlistDetails.save"].tap()
         let title = app.descendants(matching: .any)["cloudPlaylist.detail.title"]
         XCTAssertTrue(waitFor { title.label == "ZZ Test Edit Renamed" }, "The page kept the old title: \(title.label)")
 
@@ -299,15 +299,17 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         link("debug/cloud-playlists?action=memoryuser&user=user-a")
         XCTAssertTrue(reveal("ZZ Test Mine"))
         app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
-        app.buttons["Rename…"].tap()
-        let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "No rename alert: \(excerpt())")
+        app.buttons["Edit Details…"].tap()
+        let field = app.textFields["playlistDetails.name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No Edit Details sheet: \(excerpt())")
         field.tap()
         field.typeText(" Edited")
         link("debug/cloud-playlists?action=memoryuser&user=user-b")
         Thread.sleep(forTimeInterval: 2)
-        app.alerts.buttons["Save"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'confirm' OR label CONTAINS 'Could not rename'")).firstMatch
+        app.buttons["playlistDetails.save"].tap()
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'confirm' OR label CONTAINS 'Could not save'"))
+                .firstMatch
             .waitForExistence(timeout: 20), "The refused rename wasn't reported: \(excerpt())")
 
         // Nothing landed in either list: user-b has no playlists, and user-a's is unchanged.
@@ -331,7 +333,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
         XCTAssertFalse(app.buttons["playlists.createFromFilter.shared"].exists, "The Shared Playlist row shows while signed out")
         XCTAssertTrue(reveal("ZZ Test Mine"), "The saved playlist isn't readable while signed out")
         app.staticTexts["ZZ Test Mine"].press(forDuration: 1.2)
-        let rename = app.buttons["Rename…"]
+        let rename = app.buttons["Edit Details…"]
         XCTAssertTrue(rename.waitForExistence(timeout: 10))
         XCTAssertFalse(rename.isEnabled, "Rename stayed on while signed out")
         XCTAssertFalse(app.buttons["Delete Playlist"].isEnabled)

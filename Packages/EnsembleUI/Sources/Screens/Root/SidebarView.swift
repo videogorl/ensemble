@@ -56,8 +56,7 @@ public struct SidebarView: View {
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
     @State private var playlistForEditSheet: Playlist?
-    @State private var playlistsPendingRename: [Playlist] = []
-    @State private var playlistPendingRenameTitle = ""
+    @State private var playlistDetailsTarget: PlaylistDetailsTarget?
     @State private var playlistPendingDelete: Playlist?
     @State private var sharedRenaming: SharedPlaylistActionTarget?
     @State private var sharedDeleting: SharedPlaylistActionTarget?
@@ -361,26 +360,7 @@ public struct SidebarView: View {
             .nativeSheetNavigationContainer()
         }
         .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
-        .alert("Rename Playlist", isPresented: Binding(
-            get: { !playlistsPendingRename.isEmpty },
-            set: { if !$0 { playlistsPendingRename = [] } }
-        )) {
-            TextField("Playlist name", text: $playlistPendingRenameTitle)
-            Button("Cancel", role: .cancel) {
-                playlistsPendingRename = []
-            }
-            Button("Save") {
-                let playlists = playlistsPendingRename
-                let title = playlistPendingRenameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                playlistsPendingRename = []
-                for playlist in playlists {
-                    renamePinnedPlaylist(playlist, to: title)
-                }
-            }
-            .disabled(playlistPendingRenameTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Choose a new playlist name.")
-        }
+            .playlistDetailsEditing($playlistDetailsTarget, renameSource: renamePinnedPlaylist(_:to:))
         .alert("Delete Playlist?", isPresented: Binding(
             get: { playlistPendingDelete != nil },
             set: { if !$0 { playlistPendingDelete = nil } }
@@ -1383,7 +1363,8 @@ public struct SidebarView: View {
                             deps.pinManager.pin(id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title)
                         }
                     },
-                    presentPlaylistPicker: { playlistActionRequest = $0 }
+                    presentPlaylistPicker: { playlistActionRequest = $0 },
+                    onGetInfo: { libraryItemInfoRequest = .playlist(playlist) }
                 )
             } else if let group = DisplayPlaylist.displayedGroup(
                 for: playlist,
@@ -1401,8 +1382,7 @@ public struct SidebarView: View {
                     libraryItemInfoRequest = .playlist(playlist)
                 },
                 onRename: { selectedPlaylist in
-                    playlistPendingRenameTitle = selectedPlaylist.title
-                    playlistsPendingRename = [selectedPlaylist]
+                        playlistDetailsTarget = .source(selectedPlaylist)
                 },
                 onEdit: { selectedPlaylist in
                     playlistForEditSheet = selectedPlaylist
@@ -1442,9 +1422,7 @@ public struct SidebarView: View {
                 context: .sidebar,
                 onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
                 onRename: { playlists in
-                    guard let first = playlists.first else { return }
-                    playlistPendingRenameTitle = first.title
-                    playlistsPendingRename = playlists
+                playlistDetailsTarget = playlists.first.map(PlaylistDetailsTarget.source)
                 },
                 onDelete: { playlist in
                     playlistPendingDelete = playlist
@@ -1511,7 +1489,8 @@ public struct SidebarView: View {
                     SharedPlaylistActionsMenu(
                         playlist: row, nowPlayingVM: nowPlayingVM,
                         renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
-                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                        presentPlaylistPicker: { playlistActionRequest = $0 },
+                        onGetInfo: { libraryItemInfoRequest = .playlist(row) }
                     )
                 }
             }

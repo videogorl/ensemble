@@ -427,6 +427,55 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertEqual(downloadManager.batchCreateCalls.first?.0, [matchingReference])
     }
 
+    func testASharedPlaylistTargetKeepsItsDownloadsUntilThePlaylistCanBeRead() async throws {
+        let downloadManager = DownloadManagerMock()
+        let targetRepository = TargetRepositoryMock()
+        let plex = "plex:account:server:library"
+        let otherPlex = "plex:account:other:library"
+        let kept = OfflineTrackReference(trackRatingKey: "kept", trackSourceCompositeKey: plex)
+        targetRepository.previousReferencesByTarget["shared"] = [kept]
+        targetRepository.membershipCounts[kept] = 0
+        var tracks: [Track]?
+        let reconciler = DownloadTargetReconciler(
+            dependencies: .init(
+                targetRepository: targetRepository,
+                libraryRepository: LibraryRepositoryMock(),
+                playlistRepository: PlaylistRepositoryMock(),
+                downloadManager: downloadManager,
+                currentDownloadQuality: { "original" },
+                didRemoveDownloads: { _ in },
+                sharedPlaylistTracks: { _ in tracks }
+            )
+        )
+        let target = DownloadTargetReconciler.TargetDescriptor(
+            key: "shared", kind: .playlist, ratingKey: UUID().uuidString, sourceCompositeKey: Playlist.cloudPlaylistKey
+        )
+
+        do {
+            _ = try await reconciler.reconcileTarget(target)
+            XCTFail("An unreadable Shared Playlist reconciled")
+        } catch {}
+        XCTAssertTrue(targetRepository.deletedTargetKeys.isEmpty)
+        XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
+
+        tracks = [
+            Track(id: "a", key: "a", title: "A", sourceCompositeKey: plex),
+            Track(id: "b", key: "b", title: "B", sourceCompositeKey: otherPlex),
+            Track(id: "catalog", key: "catalog", title: "Catalog"),
+        ]
+        let result = try await reconciler.reconcileTarget(target)
+
+        XCTAssertEqual(result.trackReferenceCount, 2)
+        XCTAssertEqual(
+            targetRepository.replacedMemberships["shared"],
+            [
+                OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: otherPlex),
+                OfflineTrackReference(trackRatingKey: "a", trackSourceCompositeKey: plex),
+            ]
+        )
+        XCTAssertEqual(downloadManager.deletedReferences, [kept])
+    }
+
     private func makeTrack(ratingKey: String, sourceCompositeKey: String) -> CDTrack {
         let track = CDTrack(context: context)
         track.ratingKey = ratingKey

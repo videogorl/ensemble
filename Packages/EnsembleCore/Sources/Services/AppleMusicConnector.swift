@@ -633,6 +633,14 @@ public actor AppleMusicConnector:
         _ = try await MusicLibrary.shared.edit(try await libraryPlaylist(id: playlistID), name: title)
     }
 
+    public func editPlaylistDetails(_ playlistID: String, summary: String?, cover: PlaylistDetailsEdit.Cover)
+        async throws
+    {
+        guard cover == .keep else { throw PlaylistMutationError.detailsUnsupported }
+        guard let summary else { return }
+        _ = try await MusicLibrary.shared.edit(try await libraryPlaylist(id: playlistID), description: summary)
+    }
+
     public func deletePlaylist(_ playlistID: String) async throws {
         throw AppleMusicSourceError.playlistDeletionUnsupported
     }

@@ -12,6 +12,7 @@ public struct PlaylistCard: View {
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
+    @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
 
     public init(
         playlist: Playlist,
@@ -56,11 +57,13 @@ public struct PlaylistCard: View {
                 SharedPlaylistActionsMenu(
                     playlist: playlist, nowPlayingVM: nowPlayingVM,
                     renaming: $renaming, deleting: $deleting, leaving: $leaving,
-                    presentPlaylistPicker: { playlistActionRequest = $0 }
+                    presentPlaylistPicker: { playlistActionRequest = $0 },
+                    onGetInfo: { libraryItemInfoRequest = .playlist(playlist) }
                 )
             }
             .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
             .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
+            .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         }
         #endif
         #if !os(tvOS)

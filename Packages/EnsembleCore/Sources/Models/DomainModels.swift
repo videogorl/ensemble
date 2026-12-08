@@ -804,6 +804,12 @@ extension CloudPlaylistID {
     /// The ID of this playlist's row and its pin: the UUID for one this account owns and `<UUID>/<owner>` for one
     /// another person shared, so the two never share an ID.
     public var playlistRowID: String { owner.map { "\(uuid.uuidString)/\($0)" } ?? uuid.uuidString }
+
+    public init?(playlistRowID: String) {
+        let parts = playlistRowID.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let uuid = parts.first.flatMap(UUID.init(uuidString:)), parts.count <= 2 else { return nil }
+        self.init(uuid: uuid, owner: parts.count == 2 ? parts[1] : nil)
+    }
 }
 
 // MARK: - Playlist
@@ -901,7 +907,8 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     public init?(cloudPlaylist summary: CloudPlaylistSummary) {
         self.init(
             id: summary.id.playlistRowID, key: Self.cloudPlaylistKey,
-            title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount, duration: summary.duration,
+            title: summary.title ?? "Shared Playlist", summary: summary.summary, trackCount: summary.itemCount,
+            duration: summary.duration,
             dateAdded: summary.createdAt, dateModified: summary.modifiedAt
         )
     }
@@ -909,9 +916,11 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     /// The Shared Playlist this row stands for, computed from the reserved key.
     public var cloudPlaylistID: CloudPlaylistID? {
         guard key == Self.cloudPlaylistKey, sourceCompositeKey == nil else { return nil }
-        let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
-        guard let uuid = parts.first.flatMap(UUID.init(uuidString:)), parts.count <= 2 else { return nil }
-        return CloudPlaylistID(uuid: uuid, owner: parts.count == 2 ? parts[1] : nil)
+        return CloudPlaylistID(playlistRowID: id)
+    }
+
+    public var itemSourceKey: String? {
+        sourceCompositeKey ?? (cloudPlaylistID == nil ? nil : Self.cloudPlaylistKey)
     }
 
     /// Returns a copy with updated track-derived metadata while preserving source metadata.

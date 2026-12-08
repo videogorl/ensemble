@@ -39,19 +39,14 @@ private struct SharedPlaylistEditing: ViewModifier {
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
     @Environment(DependencyContainer.self) private var deps
-    @State private var newTitle = ""
 
     func body(content: Content) -> some View {
         content
-            .alert("Rename Playlist", isPresented: isPresented($renaming), presenting: renaming) { target in
-                TextField("Playlist name", text: $newTitle)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { rename(target) }
-                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } message: { _ in
-                Text("Choose a new playlist name.")
-            }
-            .onChange(of: renaming) { _, target in newTitle = target?.title ?? "" }
+            .playlistDetailsEditing(
+                Binding(
+                    get: { renaming.map(PlaylistDetailsTarget.shared) }, set: { if $0 == nil { renaming = nil } }
+                )
+            )
             .alert("Delete Playlist?", isPresented: isPresented($deleting), presenting: deleting) { target in
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { delete(target) }
@@ -83,15 +78,6 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     private func isPresented(_ binding: Binding<SharedPlaylistActionTarget?>) -> Binding<Bool> {
         Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
-    }
-
-    private func rename(_ target: SharedPlaylistActionTarget) {
-        let title = newTitle
-        Task {
-            _ = await deps.mutationCoordinator.renameCloudPlaylist(
-                id: target.id, to: title, service: deps.cloudPlaylistService, generation: target.generation
-            )
-        }
     }
 
     private func delete(_ target: SharedPlaylistActionTarget) {
@@ -219,7 +205,7 @@ struct SharedPlaylistShareButton: View {
     }
 
     static func share(_ target: SharedPlaylistActionTarget, deps: DependencyContainer) {
-        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter)
+        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps)
     }
 }
 #endif
@@ -236,23 +222,37 @@ struct SharedPlaylistActionsMenu: View {
     /// Replaces the plain pin toggle, for a pinned row that must also leave its selection.
     var customPinAction: ((Bool) -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var onGetInfo: (() -> Void)? = nil
     @Environment(DependencyContainer.self) private var deps
 
     var body: some View {
         if let id = playlist.cloudPlaylistID {
             let isPinned = deps.pinManager.isPinned(id: playlist.id, sourceKey: "")
+            let hiddenIdentity = HiddenMediaIdentity(playlist)
+            let isHidden = hiddenIdentity.map(deps.hiddenMediaStore.snapshot.contains) ?? false
             SwiftUIMediaMenuRenderer(
                 sections: MediaMenuCatalog.sections(
                     for: .playlist(isSmart: false),
                     context: .library,
-                    availability: MediaMenuAvailability(canGetInfo: false, canShareEnsembleLink: false, canDownload: false)
+                    availability: MediaMenuAvailability(canGetInfo: onGetInfo != nil, canShareEnsembleLink: false)
                 ),
-                state: MediaMenuState(isPinned: isPinned),
+                state: MediaMenuState(
+                    isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled(playlist), isPinned: isPinned,
+                    isHidden: isHidden
+                ),
                 handlers: MediaMenuHandlers(
-                    play: { withTracks(of: id) { nowPlayingVM.play(tracks: $0) } },
-                    shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
-                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0) } },
-                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0) } },
+                    play: {
+                        withTracks(of: id) {
+                            nowPlayingVM.play(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                        }
+                    },
+                    shuffle: {
+                        withTracks(of: id) {
+                            nowPlayingVM.shufflePlay(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                        }
+                    },
+                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0, playlistOrigins: $1) } },
+                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0, playlistOrigins: $1) } },
                     addToPlaylist: presentPlaylistPicker.map { present in
                         {
                             Task {
@@ -260,6 +260,8 @@ struct SharedPlaylistActionsMenu: View {
                             }
                         }
                     },
+                    getInfo: onGetInfo,
+                    download: { Task { await deps.offlineDownloadService.toggleDownloads(for: [playlist]) } },
                     pin: {
                         if let customPinAction {
                             customPinAction(isPinned)
@@ -268,6 +270,9 @@ struct SharedPlaylistActionsMenu: View {
                                 id: playlist.id, sourceKey: "", type: .playlist, title: playlist.title, isPinned: isPinned
                             )
                         }
+                    },
+                    toggleHidden: hiddenIdentity.map { identity in
+                        { deps.hiddenMediaStore.setHidden(!isHidden, identity: identity) }
                     }
                 )
             )
@@ -281,14 +286,14 @@ struct SharedPlaylistActionsMenu: View {
         }
     }
 
-    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track]) -> Void) {
+    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {
         Task {
-            let tracks = await deps.cloudPlaylistResolverContext.playableTracks(
+            let rows = await deps.cloudPlaylistResolverContext.playableRows(
                 of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
                 libraryChanges: deps.libraryChanges
             )
-            guard !tracks.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
-            action(tracks)
+            guard !rows.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+            action(rows.map(\.track), nowPlayingVM.sharedPlaylistOrigins(id, rows: rows.map { ($0.track, $0.rowID) }))
         }
     }
 }

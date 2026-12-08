@@ -75,4 +75,41 @@ final class CloudPlaylistStateTests: XCTestCase {
             XCTAssertEqual(summary.isSharingActive, row.active, "case \(index)")
         }
     }
+
+    func testAReorderWritesOnlyTheSongsThatMoveAndOrdersByPosition() {
+        let names = (0..<5).map { _ in UUID().uuidString }
+        let start = Date(timeIntervalSince1970: 1_000)
+        var items = Dictionary(
+            uniqueKeysWithValues: names.enumerated().map {
+                ($1, CloudPlaylistItem(addedAt: start.addingTimeInterval(Double($0)), title: "Song \($0)"))
+            })
+        func order() -> [String] { CloudPlaylistStore.ordered(items).map(\.key) }
+        func apply(_ changes: [String: Double]) { for (name, position) in changes { items[name]?.position = position } }
+        XCTAssertEqual(order(), names)
+
+        let reversed = Array(names.reversed())
+        let first = CloudPlaylistItem.positions(for: reversed, in: items)
+        XCTAssertEqual(first.count, 5, "the first reorder numbers every song")
+        apply(first)
+        XCTAssertEqual(order(), reversed)
+
+        var moved = reversed
+        moved.insert(moved.remove(at: 4), at: 1)
+        let one = CloudPlaylistItem.positions(for: moved, in: items)
+        XCTAssertEqual(Array(one.keys), [moved[1]], "a drag writes only the dragged song")
+        apply(one)
+        XCTAssertEqual(order(), moved)
+
+        let later = UUID().uuidString
+        items[later] = CloudPlaylistItem(addedAt: start.addingTimeInterval(-60), title: "Added by an older build")
+        XCTAssertEqual(order().last, later, "a song without a position follows the ordered ones")
+
+        for _ in 0..<80 {
+            moved.insert(moved.remove(at: 3), at: 1)
+            let changes = CloudPlaylistItem.positions(for: moved, in: items)
+            XCTAssertFalse(changes.isEmpty)
+            apply(changes)
+            XCTAssertEqual(Array(order().prefix(5)), moved, "squeezing between neighbours renumbers when room runs out")
+        }
+    }
 }

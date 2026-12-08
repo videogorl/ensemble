@@ -181,7 +181,11 @@ public enum CloudPlaylistDebugRoute {
             }
         case .rename:
             let generation = try await requireTestPlaylist(id, service: service)
-            try await service.rename(id: id!, title: testTitle(query["title"]), generation: generation)
+            let summary = service.playlists.first { $0.id == id }?.summary ?? ""
+            try await service.editDetails(
+                id: id!, PlaylistDetailsEdit(title: testTitle(query["title"]), summary: summary),
+                generation: generation
+            )
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG renamed a playlist")
         case .add:
             let generation = try await requireTestPlaylist(id, service: service)
@@ -198,7 +202,7 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG deleted a playlist")
         case .share:
             let generation = try await requireTestPlaylist(id, service: service)
-            let share = try await service.prepareShare(id!, generation: generation)
+            let share = try await service.prepareShare(id!, thumbnail: nil, generation: generation)
             guard let link = share.url else { throw CloudPlaylistStoreError.unexpectedResponse }
             copyToPasteboard(link.absoluteString)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG share link copied to the pasteboard")

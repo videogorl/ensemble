@@ -967,10 +967,16 @@ public final class NowPlayingViewModel {
         }) { [weak self, weak model] tracks, rowIDs, index in
             guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
             let selected = tracks[index]
+            let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
+            let context = PlaybackStartContext(playlistOrigins: origins)
             switch action {
             case .playNext, .playLast:
                 let additions = request.recordName == nil ? tracks : [selected]
-                if action == .playNext { playNext(additions) } else { playLast(additions) }
+                if action == .playNext {
+                    playNext(additions, playlistOrigins: origins)
+                } else {
+                    playLast(additions, playlistOrigins: origins)
+                }
             case .play, .shuffle, .shuffleFromTrack, .trackRadio:
                 let hidden = hiddenMediaStore.snapshot
                 let includesHidden = hiddenPlaybackScopeDepth > 0
@@ -985,13 +991,13 @@ public final class NowPlayingViewModel {
                 let replacement: QueueReplacementAction
                 switch action {
                 case .shuffle:
-                    replacement = .shuffle(tracks: visible, context: .userInitiated)
+                    replacement = .shuffle(tracks: visible, context: context)
                 case .shuffleFromTrack:
-                    replacement = .shuffleFrom(tracks: visible, startingAt: startIndex ?? 0, playlistOrigins: PlaylistQueueOrigins())
+                    replacement = .shuffleFrom(tracks: visible, startingAt: startIndex ?? 0, playlistOrigins: origins)
                 case .trackRadio:
                     replacement = .trackRadio(track: visible[startIndex ?? 0])
                 default:
-                    replacement = .play(tracks: visible, startingAt: startIndex ?? 0, context: .userInitiated)
+                    replacement = .play(tracks: visible, startingAt: startIndex ?? 0, context: context)
                 }
                 // The approval covers the queue's songs, wherever the playhead is by now.
                 let queueIDs = playbackService.queue.map(\.id)
@@ -1281,24 +1287,42 @@ public final class NowPlayingViewModel {
     /// history alone. A second tap while it is in flight does nothing; success ends the offer for that
     /// playlist and song on every item that held it.
     public func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track) {
-        let removalKey = "\(origin.sourceCompositeKey)|\(origin.playlistID)|\(track.sourceScopedID)"
+        let removalKey = "\(origin.target)|\(track.sourceScopedID)"
         guard playlistRemovalsInFlight.insert(removalKey).inserted else { return }
         Task { @MainActor in
             defer { playlistRemovalsInFlight.remove(removalKey) }
-            let didRemove = await mutationCoordinator.showingPlaylistRemovalFeedback(
-                trackTitle: track.title,
-                dedupeSuffix: removalKey
-            ) {
-                do {
-                    try await mutationCoordinator.removePlaylistEntry(from: origin, track: track)
-                    return nil
-                } catch {
-                    EnsembleLogger.debug("Remove from playlist failed: \(error.localizedDescription)")
-                    return error.localizedDescription
+            let didRemove: Bool
+            switch origin.target {
+            case .source:
+                didRemove = await mutationCoordinator.showingPlaylistRemovalFeedback(
+                    trackTitle: track.title,
+                    dedupeSuffix: removalKey
+                ) {
+                    do {
+                        try await mutationCoordinator.removePlaylistEntry(from: origin, track: track)
+                        return nil
+                    } catch {
+                        EnsembleLogger.debug("Remove from playlist failed: \(error.localizedDescription)")
+                        return error.localizedDescription
+                    }
                 }
+            case let .shared(id, recordName):
+                guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return }
+                didRemove = await mutationCoordinator.removeFromCloudPlaylist(
+                    recordName: recordName, trackTitle: track.title, id: id, service: cloudPlaylistService,
+                    generation: generation
+                )
             }
             if didRemove { playbackService.clearPlaylistOrigin(origin, for: track) }
         }
+    }
+
+    public func sharedPlaylistOrigins(
+        _ id: CloudPlaylistID, rows: [(track: Track, recordName: String)]
+    ) -> PlaylistQueueOrigins {
+        guard let summary = cloudPlaylistService?.playlists.first(where: { $0.id == id }), summary.access != .view
+        else { return PlaylistQueueOrigins() }
+        return PlaylistQueueOrigins(shared: id, title: summary.title ?? "Shared Playlist", rows: rows)
     }
 
     /// The playlist the displayed song was queued from, and that queue item's track, read together. Taken from
@@ -1307,6 +1331,11 @@ public final class NowPlayingViewModel {
         guard let item = queueProjection.currentQueueItem,
               let origin = item.playlistOrigin,
               item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity else { return nil }
+        if case let .shared(id, _) = origin.target,
+            cloudPlaylistService?.playlists.first(where: { $0.id == id })?.access ?? .view == .view
+        {
+            return nil
+        }
         return (origin, item.track)
     }
 

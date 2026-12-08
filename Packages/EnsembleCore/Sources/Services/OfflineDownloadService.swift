@@ -242,9 +242,11 @@ public final class OfflineDownloadService {
             currentDownloadQuality: { [weak self] in self?.currentDownloadQuality() ?? "original" },
             didRemoveDownloads: { [weak self] references in
                 await self?.didRemoveDownloads(references)
-            }
+            },
+            sharedPlaylistTracks: { [weak self] rowID in await self?.sharedPlaylistTracks?(rowID) }
         )
     )
+    public var sharedPlaylistTracks: (@MainActor (String) async -> [Track]?)?
     @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
         dependencies: .init(
             downloadManager: downloadManager,
@@ -545,7 +547,7 @@ public final class OfflineDownloadService {
     }
 
     public func isPlaylistDownloadEnabled(_ playlist: Playlist) -> Bool {
-        guard let sourceCompositeKey = playlist.sourceCompositeKey else { return false }
+        guard let sourceCompositeKey = playlist.itemSourceKey else { return false }
         return targets.contains {
             $0.key == Self.targetKey(
                 kind: .playlist,
@@ -683,7 +685,7 @@ public final class OfflineDownloadService {
 
     public func setPlaylistDownloadEnabled(_ playlist: Playlist, isEnabled: Bool) async {
         guard PlatformCapabilities.supportsOfflineDownloads else { return }
-        guard let sourceCompositeKey = playlist.sourceCompositeKey else { return }
+        guard let sourceCompositeKey = playlist.itemSourceKey else { return }
         let key = Self.targetKey(kind: .playlist, ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
             await enableTarget(
@@ -856,8 +858,9 @@ public final class OfflineDownloadService {
             : allTargets.first { $0.key == Self.favoritesTargetKey }.map(targetDescriptor(for:))
         let playlistTargets = allTargets
             .filter {
-                $0.targetKind == .playlist
-                    && $0.sourceCompositeKey.map(playlistServerSourceKeys.contains) == true
+                guard $0.targetKind == .playlist, let sourceKey = $0.sourceCompositeKey else { return false }
+                if sourceKey == Playlist.cloudPlaylistKey { return !librarySourceKeys.isEmpty }
+                return playlistServerSourceKeys.contains(sourceKey)
             }
             .sorted { $0.key < $1.key }
             .map(targetDescriptor(for:))

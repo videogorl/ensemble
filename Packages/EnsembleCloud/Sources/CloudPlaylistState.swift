@@ -14,6 +14,7 @@ struct CloudPlaylistFile: Codable, Equatable {
     var share: CloudPlaylistShareInfo?
     var root: Root?
     var items: [String: CloudPlaylistItem] = [:]
+    var cover: String?
     /// The latest modification date iCloud gave for the playlist record or one of its songs.
     var modifiedAt: Date?
 
@@ -31,7 +32,7 @@ struct CloudPlaylistFile: Codable, Equatable {
         let createdAt = root.value?.createdAt
         return CloudPlaylistSummary(
             id: id, title: root.value?.title, itemCount: items.count, isNewerSchema: root.value == nil, share: share,
-            createdAt: createdAt,
+            createdAt: createdAt, summary: root.value?.summary, cover: cover,
             // A file saved before `modifiedAt` was kept falls back to the newest song, then to the creation.
             modifiedAt: ([modifiedAt, createdAt] + items.values.map(\.addedAt)).compactMap { $0 }.max(),
             duration: TimeInterval(items.values.reduce(0) { $0 + ($1.durationMs ?? 0) }) / 1000
@@ -45,6 +46,7 @@ struct CloudPlaylistFile: Codable, Equatable {
             case .unreadable(.newer): root = Root()
             default: root = nil
             }
+            if root?.value == nil { cover = nil }
         } else if CloudPlaylistRecord.isItemName(name) {
             if case let .item(item) = decoded { items[name] = item }
             else { items[name] = nil }

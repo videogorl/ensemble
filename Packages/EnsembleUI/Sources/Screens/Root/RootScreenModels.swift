@@ -25,7 +25,8 @@ final class RootScreenModels: ObservableObject {
         store: dependencies.hiddenMediaStore,
         libraryRepository: dependencies.libraryRepository,
         playlistRepository: dependencies.playlistRepository,
-        accountManager: dependencies.accountManager
+        accountManager: dependencies.accountManager,
+        cloudPlaylistService: dependencies.cloudPlaylistService
     )
     lazy var downloads = DownloadsViewModel(dependencies: dependencies)
     lazy var stats = StatsViewModel(service: dependencies.statsService, libraryRepository: dependencies.libraryRepository, hiddenMediaStore: dependencies.hiddenMediaStore,

@@ -98,14 +98,21 @@ struct HiddenMediaView: View {
 
             LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
                 ForEach(displayed) { item in
-                    HubItemCard(
-                        displayItem: DisplayHubItem(items: [item.hubItem]),
-                        nowPlayingVM: nowPlayingVM,
-                        navigationCoordinator: navigationCoordinator,
-                        includesHidden: true,
-                        playlistActionRequest: $playlistActionRequest,
-                        libraryItemInfoRequest: $libraryItemInfoRequest
-                    )
+                    if case .playlist(let playlist) = item, let id = playlist.cloudPlaylistID {
+                        navigationCoordinator.routeLink(to: .cloudPlaylist(id: id)) {
+                            PlaylistCard(playlist: playlist, nowPlayingVM: nowPlayingVM, allowsDragExport: false)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        HubItemCard(
+                            displayItem: DisplayHubItem(items: [item.hubItem]),
+                            nowPlayingVM: nowPlayingVM,
+                            navigationCoordinator: navigationCoordinator,
+                            includesHidden: true,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    }
                 }
             }
         }

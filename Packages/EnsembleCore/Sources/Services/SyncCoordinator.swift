@@ -81,6 +81,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
     case incompletePlaylistContents
     case trackNotInPlaylist
     case trackNeedsPlaylistPage
+    case detailsUnsupported
 
     public var errorDescription: String? {
         switch self {
@@ -102,6 +103,8 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
             return "Track is no longer in this playlist."
         case .trackNeedsPlaylistPage:
             return "Ensemble can’t be sure which playlist entry to remove. Remove the song on the playlist page."
+        case .detailsUnsupported:
+            return "This source can’t change a playlist’s description or cover."
         }
     }
 }
@@ -1210,6 +1213,28 @@ public final class SyncCoordinator {
         }
         try await provider.capability.renamePlaylist(playlist.id, title: trimmed)
         await refreshProviderPlaylists(provider.provider, sourceKey: sourceKey, persistenceOperation: persistenceOperation)
+        guard isSourcePersistenceOperationCurrent(persistenceOperation) else {
+            throw PlaylistMutationError.invalidSource
+        }
+    }
+
+    public func editPlaylistDetails(_ playlist: Playlist, summary: String?, cover: PlaylistDetailsEdit.Cover)
+        async throws
+    {
+        guard playlist.supportsPlaylistEditing, !playlist.isSmart else {
+            throw PlaylistMutationError.smartPlaylistReadOnly
+        }
+        guard let sourceKey = playlist.sourceCompositeKey,
+            let persistenceOperation = beginSourcePersistenceOperation(sourceKey: sourceKey)
+        else {
+            throw PlaylistMutationError.invalidSource
+        }
+        defer { finishSourcePersistenceOperation(persistenceOperation) }
+
+        let provider = try playlistMutationProvider(for: sourceKey)
+        try await provider.capability.editPlaylistDetails(playlist.id, summary: summary, cover: cover)
+        await refreshProviderPlaylists(
+            provider.provider, sourceKey: sourceKey, persistenceOperation: persistenceOperation)
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else {
             throw PlaylistMutationError.invalidSource
         }

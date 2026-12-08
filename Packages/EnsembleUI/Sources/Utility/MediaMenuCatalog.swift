@@ -666,7 +666,7 @@ extension MediaMenuActionDescriptor {
         case .editMetadata:
             return MediaMenuLabel(title: "Edit Metadata…", systemImage: EnsembleDesign.Icon.edit)
         case .rename:
-            return MediaMenuLabel(title: "Rename…", systemImage: EnsembleDesign.Icon.edit)
+            return MediaMenuLabel(title: "Edit Details…", systemImage: EnsembleDesign.Icon.edit)
         case .editPlaylist:
             return MediaMenuLabel(title: "Edit Playlist…", systemImage: EnsembleDesign.Icon.editPlaylist)
         case .download:

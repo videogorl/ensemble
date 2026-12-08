@@ -20,6 +20,23 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
+
+Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the SE, with a Plex server signed in:
+
+- Edit Details: change a Plex playlist's name, description and cover (Photos, then Remove Cover); the list and page
+  show them after a refresh. Image Playground needs a device with Apple Intelligence; skip it on the SE and say so.
+- Apple Music (needs an Apple Music sign-in): Edit Details saves a description and an empty field clears it; the
+  sheet shows no cover controls.
+- Shared Playlist as owner: set a description and cover, drag a song to a new place, Download (songs go offline and
+  play in Airplane Mode), Hide (the row leaves Playlists and appears on the Hidden page, where Unhide brings it back),
+  Get Info (Sharing section). Share sheet: the invitation preview shows the cover.
+- Now Playing: play the Shared Playlist, open the Now Playing menu, Remove from Playlist removes that song and the
+  offer goes; a view-only participant never sees the offer.
+- Two iCloud accounts (needs a second iCloud client): the participant sees the owner's description, cover and new
+  order; an older build editing the title as a participant leaves the description and cover in place. The CloudKit
+  Production schema needs `summary`, `cover` and `position` deployed before a release build can write them.
+
 ### Mini-player swipe gestures after removing Now Playing timers
 
 On 2026-12-08, iPhone SE Debug build `202612080748.0275` passed tapping the

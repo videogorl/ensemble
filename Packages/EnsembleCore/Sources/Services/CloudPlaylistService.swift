@@ -409,9 +409,9 @@ public final class CloudPlaylistService {
         return result
     }
 
-    public func rename(id: CloudPlaylistID, title: String, generation: Int) async throws {
+    public func editDetails(id: CloudPlaylistID, _ details: PlaylistDetailsEdit, generation: Int) async throws {
         try await edit(generation: generation, unclearIsUnconfirmed: true) {
-            try await $0.rename(id: id, title: title, generation: generation)
+            try await $0.editDetails(id: id, details, generation: generation)
         }
     }
 
@@ -429,6 +429,12 @@ public final class CloudPlaylistService {
         try await edit(generation: generation) { try await $0.remove(recordNames, from: id, generation: generation) }
     }
 
+    public func reorder(_ order: [String], in id: CloudPlaylistID, generation: Int) async throws {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) {
+            try await $0.reorder(order, in: id, generation: generation)
+        }
+    }
+
     /// Owner only. Call only after the user confirmed.
     public func delete(id: CloudPlaylistID, generation: Int) async throws {
         try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.delete(id: id, generation: generation) }
@@ -437,8 +443,10 @@ public final class CloudPlaylistService {
     // MARK: - Sharing
 
     /// Owner only: the zone's share, created if there is none, for the system sharing UI.
-    public func prepareShare(_ id: CloudPlaylistID, generation: Int) async throws -> CKShare {
-        try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.prepareShare(id, generation: generation) }
+    public func prepareShare(_ id: CloudPlaylistID, thumbnail: Data?, generation: Int) async throws -> CKShare {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) {
+            try await $0.prepareShare(id, thumbnail: thumbnail, generation: generation)
+        }
     }
 
     /// Joins the playlist an accepted share link names. The app delegates call this with the metadata

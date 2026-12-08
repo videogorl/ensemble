@@ -207,13 +207,31 @@ public final class CloudPlaylistResolverContext {
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
         libraryChanges: LibraryChanges?
     ) async -> [Track] {
+        await playableRows(of: id, service: service, preferences: preferences, libraryChanges: libraryChanges)
+            .map(\.track)
+    }
+
+    public func playableRows(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> [(track: Track, rowID: String)] {
         guard let (_, choice) = await currentChoice(
             of: id, service: service, preferences: preferences, libraryChanges: libraryChanges
         ) else { return [] }
         // The saved filter carries the last search typed on any Shared Playlist's page; a menu has no search field.
         var filter = FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey)
         filter.searchText = ""
-        return playable(choice.items, filter: filter).map(\.track)
+        return playable(choice.items, filter: filter)
+    }
+
+    public func downloadableTracks(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> [Track]? {
+        await currentChoice(
+            of: id, service: service, preferences: preferences, libraryChanges: libraryChanges,
+            requiresLibraryRows: true
+        )?.1.items.map(\.track)
     }
 
     /// What Add to Playlist copies: the saved items, for another Shared Playlist, and for source playlists one copy of
@@ -238,7 +256,7 @@ public final class CloudPlaylistResolverContext {
     /// The saved playlist with each song's copy chosen now, or nil when it isn't saved here or the account changes.
     private func currentChoice(
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
-        libraryChanges: LibraryChanges?
+        libraryChanges: LibraryChanges?, requiresLibraryRows: Bool = false
     ) async -> (CloudPlaylistSnapshot, (items: [PlaylistItem], lookups: [CloudPlaylistLookups.Target], copies: [[Track]]))? {
         guard let generation = service.generation,
               let (snapshot, readGeneration) = await service.playlist(id: id), readGeneration == generation else { return nil }
@@ -251,6 +269,7 @@ public final class CloudPlaylistResolverContext {
         } catch {
             // As the page does: songs without rows can still play a saved lookup's copy.
             EnsembleLogger.error("[CloudPlaylist] reading library rows failed: \(error)")
+            guard !requiresLibraryRows else { return nil }
             rows = queries.map { _ in [] }
         }
         guard rows.count == queries.count, isCurrent(), let choice = await choose(

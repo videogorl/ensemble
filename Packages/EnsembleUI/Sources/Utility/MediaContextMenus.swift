@@ -1034,7 +1034,7 @@ struct PlaylistActionsContextMenu: View {
                 getInfo: onGetInfo,
                 rename: onRename.flatMap { callback in
                     sourceMutationAction(
-                        title: "Rename Playlist",
+                        title: "Edit Details",
                         items: mutationPlaylists.filter {
                             $0.actionAvailability(for: .rename).isAvailable
                         },
@@ -1247,12 +1247,11 @@ struct MergedPlaylistActionsContextMenu: View {
                 getInfo: onGetInfo,
                 rename: onRename.flatMap { callback in
                     sourceMutationAction(
-                        title: "Rename Playlist",
+                        title: "Edit Details",
                         items: displayPlaylist.editablePlaylists,
                         id: \.sourceScopedID,
                         itemTitle: \.title,
                         sourceKey: \.sourceCompositeKey,
-                        allAction: callback,
                         presenter: sourceActionPresenter,
                         deps: deps,
                         action: { callback([$0]) }
