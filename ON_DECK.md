@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the staged-lines format check fights uneven indentation in older files (2026-12-08)
+
+- Evidence: on `feat/playlist-parity-details`, `lint-staged` required `SidebarView.swift:363`, `:1384` and `:1424`
+  to be indented 4 or 8 spaces deeper than their neighbours, because the surrounding code was never formatted and
+  `swift-format --lines` computes indentation from the syntax tree. `#if` blocks caused the same until that branch
+  added a repo `.swift-format` with `indentConditionalCompilationBlocks: false`.
+- Impact: small edits in those files land visibly misaligned, or agents restructure code to dodge the check.
+- Next step: format `SidebarView.swift` (and other files the check keeps flagging) once as its own commit.
+
 ## Suspected: the Watch's own Plex catalog drops items after a partial server response (2026-12-08)
 
 - Evidence: `EnsemblePlex.swift:454-500` replaces each library's artists, albums, tracks, genres and playlists with
