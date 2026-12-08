@@ -270,7 +270,8 @@ extension EnsembleBrowseSortMenu {
         options: [Option],
         option: ReferenceWritableKeyPath<Model, Option>,
         filterOptions: ReferenceWritableKeyPath<Model, FilterOptions>,
-        toggles: [(title: String, isOn: Binding<Bool>)] = []
+        toggles: [(title: String, isOn: Binding<Bool>)] = [],
+        grouping: EnsembleBrowseGrouping? = nil
     ) {
         self.init(
             model: model,
@@ -281,7 +282,8 @@ extension EnsembleBrowseSortMenu {
                 if model[keyPath: option] != selected { model[keyPath: option] = selected }
                 model[keyPath: filterOptions].sortDirection = direction
             },
-            toggles: toggles
+            toggles: toggles,
+            grouping: grouping
         )
     }
 }

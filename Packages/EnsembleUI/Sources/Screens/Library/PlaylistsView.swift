@@ -54,7 +54,12 @@ struct PlaylistBrowseControls: View {
             options: PlaylistSortOption.allCases,
             option: \.playlistSortOption,
             filterOptions: \.filterOptions,
-            toggles: [("Shared Playlists Only", $viewModel.filterOptions.showsSharedPlaylistsOnly)]
+            toggles: [("Shared Playlists Only", $viewModel.filterOptions.showsSharedPlaylistsOnly)],
+            grouping: EnsembleBrowseGrouping(
+                "Group By",
+                options: PlaylistGrouping.allCases.map { ($0.title, $0) },
+                selection: $viewModel.filterOptions.groupBy
+            )
         )
         .accessibilityLabel("Sort Playlists")
     }
@@ -499,13 +504,19 @@ public struct PlaylistsView: View {
             playlistListView
         case .selectionColumn:
             NativeBrowseScrollView {
-                ForEach(effectivePlaylists) { playlist in
-                    playlistSelectionRow(playlist)
-                        .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
-                        .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
-                        .browseSelectionBackground(isSelected: selectedPlaylist?.id == playlist.id)
-                        .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
-                        .id(playlist.id)
+                ForEach(playlistSections(effectivePlaylists)) { section in
+                    Section {
+                        ForEach(section.rows) { playlist in
+                            playlistSelectionRow(playlist)
+                                .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
+                                .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
+                                .browseSelectionBackground(isSelected: selectedPlaylist?.id == playlist.id)
+                                .padding(.horizontal, EnsembleScaffold.BrowseSelection.outerHorizontalPadding)
+                                .id(playlist.id)
+                        }
+                    } header: {
+                        if let title = section.title { EnsembleBrowseSectionHeader(title) }
+                    }
                 }
                 filterCreateRows
                     .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
@@ -566,72 +577,13 @@ public struct PlaylistsView: View {
         let displayedPlaylists = effectivePlaylists
 
         return List {
-            ForEach(displayedPlaylists) { dp in
-                let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
-                let sharedTarget = sharedActionTarget(for: dp)
-                PlaylistRow(
-                    displayPlaylist: dp,
-                    chipStyle: chipStyle(for: dp),
-                    onTap: isPendingCreation ? nil : { openPlaylist(dp) },
-                    isDisabled: isPendingCreation,
-                    statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
-                )
-                    .contextMenu {
-                        if dp.cloudPlaylistID != nil {
-                            sharedActionsMenu(for: dp)
-                        } else if !isPendingCreation {
-                            if dp.isMerged {
-                                // Merged playlist context menu — actions apply to all constituents
-                                MergedPlaylistActionsContextMenu(
-                                    displayPlaylist: dp,
-                                    nowPlayingVM: nowPlayingVM,
-                                    onGetInfo: { libraryItemInfoRequest = .playlist(dp.primaryPlaylist, sources: dp.playlists) },
-                                    onRename: { playlists in
-                                        presentRenameAlert(for: playlists)
-                                    },
-                                    onDelete: { playlistPendingSwipeDelete = $0 },
-                                    presentPlaylistPicker: { playlistActionRequest = $0 }
-                                )
-                            } else {
-                                PlaylistActionsContextMenu(
-                                    playlist: dp.primaryPlaylist,
-                                    nowPlayingVM: nowPlayingVM,
-                                    onGetInfo: {
-                                        libraryItemInfoRequest = .playlist(dp.primaryPlaylist)
-                                    },
-                                    onRename: { playlist in
-                                        presentRenameAlert(for: [playlist])
-                                    },
-                                    onEdit: { playlistForEditSheet = $0 },
-                                    onDelete: { playlistPendingSwipeDelete = $0 },
-                                    presentPlaylistPicker: { playlistActionRequest = $0 }
-                                )
-                            }
-                        }
+            ForEach(playlistSections(displayedPlaylists)) { section in
+                Section {
+                    ForEach(section.rows) { dp in
+                        playlistListRow(dp)
                     }
-                    // A Shared Playlist's menu has no Stats, so there is nothing to load for it.
-                    .prefetchingMenuStats { dp.cloudPlaylistID == nil ? .playlists(dp.playlists, deps: $0) : nil }
-                    .if(sharedTarget?.canDelete == true) { row in
-                        row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
-                    }
-                    .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
-                        row.standardDeleteSwipeAction {
-                            if dp.isMerged {
-                                sourceMutationAction(
-                                    title: "Delete Playlist",
-                                    items: dp.deletablePlaylists,
-                                    id: \.sourceScopedID,
-                                    itemTitle: \.title,
-                                    sourceKey: \.sourceCompositeKey,
-                                    presenter: sourceActionPresenter,
-                                    deps: deps
-                                ) { playlist in
-                                    playlistPendingSwipeDelete = playlist
-                                }?()
-                            } else {
-                                playlistPendingSwipeDelete = dp.primaryPlaylist
-                            }
-                        }
+                } header: {
+                    if let title = section.title { Text(title) }
                 }
             }
 
@@ -644,6 +596,78 @@ public struct PlaylistsView: View {
         #endif
         .foregroundScrollActivity()
         .miniPlayerBottomSpacing()
+    }
+
+    private func playlistSections(_ playlists: [DisplayPlaylist]) -> [PlaylistSection] {
+        DisplayPlaylist.sections(playlists, by: viewModel.filterOptions.groupBy, now: Date(), calendar: .current)
+    }
+
+    @ViewBuilder
+    private func playlistListRow(_ dp: DisplayPlaylist) -> some View {
+        let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
+        let sharedTarget = sharedActionTarget(for: dp)
+        PlaylistRow(
+            displayPlaylist: dp,
+            chipStyle: chipStyle(for: dp),
+            onTap: isPendingCreation ? nil : { openPlaylist(dp) },
+            isDisabled: isPendingCreation,
+            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
+        )
+        .contextMenu {
+            if dp.cloudPlaylistID != nil {
+                sharedActionsMenu(for: dp)
+            } else if !isPendingCreation {
+                if dp.isMerged {
+                    MergedPlaylistActionsContextMenu(
+                        displayPlaylist: dp,
+                        nowPlayingVM: nowPlayingVM,
+                        onGetInfo: { libraryItemInfoRequest = .playlist(dp.primaryPlaylist, sources: dp.playlists) },
+                        onRename: { playlists in
+                            presentRenameAlert(for: playlists)
+                        },
+                        onDelete: { playlistPendingSwipeDelete = $0 },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                    )
+                } else {
+                    PlaylistActionsContextMenu(
+                        playlist: dp.primaryPlaylist,
+                        nowPlayingVM: nowPlayingVM,
+                        onGetInfo: {
+                            libraryItemInfoRequest = .playlist(dp.primaryPlaylist)
+                        },
+                        onRename: { playlist in
+                            presentRenameAlert(for: [playlist])
+                        },
+                        onEdit: { playlistForEditSheet = $0 },
+                        onDelete: { playlistPendingSwipeDelete = $0 },
+                        presentPlaylistPicker: { playlistActionRequest = $0 }
+                    )
+                }
+            }
+        }
+        .prefetchingMenuStats { dp.cloudPlaylistID == nil ? .playlists(dp.playlists, deps: $0) : nil }
+        .if(sharedTarget?.canDelete == true) { row in
+            row.standardDeleteSwipeAction { sharedDeleting = sharedTarget }
+        }
+        .if(!dp.deletablePlaylists.isEmpty && !isPendingCreation) { row in
+            row.standardDeleteSwipeAction {
+                if dp.isMerged {
+                    sourceMutationAction(
+                        title: "Delete Playlist",
+                        items: dp.deletablePlaylists,
+                        id: \.sourceScopedID,
+                        itemTitle: \.title,
+                        sourceKey: \.sourceCompositeKey,
+                        presenter: sourceActionPresenter,
+                        deps: deps
+                    ) { playlist in
+                        playlistPendingSwipeDelete = playlist
+                    }?()
+                } else {
+                    playlistPendingSwipeDelete = dp.primaryPlaylist
+                }
+            }
+        }
     }
 
     @ViewBuilder

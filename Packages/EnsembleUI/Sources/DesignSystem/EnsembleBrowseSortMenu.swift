@@ -20,6 +20,7 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
     let select: (Option, SortDirection) -> Void
     /// On/off filters shown under the sort options, such as Playlists' "Shared Playlists Only".
     var toggles: [(title: String, isOn: Binding<Bool>)] = []
+    var grouping: EnsembleBrowseGrouping?
 
     var body: some View {
         Menu {
@@ -46,8 +47,33 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
                     }
                 }
             }
+            if let grouping {
+                Section(grouping.title) {
+                    ForEach(grouping.options.indices, id: \.self) { index in
+                        Toggle(grouping.options[index].title, isOn: grouping.options[index].isSelected)
+                    }
+                }
+            }
         } label: {
             Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
+        }
+    }
+}
+
+struct EnsembleBrowseGrouping {
+    let title: String
+    let options: [(title: String, isSelected: Binding<Bool>)]
+
+    init<Value: Equatable>(_ title: String, options: [(title: String, value: Value)], selection: Binding<Value>) {
+        self.title = title
+        self.options = options.map { option in
+            (
+                option.title,
+                Binding(
+                    get: { selection.wrappedValue == option.value },
+                    set: { if $0 { selection.wrappedValue = option.value } }
+                )
+            )
         }
     }
 }
