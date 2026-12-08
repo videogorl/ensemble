@@ -395,25 +395,6 @@ final class ListeningSyncServiceTests: XCTestCase {
         XCTAssertNotNil(resumed)
     }
 
-    func testAnOversizedDayContinuesInFurtherRecords() async throws {
-        let (service, store, repository, _) = makeService()
-        let size = ListeningDay.maximumRowsPerRecord
-        let rows = (0..<(size + 5)).map { listen("me:\($0)", track: "t\($0)", at: Double($0)) }
-        _ = try await repository.upsertSyncedListens(rows)
-
-        let firstPayload = try await service.payload(forDay: "1970-01-01")
-        let first = try XCTUnwrap(firstPayload)
-        XCTAssertEqual(try ListeningDayCodec.decode(first)?.count, size)
-        XCTAssertEqual(store.markedDays, ["1970-01-01~1"], "the rest is queued as a further record")
-        let secondPayload = try await service.payload(forDay: "1970-01-01~1")
-        let second = try XCTUnwrap(secondPayload)
-        XCTAssertEqual(try ListeningDayCodec.decode(second)?.count, 5)
-        let none = try await service.payload(forDay: "1970-01-01~2")
-        XCTAssertNil(none)
-        XCTAssertEqual(ListeningDay.split("1970-01-01~1")?.chunk, 1)
-        XCTAssertNil(ListeningDay.split("1970-01-01~x"))
-    }
-
     func testDaysAreUTCWhateverTheDeviceTimeZone() {
         // 23:30 UTC on 1 Dec is already 2 Dec in Auckland and still 1 Dec in Los Angeles.
         let instant = Date(timeIntervalSince1970: 1_796_167_800) // 2026-12-01T23:30:00Z

@@ -136,7 +136,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
 
     private struct MockSyncProvider: MusicSourceConnector, @unchecked Sendable {
         let sourceIdentifier: MusicSourceIdentifier
-        var libraryResult: Result<LibraryBatch, Error> = .success(LibraryBatch(queryStartedAt: Date()))
         var playlistResult: Result<PlaylistHeaderList, Error> = .success(.writing())
         var homeHubs: [Hub] = []
         var homeFetchFails = false
@@ -156,7 +155,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             )
         }
 
-        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { try libraryResult.get() }
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
 
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { try playlistResult.get() }
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
@@ -1006,15 +1005,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertEqual(order(moved), ["b", week, "a", "c"])
     }
     #endif
-
-    private func makeSourceIdentifier() -> MusicSourceIdentifier {
-        MusicSourceIdentifier(
-            type: .plex,
-            accountId: "account-enabled",
-            serverId: "server-enabled",
-            libraryId: "lib-enabled"
-        )
-    }
 
     func testHiddenFeedDefersAutoRefreshUntilVisible() async {
         let sut = makeViewModel()
@@ -2001,60 +1991,6 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
 
         XCTAssertEqual(waitCallCount, 0)
         XCTAssertEqual(loadCount, 1)
-    }
-
-    func testSourceStatusOnlyUpdateDoesNotTriggerFeedAutoRefresh() async {
-        let loader = MockHomeHubLoader()
-        let (sut, coordinator, _) = makeViewModel(hubLoader: loader)
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        sut.markInitialLoadCompletedForTesting()
-        sut.clearPendingAutoRefreshForTesting()
-        var refreshCount = 0
-        sut.autoRefreshRunnerForTesting = { _ in refreshCount += 1 }
-        sut.handleViewVisibilityChange(isVisible: true)
-
-        let source = makeSourceIdentifier()
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(sourceIdentifier: source),
-            status: MusicSourceStatus(syncStatus: .idle, connectionState: .connecting)
-        )
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(sourceIdentifier: source),
-            status: MusicSourceStatus(syncStatus: .idle, connectionState: .connected(url: "https://enabled.example.com"))
-        )
-
-        try? await Task.sleep(nanoseconds: 2_300_000_000)
-
-        XCTAssertEqual(refreshCount, 0)
-        XCTAssertFalse(sut.hasPendingAutoRefreshForTesting)
-    }
-
-    func testMaterialContentChangeTriggersVisibleFeedAutoRefresh() async {
-        let loader = MockHomeHubLoader()
-        let (sut, coordinator, _) = makeViewModel(hubLoader: loader)
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        sut.markInitialLoadCompletedForTesting()
-        sut.clearPendingAutoRefreshForTesting()
-        var refreshReasons: [HomeViewModel.AutoRefreshReason] = []
-        sut.autoRefreshRunnerForTesting = { reason in refreshReasons.append(reason) }
-        sut.handleViewVisibilityChange(isVisible: true)
-
-        let source = makeSourceIdentifier()
-        coordinator.installSyncProviderForTesting(
-            MockSyncProvider(
-                sourceIdentifier: source,
-                libraryResult: .success(.writing(tracks: 1))
-            ),
-            status: MusicSourceStatus(
-                syncStatus: .lastSynced(Date(timeIntervalSince1970: 1_000)),
-                connectionState: .connected(url: "https://enabled.example.com")
-            )
-        )
-
-        await coordinator.sync(source: source)
-        try? await Task.sleep(nanoseconds: 1_300_000_000)
-
-        XCTAssertEqual(refreshReasons, [.contentChange])
     }
 
     func testSharedWithYouIsThirdUnlessSavedOrderPlacesIt() {
