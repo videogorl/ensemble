@@ -221,40 +221,44 @@ private struct PlaylistDetailsEditing: ViewModifier {
     }
 
     private func save(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) {
-        var details = edit
-        details.title = nil
-        Task {
-            if !details.isEmpty {
-                let pending = ToastPayload(
-                    style: .info, iconSystemName: "pencil", title: "Saving \(playlist.title)…", isPersistent: true,
-                    dedupeKey: "playlist-details-\(playlist.sourceScopedID)", showsActivityIndicator: true
-                )
-                deps.toastCenter.show(pending)
-                do {
-                    try await deps.mutationCoordinator.editPlaylistDetails(playlist, details)
-                    deps.toastCenter.dismiss(id: pending.id)
-                    if edit.title == nil {
-                        deps.toastCenter.show(
-                            ToastPayload(
-                                style: .success, iconSystemName: "checkmark.circle.fill",
-                                title: "Saved \(playlist.title)",
-                                dedupeKey: "playlist-details-\(playlist.sourceScopedID)"
-                            ))
-                    }
-                } catch {
-                    deps.toastCenter.dismiss(id: pending.id)
-                    deps.toastCenter.show(
-                        ToastPayload(
-                            style: .error, iconSystemName: "xmark.octagon.fill",
-                            title: "Could not save \(playlist.title)",
-                            message: error.localizedDescription,
-                            dedupeKey: "playlist-details-\(playlist.sourceScopedID)"
-                        ))
-                    return
-                }
-            }
-            if let title = edit.title { renameSource(playlist, title) }
+        if edit.summary == nil, edit.cover == nil, let title = edit.title {
+            return renameSource(playlist, title)
         }
+        let name = edit.title ?? playlist.title
+        let key = "playlist-details-\(playlist.sourceScopedID)"
+        Task {
+            let pending = ToastPayload(
+                style: .info, iconSystemName: "pencil", title: "Saving \(playlist.title)…", isPersistent: true,
+                dedupeKey: key, showsActivityIndicator: true
+            )
+            deps.toastCenter.show(pending)
+            let result: ToastPayload
+            do {
+                try await deps.mutationCoordinator.editPlaylistDetails(playlist, edit)
+                updatePinnedTitle(playlist, edit)
+                result = ToastPayload(
+                    style: .success, iconSystemName: "checkmark.circle.fill", title: "Saved \(name)", dedupeKey: key)
+            } catch PlaylistMutationError.coverNotSaved {
+                updatePinnedTitle(playlist, edit)
+                result = ToastPayload(
+                    style: .warning, iconSystemName: "exclamationmark.triangle.fill",
+                    title: "Could not change the cover of \(name)",
+                    message: "Your other changes were saved. Edit Details again to retry the cover.", dedupeKey: key
+                )
+            } catch {
+                result = ToastPayload(
+                    style: .error, iconSystemName: "xmark.octagon.fill", title: "Could not save \(playlist.title)",
+                    message: error.localizedDescription, dedupeKey: key
+                )
+            }
+            deps.toastCenter.dismiss(id: pending.id)
+            deps.toastCenter.show(result)
+        }
+    }
+
+    private func updatePinnedTitle(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) {
+        guard let title = edit.title else { return }
+        deps.pinManager.updateTitle(id: playlist.id, sourceKey: playlist.sourceCompositeKey ?? "", title: title)
     }
 }
 

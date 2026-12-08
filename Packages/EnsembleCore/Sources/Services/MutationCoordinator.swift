@@ -486,7 +486,12 @@ public final class MutationCoordinator {
     public func editPlaylistDetails(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) async throws {
         _ = try requireSourceKey(for: playlist)
         if syncCoordinator.isOffline { throw MutationError.unavailableOffline("Edit playlist details") }
-        try await syncCoordinator.editPlaylistDetails(playlist, edit)
+        do {
+            try await syncCoordinator.editPlaylistDetails(playlist, edit)
+        } catch PlaylistMutationError.coverNotSaved {
+            playlistCatalogChanged()
+            throw PlaylistMutationError.coverNotSaved
+        }
         playlistCatalogChanged()
     }
 

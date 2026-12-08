@@ -82,6 +82,7 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
     case trackNotInPlaylist
     case trackNeedsPlaylistPage
     case detailsUnsupported
+    case coverNotSaved
 
     public var errorDescription: String? {
         switch self {
@@ -105,6 +106,8 @@ public enum PlaylistMutationError: LocalizedError, Equatable {
             return "Ensemble can’t be sure which playlist entry to remove. Remove the song on the playlist page."
         case .detailsUnsupported:
             return "This source can’t change a playlist’s description or cover."
+        case .coverNotSaved:
+            return "The other changes were saved, but the cover couldn’t be changed."
         }
     }
 }
@@ -1205,12 +1208,7 @@ public final class SyncCoordinator {
         let provider = try playlistMutationProvider(for: sourceKey)
         guard !playlist.isSmart else { throw PlaylistMutationError.smartPlaylistReadOnly }
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let existingPlaylists = try await fetchPlaylists(forServerSourceKey: sourceKey)
-        if existingPlaylists.contains(where: {
-            $0.id != playlist.id && $0.title.caseInsensitiveCompare(trimmed) == .orderedSame
-        }) {
-            throw PlaylistMutationError.duplicateName
-        }
+        try await requireUniqueTitle(trimmed, for: playlist, sourceKey: sourceKey)
         try await provider.capability.renamePlaylist(playlist.id, title: trimmed)
         await refreshProviderPlaylists(provider.provider, sourceKey: sourceKey, persistenceOperation: persistenceOperation)
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else {
@@ -1230,11 +1228,30 @@ public final class SyncCoordinator {
         defer { finishSourcePersistenceOperation(persistenceOperation) }
 
         let provider = try playlistMutationProvider(for: sourceKey)
-        try await provider.capability.editPlaylistDetails(playlist.id, edit)
+        if let title = edit.title {
+            guard playlist.supportsPlaylistRenaming else { throw PlaylistMutationError.smartPlaylistReadOnly }
+            try await requireUniqueTitle(title, for: playlist, sourceKey: sourceKey)
+        }
+        var coverFailure: PlaylistMutationError?
+        do {
+            try await provider.capability.editPlaylistDetails(playlist.id, edit)
+        } catch PlaylistMutationError.coverNotSaved {
+            coverFailure = .coverNotSaved
+        }
         await refreshProviderPlaylists(
             provider.provider, sourceKey: sourceKey, persistenceOperation: persistenceOperation)
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else {
             throw PlaylistMutationError.invalidSource
+        }
+        if let coverFailure { throw coverFailure }
+    }
+
+    private func requireUniqueTitle(_ title: String, for playlist: Playlist, sourceKey: String) async throws {
+        let existingPlaylists = try await fetchPlaylists(forServerSourceKey: sourceKey)
+        if existingPlaylists.contains(where: {
+            $0.id != playlist.id && $0.title.caseInsensitiveCompare(title) == .orderedSame
+        }) {
+            throw PlaylistMutationError.duplicateName
         }
     }
 

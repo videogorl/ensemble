@@ -200,13 +200,19 @@ public final class PlexConnector:
     }
 
     public func editPlaylistDetails(_ playlistID: String, _ edit: PlaylistDetailsEdit) async throws {
-        if let summary = edit.summary {
-            try await apiClient.setPlaylistSummary(playlistId: playlistID, summary: summary)
+        if edit.changesText {
+            try await apiClient.editPlaylistMetadata(playlistId: playlistID, title: edit.title, summary: edit.summary)
         }
-        switch edit.cover {
-        case nil: break
-        case let .set(jpeg): try await apiClient.uploadPlaylistPoster(playlistId: playlistID, jpeg: jpeg)
-        case .remove: try await apiClient.removePlaylistPoster(playlistId: playlistID)
+        do {
+            switch edit.cover {
+            case nil: break
+            case let .set(jpeg): try await apiClient.uploadPlaylistPoster(playlistId: playlistID, jpeg: jpeg)
+            case .remove: try await apiClient.removePlaylistPoster(playlistId: playlistID)
+            }
+        } catch  where edit.changesText {
+            EnsembleLogger.debug(
+                "Playlist \(playlistID) cover failed after its text saved: \(error.localizedDescription)")
+            throw PlaylistMutationError.coverNotSaved
         }
     }
 
