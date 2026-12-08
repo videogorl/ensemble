@@ -192,8 +192,17 @@ public actor CloudPlaylistMemoryCloud {
     private func store(_ record: CKRecord, owner: String) {
         let at = tick()
         let name = record.recordID.zoneID.zoneName
+        let replaced = users[owner]?.zones[name]?.records[record.recordID]?.record
         users[owner]?.zones[name]?.records[record.recordID] = (record.copy() as! CKRecord, at)
         users[owner]?.zones[name]?.changed = at
+        let kept = ownedAssets(of: record)
+        for url in ownedAssets(of: replaced) where !kept.contains(url) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    private func ownedAssets(of record: CKRecord?) -> Set<URL> {
+        guard let record else { return [] }
+        let urls = record.allKeys().compactMap { (record[$0] as? CKAsset)?.fileURL }
+        return Set(urls.filter { $0.path.hasPrefix(assets.path + "/") })
     }
 
     /// The owner and zone name a request names, whichever database it came through.

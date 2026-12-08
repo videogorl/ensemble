@@ -3,8 +3,10 @@ import os
 
 struct CloudPlaylistFile: Codable, Equatable {
     struct Root: Codable, Equatable {
-        /// Nil for a correctly typed newer schema.
         var value: CloudPlaylistRoot?
+        var isNewerSchema: Bool?
+
+        var isEditable: Bool { value != nil && isNewerSchema != true }
     }
 
     let zoneName: String
@@ -15,6 +17,7 @@ struct CloudPlaylistFile: Codable, Equatable {
     var root: Root?
     var items: [String: CloudPlaylistItem] = [:]
     var cover: String?
+    var coverRemovedSinceShare: Bool?
     /// The latest modification date iCloud gave for the playlist record or one of its songs.
     var modifiedAt: Date?
     var unreadable: Set<String>?
@@ -32,7 +35,7 @@ struct CloudPlaylistFile: Codable, Equatable {
         guard let id, let root else { return nil }
         let createdAt = root.value?.createdAt
         return CloudPlaylistSummary(
-            id: id, title: root.value?.title, itemCount: items.count, isNewerSchema: root.value == nil, share: share,
+            id: id, title: root.value?.title, itemCount: items.count, isNewerSchema: !root.isEditable, share: share,
             createdAt: createdAt, summary: root.value?.summary, cover: cover,
             // A file saved before `modifiedAt` was kept falls back to the newest song, then to the creation.
             modifiedAt: ([modifiedAt, createdAt] + items.values.map(\.addedAt)).compactMap { $0 }.max(),
@@ -60,8 +63,7 @@ struct CloudPlaylistFile: Codable, Equatable {
                 items[name] = nil
             }
         case .unreadable(.newer)? where isRoot:
-            root = Root()
-            cover = nil
+            root = Root(value: root?.value, isNewerSchema: true)
             unreadable = (unreadable ?? []).union([name])
             return
         default:
@@ -70,6 +72,16 @@ struct CloudPlaylistFile: Codable, Equatable {
         }
         unreadable?.remove(name)
         if unreadable?.isEmpty == true { unreadable = nil }
+    }
+
+    mutating func keepOnly(_ names: Set<String>) {
+        items = items.filter { names.contains($0.key) }
+        unreadable = unreadable?.filter(names.contains)
+        if unreadable?.isEmpty == true { unreadable = nil }
+        if !names.contains(CloudPlaylistRecord.rootName) {
+            root = nil
+            cover = nil
+        }
     }
 }
 

@@ -52,6 +52,8 @@ public protocol OfflineDownloadTargetRepositoryProtocol: Sendable {
 
     func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws
 
+    func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String?
+
     func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool
     func membershipCount(for reference: OfflineTrackReference) async throws -> Int
     /// Returns only references that are not present in any offline target.
@@ -268,6 +270,20 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
             targetKey: targetKey,
             keyedReferences: Dictionary(trackReferences.map { ($0.membershipID, $0) }) { first, _ in first }
         )
+    }
+
+    public func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDOfflineDownloadTarget.fetchRequest()
+            request.predicate = NSPredicate(format: "key == %@", key)
+            request.fetchLimit = 1
+            guard let target = try context.fetch(request).first else { return nil }
+            if target.cloudAccount == nil, let claimant {
+                target.cloudAccount = claimant
+                try context.save()
+            }
+            return target.cloudAccount
+        }
     }
 
     public func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] {

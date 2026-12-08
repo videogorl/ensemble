@@ -206,6 +206,7 @@ public actor CloudPlaylistStore {
     /// A failed index write can only be retried in memory until the filesystem recovers.
     private var repairs: [String: [CloudPlaylistID: CloudPlaylistIndex.Work]] = [:]
     private var stagedCovers = CloudPlaylistStagedCovers()
+    public private(set) var commitRevision = 0
 
     public init(container: CKContainer, directory: URL? = nil, isSyncAllowed: @escaping @Sendable () async -> Bool = { true }) {
         self.init(
@@ -245,6 +246,11 @@ public actor CloudPlaylistStore {
     public nonisolated var accountGeneration: Int { gate.ticket().generation }
 
     public nonisolated func isCurrent(generation: Int) -> Bool { gate.isCurrent(generation) }
+
+    public nonisolated func account(generation: Int) -> String? {
+        let ticket = gate.ticket()
+        return ticket.generation == generation ? ticket.folder : nil
+    }
 
     private func enqueue<T: Sendable>(
         _ work: @escaping @Sendable (isolated CloudPlaylistStore) async throws -> T
@@ -530,7 +536,9 @@ public actor CloudPlaylistStore {
     private func readZone(
         _ id: CloudPlaylistID, token: Data?, folder: String, ticket: Ticket, summary: inout CloudPlaylistFetchSummary
     ) async throws -> CloudPlaylistIndex.Zone? {
-        func collect(into file: inout CloudPlaylistFile, from start: Data?) async throws -> Data? {
+        func collect(into file: inout CloudPlaylistFile, seen: inout Set<String>, from start: Data?) async throws
+            -> Data?
+        {
             var shareID = file.share?.recordName.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) }
             var shares: [CKRecord.ID: CloudPlaylistShareInfo] = [:]
             var errors: [CKRecord.ID: Error] = [:]
@@ -538,6 +546,7 @@ public actor CloudPlaylistStore {
             let end = try await zonePages(id, from: start, ticket: ticket) { page in
                 for (recordID, result) in page.records {
                     let name = recordID.recordName
+                    seen.insert(name)
                     let isPlaylistRecord = CloudPlaylistRecord.isPlaylistRecordName(name)
                     if isPlaylistRecord { summary.recordsRead += 1 }
                     deleted.remove(recordID)
@@ -586,17 +595,21 @@ public actor CloudPlaylistStore {
 
         stagedCovers.discard()
         defer { stagedCovers.discard() }
-        let empty = CloudPlaylistFile(id)
-        var file = token.flatMap { _ in files.loadFile(id, folder: folder) } ?? empty
+        let cachedFile = files.loadFile(id, folder: folder) ?? CloudPlaylistFile(id)
+        var file = cachedFile
         var start = file.root == nil ? nil : token
+        var seen: Set<String> = []
         let end: Data?
         do {
-            end = try await collect(into: &file, from: start)
+            end = try await collect(into: &file, seen: &seen, from: start)
         } catch let error as CKError where error.code == .changeTokenExpired && start != nil {
             start = nil
-            file = empty
-            end = try await collect(into: &file, from: nil)
+            file = cachedFile
+            seen = []
+            stagedCovers.discard()
+            end = try await collect(into: &file, seen: &seen, from: nil)
         }
+        if start == nil { file.keepOnly(seen) }
         if file.root == nil, file.unreadable?.contains(CloudPlaylistRecord.rootName) == true {
             throw CloudPlaylistStoreError.unexpectedResponse
         }
@@ -604,9 +617,10 @@ public actor CloudPlaylistStore {
         try requireCurrent(ticket.generation)
         let cached = file.summary
         if cached != nil {
-            try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+            try saveFile(file, folder: folder)
+        } else {
+            try removeFile(id, folder: folder, ticket: ticket)
         }
-        else { try removeFile(id, folder: folder, ticket: ticket) }
         summary.zonesRead += 1
         return cached.map { .init(summary: $0, token: stagedCovers.isMissingAsset ? nil : end) }
     }
@@ -687,7 +701,7 @@ public actor CloudPlaylistStore {
     public func editDetails(id: CloudPlaylistID, _ details: PlaylistDetailsEdit, generation: Int) async throws {
         try await edit(id, writing: true, generation: generation) { store, ticket, folder in
             var file = try store.editableFile(id, folder: folder, ticket: ticket)
-            guard file.root?.value != nil else { throw CloudPlaylistStoreError.notEditable }
+            guard file.root?.isEditable == true else { throw CloudPlaylistStoreError.notEditable }
             let upload = try CloudPlaylistCoverUpload(details.cover)
             defer { upload.remove() }
             func write(_ record: CKRecord) {
@@ -1041,67 +1055,89 @@ public actor CloudPlaylistStore {
     ) async throws -> CKShare {
         guard id.isOwned else { throw CloudPlaylistStoreError.notEditable }
         return try await edit(generation: generation) { store, ticket, folder in
-            guard let title = try store.editableFile(id, folder: folder, ticket: ticket).root?.value?.title
-            else { throw CloudPlaylistStoreError.notEditable }
+            let file = try store.editableFile(id, folder: folder, ticket: ticket)
+            guard let title = file.root?.value?.title else { throw CloudPlaylistStoreError.notEditable }
+            let thumbnail = thumbnail == .keep && file.coverRemovedSinceShare == true ? .clear : thumbnail
             do {
-                var root = try await store.liveRoot(id, ticket: ticket)
-                if root.share == nil {
-                    // Parenting a song advances the root's change tag.
-                    try await store.parentOrphanedSongs(id, ticket: ticket)
-                    root = try await store.liveRoot(id, ticket: ticket)
-                }
-                for attempt in 0...1 {
-                    if let reference = root.share {
-                        let record = try await store.cloud(generation) { try await store.privateTransport.record(reference.recordID) }
-                        guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
-                        let thumbnailChanged =
-                            switch thumbnail {
-                            case .keep: false
-                            case let .set(data): current != data
-                            case .clear: current != nil
-                            }
-                        if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
-                            return existing
-                        }
-                        existing[CKShare.SystemFieldKey.title] = title
-                        switch thumbnail {
-                        case .keep: break
-                        case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
-                        case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
-                        }
-                        guard let saved = try await store.saveRecord(existing, in: id, ticket: ticket) as? CKShare
-                        else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        return saved
-                    }
-                    let share = CKShare(rootRecord: root)
-                    share.publicPermission = .none
-                    share[CKShare.SystemFieldKey.title] = title
-                    if case let .set(data) = thumbnail {
-                        share[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
-                    }
-                    do {
-                        let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
-                        let rootResult = responses.saveResults[root.recordID]
-                        let shareResult = responses.saveResults[share.recordID]
-                        if case let .failure(error)? = rootResult, (error as? CKError)?.code != .batchRequestFailed { throw error }
-                        guard let saved = try shareResult?.get() as? CKShare, try rootResult?.get() != nil
-                        else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        return saved
-                    } catch let error as CKError where attempt == 0 && (
-                        error.code == .serverRecordChanged ||
-                        (error.partialErrorsByItemID?[root.recordID] as? CKError)?.code == .serverRecordChanged ||
-                        (error.partialErrorsByItemID?[share.recordID] as? CKError)?.code == .serverRecordChanged
-                    ) {
-                        root = try await store.liveRoot(id, ticket: ticket)
-                    }
-                }
-                throw CloudPlaylistStoreError.unexpectedResponse
+                let share = try await store.writeShare(id, title: title, thumbnail: thumbnail, ticket: ticket)
+                if file.coverRemovedSinceShare == true { store.forgetCoverRemoval(id, folder: folder, ticket: ticket) }
+                return share
             } catch {
                 try await store.repairMissing(error, id, folder: folder, ticket: ticket)
                 throw error
             }
         }
+    }
+
+    private func writeShare(
+        _ id: CloudPlaylistID, title: String, thumbnail: CloudPlaylistShareThumbnail, ticket: Ticket
+    ) async throws -> CKShare {
+        var root = try await liveRoot(id, ticket: ticket)
+        if root.share == nil {
+            // Parenting a song advances the root's change tag.
+            try await parentOrphanedSongs(id, ticket: ticket)
+            root = try await liveRoot(id, ticket: ticket)
+        }
+        for attempt in 0...1 {
+            if let reference = root.share {
+                let record = try await cloud(ticket.generation) {
+                    try await privateTransport.record(reference.recordID)
+                }
+                guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
+                let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
+                let thumbnailChanged =
+                    switch thumbnail {
+                    case .keep: false
+                    case let .set(data): current != data
+                    case .clear: current != nil
+                    }
+                if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
+                    return existing
+                }
+                existing[CKShare.SystemFieldKey.title] = title
+                switch thumbnail {
+                case .keep: break
+                case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
+                case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
+                }
+                guard let saved = try await saveRecord(existing, in: id, ticket: ticket) as? CKShare
+                else { throw CloudPlaylistStoreError.unexpectedResponse }
+                return saved
+            }
+            let share = CKShare(rootRecord: root)
+            share.publicPermission = .none
+            share[CKShare.SystemFieldKey.title] = title
+            if case let .set(data) = thumbnail {
+                share[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
+            }
+            do {
+                let responses = try await cloud(ticket.generation) {
+                    try await privateTransport.modify([share, root], [], true)
+                }
+                let rootResult = responses.saveResults[root.recordID]
+                let shareResult = responses.saveResults[share.recordID]
+                if case let .failure(error)? = rootResult, (error as? CKError)?.code != .batchRequestFailed {
+                    throw error
+                }
+                guard let saved = try shareResult?.get() as? CKShare, try rootResult?.get() != nil
+                else { throw CloudPlaylistStoreError.unexpectedResponse }
+                return saved
+            } catch let error as CKError
+                where attempt == 0
+                && (error.code == .serverRecordChanged
+                    || (error.partialErrorsByItemID?[root.recordID] as? CKError)?.code == .serverRecordChanged
+                    || (error.partialErrorsByItemID?[share.recordID] as? CKError)?.code == .serverRecordChanged)
+            {
+                root = try await liveRoot(id, ticket: ticket)
+            }
+        }
+        throw CloudPlaylistStoreError.unexpectedResponse
+    }
+
+    private func forgetCoverRemoval(_ id: CloudPlaylistID, folder: String, ticket: Ticket) {
+        guard var file = files.loadFile(id, folder: folder), file.coverRemovedSinceShare != nil else { return }
+        file.coverRemovedSinceShare = nil
+        cacheEdit(file, folder: folder, ticket: ticket)
     }
 
     /// Songs saved before sharing existed have no parent, and only records under the root are shared.
@@ -1277,13 +1313,23 @@ public actor CloudPlaylistStore {
 
     private func writeIndex(_ index: CloudPlaylistIndex, folder: String, database: CloudPlaylistDatabase, ticket: Ticket) throws {
         try requireCurrent(ticket.generation)
+        let previous = files.loadIndex(folder: folder, database: database)
         try files.saveIndex(index, folder: folder, database: database)
         repairs[folder] = repairs[folder]?.filter { $0.key.database != database }
+        if previous?.zones != index.zones || previous?.work != index.work || previous?.removed != index.removed {
+            commitRevision &+= 1
+        }
+    }
+
+    private func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
+        try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+        commitRevision &+= 1
     }
 
     private func removeFile(_ id: CloudPlaylistID, folder: String, ticket: Ticket) throws {
         try requireCurrent(ticket.generation)
         try files.removeFile(id, folder: folder)
+        commitRevision &+= 1
     }
 
     private func queueRepair(_ id: CloudPlaylistID, folder: String, ticket: Ticket, work: CloudPlaylistIndex.Work = .fetch) {
@@ -1301,9 +1347,9 @@ public actor CloudPlaylistStore {
             try requireCurrent(ticket.generation)
             if index.work[id.key] == .delete { return }
             guard let summary = file.summary else { throw CloudPlaylistStoreError.unexpectedResponse }
-            try files.saveFile(file, folder: folder, stagedCovers: stagedCovers.files)
+            try saveFile(file, folder: folder)
             index.setZone(.init(summary: summary, token: index.zones[id.key]?.token), for: id)
-            if index.zones[id.key]?.token == nil { index.invalidate(id) }
+            if index.zones[id.key]?.token == nil || stagedCovers.isMissingAsset { index.invalidate(id) }
             try writeIndex(index, folder: folder, database: id.database, ticket: ticket)
         } catch { queueRepair(id, folder: folder, ticket: ticket) }
     }
@@ -1328,7 +1374,7 @@ public actor CloudPlaylistStore {
             queueRepair(id, folder: folder, ticket: ticket)
             throw CloudPlaylistStoreError.notEditable
         }
-        guard root.value != nil else { throw CloudPlaylistStoreError.notEditable }
+        guard root.isEditable else { throw CloudPlaylistStoreError.notEditable }
         return file
     }
 
@@ -1409,16 +1455,20 @@ public actor CloudPlaylistStore {
         let decoded = Self.decode(record)
         file.apply(decoded, name: name)
         if case .root = decoded, let id = file.id {
-            if let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset {
+            let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset
+            if uploadedCover != nil || asset != nil {
                 do {
-                    guard let source = uploadedCover ?? asset.fileURL else { throw CocoaError(.fileNoSuchFile) }
-                    let staged = try files.stageCover(from: source, id)
-                    file.cover = staged?.name
-                    if let staged { stagedCovers.add(staged.name, at: staged.url) }
+                    guard let source = uploadedCover ?? asset?.fileURL else { throw CocoaError(.fileNoSuchFile) }
+                    guard let staged = try files.stageCover(from: source, id) else {
+                        throw CocoaError(.fileReadTooLarge)
+                    }
+                    file.cover = staged.name
+                    stagedCovers.add(staged.name, at: staged.url)
                 } catch {
                     stagedCovers.isMissingAsset = true
                 }
             } else {
+                if file.cover != nil { file.coverRemovedSinceShare = true }
                 file.cover = nil
             }
         }

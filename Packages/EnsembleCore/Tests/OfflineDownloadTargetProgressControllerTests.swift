@@ -47,6 +47,7 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
         func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
+        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? { claimant }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { false }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }
@@ -85,6 +86,9 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         }
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
             try await base.replaceMemberships(targetKey: targetKey, keyedReferences: keyedReferences)
+        }
+        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
+            try await base.cloudAccount(ofTarget: key, claimingFor: claimant)
         }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { try await base.hasAnyMembership(for: reference) }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { try await base.membershipCount(for: reference) }

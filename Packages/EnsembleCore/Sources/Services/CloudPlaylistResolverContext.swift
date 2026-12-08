@@ -228,13 +228,17 @@ public final class CloudPlaylistResolverContext {
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
         libraryChanges: LibraryChanges?
     ) async -> DownloadTargetReconciler.SharedPlaylistContents {
+        guard let generation = service.generation else { return .unavailable }
         guard
             let (snapshot, choice) = await currentChoice(
             of: id, service: service, preferences: preferences, libraryChanges: libraryChanges,
             requiresLibraryRows: true
             )
         else {
-            return await service.isRemoved(id) ? .removed : .unavailable
+            return await removal(of: id, service: service, generation: generation)
+        }
+        guard service.generation == generation, let account = service.account(generation: generation) else {
+            return .unavailable
         }
         let readable = zip(choice.items, choice.copies).map { item, copies in
             DownloadTargetReconciler.SharedPlaylistItem(recordName: item.id, copies: [item.track] + copies)
@@ -242,7 +246,29 @@ public final class CloudPlaylistResolverContext {
         let unreadable = snapshot.unreadableItems.map {
             DownloadTargetReconciler.SharedPlaylistItem(recordName: $0, copies: [])
         }
-        return .items(readable + unreadable, isComplete: snapshot.isComplete)
+        return .items(readable + unreadable, isComplete: snapshot.isComplete, account: account)
+    }
+
+    func committedContents(
+        of id: CloudPlaylistID, service: CloudPlaylistService
+    ) async -> DownloadTargetReconciler.SharedPlaylistContents {
+        guard let generation = service.generation else { return .unavailable }
+        guard let (snapshot, readGeneration) = await service.playlist(id: id), readGeneration == generation else {
+            return await removal(of: id, service: service, generation: generation)
+        }
+        guard let account = service.account(generation: generation) else { return .unavailable }
+        let names = snapshot.items.map(\.recordName) + snapshot.unreadableItems
+        return .items(
+            names.map { .init(recordName: $0, copies: []) }, isComplete: snapshot.isComplete, account: account)
+    }
+
+    private func removal(
+        of id: CloudPlaylistID, service: CloudPlaylistService, generation: Int
+    ) async -> DownloadTargetReconciler.SharedPlaylistContents {
+        guard await service.isRemoved(id), service.generation == generation,
+            let account = service.account(generation: generation)
+        else { return .unavailable }
+        return .removed(account: account)
     }
 
     /// What Add to Playlist copies: the saved items, for another Shared Playlist, and for source playlists one copy of

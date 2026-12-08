@@ -44,15 +44,22 @@ struct CloudPlaylistFiles: Sendable {
 
     func saveFile(_ file: CloudPlaylistFile, folder: String, stagedCovers: [String: URL] = [:]) throws {
         guard let id = file.id else { throw CocoaError(.fileWriteInvalidFileName) }
+        var promoted: URL?
         if let name = file.cover, let staged = stagedCovers[name] {
             let destination = coverURL(name, id, folder: folder)
             if !FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.createDirectory(
                     at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try FileManager.default.moveItem(at: staged, to: destination)
+                promoted = destination
             }
         }
-        try save(file, to: fileURL(id, folder: folder))
+        do {
+            try save(file, to: fileURL(id, folder: folder))
+        } catch {
+            if let promoted { try? FileManager.default.removeItem(at: promoted) }
+            throw error
+        }
         removeCovers(id, folder: folder, keeping: file.cover)
     }
 

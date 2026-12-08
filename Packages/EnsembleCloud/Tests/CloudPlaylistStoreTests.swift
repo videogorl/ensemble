@@ -1318,6 +1318,44 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(readable?.items.map(\.recordName), [cachedSong])
     }
 
+    func testAFullReplayKeepsWhatItCannotReadAndDropsOnlyWhatIsGone() async throws {
+        let fixture = try Fixture(itemCount: 2)
+        defer { fixture.remove() }
+        let id = fixture.zone
+        var cached = try XCTUnwrap(fixture.file(id))
+        let kept = try XCTUnwrap(cached.items.keys.sorted().first)
+        let cover = id.zoneName + "-cached.jpg"
+        let coverURL = fixture.files.coverURL(cover, id, folder: Fixture.user)
+        try Data("cover".utf8).write(to: coverURL)
+        cached.cover = cover
+        try fixture.files.saveFile(cached, folder: Fixture.user)
+        let missing = fixture.files.root.appendingPathComponent("missing.jpg")
+        var transport = fixture.transport
+        transport.databaseChanges = { _ in ([id.zoneID], [], Data([2]), false) }
+        transport.zoneChanges = { _, cursor in
+            if cursor != nil { throw CKError(.changeTokenExpired) }
+            let root = Fixture.root(id)
+            root[CloudPlaylistRecord.Field.cover] = CKAsset(fileURL: missing)
+            let malformed = CKRecord(
+                recordType: CloudPlaylistRecord.itemType, recordID: CKRecord.ID(recordName: kept, zoneID: id.zoneID))
+            return Fixture.page([root, malformed], token: Data([5]))
+        }
+        let store = fixture.store(transport)
+
+        for replay in 1...2 {
+            _ = try await store.fetch()
+            let read = await store.playlist(id: id).value
+            let snapshot = try XCTUnwrap(read)
+            XCTAssertEqual(
+                snapshot.items.map(\.recordName), [kept], "Replay \(replay) drops only the song it no longer lists")
+            XCTAssertEqual(snapshot.items.first?.value.title, "Song", "An unreadable song keeps its cached details")
+            XCTAssertFalse(snapshot.isComplete)
+            XCTAssertEqual(fixture.file(id)?.cover, cover, "A missing asset keeps the last cover")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: coverURL.path))
+            XCTAssertNil(fixture.index.zones[id.key]?.token, "and the playlist is read again")
+        }
+    }
+
     func testAReorderFromAStaleCopyUsesTheLiveOrderAndWritesAtomically() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -243,10 +243,13 @@ public final class OfflineDownloadService {
             didRemoveDownloads: { [weak self] references in
                 await self?.didRemoveDownloads(references)
             },
-            sharedPlaylistContents: { [weak self] rowID in await self?.sharedPlaylistContents?(rowID) ?? .unavailable }
+            sharedPlaylistContents: { [weak self] rowID in await self?.sharedPlaylistContents?(rowID) ?? .unavailable },
+            committedSharedPlaylist: { [weak self] rowID in await self?.committedSharedPlaylist?(rowID) ?? .unavailable
+            }
         )
     )
     var sharedPlaylistContents: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
+    var committedSharedPlaylist: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
     @ObservationIgnored private var sharedPlaylistReconcile: Task<Void, Never>?
     @ObservationIgnored private var isSharedPlaylistReconcileDue = false
     @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(

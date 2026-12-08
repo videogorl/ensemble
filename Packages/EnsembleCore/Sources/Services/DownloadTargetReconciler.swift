@@ -28,6 +28,7 @@ final class DownloadTargetReconciler {
         let currentDownloadQuality: @MainActor () -> String
         let didRemoveDownloads: ([OfflineTrackReference]) async -> Void
         var sharedPlaylistContents: @MainActor (String) async -> SharedPlaylistContents = { _ in .unavailable }
+        var committedSharedPlaylist: @MainActor (String) async -> SharedPlaylistContents = { _ in .unavailable }
     }
 
     struct SharedPlaylistItem {
@@ -36,8 +37,8 @@ final class DownloadTargetReconciler {
     }
 
     enum SharedPlaylistContents {
-        case items([SharedPlaylistItem], isComplete: Bool)
-        case removed
+        case items([SharedPlaylistItem], isComplete: Bool, account: String)
+        case removed(account: String)
         case unavailable
     }
 
@@ -46,6 +47,7 @@ final class DownloadTargetReconciler {
     }
 
     private let dependencies: Dependencies
+    private var sharedPlaylistLane: Task<Void, Never>?
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -55,7 +57,7 @@ final class DownloadTargetReconciler {
         if target.kind == .playlist, target.sourceCompositeKey == Playlist.cloudPlaylistKey,
             let rowID = target.ratingKey
         {
-            return try await reconcileSharedPlaylist(target, rowID: rowID)
+            return try await inSharedPlaylistLane { try await self.reconcileSharedPlaylist(target, rowID: rowID) }
         }
         let previousReferences = try await dependencies.targetRepository.fetchTrackReferences(targetKey: target.key)
         let downloadQuality = dependencies.currentDownloadQuality()
@@ -112,20 +114,39 @@ final class DownloadTargetReconciler {
         await dependencies.didRemoveDownloads(unreferenced)
     }
 
+    private func inSharedPlaylistLane<T: Sendable>(
+        _ pass: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let previous = sharedPlaylistLane
+        let task = Task { @MainActor in
+            await previous?.value
+            return try await pass()
+        }
+        sharedPlaylistLane = Task { _ = try? await task.value }
+        return try await task.value
+    }
+
     private func reconcileSharedPlaylist(_ target: TargetDescriptor, rowID: String) async throws -> ReconcileResult {
         let repository = dependencies.targetRepository
         let downloadQuality = dependencies.currentDownloadQuality()
         let items: [SharedPlaylistItem]
         let isComplete: Bool
+        let account: String
         switch await dependencies.sharedPlaylistContents(rowID) {
         case .unavailable:
             throw ReconcileError.sharedPlaylistUnavailable
-        case .removed:
+        case let .removed(removedFrom):
+            guard try await repository.cloudAccount(ofTarget: target.key, claimingFor: nil) == removedFrom,
+                case .removed(removedFrom) = await dependencies.committedSharedPlaylist(rowID)
+            else { throw ReconcileError.sharedPlaylistUnavailable }
             let previous = try await repository.fetchTrackReferences(targetKey: target.key)
             return try await removeTarget(target, previousReferences: previous, downloadQuality: downloadQuality)
-        case let .items(contents, complete):
+        case let .items(contents, complete, readFrom):
+            guard try await repository.cloudAccount(ofTarget: target.key, claimingFor: readFrom) == readFrom
+            else { throw ReconcileError.sharedPlaylistUnavailable }
             items = contents
             isComplete = complete
+            account = readFrom
         }
 
         let previous = try await repository.fetchKeyedTrackReferences(targetKey: target.key)
@@ -143,6 +164,17 @@ final class DownloadTargetReconciler {
                 next[item.recordName] = reference
             } else if let reference = copies.first {
                 next[item.recordName] = reference
+            }
+        }
+        if previous.keys.contains(where: { Self.isItemKey($0) && next[$0] == nil }) {
+            guard
+                case let .items(latest, latestIsComplete, latestAccount) = await dependencies.committedSharedPlaylist(
+                    rowID),
+                latestAccount == account
+            else { throw ReconcileError.sharedPlaylistUnavailable }
+            let latestNames = Set(latest.map(\.recordName))
+            for (key, reference) in previous where Self.isItemKey(key) && next[key] == nil {
+                if !latestIsComplete || latestNames.contains(key) { next[key] = reference }
             }
         }
         if next != previous {
