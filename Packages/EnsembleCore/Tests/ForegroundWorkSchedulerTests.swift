@@ -20,14 +20,31 @@ final class ForegroundWorkSchedulerTests: XCTestCase {
         now.addTimeInterval(1.6)
         XCTAssertTrue(scheduler.isIdleForNonessentialWork)
 
-        scheduler.beginInteraction(.nowPlayingInteractive)
+        let finish = scheduler.beginNowPlayingInteraction()
         now.addTimeInterval(3)
         XCTAssertFalse(scheduler.isIdleForNonessentialWork)
 
-        scheduler.endInteraction(.nowPlayingInteractive)
+        finish()
         XCTAssertFalse(scheduler.isIdleForNonessentialWork)
 
         now.addTimeInterval(1.6)
+        XCTAssertTrue(scheduler.isIdleForNonessentialWork)
+    }
+
+    func testFinishingOneNowPlayingInteractionKeepsTheOtherProtected() {
+        let scheduler = ForegroundWorkScheduler(
+            configuration: .init(isConstrainedLegacyDevice: false, idleDelay: 0),
+            thermalState: { .nominal }
+        )
+        scheduler.clearLaunchState()
+        let finishSwipe = scheduler.beginNowPlayingInteraction()
+        let finishPresentation = scheduler.beginNowPlayingInteraction()
+
+        finishSwipe()
+        finishSwipe()
+        XCTAssertFalse(scheduler.isIdleForNonessentialWork)
+
+        finishPresentation()
         XCTAssertTrue(scheduler.isIdleForNonessentialWork)
     }
 

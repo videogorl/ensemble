@@ -3,7 +3,6 @@ import Foundation
 /// Zone, record and field names of a Shared Playlist, and how its records decode.
 /// Each playlist is its own zone, `CloudPlaylist-<UUID>`, in its owner's private database,
 /// and in the shared database of everyone it is shared with.
-/// Design: section 2 of `git show 8c97b893:docs/reference/cross-source-playlists-design.md`.
 public enum CloudPlaylistRecord {
     public static let zonePrefix = "CloudPlaylist-"
     public static let rootName = "playlist"

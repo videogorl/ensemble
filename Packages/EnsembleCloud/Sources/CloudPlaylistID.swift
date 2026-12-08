@@ -3,7 +3,6 @@ import Foundation
 
 /// A Shared Playlist's identity: its UUID, plus the owner's user record name when it is
 /// one that another person shared with this account. Zone names are unique only per owner.
-/// Design: section 7.2 of `git show 8c97b893:docs/reference/cross-source-playlists-design.md`.
 public struct CloudPlaylistID: Hashable, Codable, Sendable {
     public let uuid: UUID
     /// Nil for a playlist in this account's private database.

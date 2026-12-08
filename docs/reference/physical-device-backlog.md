@@ -20,6 +20,16 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Mini-player swipe gestures after removing Now Playing timers
+
+On 2026-12-08, iPhone SE Debug build `202612080748.0275` passed tapping the
+mini-player, paging to Lyrics, closing with the button, reopening, and swiping
+down to dismiss. Two Device MCP upward swipes from the mini-player did not
+open the sheet. A finger swipe is still owed to distinguish gesture delivery
+from a regression. Start with a paused track, swipe up on the mini-player, and
+check that Now Playing opens. Then dismiss it and check that a horizontal
+swipe on the track info skips once in the intended direction.
+
 ### Siri play next, play later and repeat, `feat/siri-queue-location-repeat`
 
 Passed on the SE on 2026-11-29 through the Debug `ensemble://debug/siri-play` route (build `202611291206.7794`):

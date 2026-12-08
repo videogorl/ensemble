@@ -25,6 +25,7 @@ public struct RootView: View {
     @State private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
     @State private var isNowPlayingPresented = false
+    @State private var finishNowPlayingSheetInteraction: (@MainActor () -> Void)?
     @State private var sidebarSelection: SidebarSelection? = .library(.home)
     @State private var browseRootReset: TabItem?
     @State private var rootSidebarChromeRegistration: RootSidebarChromeRegistration = .absent
@@ -191,10 +192,16 @@ public struct RootView: View {
         #endif
         .rootNowPlayingPresentation(
             isPresented: $isNowPlayingPresented,
-            onDismiss: completeNowPlayingDismissal
+            onDismiss: {
+                if !isNowPlayingPresented { endNowPlayingSheetInteraction() }
+                completeNowPlayingDismissal()
+            }
         ) {
-            nowPlayingPresentationContent
+            nowPlayingPresentationContent.onAppear {
+                if isNowPlayingPresented { endNowPlayingSheetInteraction() }
+            }
         }
+        .onDisappear(perform: endNowPlayingSheetInteraction)
         .task {
             screenModels.library.start()
             screenModels.home.start()
@@ -405,15 +412,34 @@ public struct RootView: View {
     }
 
     private func presentNowPlayingFromMiniPlayer() {
-        let scheduler = dependencies.foregroundWorkScheduler
-        scheduler.beginInteraction(.nowPlayingInteractive)
-        withAnimation(.interactiveSpring(response: 0.4, dampingFraction: 0.9)) {
-            isNowPlayingPresented = true
+        setNowPlayingPresented(true)
+    }
+
+    private func setNowPlayingPresented(_ presented: Bool) {
+        guard isNowPlayingPresented != presented else { return }
+        let finish = dependencies.foregroundWorkScheduler.beginNowPlayingInteraction()
+        let animation = Animation.interactiveSpring(response: 0.4, dampingFraction: 0.9)
+        if supportsViewportNowPlayingPresentation {
+            withAnimation(animation, completionCriteria: .removed) {
+                isNowPlayingPresented = presented
+            } completion: {
+                finish()
+            }
+        } else {
+            let cancelsUnattachedSheet = !presented && finishNowPlayingSheetInteraction != nil
+            endNowPlayingSheetInteraction()
+            if !cancelsUnattachedSheet { finishNowPlayingSheetInteraction = finish }
+            withAnimation(animation) {
+                isNowPlayingPresented = presented
+            }
+            if cancelsUnattachedSheet { finish() }
         }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            scheduler.endInteraction(.nowPlayingInteractive)
-        }
+    }
+
+    private func endNowPlayingSheetInteraction() {
+        let finish = finishNowPlayingSheetInteraction
+        finishNowPlayingSheetInteraction = nil
+        finish?()
     }
 
     /// Applies a `debug/now-playing` request through the same calls as the buttons.
@@ -497,15 +523,7 @@ public struct RootView: View {
     }
 
     private func dismissNowPlaying() {
-        let scheduler = dependencies.foregroundWorkScheduler
-        scheduler.beginInteraction(.nowPlayingInteractive)
-        withAnimation(.interactiveSpring(response: 0.4, dampingFraction: 0.9)) {
-            isNowPlayingPresented = false
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            scheduler.endInteraction(.nowPlayingInteractive)
-        }
+        setNowPlayingPresented(false)
         if supportsViewportNowPlayingPresentation {
             completeNowPlayingDismissal()
         }

@@ -1,3 +1,6 @@
 #!/bin/sh
 # Enabled per clone with: git config core.hooksPath .githooks
-exec python3 "$(git rev-parse --show-toplevel)/scripts/lint.py"
+set -eu
+root="$(git rev-parse --show-toplevel)"
+python3 "$root/scripts/lint.py"
+exec python3 "$root/scripts/lint_swift.py" --staged

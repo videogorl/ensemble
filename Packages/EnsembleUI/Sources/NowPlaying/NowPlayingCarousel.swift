@@ -60,7 +60,7 @@ public struct NowPlayingCarousel: View {
             .tabViewStyle(.page(indexDisplayMode: .never)) // Hide native page dots
             #endif
             .onChange(of: currentPage) { _ in
-                markNowPlayingInteraction()
+                dependencies.foregroundWorkScheduler.recordInteraction()
                 handlePageChange()
             }
 
@@ -70,15 +70,6 @@ public struct NowPlayingCarousel: View {
                 lyricsAvailable: lyricsProjection.lyricsState.isAvailable
             )
             .padding(.vertical, EnsembleScaffold.NowPlaying.PageIndicator.verticalPadding)
-        }
-    }
-
-    private func markNowPlayingInteraction() {
-        let scheduler = dependencies.foregroundWorkScheduler
-        scheduler.beginInteraction(.nowPlayingInteractive)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            scheduler.endInteraction(.nowPlayingInteractive)
         }
     }
 

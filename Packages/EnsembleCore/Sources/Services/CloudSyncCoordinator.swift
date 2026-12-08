@@ -858,7 +858,6 @@ final class CloudSyncCoordinator {
         return true
     }
 
-    /// What bootstrap does with one synced setting (web client design §3.3, §4.2 at 8c97b893).
     enum SettingBootstrapAction: Equatable {
         /// The zone has the record.
         case apply(String)
