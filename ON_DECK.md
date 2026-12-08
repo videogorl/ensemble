@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: deleting a track can delete a whole Shared Playlist download (2026-12-08)
+
+- Evidence: `MetadataMutationService.removeTrackMemberships` (`MetadataMutationService.swift:301`) deletes any
+  offline target whose last membership was the deleted track. A Shared Playlist target whose only downloaded song
+  is that track disappears from Downloads although the playlist and its other, not yet downloadable, songs remain.
+  The rule predates Shared Playlist downloads and was written for source-scoped targets.
+- Impact: the user has to download the Shared Playlist again; no playlist data is lost.
+- Next step: skip target deletion for `Playlist.cloudPlaylistKey` targets and let the reconciler decide.
+
 ## Confirmed: the staged-lines format check fights uneven indentation in older files (2026-12-08)
 
 - Evidence: on `feat/playlist-parity-details`, `lint-staged` required `SidebarView.swift:363`, `:1384` and `:1424`
