@@ -1337,6 +1337,20 @@ public enum PlaylistSortOption: String, CaseIterable, Sendable {
     }
 }
 
+public enum PlaylistGrouping: String, Codable, CaseIterable, Sendable {
+    case none, type, dateAdded, dateModified, lastPlayed
+
+    public var title: String {
+        switch self {
+        case .none: "None"
+        case .type: "Type"
+        case .dateAdded: PlaylistSortOption.dateAdded.rawValue
+        case .dateModified: PlaylistSortOption.dateModified.rawValue
+        case .lastPlayed: PlaylistSortOption.lastPlayed.rawValue
+        }
+    }
+}
+
 public enum FavoritesSortOption: String, CaseIterable, Sendable {
     case title = "Title"
     case artist = "Artist"

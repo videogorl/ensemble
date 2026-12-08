@@ -51,11 +51,13 @@ public struct FilterOptions: Codable, Equatable, Sendable {
     // Shared Playlists only (Playlists view only)
     public var showsSharedPlaylistsOnly: Bool = false
 
+    public var groupBy: PlaylistGrouping = .none
+
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case searchText, sortBy, sortDirection, selectedGenres, excludedGenres, favoriteFilter, selectedArtists
-        case yearRange, showDownloadedOnly, hideSingles, showsSharedPlaylistsOnly
+        case yearRange, showDownloadedOnly, hideSingles, showsSharedPlaylistsOnly, groupBy
     }
 
     /// Saved filters from before a field existed still load, with that field at its default.
@@ -72,6 +74,7 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         showDownloadedOnly = try values.decodeIfPresent(Bool.self, forKey: .showDownloadedOnly) ?? false
         hideSingles = try values.decodeIfPresent(Bool.self, forKey: .hideSingles) ?? false
         showsSharedPlaylistsOnly = try values.decodeIfPresent(Bool.self, forKey: .showsSharedPlaylistsOnly) ?? false
+        groupBy = try values.decodeIfPresent(PlaylistGrouping.self, forKey: .groupBy) ?? .none
     }
     
     /// Check if any filters are active (excluding search text)
@@ -103,6 +106,7 @@ public struct FilterOptions: Codable, Equatable, Sendable {
         searchText = ""
         sortBy = "default"
         sortDirection = .ascending
+        groupBy = .none
         clearFilters()
     }
 }

@@ -128,6 +128,39 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         } + shared.map { .single($0) }
     }
 
+    public static func sections(
+        _ sorted: [DisplayPlaylist],
+        by grouping: PlaylistGrouping,
+        now: Date,
+        calendar: Calendar
+    ) -> [PlaylistSection] {
+        guard !sorted.isEmpty else { return [] }
+        let bucket: (DisplayPlaylist) -> PlaylistSection.Bucket
+        switch grouping {
+        case .none: return [PlaylistSection(id: "all", title: nil, rows: sorted)]
+        case .type: bucket = { $0.typeBucket }
+        case .dateAdded: bucket = { .date($0.dateAdded, now: now, calendar: calendar) }
+        case .dateModified: bucket = { .date($0.dateModified, now: now, calendar: calendar) }
+        case .lastPlayed: bucket = { .date($0.lastPlayed, now: now, calendar: calendar) }
+        }
+        var buckets: [PlaylistSection.Bucket: [DisplayPlaylist]] = [:]
+        for row in sorted { buckets[bucket(row), default: []].append(row) }
+        return buckets.keys.sorted().map { key in
+            PlaylistSection(id: key.id, title: key.title(calendar: calendar), rows: buckets[key] ?? [])
+        }
+    }
+
+    private var typeBucket: PlaylistSection.Bucket {
+        if cloudPlaylistID != nil { return .shared }
+        if isSmart { return .smart }
+        let types = Set(playlists.compactMap { MediaSourceIdentity.sourceType(from: $0.sourceCompositeKey) })
+        guard types.count == 1, let type = types.first else { return types.isEmpty ? .otherSource : .multipleSources }
+        switch type {
+        case .plex: return .plex
+        case .appleMusic: return .appleMusic
+        }
+    }
+
     /// What a playlist opened from outside the app (Spotlight, a link, a pin, a saved shortcut) lands on, as the playlist
     /// list shows it: the playlist's visible group when merging is on (merged or a single visible copy, even if this very
     /// copy is hidden and the list leads with another), the playlist itself when merging is off and it is visible. Nil
@@ -285,5 +318,81 @@ public struct DisplayPlaylist: Identifiable, Equatable {
             }
         }
         return cached
+    }
+}
+
+public struct PlaylistSection: Identifiable, Equatable {
+    public let id: String
+    public let title: String?
+    public let rows: [DisplayPlaylist]
+
+    enum Bucket: Hashable, Comparable {
+        case shared, smart, plex, appleMusic, multipleSources, otherSource
+        case today, past7Days, past30Days
+        case month(year: Int, month: Int)
+        case noDate
+
+        static func date(_ date: Date?, now: Date, calendar: Calendar) -> Bucket {
+            guard let date else { return .noDate }
+            let startOfToday = calendar.startOfDay(for: now)
+            if date >= startOfToday { return .today }
+            if let start = calendar.date(byAdding: .day, value: -7, to: startOfToday), date >= start {
+                return .past7Days
+            }
+            if let start = calendar.date(byAdding: .day, value: -30, to: startOfToday), date >= start {
+                return .past30Days
+            }
+            let parts = calendar.dateComponents([.year, .month], from: date)
+            return .month(year: parts.year ?? 0, month: parts.month ?? 0)
+        }
+
+        private var rank: (Int, Int) {
+            switch self {
+            case .shared: (0, 0)
+            case .smart: (1, 0)
+            case .plex: (2, 0)
+            case .appleMusic: (3, 0)
+            case .multipleSources: (4, 0)
+            case .otherSource: (5, 0)
+            case .today: (6, 0)
+            case .past7Days: (7, 0)
+            case .past30Days: (8, 0)
+            case let .month(year, month): (9, -(year * 12 + month))
+            case .noDate: (10, 0)
+            }
+        }
+
+        static func < (lhs: Bucket, rhs: Bucket) -> Bool { lhs.rank < rhs.rank }
+
+        var id: String {
+            switch self {
+            case let .month(year, month): "month-\(year)-\(month)"
+            default: String(describing: self)
+            }
+        }
+
+        func title(calendar: Calendar) -> String {
+            switch self {
+            case .shared: "Shared"
+            case .smart: "Smart"
+            case .plex: "Plex"
+            case .appleMusic: "Apple Music"
+            case .multipleSources: "Multiple Sources"
+            case .otherSource: "Other"
+            case .today: "Today"
+            case .past7Days: "Past 7 Days"
+            case .past30Days: "Past 30 Days"
+            case .noDate: "No Date"
+            case let .month(year, month):
+                calendar.date(from: DateComponents(year: year, month: month, day: 1)).map {
+                    var style = Date.FormatStyle(
+                        date: .omitted, time: .omitted, calendar: calendar, timeZone: calendar.timeZone
+                    )
+                    .month(.wide).year()
+                    style.locale = calendar.locale ?? .current
+                    return $0.formatted(style)
+                } ?? "\(year)"
+            }
+        }
     }
 }
