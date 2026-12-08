@@ -30,7 +30,12 @@ struct MediaRatingControl {
         chooseCopy: @escaping (_ title: String, _ copies: [Item], _ action: @escaping (Item) -> Void) -> Void,
         setRating: @escaping @MainActor (Item, MediaRating) async -> Void
     ) {
-        guard copies.contains(where: { availability($0, .favorite, rating($0)).isAvailable }) else { return nil }
+        guard
+            copies.contains(where: {
+                if case .unavailable = availability($0, .favorite, rating($0)) { return false }
+                return true
+            })
+        else { return nil }
         let isMerged = copies.count > 1
         currentSelection = { rating(item) }
         selection = rating(item)
@@ -180,7 +185,7 @@ extension MediaRatingControl {
             copies: [playlists],
             rating: { coordinator.rating(for: $0) },
             availability: { playlists, _, _ in
-                .combined(playlists.map { $0.actionAvailability(for: .favorite) })
+                .combined(playlists.map { coordinator.ratingAvailability(for: $0) })
             },
             chooseCopy: { _, _, _ in },
             setRating: { await coordinator.setRating($1, for: $0) }

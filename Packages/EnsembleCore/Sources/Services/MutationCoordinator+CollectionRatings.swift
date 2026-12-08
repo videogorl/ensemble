@@ -75,7 +75,7 @@ extension MutationCoordinator {
     public func setRating(_ newRating: MediaRating, for playlists: [Playlist]) async {
         let previous = rating(for: playlists)
         // A copy that already has this rating keeps its exact value, such as 9.
-        let changing = playlists.filter { $0.canBeRated && rating(for: $0) != newRating }
+        let changing = playlists.filter { ratingAvailability(for: $0).isAvailable && rating(for: $0) != newRating }
         let saves = changing.map { playlist in
             Task { try await self.setRating(newRating, for: playlist, showsResult: false) }
         }
@@ -107,6 +107,13 @@ extension MutationCoordinator {
                 outcome: outcomes.contains(.queued) ? .queued : .completed
             ))
         }
+    }
+
+    public func ratingAvailability(for playlist: Playlist) -> MusicItemActionAvailability {
+        if playlist.cloudPlaylistID != nil, let reason = cloudPlaylistService?.editBlockedReason() {
+            return .readOnly(reason: reason)
+        }
+        return playlist.actionAvailability(for: .favorite)
     }
 
     @discardableResult
