@@ -42,7 +42,7 @@ public actor CloudSyncService {
     public var onRemoteProfileChanged: (@Sendable (UserProfile, Data?) async -> Void)?
     public var onRemoteHiddenMediaChanged: (@Sendable ([HiddenMediaMutation]) async -> Void)?
     public var onRemoteSettingChanged: (@Sendable (String, String) async -> Void)?
-    var onSharedPlaylistPersonalChanged: (@Sendable ([String: SharedPlaylistPersonalEntry]) async -> Void)?
+    var onSharedPlaylistPersonalChanged: (@Sendable () async -> Void)?
     /// Called for a CloudKit push on the private or shared database, for Shared Playlists.
     public var onDatabaseNotification: (@Sendable () async -> Void)?
 
@@ -94,9 +94,7 @@ public actor CloudSyncService {
         onRemoteSettingChanged = handler
     }
 
-    func setSharedPlaylistPersonalChangeHandler(
-        _ handler: @escaping @Sendable ([String: SharedPlaylistPersonalEntry]) async -> Void
-    ) {
+    func setSharedPlaylistPersonalChangeHandler(_ handler: @escaping @Sendable () async -> Void) {
         onSharedPlaylistPersonalChanged = handler
     }
 
@@ -224,7 +222,7 @@ public actor CloudSyncService {
                     await onRemoteHiddenMediaChanged?(mutations)
                 }
             case SettingsCloudRecord.sharedPlaylistPersonalName:
-                await onSharedPlaylistPersonalChanged?(await settingsStore.sharedPlaylistPersonal())
+                await onSharedPlaylistPersonalChanged?()
             default:
                 if let payload = await settingsStore.settingPayload(for: name) {
                     await onRemoteSettingChanged?(name, payload)

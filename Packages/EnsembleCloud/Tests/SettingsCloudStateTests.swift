@@ -124,6 +124,9 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertEqual(
             Entry(rating: 10, ratedAt: old).merged(with: Entry(rating: 2, ratedAt: old)),
             Entry(rating: 2, ratedAt: old).merged(with: Entry(rating: 10, ratedAt: old)))
+        XCTAssertEqual(
+            Entry(rating: 4).merged(with: Entry(rating: 4, ratedAt: .distantPast)),
+            Entry(rating: 4, ratedAt: .distantPast).merged(with: Entry(rating: 4)))
 
         var state = SettingsCloudState()
         let localPayload = try XCTUnwrap(Entry.payload(local))
@@ -138,6 +141,69 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertTrue(state.forgetAccountValues())
         XCTAssertNil(state.value(for: name))
         XCTAssertFalse(state.pending.contains(name), "nothing of one account is sent to the next")
+    }
+
+    func testUnreadablePersonalRecordKeepsTheLastGoodValue() throws {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let good = SettingsCloudValue.setting(
+            payload: try XCTUnwrap(SharedPlaylistPersonalEntry.payload(["a": .init(rating: 8, ratedAt: old)])),
+            modifiedAt: old)
+        let unreadable: [SettingsCloudValue] = [
+            .setting(payload: #"{"a":{"rating":"#, modifiedAt: new),
+            .profile(displayName: nil, lastModified: new, hasImage: false),
+        ]
+        for value in unreadable {
+            var state = SettingsCloudState()
+            _ = state.receive(good, isNewerSchema: false, systemFields: fields, for: name)
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertEqual(state.value(for: name), good)
+
+            let edit = SettingsCloudValue.setting(
+                payload: try XCTUnwrap(
+                    SharedPlaylistPersonalEntry.payload([
+                        "a": .init(rating: 8, ratedAt: old), "b": .init(lastPlayed: old),
+                    ])),
+                modifiedAt: old)
+            XCTAssertTrue(state.saveLocal(edit, for: name))
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertEqual(state.value(for: name), edit)
+            XCTAssertTrue(state.pending.contains(name))
+        }
+    }
+
+    func testPersonalValuesNeverPassToAnotherAccount() {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let value = SettingsCloudValue.setting(payload: "{}", modifiedAt: old)
+        var state = SettingsCloudState()
+        XCTAssertTrue(state.saveLocal(value, for: name))
+
+        XCTAssertFalse(state.adoptPersonalOwner("A"), "values saved before an owner was known are claimed")
+        XCTAssertFalse(state.adoptPersonalOwner("A"))
+        XCTAssertEqual(state.value(for: name), value)
+
+        XCTAssertTrue(state.adoptPersonalOwner("B"))
+        XCTAssertNil(state.value(for: name))
+        XCTAssertFalse(state.pending.contains(name))
+        XCTAssertEqual(state.personalOwner, "B")
+    }
+
+    func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {
+            .setting(
+                payload: try XCTUnwrap(
+                    SharedPlaylistPersonalEntry.payload(["a": .init(rating: rating, ratedAt: date)])),
+                modifiedAt: date)
+        }
+        var state = SettingsCloudState()
+        _ = state.receive(try value(8, at: old), isNewerSchema: false, systemFields: fields, for: name)
+        XCTAssertTrue(state.saveLocal(try value(10, at: new), for: name))
+        state.confirmSaved(try value(10, at: new), systemFields: fields, for: name)
+        XCTAssertFalse(state.pending.contains(name))
+
+        XCTAssertFalse(state.receive(try value(8, at: old), isNewerSchema: false, systemFields: fields, for: name))
+        XCTAssertEqual(state.value(for: name), try value(10, at: new))
+        XCTAssertFalse(state.pending.contains(name))
     }
 }
 

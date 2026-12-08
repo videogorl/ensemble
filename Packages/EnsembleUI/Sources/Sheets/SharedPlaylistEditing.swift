@@ -243,15 +243,17 @@ struct SharedPlaylistActionsMenu: View {
                 ),
                 handlers: MediaMenuHandlers(
                     play: {
+                        let target = deps.cloudPlaylistService.personalTarget(id)
                         withTracks(of: id) {
                             nowPlayingVM.play(
-                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: target))
                         }
                     },
                     shuffle: {
+                        let target = deps.cloudPlaylistService.personalTarget(id)
                         withTracks(of: id) {
                             nowPlayingVM.shufflePlay(
-                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: target))
                         }
                     },
                     playNext: { withTracks(of: id) { nowPlayingVM.playNext($0, playlistOrigins: $1) } },

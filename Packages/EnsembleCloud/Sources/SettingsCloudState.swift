@@ -33,6 +33,17 @@ public enum SettingsCloudRecord {
         default: return nil
         }
     }
+
+    static func isReadable(_ value: SettingsCloudValue, for name: String) -> Bool {
+        guard let expected = recordType(for: name) else { return true }
+        switch value {
+        case let .setting(payload, _):
+            return expected == settingRecordType
+                && (name != sharedPlaylistPersonalName || SharedPlaylistPersonalEntry.decoded(from: payload) != nil)
+        case .profile: return expected == profileRecordType
+        case .hiddenMedia: return expected == hiddenMediaRecordType
+        }
+    }
 }
 
 /// The value of one record in the settings zone, in the record's own field shapes.
@@ -65,6 +76,7 @@ struct SettingsCloudState: Codable, Equatable {
     /// because the engine's own queue can lose an edit on a quick exit.
     var pending: Set<String> = []
     var engineState: Data?
+    var personalOwner: String?
 
     func value(for name: String) -> SettingsCloudValue? {
         entries[name]?.value
@@ -102,9 +114,10 @@ struct SettingsCloudState: Codable, Equatable {
             return false
         }
         // An unreadable record never replaces a good local value.
-        guard let server else { return false }
+        guard let server, SettingsCloudRecord.isReadable(server, for: name) else { return false }
 
-        guard pending.contains(name), let local = entry.value else {
+        guard pending.contains(name) || name == SettingsCloudRecord.sharedPlaylistPersonalName, let local = entry.value
+        else {
             let changed = entry.value != server
             entry.value = server
             return changed
@@ -145,6 +158,12 @@ struct SettingsCloudState: Codable, Equatable {
         pending.remove(SettingsCloudRecord.sharedPlaylistPersonalName)
         return entries.removeValue(forKey: SettingsCloudRecord.sharedPlaylistPersonalName) != nil
     }
+
+    mutating func adoptPersonalOwner(_ user: String?) -> Bool {
+        defer { personalOwner = user }
+        guard let owner = personalOwner, owner != user else { return false }
+        return forgetAccountValues()
+    }
 }
 
 /// Conflict rules. Library flags and hidden media merge per entry with their
@@ -166,10 +185,9 @@ enum SettingsCloudMerge {
                 guard let payload = encodedLibraryFlags(merged) else { return server }
                 return .setting(payload: payload, modifiedAt: max(localDate, serverDate))
             }
-            if name == SettingsCloudRecord.sharedPlaylistPersonalName,
-                let localEntries = SharedPlaylistPersonalEntry.decoded(from: localPayload),
-                let serverEntries = SharedPlaylistPersonalEntry.decoded(from: serverPayload)
-            {
+            if name == SettingsCloudRecord.sharedPlaylistPersonalName {
+                guard let serverEntries = SharedPlaylistPersonalEntry.decoded(from: serverPayload) else { return local }
+                guard let localEntries = SharedPlaylistPersonalEntry.decoded(from: localPayload) else { return server }
                 let merged = SharedPlaylistPersonalEntry.merged(localEntries, serverEntries)
                 if merged == serverEntries { return server }
                 if merged == localEntries { return local }

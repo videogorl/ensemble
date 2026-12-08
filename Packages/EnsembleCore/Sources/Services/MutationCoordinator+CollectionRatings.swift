@@ -75,7 +75,7 @@ extension MutationCoordinator {
     public func setRating(_ newRating: MediaRating, for playlists: [Playlist]) async {
         let previous = rating(for: playlists)
         // A copy that already has this rating keeps its exact value, such as 9.
-        let changing = playlists.filter { $0.canBeRated && rating(for: $0) != newRating }
+        let changing = playlists.filter { ratingAvailability(for: $0).isAvailable && rating(for: $0) != newRating }
         let saves = changing.map { playlist in
             Task { try await self.setRating(newRating, for: playlist, showsResult: false) }
         }
@@ -109,6 +109,13 @@ extension MutationCoordinator {
         }
     }
 
+    public func ratingAvailability(for playlist: Playlist) -> MusicItemActionAvailability {
+        if playlist.cloudPlaylistID != nil, let reason = cloudPlaylistService?.editBlockedReason() {
+            return .readOnly(reason: reason)
+        }
+        return playlist.actionAvailability(for: .favorite)
+    }
+
     @discardableResult
     public func setRating(_ rating: MediaRating, for playlist: Playlist) async throws -> MutationOutcome {
         try await setRating(rating, for: playlist, showsResult: true)
@@ -120,8 +127,11 @@ extension MutationCoordinator {
         showsResult: Bool
     ) async throws -> MutationOutcome {
         if let id = playlist.cloudPlaylistID, let cloudPlaylistService {
+            guard let target = cloudPlaylistService.personalTarget(id) else {
+                throw CloudPlaylistServiceError.couldNotConfirm
+            }
             let previous = cloudPlaylistService.rating(id)
-            cloudPlaylistService.setRating(rating, for: id)
+            cloudPlaylistService.setRating(rating, for: target)
             if showsResult {
                 toastCenter.show(
                     ratingResultToast(

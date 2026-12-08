@@ -126,6 +126,9 @@ final class CloudSyncCoordinator {
             }
             await cloudSyncService?.setSendFilter { [weak syncSettings] name in
                 await MainActor.run {
+                    if name == SettingsCloudRecord.sharedPlaylistPersonalName {
+                        return syncSettings?.isMasterSyncEnabled ?? false
+                    }
                     guard let feature = Self.syncFeature(forRecordName: name) else { return true }
                     return syncSettings?.isFeatureEnabled(feature) ?? false
                 }

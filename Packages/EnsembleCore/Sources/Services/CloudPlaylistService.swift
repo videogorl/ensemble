@@ -121,27 +121,63 @@ public final class CloudPlaylistService {
 
     /// The Shared Playlists shown now as display rows. Take them together with `generation`.
     public var playlistRows: [Playlist] {
-        playlists.compactMap { Playlist(cloudPlaylist: $0, personal: personal[$0.id.playlistRowID]) }
+        let personal = shownPersonal
+        return playlists.compactMap { Playlist(cloudPlaylist: $0, personal: personal[$0.id.playlistRowID]) }
     }
 
-    private(set) var personal: [String: SharedPlaylistPersonalEntry] = [:]
+    public struct PersonalTarget: Equatable, Sendable {
+        let id: CloudPlaylistID
+        let generation: Int
+    }
+
+    public func personalTarget(_ id: CloudPlaylistID) -> PersonalTarget? {
+        guard let generation, editBlockedReason() == nil, playlists.contains(where: { $0.id == id }) else { return nil }
+        return PersonalTarget(id: id, generation: generation)
+    }
+
+    private var personal: (generation: Int, entries: [String: SharedPlaylistPersonalEntry])?
+
+    private var shownPersonal: [String: SharedPlaylistPersonalEntry] {
+        guard let personal, personal.generation == generation else { return [:] }
+        return personal.entries
+    }
 
     func rating(_ id: CloudPlaylistID) -> MediaRating {
-        MediaRating(rating: personal[id.playlistRowID]?.rating ?? 0)
+        MediaRating(rating: shownPersonal[id.playlistRowID]?.rating ?? 0)
     }
 
-    func setRating(_ rating: MediaRating, for id: CloudPlaylistID) {
-        updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: id)
+    func setRating(_ rating: MediaRating, for target: PersonalTarget) {
+        updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: target)
     }
 
-    func recordPlayed(_ id: CloudPlaylistID) {
-        updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: id)
+    func recordPlayed(_ target: PersonalTarget) {
+        updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: target)
     }
 
-    private func updatePersonal(_ entry: SharedPlaylistPersonalEntry, for id: CloudPlaylistID) {
-        let change = [id.playlistRowID: entry]
-        personal = SharedPlaylistPersonalEntry.merged(personal, change)
-        Task { [cloudSync] in await cloudSync?.settingsStore.mergeSharedPlaylistPersonal(change) }
+    private func updatePersonal(_ entry: SharedPlaylistPersonalEntry, for target: PersonalTarget) {
+        guard editBlockedReason() == nil, let store, let cloudSync, store.isCurrent(generation: target.generation)
+        else { return }
+        let change = [target.id.playlistRowID: entry]
+        adoptPersonal(change, generation: target.generation)
+        Task {
+            await cloudSync.settingsStore.mergeSharedPlaylistPersonal(change) {
+                store.isCurrent(generation: target.generation)
+            }
+        }
+    }
+
+    private func adoptPersonal(_ entries: [String: SharedPlaylistPersonalEntry], generation: Int) {
+        let current = personal?.generation == generation ? personal?.entries ?? [:] : [:]
+        personal = (generation, SharedPlaylistPersonalEntry.merged(current, entries))
+    }
+
+    private func reloadPersonal() async {
+        guard let store, let cloudSync else { return }
+        let generation = store.accountGeneration
+        guard let entries = await cloudSync.settingsStore.sharedPlaylistPersonal(),
+            store.isCurrent(generation: generation)
+        else { return }
+        adoptPersonal(entries, generation: generation)
     }
 
     static let viewOnlyMessage = "You can view this Shared Playlist but not change it."
@@ -256,11 +292,8 @@ public final class CloudPlaylistService {
         }
         if let cloudSync {
             Task { [weak self] in
-                await cloudSync.setSharedPlaylistPersonalChangeHandler { entries in
-                    await MainActor.run { self?.personal = entries }
-                }
-                let entries = await cloudSync.settingsStore.sharedPlaylistPersonal()
-                self?.personal = SharedPlaylistPersonalEntry.merged(self?.personal ?? [:], entries)
+                await cloudSync.setSharedPlaylistPersonalChangeHandler { await self?.reloadPersonal() }
+                await self?.reloadPersonal()
             }
         }
         Task { await reload() }
@@ -270,6 +303,7 @@ public final class CloudPlaylistService {
         switch event {
         case let .hidden(generation):
             if let list, list.generation <= generation { self.list = nil }
+            if let personal, personal.generation <= generation { self.personal = nil }
             guard store?.isCurrent(generation: generation) == true else { return }
             hiddenGeneration = generation
             requestRefresh(.account, afterAccountChange: generation)
@@ -279,6 +313,7 @@ public final class CloudPlaylistService {
             allowCachePublication()
             // The pass that owns the probe also owns the fetch. Reload the cache independently.
             await reload()
+            await reloadPersonal()
         }
     }
 
