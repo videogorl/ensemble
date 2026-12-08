@@ -41,7 +41,7 @@ SEARCH_RULES = [
 
 
 def search(pattern, globs, excluded):
-    command = ["rg", "--no-heading", "--line-number", "--pcre2", pattern]
+    command = ["rg", "--hidden", "--no-heading", "--line-number", "--pcre2", "--glob", "!.git", "--glob", "!.claude/worktrees", pattern]
     for glob in globs:
         command += ["--glob", glob]
     for glob in excluded:
