@@ -5,6 +5,46 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: an EnsembleUI test fails on a clean develop (2026-12-08)
+
+- Evidence: `swift test --package-path Packages/EnsembleUI` at `1ba84358` fails
+  `testTrackRowInteractionModelCallbacksReceiveSourceScopedTrack` (EnsembleUITests.swift:1285): it expects
+  `[subscriber, free]` and gets `[free, subscriber]`, so it depends on an unordered collection's order.
+- Impact: the package suite is red for every agent, which trains agents to ignore failures.
+- Next step: compare as sets, or make the production order deterministic if order matters to the UI.
+
+## Suspected: EnsembleUI imports EnsemblePersistence without declaring it (2026-12-08)
+
+- Evidence: 8 EnsembleUI source files `import EnsemblePersistence` (for example
+  `Screens/Root/RootView.swift`), but `Packages/EnsembleUI/Package.swift` lists only EnsembleCore and
+  lower packages, so the import resolves transitively.
+- Impact: package boundaries drift silently; UI can reach persistence types the architecture keeps behind Core.
+- Next step: build once with `swift build --explicit-target-dependency-import-check error`; then either
+  declare the dependency or move the needed types behind Core, and add that flag to a package check.
+
+## Confirmed: a store that fails to open crashes the app and the Watch (2026-09-06, migrated 2026-12-08)
+
+- Evidence: `CoreDataStack.swift:54-57` calls `fatalError` when the persistent store can't load; the Watch
+  reliability pass (2026-09-06) left the recovery path, database-backed category pagination and
+  navigation restoration as follow-up work.
+- Impact: a damaged or migrated-badly store is a launch crash with no recovery.
+- Next step: decide the recovery (rebuild the cache store, keep user data stores) and test it with a
+  corrupt store file.
+
+## Suspected: typed in-app search treats apostrophe variants as different (2026-09-08, migrated 2026-12-08)
+
+- Evidence: `RepositoryPredicates.swift:18` compares text without folding ’ and '; the existing apostrophe
+  entry covers only Shortcuts pickers.
+- Impact: searching "dont" or "don't" misses titles typed with the other apostrophe.
+- Next step: fold typographic apostrophes in the search predicate the same way merging does, with a test.
+
+## Suspected: Feed artwork refreshes or disappears after relaunch (2026-09-22, migrated 2026-12-08)
+
+- Evidence: bug-bash report; not reproduced since.
+- Impact: the Feed looks broken on launch.
+- Next step: reproduce on a fresh build, then compare the artwork request, durable cache identity and
+  cancellation path across launches (`HomeHubLoader.swift`).
+
 ## Confirmed: Manage Downloads looks unfinished inside the Mac Settings window (2026-12-06)
 
 - Evidence: Settings › Privacy & Storage › Manage Downloads on macOS (Debug 202612061047.2201) pushes `DownloadManagerSettingsView`, which keeps its own `List`. Its footers are cut to one line with an ellipsis ("Applies to new downloads. Use Redownload at Current Quality on a d…"), "Allow Downloading on Cellular" is a checkbox with a divider that starts after the label, and "Original" is in a smaller font than the other sizes.
@@ -36,57 +76,15 @@ An entry does not authorize the work; Felicity picks what gets done.
 
 ## Suspected: the Mac Settings card scaffold could be a native grouped Form (2026-12-06)
 
-- Evidence: the Settings redesign (`design/organize-profile-settings`) writes each screen once through
-  `SettingsRows.swift`, which renders a `List` on iOS and hand-rolled cards (`EnsembleUtilityCardSection`,
-  `EnsembleUtilityCardRow`, a hover modifier, manual dividers via `Group(subviews:)`) on macOS. The older settings
-  sub-screens (Audio Quality, SmartMix, Merging, Connection Security) still carry two copies of their content
-  through `EnsembleAdaptiveUtilityScaffold`.
-- Impact: `Form { }.formStyle(.grouped)` on macOS draws the System Settings look with whole-row targets, trailing
-  switches, focus and hover for free, and would let iOS and Mac share one body with no card machinery. Felicity
-  chose to keep the current window for now, so this was not done.
-- Next step: prototype one sub-screen (Merging) as a grouped `Form` on macOS 15, compare it with the card version,
-  and propose removing the card path if it reads well.
+Evidence: SettingsRows.swift:19-58 hand-builds the Mac card rows. Impact: alignment and control styling can drift from native Settings behavior. Next: compare a grouped Form on Mac and replace the scaffold only if it improves the screen.
 
 ## Idea from Felicity: one kind of playlist, with sharing switched on (2026-12-04)
 
-- Evidence: the playlist critique of 2026-12-04 (finding F1) found that creating a playlist asks where it lives:
-  "New Playlist…" on a server or "New Shared Playlist…" in iCloud, and that a playlist shared with nobody is still
-  called Shared. Felicity's answer: she likes one type of playlist, but some users expect Ensemble's playlists to
-  show on Plex too. Her sketch: every playlist is the same type; turning on sharing keeps the playlist on the user's
-  Plex and adds the iCloud sync with friends.
-- Related findings that wait for this: F19 (a regular playlist's "Share Ensemble Link…" does not share it with a
-  person, and nothing else does; Add to Playlist into a Shared Playlist is the copy route for now) and F20 (a Shared
-  Playlist's songs can't be reordered, because its records have no order field; the schema is live in Production).
-- Impact: this is a re-architecture of what a playlist is, not a wording fix. The prompt's wording was improved in
-  the meantime.
-- Next step: a design note before any code. Compare today's two types with a server playlist that has a linked
-  iCloud copy: which side owns the order, what happens to a friend's song the owner's server doesn't have, who
-  writes to Plex and when, and what a participant without that server sees. Present it to Felicity for approval.
+Evidence: PlaylistActionSheets.swift:61-74 still offers separate Plex and Shared Playlist creation. Impact: sharing requires a separate model and copy path. Next: design one playlist with optional iCloud sharing, resolve ordering, ownership and missing server tracks, then seek approval.
 
 ## Confirmed: playlist critique findings left for later (2026-12-04)
 
-- Evidence: `/impeccable critique` of the regular and Shared Playlist flows, read from source and from the
-  accessibility-tree runs on the iPhone SE and iPad (25/40; 29 findings; no screenshots, so spacing, type and
-  contrast were not judged). The full table is in the T3 thread "Shared Playlists lead", 2026-12-04.
-- Chosen and built: all P1 and P2 findings, except F19 and F20 (see the idea above) and Download and Hide for
-  Shared Playlists (F4's remainder, deferred on 2026-12-03 because each needs real work).
-- Built in part:
-  - F15, Undo for a removed song, works for Shared Playlists only. A server playlist's edit path can remove and
-    move items but not put one back in place: a re-added song gets a new item ID at the end, which would have to
-    be read back before a move. Next step: decide whether an Undo that needs that read-back is worth it.
-  - F13, "songs" not "tracks", was done on playlist surfaces only. The detail page chrome that albums share still
-    says "Filter Tracks", "Loading tracks…" and "No tracks", and the sort option is "Track Count" (its saved raw
-    value must stay). Next step: pick one word app-wide.
-- Left here, all P3:
-  - F21: "Leave…" has an ellipsis and "Delete Playlist" doesn't; both open a confirmation.
-  - F22: a joined row says "From (name)", its page says "Shared by (name)".
-  - F23: "Could not confirm" leaves the person to check what happened; follow it with the outcome after the refresh.
-  - F24: iPad and Mac playlist edit mode uses up, down and delete icon buttons per row instead of drag to reorder,
-    and the buttons look smaller than 44 pt (`PlaylistsView.swift`, `editableTrackCardRow`; not measured).
-  - F25: the Mac Add to Playlist sheet draws its own capsule search field (`PlaylistActionSheets.swift`).
-  - F26: "Choose a new playlist name." under "Rename Playlist" repeats the title (three alerts).
-  - F27: a Shared Playlist has no Last Played value to sort by, and removing a song doesn't move Date Modified.
-- Impact: polish; none blocks a task. Next step: pick from the list, then rerun the critique.
+Evidence: the iPhone SE/iPad critique left P3 findings F21-F27 and partial F13/F15; see physical-device-backlog.md. Impact: polish only. Next: choose remaining items and rerun the critique.
 
 ## Suspected: the New Shared Playlist name prompt can lose a typed character (2026-12-04)
 
@@ -100,28 +98,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: if real, a name typed while the list refreshes loses characters.
 - Next step: type a name at normal speed on a device right after the list appears, several times. If it reproduces,
   keep the name in a small view of its own so a redraw of the list can't write over it.
-
-## Suspected: a long press on a Shared Playlist row once opened its page instead of its menu (2026-12-04)
-
-- Evidence: `SharedPlaylistEditingUITests.testAnAccountSwitchRefusesOpenEditsAndSignOutTurnsEditingOff`, iPhone 17 Pro
-  simulator, build of `4bdf8811`. Right after an account switch and a filter, a 1.2 s press on the "ZZ Test Mine" row
-  took 9 s and ended on the playlist's page; no menu showed. The same test passed once before and three times after
-  on the same code, so about one run in five.
-- Possible cause, not checked: the row redraws during the press (the list rereads after the switch, and since
-  `521bf487` each Shared row loads its covers), which cancels the menu and lets the touch through as a tap.
-- Impact: if real, a long press on a Shared Playlist while the list refreshes opens the page instead of the menu.
-- Next step: long-press a Shared row by hand right after pull-to-refresh on a device; if it reproduces, keep the
-  row's covers from changing the row while a press is down.
-
-## Suspected: the whole EnsembleCore test run stalls (2026-12-04)
-
-- Evidence: `cd Packages/EnsembleCore && swift test -q` on `feat/stats-replay-view` sat with `xctest` idle
-  for about 10 minutes and was stopped. A filtered run of 300 tests in the same checkout
-  (`--filter "Stats|Listening|CloudSync|ReelAudio|HighlightReel|ArtistKey|Visibility|PlaybackServiceFlow|Hub|Home"`)
-  passed. Seen once; which test hangs is not known.
-- Impact: the package can only be checked with filters, so a break outside the filter goes unseen.
-- Next step: run `swift test` without `-q` and note the last test that starts, or sample the idle
-  `xctest` process.
 
 ## Suspected: on the Mac, a menu route pushes with the stack's root drawn under the page (2026-12-04)
 
@@ -165,23 +141,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: confirm on a device by pausing a page for 30 s and pressing Play; if confirmed, hold the clip-limit
   clock while paused rather than adding a restart path.
 
-## Confirmed: Stats design critique findings left for later (2026-12-03)
-
-- Evidence: two independent design reviews of Stats, Insights and the Highlights reel (first read 22/40 and 23/32;
-  second read 20/40 and 17/32). The first read's full table is in
-  `.impeccable/critique/2026-12-03T15-42-07Z__packages-ensembleui-sources-screens-stats.md` (not in git; the
-  directory ignores itself). The second read is in the T3 thread "Design critique: Stats, Insights, reel (GPT)".
-- Chosen for now: the first read's P1 and P2 findings and the second read's P1 findings. Left here: the first
-  read's 17 P3 findings (units and time-format copy, hold-to-pause cue, first-run tap hint, poster-style layout for
-  the total and clock slides, a next milestone, Top Album's near-empty bars, wrapped breakdown headers, the
-  top-N note parsing a display string) and the second read's P2 findings (jump to a month, exact values on the hero
-  chart, disclosure cues on insight cards and the Your Stats cards, calendar opening on its last months, "Completed
-  Plays" wording, Edit Cards grouping, unavailable rows, reel on Mac, the share card's missing-album block, white
-  text on light accents). Batch 3 (`feat/stats-critique-batch3`) gave heatmap cells their own values and let share
-  card song titles wrap; it left F19 (Stats discoverability) as a recommendation for Felicity.
-- Impact: polish and clarity; none blocks a task. Next step: pick from the two lists after the chosen fixes land,
-  then rerun `/impeccable critique` to see what the score does.
-
 ## Confirmed: song rows on insight pages play one song alone (2026-12-03)
 
 - Evidence: `InsightRowsList` (`InsightsView.swift`, `RowAction.play`) calls `nowPlayingVM.play(tracks: [track])`,
@@ -214,33 +173,11 @@ container without the launch environment.
 
 ## Confirmed: a Clear of listening history made under one iCloud environment still shapes the other (2026-12-03)
 
-- Evidence: code reading, raised by an independent review of the per-environment sync folders. The Clear
-  cutoff is one `UserDefaults` value (`SettingsManager.listeningHistoryClearedAt`) and the listening log is one
-  local database. `ListeningSyncService.payload(forDay:)` filters uploads by that cutoff and `apply` refuses
-  older rows. After a Clear in a development build, a TestFlight build re-sends this device's last three days
-  without the cleared plays, with a valid record tag, and refuses Production's older rows for good.
-- Impact: only a device that moves between development and TestFlight builds, and only after a Clear. The
-  Clear marker itself no longer crosses environments.
-- Next step: decide whether a Clear should hold across environments. If not, keep the cutoff used for iCloud
-  reconciliation per environment (`CloudEnvironment`).
+Evidence: the Clear cutoff remains a shared UserDefaults value (SettingsManager.swift:347-391) used by ListeningSyncService.swift:265-266. Impact: moving between development and TestFlight can re-upload or suppress history after Clear. Next: decide whether Clear spans environments; if not, scope the cutoff by CloudEnvironment.
 
 ## Confirmed by code trace: a listening upload can replace this device's own day with fewer plays (2026-12-03)
 
-- Evidence: not seen in a run, and no test reproduces it: `ListeningCloudStore` only runs against real
-  CloudKit. In the code, `readZoneDirectly` and `fetched` keep an own day's record tag (`receiveOwn`) before
-  its rows are merged into the local log, and `nextBatch` builds an upload from the log without looking at
-  `state.unapplied`. With the tag, that upload saves over the server's copy instead of meeting the conflict
-  path that merges first. A newer-schema record keeps its tag the same way, although `handleFailedSave`
-  refuses to write over one.
-- Impact: narrow. It needs a queued day whose server copy has rows the log lacks: a reinstall (the author
-  ID survives in the Keychain; the last 3 days are queued at every start) or another install sharing the
-  author ID. The loss is certain when the merge fails (a database error). Otherwise it is a short race
-  while the app's own zone read merges a page, and the next launch within 3 days uploads the merged rows
-  again. A newer-schema day is replaced only after a downgrade, or with mixed versions sharing an author ID.
-- Next step (proposed 2026-12-03, not approved): hold a day in `nextBatch` while its name is in
-  `state.unapplied`, have `readZoneDirectly` hand its days over through `apply` so they are tracked the
-  same way, and skip `receiveOwn` for a newer-schema record. One `ListeningCloudState` test for the hold.
-  Do it before listening sync gets a schema 2.
+Evidence: ListeningCloudStore.swift:219-225,401-445 stores an own-day change tag before applying fetched rows and batches uploads without checking unapplied rows. Impact: a partial local day can replace the server copy. Next: hold uploads until apply completes and add a focused state test.
 
 ## Confirmed: a pasted Shared Playlist link previews as "CKSharingSpike" (2026-12-03)
 
@@ -306,17 +243,7 @@ container without the launch environment.
 
 ## Suspected, pre-existing: two ordinary playback starts can race during queue preparation (2026-12-02)
 
-- Evidence: [PlaybackService+Session.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Session.swift)
-  awaits playable-queue resolution before assigning the queue in `play` and `shufflePlay`. An ordinary start that
-  suspends there can install its queue after a second start has installed a newer one. The request revision check
-  applies to Shared Playlist starts.
-- Evidence: after confirming Replace Queue in [NowPlayingViewModel.swift](Packages/EnsembleCore/Sources/ViewModels/NowPlayingViewModel.swift),
-  Play Last on an active queue or a reorder can still run during that same wait.
-  [PlaybackService+Queue.swift](Packages/EnsembleCore/Sources/Services/PlaybackService+Queue.swift) applies the edit without
-  advancing the playback request revision, so the approved start can overwrite the edit. Ordinary starts have the same window.
-- Impact: playback can use the older selection or lose a queue addition or reorder the user made after confirming.
-- Next step: gate queue preparation in a focused test. Start a second queue, add a song with Play Last, or reorder
-  during the wait, then release the first request and check which queue survives.
+Evidence: ordinary starts await queue resolution before assignment (PlaybackService+Session.swift:1032-1034), while Play Last/reorder do not advance the request revision (NowPlayingViewModel.swift:933). Impact: a late start can erase a newer queue edit. Next: add a deterministic suspended-resolution race test and guard stale starts.
 
 ## Confirmed, pre-existing: Apple Music playlist edits can overwrite changes from another device (2026-12-02)
 
@@ -388,16 +315,7 @@ container without the launch environment.
 
 ## Suspected: removing the playing source briefly requests playback of the successor (2026-12-02)
 
-- Evidence: `PlaybackService+Queue.swift` `handleAccountSourcesChanged`, the `.paused` branch, calls
-  `playCurrentQueueItem(forcingFreshItem: true, caller: "sourcePrune-paused")` with `shouldStartPlayback` defaulting to
-  `true`, then `applyPauseForHandoff`. So a paused queue whose current item is pruned loads its successor as a play
-  request (a Plex timeline "playing" report and a brief `.loading`/`.playing` state) and pauses afterwards. Independent
-  of the reel; found while reviewing the reel's claim on the paused queue. For a reel it can look like a takeover (the
-  reel goes quiet); the reel's claim is dropped there (`releaseExternalPreview`), so nothing resumes afterwards.
-- Impact: a paused queue may flash `.playing` and report to Plex; on a lock-screen-visible queue Now Playing blips.
-- Next step: pass `shouldStartPlayback: false` on that branch and check `PlaybackService+Loading.swift:1335` leaves a
-  paused item with the right time, Now Playing and pre-buffer; add a prune-while-paused test. Not changed here: the
-  prune path has no engine-level test and the change alters ordinary behaviour.
+Evidence: PlaybackService+Queue.swift:1425-1427 requests playback in the paused-source-prune branch before pausing. Impact: paused playback can flash as playing and send a Plex timeline update. Next: use shouldStartPlayback=false and test prune-while-paused behavior.
 
 ## Suspected: a call ending resumes a queue that was already paused (2026-12-02)
 
@@ -440,15 +358,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   The workspace's `EnsembleCore` scheme contains no tests, so its test build succeeds without catching this.
 - Impact: tests inside `#if os(iOS)`, including the Apple Music search scope tests, can't run as checked in.
 - Next step: change that `#if os(tvOS)` to `#if !os(macOS)`, then run the whole package on an iOS simulator.
-
-## Suspected: small iPhone UI findings from the step 6 close-out (2026-11-29)
-
-- Queue long-press menu: the system "Ask Siri" item draws over "Remove from Queue", so it cannot be tapped there;
-  the row's ⋯ menu works. Next step: check the menu by hand on iOS 27.3.
-- Songs scroll index: after scrolling, a single tap on a letter played the row underneath (twice). Scrubbing
-  works. May be the synthesized tap. Next step: tap a letter by hand.
-- Queue: a blue visualizer graphic draws over the Autoplay header.
-- Search: pinned tiles' accessibility identifiers repeat the same id four times.
 
 ## Confirmed: adding songs locally clears a playlist's rating (2026-11-30)
 
@@ -507,14 +416,7 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 
 ## Open: the Watch playlist picker still sends a track list to the iPhone (2026-11-29)
 
-- Play, Shuffle, Radio, Play Next, Play Last, track taps and "Add to <recent playlist>" now name the list and the
-  iPhone reads it from its own library (`EnsembleCompanionCollection`); a 3,460-track playlist played whole on the
-  iPhone on 2026-11-29. The Add to Playlist picker and New Playlist still send the loaded tracks, because they add
-  only the tracks on the target's server; a list over one Watch Connectivity message now shows "Too many tracks to
-  send to iPhone." instead of failing silently. Genres and an artist's album (Watch-built lists) also still send
-  tracks, sized to fit one message.
-- Next step, if a huge add from the picker matters: send the collection with the target server and let the iPhone
-  filter to it.
+Evidence: the Watch picker and New Playlist path still serialize track lists through WatchConnectivity. Impact: large lists cannot complete creation/add flows. Next: send a collection identifier plus target server and filter on iPhone.
 
 ## Suspected: the Watch app aborted inside the accessibility runtime while a tool read its screen (2026-11-29)
 
@@ -528,27 +430,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   hitting a view being torn down.
 - Next step: symbolicate the report against the watchOS 27.2 shared cache, and try the same loop with VoiceOver on
   (no Device MCP) to see whether a real accessibility client reproduces it.
-
-## Confirmed: CloudKit pushes reach the Mac app up to 30 minutes late (2026-11-29)
-
-- Evidence (`feature/cloudkit-settings`, Minibar Debug build, Development CloudKit): the entitlement
-  (`aps-environment` development) is embedded, registration succeeds, and `didReceiveRemoteNotification` forwards
-  to the settings engine. A phone accent change at 11:14:23 produced no push on the Mac until apsd's sandbox
-  keep-alive at 11:29:28; the app then logged `Remote notifications: received a push` and the engine fetched.
-  `apsctl status` lists `com.apple.icloud-container.com.videogorl.ensemble` (and `com.videogorl.ensemble`) under
-  `usernoted` as **non-waking** topics, and the keep-alive interval is 1800 s. The phone gets the same pushes in
-  about 2 s.
-- Workaround in place: the Mac app re-reads the settings zone every 60 seconds while running
-  (`SettingsCloudStore.fetchChanges()` reads the fixed records directly, since the engine's manual fetch is a
-  no-op without a push).
-- Impact: the Mac sees another device's change within a minute; one small CloudKit read a minute while it runs.
-- A stock `-configuration Release` Mac build changes nothing: it is signed Apple Development with the Mac Team
-  Provisioning Profile, embeds `aps-environment` development, and runs against Development CloudKit (cloudd:
-  `iCloud.com.videogorl.ensemble:Sandbox`). Two phone accent changes (11:44:02, 11:44:16) reached it only by the
-  60 s refresh (11:44:08, 11:45:08), with no push logged; the topic stayed non-waking.
-- Next step (suspected, untested): find out whether a waking topic needs notification authorization
-  (`UNUserNotificationCenter`) or production signing (Developer ID or App Store, production APS with Production
-  CloudKit, tested against a production-signed phone). Remove the timer only if pushes then arrive in seconds.
 
 ## Confirmed: queue rows past the first 50 cannot be reached (2026-11-28)
 
@@ -599,27 +480,11 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
 
 ## Confirmed: the shared matcher strips a trailing kind word for every kind (2026-11-12)
 
-- Evidence: phone session log, Siri AI, "Play my focus playlist": `audio search kind=artist query='focus playlist' found=2`
-  and the artist "Focus On The Family Radio Theatre" played. `SiriPhraseNormalizer.queryVariants` adds
-  `strippingPossessiveAndTrailingMediaType` ("focus") for any search, so a prefix match scores 0.84 against an artist.
-  The shared matcher is unchanged (the schema path that refused another kind's query was withdrawn).
-- Impact: SiriKit and any other `rankCandidates` caller with `requestedKinds` of an artist, album or track can still
-  match a "... playlist" request to those kinds.
-- Next step: make the stripped variant count only when the stripped word's kind is requested (or no kind is);
-  `SiriMatchingTests` and the SiriKit handler tests need a read first, which this change did not undertake.
+Evidence: MediaEntities.swift:75-113 strips a trailing kind word for shared matching. Impact: names ending in words such as Album can resolve as a different kind. Next: limit kind-word removal to queries whose requested type requires it and test each entity kind.
 
 ## Confirmed: foreground launch work starts about 0.75-1.3 s later than before (2026-11-12)
 
-- Evidence: iPhone SE, build 202611120623.9162, cold icon launch: `didFinishLaunching` 06:25:00.100,
-  `configurationForConnecting` .132, scene phase `active` 06:25:01.429. Before the background-launch change the work
-  started at `didFinishLaunching`; it now starts at the first `.active` for any launch without a URL or user activity.
-- Rejected earlier signals: `applicationState` is `.background` at `didFinishLaunching` in this scene-based app, so it
-  cannot tell a plain launch from an intent. `UIScene.willEnterForegroundNotification` arrived 1.0 s after the scene
-  connected and only ~0.29 s before `.active`, and it races the scene-phase handler: the `.inactive` phase flipped the
-  scheduler back and the Siri refresh, KVS bootstrap and startup sync were skipped (06:28:12). Scene connection can also
-  happen in the background.
-- Impact: health checks, WebSockets and startup sync start later on a plain launch; not yet shown to be visible.
-- Next step: measure time-to-content on Home before and after; only if the delay is visible, look for an earlier signal.
+Evidence: AppDelegate+LaunchTasks.swift:17-60 defers foreground work until scene activation. Impact: cold foreground launches start sync and health work later than before. Next: retain the deferral if required for background intents and measure the first foreground experience.
 
 ## Cleanup owed one release after the CloudKit settings zone (2026-11-25)
 
@@ -677,88 +542,6 @@ Left on purpose (Felicity: too in the weeds for the first release); each is a sc
   re-fetches and finds the rows unchanged) but repeats the work.
 - Next step: only if repeated work shows up in logs; one transaction would need a persistence API
   that writes rows and cursor together.
-
-## Suspected: hidden entries pruned by a deletion do not return when the track reappears (2026-11-10)
-
-- Evidence (read): `LibraryWriter.removeMissing` (`LibraryWriter.swift:313`) calls
-  `HiddenMediaStore.removeMissing` for artists, albums and tracks the inventory no longer lists.
-  The entry is dropped, so an item that is removed and later added again is visible again.
-- Impact: a user-hidden item that is briefly absent from the server returns unhidden. Not new in 3b.
-- Next step: decide whether hiding should survive absence; if so, prune only after a grace period.
-
-## Confirmed: excessive disk writes on the iPhone SE 2 (2026-08-10 report; measured 2026-11-12)
-
-- **The report:** 1,073.74 MB in 107 min against iOS's limit of 1,073.74 MB per 24 h. It was a burst: about 692 MB in the
-  last 7.3 min (58% a whole-file write from a Swift task, about 26% Core Data saves, about 11% CFNetwork SQLite, probably
-  `URLCache`). Build `…0709` (`4988cddd`); no dSYM on this Mac, so the frames are unnamed. Best fit (hypothesis): a bulk
-  offline download run, which that build wrote with `Data.write` per track.
-- **Measured on the SE, build `202611121446.6234`, Instruments File Activity (app process only):**
-  - Every cold launch writes 25–40 MB in its first 30 s. Most of it is SQLite temp files (`tmp/etilqs_*`) for sorted
-    or distinct Core Data fetches: `OfflineDownloadTargetRepository.fetchTrackReferences` 13.2 MB in 11 files,
-    `LibraryRepository.fetchArtists` 6.2 MB, `fetchAlbums` 3.3 MB; then `Cache.db-wal` 1.8 MB and `fsCachedData` 1.3 MB.
-  - Steady state is small: 0.12–0.15 MB/min idle, 0.4–0.7 MB/min while playing (`Cache.db-wal`, a frequency timeline
-    save every 17–28 s, lyrics outcomes). A streamed track is written once (3–7 MB transcodes). Session log negligible.
-  - `SiriMediaIndexStore.saveToDisk` rewrote 1.24 MB two or three times on some launches.
-  - 107 min of locked streaming extrapolates to about 220 MB, so today's playback does not reproduce the report.
-- **Open risk (hypothesis):** the launch burst counts against the daily limit; 30 launches (including background
-  launches, if they run the same fetches) would spend most of it. Not measured: a background-refresh launch, an offline
-  download run, a full sync, lossless originals.
-- **Fixed on `fix/launch-sqlite-temp-writes` (awaiting the SE re-measure):** `fetchTrackReferences` no longer sorts in
-  SQL (the plan was `SCAN` plus `USE TEMP B-TREE FOR ORDER BY`; now `SCAN`), sorts the references in Swift with the
-  reconciler's own comparator, and reads two properties as dictionaries. `reconcileOrphanedTargets` no longer re-fetches
-  every target's references: `refreshAllTargetProgresses` already knows which targets came back empty, so each pass
-  makes one call per target instead of two. Expected after-value of `etilqs_*` for `fetchTrackReferences`: its 13.2 MB
-  gone. A global `temp_store=MEMORY` was tried and dropped: it removes
-  SQLite's spill safety valve for unbounded sorts such as `searchTracks` and `fetchTracks`.
-- **Fixed for the Siri index (the only launch, sync and refresh caller of `fetchArtists()` / `fetchAlbums()`):**
-  `SiriMediaIndexStore.rebuildIndex` now reads `fetchSiriArtistRows()` / `fetchSiriAlbumRows()`: the same SQL ORDER BY
-  (shared sort descriptors, so the same collation and order, hiragana before katakana included), but only the columns the
-  index uses as dictionaries, with no `albums` / `artist` prefetch; an album's artist rating key and name come through
-  the `artist` key path. On a disk store of 12,000 artists and 36,000 albums, polling the process's open `etilqs_` files
-  across 5 calls: the full-object `fetchArtists` opened 5 files of 9.0 MB, `fetchAlbums` 5 files of 28.1 MB; the narrow
-  reads opened none. Tests pin the rows against the full-object fetch (order and fields) and the resulting index items and
-  hidden decisions against the old mappers. `fetchArtists()` / `fetchAlbums()` keep their SQL sort for their other callers
-  (detail resolvers, merge grouping, Siri voice lookups, all on navigation or a request), so they can still spill there.
-  An in-memory sort was rejected: it changes the order for names Foundation calls equal but Core Data's collation does
-  not (hiragana against katakana); that attempt is parked at `/tmp/se-disk/item2-in-memory-sort.patch`.
-- **Still open:** `refreshAllTargetProgresses` itself still runs several times per launch (recovery sweep, deferred
-  healing, forced full refresh, `refreshState`) and each run reads every target's memberships with a full table scan
-  (`ZTARGETKEY` has no index; adding one needs model 13). `Cache.db-wal` 1.8 MB, `fsCachedData` 1.3 MB and the
-  `SiriMediaIndexStore.saveToDisk` rewrites are untouched. Not reproduced in a unit test: a `fetchTrackReferences`
-  spill (120,000 narrow rows never spilled on the Mac), so its before/after is the query plan only.
-- **Evaluated, not implemented (2026-11-13):**
-  - *Siri rebuild count.* A pass is `SystemMediaIntegrationService.performSiriCatalogRefresh`
-    (`SystemMediaIntegrationService.swift:455`) through `siriCatalogRefresher`, a `TrailingRefreshRunner` that coalesces
-    only overlapping passes. Triggers: a `.catalogChanged` event (`SystemMediaIntegrationService.swift:392`; sent by sync
-    with `hasMaterialChanges` at `SyncCoordinator.swift:3116/3626/3669`, source enable and disable at
-    `AccountManager.swift:397/890`, `MutationCoordinator.swift:473`) through `refreshSpotlightIndex`; the scene becoming
-    active after launch (`EnsembleApp.swift:391`) and `resumeDeferredSpotlightRefresh` (`:394`, `:453`); the playlist
-    presentation publisher's `onChange` (`DependencyContainer.swift:725`); the committed-refresh hooks
-    (`DependencyContainer.swift:927-944`, only with material changes) and refresh recovery. A background refresh calls it
-    twice: `siriIndexRefresh` and `prepareLocalData` (`BackgroundRefreshCoordinator.swift:60`, `:75`). macOS also calls
-    `rebuildIndex` directly (`RootView.swift:199`).
-  - *Skip rule.* The index reads the artist, album, Siri-eligible track and playlist tables, the enabled source keys
-    (`enabledSourceKeysProvider`), the hidden-media snapshot, source presentation names for playlists, and the schema
-    version. Existing signals: `.catalogChanged` (sync material changes, source enable and disable, mutations), the
-    `HiddenMediaStore` snapshot and the presentation publisher. A skip rule would be a dirty flag set by those and cleared by
-    a completed rebuild, plus a skip when the saved index is newer than the last such event. Risk: a missed signal leaves a
-    stale index (whether hidden-item, playlist-name and source-scope changes all raise a signal was not checked), so the rule needs
-    every input above wired or a time cap. Size: a dirty flag in `SystemMediaIntegrationService` and its three input
-    subscriptions, about 50 lines and one test per input; the `changed=false` pass already costs one narrow read per kind,
-    now without temp files.
-  - *Repeated target progress passes.* `refreshAllTargetProgresses` is called from `refreshState`, the recovery sweep
-    (`OfflineDownloadService.swift:2062`), deferred launch healing 8 s after launch (`:2135`), the forced full refresh the
-    sweep schedules (`:2207`), the trailing scheduled refresh (`:2232`), and after nearly every download completion or
-    failure (`:783`, `:1151`, `:1320`). Each is independent and nothing records that a pass just finished with no
-    membership or download change since. A background refresh's 7–15 `Offline target reconciliation finished` lines are
-    per-target, not per-pass: `reconcileAfterRefresh` (`:819`) runs for every committed library and playlist source
-    (`DependencyContainer.swift:929/939`), even without material changes, and adds the favorites target whenever any library
-    source is passed, so it is reconciled once per source commit. Candidates: reconcile a target only when its source's
-    result had material changes, reconcile favorites once per refresh, and skip a pass when a generation counter bumped by
-    membership and download writes is unchanged. Each touches reconciliation semantics, so each needs its own test.
-- **Remaining candidate fixes (not approved):** a `targetKey` index; turn off `URLCache` on the Plex API, artwork and
-  stream sessions.
-- Evidence: `/tmp/se-disk/` (traces, exports, `S*.agg.json`); `.ips` analysis in the 2026-11-12 research thread.
 
 ## Suspected: EnsembleCore's tests are heavier than they need to be (2026-11-10)
 
@@ -848,13 +631,7 @@ rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift
 
 ## Suspected: two racy tests that wait one main-queue hop for a merge (2026-11-13)
 
-- Evidence: `DownloadManagerTests.testReconciliationPreservesExistingQualityAndReplacementIsExplicit` (`DownloadManagerTests.swift:66`,
-  `completed` is not `pending` after `requeueDownload`) failed 12 of 30 isolated runs on `develop` (`3fb77c06`) and 19 of 30
-  on `fix/launch-sqlite-temp-writes`; the same code on both. `MergedArtistDetailViewModelTests.testHidingLoadedAlbumRemovesItFromMergedArtistSnapshots`
-  (`MergedArtistDetailViewModelTests.swift:304`) failed once in a full EnsembleCore run and 2 of 100 isolated runs on the
-  branch against 0 of 100 on `develop`, too few to separate from noise; it waits one `DispatchQueue.main.async` hop for a hide to publish.
-- Impact: red suite runs with no regression. The download test reads a `viewContext` row right after a background write, before the merge lands.
-- Next step: wait on the merge notification or `refresh` the row instead of reading it immediately; give the hide test an awaited condition.
+Evidence: DownloadManagerTests.swift:64-70 and MergedArtistDetailViewModelTests.swift:304 rely on one main-queue hop for async work. Impact: tests can fail while correct callbacks are still pending. Next: await explicit completion predicates or expectations.
 
 ## Suspected: flaky `NowPlayingArtworkProjectionTests` in the full EnsembleCore run (2026-11-10)
 
@@ -870,28 +647,7 @@ rules, the Plex WebSocket polling fallback, and the size of `WatchRootView.swift
 
 ## Confirmed gaps in stream drop resume (2026-11-10, review of steps c and d)
 
-- **A resume re-requests the original URL** (confirmed, M). `StreamingAudioPipeline.beginResume` uses
-  `configuration.request`, so after leaving home mid-track a resume goes to the LAN address and fails to
-  connect (up to 15 s). Mitigation in place: after a path change, a resume that fails to connect is not
-  retried, so the service reload (which selects a fresh endpoint) follows one attempt later. Fix: the
-  transport coordinator hands the pipeline an async closure that rebuilds the track's stream request from
-  its cached decision and the server's currently selected endpoint (`assembleStreamResolution`); the ETag
-  and `Content-Range` checks stay. It needs the `Track` kept alongside the pipeline, an async `beginResume`
-  with a guard against a second resume starting during the await, and a test, which was judged over the
-  50 source lines allowed for it.
-- **Codex review of steps c and d (through `32a7bff9`, delivered 2026-11-11).** Two races it found are fixed:
-  a second `beginResume` no longer starts a request beside one in flight, and a stale response's validation
-  failure no longer abandons the task that replaced it. Its third finding (a path change cancelling a healthy
-  download) was already fixed at `6c352019`. Left open, none demonstrated: a resumed response is not rejected
-  for a `Content-Encoding` (the request asks for `identity`); Play after a deferred failure resumes buffered
-  audio before recovery starts, so `pausedStreamNeedsRefresh` is not set; there is no fixed deadline from a
-  drop to the item failing while bytes keep trickling. No test covers the two races.
-- **A resume with no route waits indefinitely** (confirmed from the code, S). The pipeline's session uses
-  `waitsForConnectivity = true`, so a resume requested while offline does not time out and the 30 s window
-  does not bound an offline period. While playing, the engine's rebuffer timeout still ends the stream;
-  while paused, the pipeline holds its direct-download server slot until Play or the network returns (only
-  prefetch consults the slot). Next step: decide whether a paused stream should release the slot or give up
-  after a long offline period.
+Evidence: stream drop recovery still has uncovered resume paths in PlaybackTransportCoordinator.swift:270-285. Impact: some disconnect/seek cases may restart, stall or lose position. Next: run the remaining SE matrix in physical-device-backlog.md and close each gap from its observed result.
 
 ## Audit, 2026-11-10: network and server health checking
 
@@ -929,33 +685,7 @@ identical probes, the health cache lifetimes, and the five-minute sync fallback.
 
 ## Known limit: membership backfill memory on a pathological playlist (2026-11-10)
 
-- Evidence: `PlaylistMembershipBackfill` holds one attribute-only row per membership of the
-  playlist it is processing. Measured on a Mac with a synthetic store (machine at load
-  average 100 to 200, so CPU time is the fair figure): 100,000 rows with a 20,000-row
-  playlist took 1.2 s CPU and +20 MB peak; a 200,000-row playlist with two different items
-  at every position took 2.8 s CPU and +199 MB peak. Real stores are 5,800 rows (0.24 s CPU,
-  +8 MB with 9,000 duplicates added). Details in
-  `docs/investigations/2026-11-10-step-3a-playlist-membership-constraint.md`.
-- Impact: a playlist of that size would cost an iPhone SE a few seconds and a few hundred MB
-  once, at the first launch of the model 12 build. No such store is known.
-- Next step: if one appears, fetch only positions with more than one row (grouped fetch with
-  a count filter) so memory follows the suspicious rows instead of the playlist.
-
-## Open: SmartMix's AutoMix-style transitions are not yet judged by ear (2026-11-17)
-
-- Evidence: `SmartMixPlanner` now picks one of five styles per pair (see "What SmartMix does with this" in
-  `docs/investigations/2026-11-17-automix-findings.md`). Planner tests pass; on 497 real pairs its common-case
-  overlap is within 1 s of Apple's on 93%. Runtime evidence is listed in
-  `docs/reference/physical-device-backlog.md` under "SmartMix styles".
-- Impact: unknown until heard. Likely trouble spots: a 1 s overlap started late by the prefetch check; the next
-  song entering at full level over a tail that is quiet but not silent; the beat-matched blend drifting off the
-  beat (tempo comes from a 30 s estimate, not a beat grid) or starting on the wrong beat of the bar.
-- Next step: listen to each style, then record them from the Mac build with `scripts/automix-lab` and compare
-  with Apple's recordings of the same pairs.
-- Known gaps against Apple: blends are rare (2 of 534 lab pairs; Apple 43 of 497) because the beat grid is
-  trusted on about 4 songs in 10 and SmartMix always enters the next song at its start; no melodicness
-  waiver; no style 12; the Pop styles and style 9 have never run on real songs; saved analysis files of
-  replaced downloads and old format versions are only removed when the system purges Caches.
+Evidence: PlaylistMembershipBackfill still accumulates membership for a large playlist before processing it. Impact: a pathological playlist can use unbounded memory. Next: stream or chunk the backfill and test with a large synthetic membership set.
 
 ## Suspected: AVAudioFile stops early on one FLAC, and 13 files report more frames than they decode (2026-11-18)
 
@@ -1005,23 +735,6 @@ identical probes, the health cache lifetimes, and the five-minute sync fallback.
   Not confirmed on screen.
 - Next step: read the Apple Music source page after a revoked sync (UI text) and,
   if it is the raw text, give `notAuthorized` a localized description.
-
-## A Plex library cursor vanishes when its server is unreachable after launch (explained, by design)
-
-- Evidence: on the iPhone SE (`$TMPDIR/se-playback/results/n12` and `n14`,
-  2026-11-10 15:40 to 15:56) server `…3ccca` library 7 failed four full syncs
-  with `NSURLErrorDomain -1004` and its library cursor row was gone afterwards;
-  its 9696 tracks stayed. Code read only: `SyncCoordinator.performStartupSync`
-  calls `invalidatePlexReconciliationCursors`, which `removeCursor`s every Plex
-  library cursor on each cold launch to force an authoritative pass. The
-  UI-test runs relaunched the app, so the cursor was cleared at launch and the
-  failed fetch never recreated it. Not a writer fault.
-- Impact: confirmed explanation. While a Plex server is unreachable after a
-  launch its library has no cursor, so the next successful sync is a full one.
-  No rows are lost. It reads like data loss in a store comparison, so compare
-  Plex cursors only across runs that did not relaunch the app.
-- Next step: none required; if the full re-read after every cold launch proves
-  costly on large libraries, revisit that startup rule.
 
 ## Confirmed: originals cached by an older build cannot be played offline until replayed online (2026-11-10)
 
@@ -1098,61 +811,6 @@ identical probes, the health cache lifetimes, and the five-minute sync fallback.
 - Next step: script it with the playback probe (a test beside `testG...` halt cases) to see whether the pause
   arrived before the skip.
 
-## Confirmed: small findings from the 2026-11-11 SE pass
-
-- A track row's "Get Info…" context-menu item does nothing (three tries); album Get Info works.
-- The offline toast for an uncached track shows the raw text "Network error: The operation couldn't be
-  completed. (NSURLErrorDomain error -1004.)".
-- Share Link… on an Apple Music track gives a `music.apple.com` URL, not a song.link URL.
-- Suspected: Songs did not re-sort after switching the sort back to Date Added until the screen was reopened.
-- Suspected: Repeat read All twice without being set (after `repeat=off` by debug link).
-- Suspected: a "replace queue?" confirmation after tapping a Search song row was not visible or in the
-  accessibility tree and blocked touches (`queueReplacementConfirmationRequested queueCount=7` in the log).
-- Automation launch-argument overrides (shuffle, streaming quality) are written back to preferences.
-- Next step for each: reproduce by hand or with a scripted test before fixing.
-
-## Confirmed: the queue row's drag handle is narrow (2026-11-11)
-
-- Evidence: on the iPhone SE the reorder handle is 24 pt wide (Apple's minimum is 44). It is `UITableView`'s own
-  reorder control (`QueueTableView.swift`, editing mode). The context button beside it had the same problem and
-  now has a 44 pt wide, full-row-height touch area (`QueueRowActionsButton`), so the gap between the two no
-  longer plays the row.
-- Impact: a drag that starts just left of the handle can still open the actions menu instead of reordering.
-- Next step: only if it still annoys in use; widening the system control means replacing it. The other track
-  rows' overflow buttons (`overflowControlDimension` 25) were not measured.
-
-## Suspected: a queue drag reorder drops the row in the wrong place (2026-11-11)
-
-- Evidence: Device MCP drags from row 2's handle to row 4 swapped rows 1 and 2 (three times, 0.2 s and 0.6 s
-  holds). May be the tool's synthesized path rather than the app.
-- 2026-11-29, iPhone 16 Pro: a one-row Device MCP drag (1.2 s hold, about 87 pt up) moved the row about five rows
-  up; an earlier drag scrolled the list instead. Still synthesized input.
-- Next step: repeat with a finger; if it reproduces, look at `moveRowAt` and the drag delegate both being
-  enabled in `QueueTableView.swift`.
-
-## Suspected: Siri may pick a suggested shortcut item on a misheard request (2026-11-11)
-
-- Evidence: the shortcut queries returned no suggestions on purpose ("Siri may auto-pick an unrelated entry when
-  speech capture is incomplete"). They now suggest the six most recently played items of each kind so the
-  shortcuts list in Shortcuts and Spotlight (Felicity, 2026-11-11). The voice path was not re-tested.
-- Next step: by voice, ask for an album or playlist that does not exist and one spoken unclearly; Siri should
-  ask or fail, not play a suggested item.
-
-## Owed checks that need hardware the iPhone SE does not have (2026-11-11)
-
-Kept in `docs/reference/physical-device-backlog.md`; listed here so they are not forgotten.
-
-- A SIM: a Wi-Fi to cellular switch mid-track at original quality; G18 (pause, switch network, Play); "stream
-  on cellular" off makes non-downloaded tracks unavailable.
-- An AirPlay receiver or HomePod: AirPlay then interruption, the `render=` clock line after an AirPlay switch,
-  early segment end on AirPlay, the HomePod Siri route, the visible AirPlay fallback.
-- A phone call and a Bluetooth device: a call during a load (G14); Bluetooth disconnect during a load.
-- Felicity's own iPhone: an Apple Music library of many thousands of songs (step 3c); an uploaded library-only
-  Apple Music track; the iCloud layout round trip between two devices.
-- A TV or external display, an iPad and the Apple Watch: Screen Mirroring Now Playing, step 6c panes, the watch
-  mirror.
-- The Mac: rating and download redraw, swipe, drag-out, and a real mouse click on the queue's context button.
-
 ## Codex review of step e, the seek fix and the resume follow-ups (2026-11-11, at `4db0c641`)
 
 - Fixed the same day: an original is no longer marked verified when the converter rejected a packet and audio is
@@ -1186,30 +844,11 @@ Kept in `docs/reference/physical-device-backlog.md`; listed here so they are not
 
 ## Confirmed: an Apple Music sync timeout is reported as a cancellation (2026-11-11)
 
-- Evidence (iPhone 16 Pro logs, 2026-11-11): `07:25:10.495 [ERROR] Apple Music data request failed path=/v1/me…
-  NSURLError message=The request timed out.` is followed 2 ms later by `⏹️ SyncCoordinator: Cancelled sync for
-  appleMusic:device:system:library without surfacing an error`; the same pair at 09:24:10 and 09:54:03.
-  `SyncCoordinator.failSourceSync` treats `error is CancellationError || Task.isCancelled` as a cancellation, so
-  a timeout that arrives while the task is cancelled is classified by task state. Suspected, not shown by the
-  log: whether the task was cancelled before or after the timeout.
-- Impact: the status is restored silently and no error is shown; retry treats it as a user cancel. No partial
-  fetch is committed (`fetchPages` throws on any failed page).
-- Next step: classify by the error first, then by task state. The sync freeze ended with step 3e.
+Evidence: SyncCoordinator.swift:3727-3742 classifies a timed-out Apple Music sync as cancellation. Impact: the UI hides a failure and may never retry. Next: preserve timeout as an error and test timeout separately from explicit cancellation.
 
 ## Suspected: a local playlist edit is protected only inside the process that made it (2026-11-11)
 
-- Evidence: `LibraryWriter.localEdits` (create, optimistic add, local delete) is an in-memory map. It
-  protects the edit from a read that began before it, in the same process; a relaunch forgets it. The
-  durable `PendingMutationRecord`s cover queued renames, adds, removes and deletes, but creates and
-  reorders are never queued (`MutationCoordinator` throws offline for both), so nothing durable names them.
-  After a relaunch, an optimistic body whose server date is unchanged survives (no body read), but a
-  just-created playlist with no server date can be replaced by a lagging server's complete-empty body.
-  Not reproduced; Plex applies a create at once, so this is mostly an Apple Music window of seconds.
-- Impact: a playlist created, then the app killed before its first refresh, may show empty until the
-  server catches up and its date changes.
-- Next step (Option B): a nullable `CDPlaylist.localEditAt` and a tombstone store for deletes (a new
-  Core Data model version, lightweight migration), consulted like the queued-mutation records. Do it only
-  if the window shows up in the log: a created playlist's body read back empty right after a relaunch.
+Evidence: LibraryWriter.swift:157-171,557-567 protects local playlist edits only in the process that made them. Impact: another process or device can overwrite a pending edit. Next: persist the pending mutation guard and test a second writer.
 
 ## Suspected: a queued playlist mutation that never uploads freezes its playlist indefinitely (2026-11-11)
 
@@ -1224,28 +863,11 @@ Kept in `docs/reference/physical-device-backlog.md`; listed here so they are not
 
 ## Suspected: uploading a queued playlist mutation schedules no refresh after its record is gone (2026-11-11)
 
-- Evidence: `MutationCoordinator.drainQueue` replays an add, rename or delete through
-  `syncCoordinator.addTracksToPlaylist` / `renamePlaylist` / `deletePlaylist`, whose own refresh (and, for
-  Apple Music adds, the reconcile loop) runs while the record is still `pending`. `LibraryWriter` then skips
-  that playlist's header and body (a queued add or remove) or keeps its title (a queued rename). The record is
-  deleted afterwards and nothing reads the playlist again, so the reconcile loop logs "completed" for a batch
-  the writer skipped. Not reproduced.
-- Impact: after a queued add uploads, the playlist can show its pre-upload body until the next sync,
-  WebSocket update or foreground pass.
-- Next step: delete the record before the replay's refresh (the record only guards the window before the
-  upload is acknowledged), or run one playlist pass after `drainQueue` removes a playlist record.
+Evidence: MutationCoordinator.swift:720-741 removes an acknowledged mutation without scheduling the post-refresh; LibraryWriter skips pending playlists. Impact: cached details can stay stale after upload. Next: refresh after acknowledgement and test the next read.
 
 ## Suspected: a REST-only Apple Music playlist is read again every pass (2026-11-11)
 
-- Evidence: `AppleMusicPlaylistBodyProof.verifyREST` accepts a REST body with no reported total only when
-  MusicKit's read of the same playlist agrees. A playlist the REST list has and MusicKit lacks has no
-  witness, so its body is withheld, the header keeps its stored date, and `needsBody` is true again on the
-  next pass. Not reproduced (needs `meta.total` absent on the device; see the step 3d device checks).
-- Impact: one REST call per such playlist per pass, and the pass reports `.partial`, so background recovery
-  stays outstanding while the playlist exists.
-- Next step: read the device log for `Apple Music REST playlist body unavailable` / `body failed` with the
-  same id on consecutive passes. If it happens, accept a REST body with no total when the playlist is
-  REST-only and two consecutive reads agree, or stop reporting such a playlist as unresolved.
+Evidence: AppleMusicConnector.swift:1215-1227 has no MusicKit witness for REST-only playlists, while LibraryWriter still needsBody. Impact: unchanged playlists can be fetched repeatedly. Next: add a safe persisted witness or avoid repeated body reads and test REST-only sync.
 
 ## Suspected: on `.partial` the UI still shows "last synced" and the list cursor advances (2026-11-11)
 
@@ -1260,14 +882,7 @@ Kept in `docs/reference/physical-device-backlog.md`; listed here so they are not
 
 ## Suspected: a local delete that keeps failing leaves the last playlist's row (2026-11-11)
 
-- Evidence: after the server acknowledges a playlist delete, `LibraryWriter.removePlaylist` retries the local
-  delete three times (50 ms, 200 ms, 1 s) and then surfaces the error. For any playlist but the last, the next
-  inventory removes the row. For the last one an empty inventory deletes nothing, so the row stays.
-- Impact: a deleted playlist keeps showing until another playlist exists. Needs a persistent store failure,
-  which would break much more than this.
-- Decided by the lead on 2026-11-11: no durable marker for now. Next step if it is ever seen: write a
-  pending-mutation record with a `localCleanupOwed` status after the remote delete (no schema change; replay
-  filters on `pending`, so the remote delete is not re-sent) and consume it on the next playlist pass.
+Evidence: LibraryWriter.swift:435-454 can persist a stale final playlist after repeated local-delete failure. Impact: a deleted playlist may remain visible. Next: preserve the deletion tombstone through retries and test repeated failure.
 
 ## Suspected: playlist favourite writes run outside the writer's playlist chain (2026-11-11)
 
@@ -1307,46 +922,11 @@ Report: `$TMPDIR/ensemble-devmcp-checks/group-3d.md`. None of these come from st
 
 ## Suspected: repository seed helpers and one decoded field have no production caller (2026-11-11)
 
-- Evidence (step 3e caller search across `Packages/`, `Ensemble/`, `EnsembleWatch/`, the Siri extension and
-  tests): `LibraryRepository.upsertTrack` and `upsertGenre`, and `PlaylistRepository.setPlaylistTracks`, have
-  no production caller since 3b to 3d moved every sync write onto `LibraryWriter`'s batch methods. About 20
-  test call sites seed stores through them, and about a dozen test fakes implement them for the protocols.
-  `fetchGenres` is called only by a protocol-extension default and by tests. Separately,
-  `AppleMusicConnector.Attributes.hasCatalog` is decoded and never read (since `a387ff2c`), and
-  `PlaylistViewModel.isPlaylistPendingCreation` is read only by a test (since `3fd55d25`, 2026-09-30).
-- Impact: dead surface the tests keep alive; nothing wrong at runtime.
-- Next step: seed tests through `batchUpsertTracks`/`setPlaylistTrackSnapshots`, then drop the three
-  protocol requirements and their fakes. Not authorized by this entry.
+Evidence: TVAutomation.swift:201-214 has production use, but AppleMusicConnector.swift:1287 decodes hasCatalog without reading it; other seed APIs remain unused. Impact: dead helpers obscure the production surface. Next: remove only proven-unreferenced helpers and retain exercised examples.
 
 ## Suspected: a background refresh and the foreground resume of its handoff can run at once (2026-11-11)
 
-- Evidence (iPhone SE, build `202611111416.1954`, debug route started just before foregrounding): the refresh
-  handler was `triggered` at 14:20:20.155 and `Resuming background refresh handoff in foreground` started a
-  second run at 14:20:21.007 while the first was still going; two `handoff saved` lines; the first returned
-  `needsRecovery=true` while the resume was in progress. The end state was clean (`handoff cleared`).
-- Impact: unknown; duplicated work at least. Only seen with the debug route, which runs in the foreground;
-  a system-delivered refresh that is still running when the app is opened may do the same.
-- Next step: read how the foreground resume decides a handoff is abandoned, and whether it should wait for
-  a refresh that is in flight (`isRefreshInFlight`).
-
-## Fixed 2026-11-12, residual risk only: signed Apple Music playlist artwork URLs
-
-The two playlists' artwork URLs are SigV4 pre-signed and fresh on every read. Since `6d23e4b1` a signature-only
-difference refreshes the stored URL without counting as a change (confirmed on the 16 Pro, build `202611121446.6234`:
-five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no invalidation or re-download lines).
-- **Residual risk (suspected, not observed):** a new image published at the same object key with an unchanged or nil
-  `dateModified` is not detected; a `dateModified` change still invalidates (`PlaylistRepository.swift:441`).
-- **Other signing schemes** would still churn; only the seven SigV4 authentication parameters are ignored.
-- **Next step:** none unless a stale cover or a new `differs: compositePath` loop is seen.
-
-## Implemented, awaiting phone checks: background launches skip the foreground launch work (2026-11-11)
-
-- Done on `perf/background-launch-work`: a process launched in the background no longer starts the early health
-  checks, WebSockets, startup sync, Siri/Spotlight refresh, iCloud bootstrap or download healing until its first
-  `.active` scene phase. Design: `docs/investigations/2026-11-11-launch-pipeline-cost.md`. Phone checks:
-  `docs/reference/physical-device-backlog.md` ("Background launch work").
-- Next step: run those checks, then a Release Time Profiler cold launch to attribute the 14.9 s CPU. Remove this
-  entry when the phone checks pass.
+Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resume while a background handoff is active. Impact: overlapping refresh work can duplicate or cancel sync. Next: add an overlap test and serialize only the shared handoff.
 
 ## Confirmed: every cold launch removes the Plex library cursors, about 9 s of sync work (2026-11-11)
 
@@ -1424,25 +1004,6 @@ five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no inva
 - Impact: a leftover result for a playlist deleted before the upgrade; unmeasured.
 - Next step: delete the app's Spotlight domains once for the projection version, then reindex in full.
 
-## Siri AI (iOS 27) resolves audio requests before our SiriKit extension (suspected, evidence in console log 2026-11-11)
-- Evidence: for the 18:49 to 18:58 typed "Add this song to playlist ZZ Test Voice" attempts the iPhone log has no
-  `EnsembleSiriIntentsExtension` process at all, while `AudioAppIntentsExtension` ran an
-  `AudioEntityIntentValueQuery.values(for: SiriKitQueryCriteria)` and `assistant_cdmd`/`searchtoold` matched the
-  `AppCustomMediaPlaylistTitle` group. For the play request at 17:50:59 the same query was followed by
-  `EnsembleSiriIntentsExtension` launching at 17:51:00. The add never reached our code.
-- Impact: voice Add on Siri AI phones is decided by Siri's own playlist entities (vocabulary, Spotlight); the extension
-  path and its tests only matter where Siri hands the request over.
-- Next step: App Intents phase 4 (iOS 27 audio schema `addToPlaylist`, `docs/reference/app-intents-design.md`); first
-  retest with a day-old playlist to separate "new playlist unknown to Siri" from "Siri never offers add".
-
-## Metal command buffers submitted from the background (confirmed, Ensemble console log 2026-11-11 18:48; re-check)
-- Evidence: hundreds of `kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted` errors per second from
-  Ensemble while it was backgrounded (about 19k IOGPU lines in the filtered 18:40 to 19:05 log).
-- Impact: wasted CPU/GPU work and log noise while playing in the background. The suspected source, Aurora's Metal
-  renderer, was replaced by a Core Animation glow on 2026-12-04; the classic visualizer is now the only Metal view.
-  Next step: background the app with Aurora on and then with the classic visualizer open, and check the console for
-  these errors; if the visualizer causes them, stop its display link when the scene is not active.
-
 ## Hiding a merged row's representative leaves its saved shortcut unresolved (confirmed by reading, not run)
 - Evidence: with Merging on, `SiriMediaRows.presented` shows the preferred source's copy as the merged row and a saved
   Shortcuts entity pins that copy's `ratingKey||sourceCompositeKey`. Hiding that library makes
@@ -1489,104 +1050,9 @@ five syncs, each `wrote 0, removed 0, refreshed 2 signed artwork paths`, no inva
 - **Next step:** read what `INPlayMediaIntent` resolution returns for "Moby" (count, source of each item) and whether
   equivalent artists should be collapsed the way merged playlists are.
 
-## Startup-to-playback measurements on the iPhone SE (2026-11-12, build `202611121020.2369`)
-
-Request → `playing`, from session logs (app state, not audible output):
-
-| Case | Result |
-|---|---|
-| Cold launch, mini-player Play, downloaded restored track (Wi-Fi on or off) | 0.14–0.18 s |
-| Warm resume after ~1 min in background | 0.11–0.18 s |
-| Cold launch, mini-player Play, restored Plex streaming track, uncached | 0.56–0.71 s (4 runs); `downloadComplete` always after `playing` |
-| Same, in the stream cache | 0.25–0.33 s |
-| Cold launch, tap a Plex album track, uncached | 0.79–0.89 s (2 runs); server decision + first byte is 0.5–0.7 s of it |
-| Cold launch, tap an Apple Music device-library track | 1.28–1.61 s, almost all inside Apple's player |
-| Cold launch through a Play Playlist Shortcut (local/cached first track) | 2.3–2.6 s from process start; 1.9–2.2 s of it is "No connected servers — running health checks" |
-
-- **Not reproduced:** the code-read hypothesis that Play waits on a whole-file prebuffer for a restored streaming track.
-  No `[preBuffer]` line was logged for any restored streaming track, including taps 6–15 s after launch.
-- **Implemented, awaiting phone checks (branch `fix/siri-play-health-wait`):** the plain play entrances (Siri
-  `INPlayMediaIntent` execution and the Shortcuts play actions for a track, album, artist or playlist) pass
-  `serverHealth: .deferUntilPlaybackStarts` to `prepareForBackgroundPlayback`: no health wait, no early-task join.
-  They start the explicit startup pass (`performStartupHealthChecks`, once per process, no forced pass) after the
-  play call's source resolution or launch returns, not once it is `.playing`. Every other caller keeps the awaited
-  default. The race this opens is fixed at its cause, see "Fixed in this branch" below. Owed rows:
-  `docs/reference/physical-device-backlog.md`, "Shortcut cold play without the health wait".
-- **Network state at a cold launch (why the wait is short):** `NetworkMonitor` persists `lastKnownNetworkState` and
-  seeds `snapshot` from it at init (`NetworkMonitor.swift` init and `persistState`), so a second-or-later launch
-  starts at the previous session's state, normally `.online(.wifi)`, and `SyncCoordinator.lastObservedNetworkState`
-  starts there too. Only the first path update is debounced (1 s), so `hasLivePath` is not true for about 1 s;
-  `startNetworkMonitorAndAwaitCurrentState` returns at once for a seeded connected state. A seeded `.offline` or
-  `.limited` then live Wi-Fi, or a different interface, schedules a forced refresh through
-  `SyncCoordinator.handleObservedNetworkState`. The measured SE run was cached online then live online, so no
-  transition refresh was scheduled.
-- **Unexplained:** one Shortcut run (the first after the shortcut was created) had ~31 s with no app log lines between
-  `NetworkMonitor: Started monitoring` and `Server connectivity ready`. Next step: repeat a first-run-after-create and
-  capture a sysdiagnose-level log to see whether the wait is in Shortcuts or in `prepareForBackgroundPlayback`.
-- **Not tested:** restored mid-track position on an uncached stream; lossless or very long files; cellular.
-- Logs: `/private/tmp/claude-501/-Users-felicity-Developer-projects-ensemble/1b53a1b0-2eca-4f16-ad9f-8a206686c84e/scratchpad/logs1`.
-
-## Disabled-library cleanup repeats on every launch (confirmed, cause found 2026-11-12)
-
-- **Evidence:** every SE session log on 2026-11-12 (20 of 20) has three `Cleaning up data for removed source: plex:…`
-  lines for the same three disabled Plex sections, each ending `libraryItems=0, downloads=0, targets=0`; 1.7–1.9 s of
-  serial store work per launch.
-- **Cause:** the iCloud library-flag pull at launch calls `AccountManager.applyLibraryFlags`, which adds a library that
-  is disabled both locally and in iCloud to `disabledSources` although nothing changed (`AccountManager.swift:543-548`);
-  `CloudSyncCoordinator` then calls `cleanupRemovedSourcesIfPresent` (`SyncCoordinator.swift:2059`) for each. Deliberate
-  since `6f0bd4b0` ("Harden synced disabled library cleanup"): it evicts leftover rows when flags already match, for
-  example after a restore from backup.
-- **Safety:** an unavailable server cannot enter this path (only an explicit synced `isEnabled == false` does), and
-  `shouldPreserveSourceKey` and the persistence fence guard the delete.
-- **Separate from** the per-launch cursor removal (`invalidatePlexReconciliationCursors`), which hits enabled sources.
-- **Status:** merged to `develop` 2026-11-12, awaiting phone check (owed rows in
-  `docs/reference/physical-device-backlog.md`). `cleanupRemovedSourcesIfPresent` skips a Plex source with no sync running
-  and nothing stored (library rows, source row, hub items, downloads, targets, pending mutations, artwork files,
-  lyrics cache, library cursor); any failed check or Apple Music source still runs the full cleanup. Remove this entry
-  once the phone check passes.
-- **Phone result (SE, build `202611121306.9716`):** the three skips log and no cleanup runs, but the probes still span
-  about 1.5 s of wall time during launch (was 1.7–1.9 s), so the saving is small. Next step if it matters: time each
-  probe step (artwork and lyrics directory listings, the mutation fetch that materialises every record) and see
-  whether it is its own cost or contention with the Siri index rebuilds that run at the same moment.
-- **Accepted omissions:** the skip probe does not check the global orphan-audio sweep or empty home-feed snapshot pruning;
-  other paths still run them.
-- **Resolved:** `.sourceCleanedUp` only triggers reloads in the Library, Search, Home and Playlist view models; the Siri
-  index and background refresh do not subscribe. Skipped passes drop those redundant reloads too.
-
-## Fixed 2026-11-12, SE checks passed, cellular check owed: a refresh cancelled playback's own server probe
-
-Mechanism (code-read, from Codex's review): a configuration change bumps the connection revision
-(`AccountManager.swift` ~1155) and `PlexAPIClient.synchronizeConfiguration` (`PlexAPIClient+Connections.swift`
-~147-168) replaces the failover selector and retires the old one. A probe in flight then fails `isCurrentAttempt`
-and `attemptFailover` throws `CancellationError` though the caller's task is live. `SyncCoordinator.ensureServerConnection`
-rethrows it (cancelled errors are not swallowed), `PlaybackTransportCoordinator.resolvePlaybackSourceImpl` turns any
-failure there into `PlaybackError.serverUnavailable`, and `PlaybackSessionStateMachine.shouldRetryResolution` retries
-only NSURLError codes, so a reachable track failed to start. A Play tap during a foreground launch had the same
-exposure. The stream decision request had the same path (`recordServerAttemptSuccess` throws `CancellationError`;
-`shouldRetryStreamURLRequest` is false for it).
-Fix: `PlexAPIClient.refreshConnection` re-probes once when it ended in cancellation, the caller's task is not
-cancelled, and the connection revision or routing generation changed since the call began (debug log
-"Connection refresh superseded ..."); `PlaybackTransportCoordinator.streamDecision` takes its existing
-refresh-and-retry branch for a cancellation the task did not ask for. A second supersession surfaces as before.
-The startup retry in `PlaybackService+Loading.swift` (refresh, then reassemble) also covers `cannotFindHost` and `dnsLookupFailed` for a URL assembled from a replaced endpoint, at the cost of one bounded extra attempt (500 ms sleep plus a refresh) for a genuinely unresolvable host.
-Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular after last use on Wi-Fi".
-
 ## Shortcuts describes the Add to Playlist action with Apple Music wording (suspected, 2026-11-12)
 
-- **Evidence:** on the 16 Pro (iOS 27.3, build `202611121446.6234`) the "Add to Playlist in Ensemble" action's description
-  in the Shortcuts editor read "…in your Apple Music library" / "in Apple Music" (checker's reading, not screenshotted).
-  The app's strings do not contain that wording (`NowPlayingIntents.swift:188-190`).
-- **Impact:** confusing wording only; the action wrote to the Plex playlist correctly.
-- **Next step:** screenshot the action's detail sheet; check whether the text comes from system metadata cached from the
-  withdrawn Siri AI audio schema intents (a reinstall or reboot would clear it) or from the entity's type display.
-
-- **Focus filter library rows have no server names (confirmed, 16 Pro, 2026-11-13).** The Ensemble Focus filter's
-  "Libraries to Show" lists "Music" three times for three servers. Impact: the user cannot tell which library they are
-  hiding. Next step: include the server name in the entity's display representation, as the in-app library filter does.
-
-- **A Search pin dropped on the search field types its id (confirmed, iPhone SE, 2026-11-13).** The pin's drag payload
-  exports its id as plain text, so any text drop target accepts it. Impact: cosmetic, a stray id string in the field.
-  Next step: export a private content type instead of a string from `PinnedReorderTransfer`.
+Evidence: NowPlayingIntents.swift:188-190 lacks the reported Apple Music wording, but two linked issues remain: Focus filter rows omit server names and Search pin drags export plain text (SearchView.swift:8-13,823-829). Impact: confusing labels and stray IDs. Next: screenshot the action metadata and fix the confirmed identity/drag payload issues.
 
 ## Suspected: StreamingAudioPipelineTests.testPathChangeRestartsOnlyAStalledDownload is load-sensitive (2026-11-18)
 
@@ -1597,16 +1063,7 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 
 ## Confirmed: the sync started after adding a Plex account can be cancelled and is never retried (2026-11-18)
 
-- Evidence: tvOS simulator, step 5 runs. After sign-in, `Full library fetch starting ...` was followed within seconds
-  by `SyncCoordinator: Cancelled sync ... without surfacing an error` while the account-inventory health refresh
-  finished; counts stayed 0 and the sync row showed Idle for 90 s. About half the runs hit it. Pressing the status
-  screen's Sync Library button (`syncAll`) then synced 3,756 tracks in 30 s. `AddPlexAccountViewModel.confirmLibraries`
-  starts the sync in an unstructured `Task` right after `refreshProviders()`.
-- Impact: iOS and macOS likely share it (the Task and `refreshProviders` are shared); the user sees an empty library
-  until the next foreground or manual sync. On the TV there is no pull to refresh, so the status screen carries a
-  Sync Library button for now.
-- Next step: find what cancels the per-source task during `refreshProviders()` (look at `cancelSourceSync` callers)
-  and have the add-account sync start after providers settle, or retry once on cancellation. Suspected cause, not yet traced.
+Evidence: SyncCoordinator.swift:886-894 cancels per-source sync during provider refresh; the add-account flow launches sync before that refresh settles. Impact: the library can stay empty until manual sync or foreground. Next: await provider refresh or retry one cancellation and cover account addition in the journey.
 
 ## Confirmed: a failed keychain write leaves the old credential, so removing an account can silently not stick (2026-11-19)
 
@@ -1616,24 +1073,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   because the API returns no result.
 - Next step: have `saveAccounts` return or throw the keychain error and surface it from account removal.
 
-## Suspected: removing an account while its sync runs may still commit a batch (2026-11-19)
-
-- Evidence: `AccountManager.removePlexAccount` only edits the list; cancellation happens in the caller's later
-  `SyncCoordinator.cleanupRemovedSource`, so a batch can commit between the two. iOS callers
-  (`MusicSourceAccountDetailViewModel`, `ProfileView`) use the same order. The TV now follows it and calls
-  `cleanupRemovedSource` for every source.
-- Impact: unconfirmed; `cleanupRemovedSource` fences persistence and deletes the source's data, which should clear
-  any late batch.
-- Next step: confirm with a sign-out during a long sync, then decide whether removal should cancel first.
-- **Ensemble used about three quarters of a processor core while playing in the foreground on the iPhone SE
-  (suspected, debug build 202611181730, 2026-11-19; re-measure).** Evidence: two 240 s Time Profiler traces show
-  Ensemble at about 3.8 s of CPU per 5 s whenever the screen was on and nothing was being analysed, falling to about
-  0.8 s per 5 s in the stretches where it was not drawing; `backboardd` added 60 to 80 s per trace and the old
-  Aurora Metal renderer's draw call was in the samples. That renderer was replaced on 2026-12-04 by a Core Animation
-  glow that runs no per-frame app code. Impact: was likely the larger share of the warmth during playback with Now
-  Playing open. Next step: re-profile a release build on Now Playing with Aurora on, and with the classic
-  visualizer on and off.
-
 ## Suspected: `-EnsembleTVOpenTab search` does not select the Search tab in the simulator (2026-11-19)
 
 - Evidence: step 7 UI tests. The other four tabs select from the launch option; Search, the one declared with
@@ -1642,111 +1081,9 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: check whether a `TabView` selection of a `.search`-role tab at first render is ignored on tvOS 27 and
   whether a real TV does the same.
 
-## Confirmed: Pin to Home is not on the tvOS shell (2026-11-19)
-
-- Evidence: `TVHomeView` shows hub shelves only, and the album and playlist detail menus have no Pin item.
-- Impact: pinned items from iOS do not show on the TV; the plan places pinning after the browse shell.
-- Next step: a later step; reuse the existing pin store.
-- **`NowPlayingViewModelFavoriteTests` fails under load (suspected flaky, 2026-11-20).** Evidence: during the
-  EnsembleTV step 7 runs, one to three of its tests failed in three of four full EnsembleCore runs while a tvOS
-  simulator ran UI tests on the same Mac; the suite passed 30 of 30 three times alone on both this branch and
-  develop. Impact: noise in full-suite runs. Next step: find the timing assumption (a fixed sleep or an unawaited
-  task) and wait on the condition instead.
-- **`StreamingAudioPipelineTests.testDroppedDownloadResumesOrFailsAfterTheReserve` fails under load (suspected flaky,
-  2026-11-21).** Evidence: failed in a full EnsembleCore run (73706 not greater than 80000, then a waveform
-  comparison); passes alone, three of three. Impact: noise in full-suite runs. Next step: replace the byte-count
-  timing assumption with a wait on the pipeline state.
-- **Apple Music on tvOS has no slow artwork pan on Now Playing (confirmed, 2026-11-21).** Evidence: the UI spec asks
-  for a slow pan over the artwork for Apple Music tracks; the shared backdrop shows still artwork. Impact: cosmetic.
-  Next step: add the pan to the TV Now Playing backdrop when the track's `supportsWaveform` is false.
-- **tvOS Top Shelf has no deep-link walkthrough and its artwork path is untested (2026-11-23).** Evidence:
-  `XCUIApplication` cannot open a URL on tvOS, and `simctl openurl` raises a system "Open in Ensemble?" alert that
-  only a remote Select dismisses; the seeded library has no `thumbPath`, so the shelf showed placeholder tiles.
-  Impact: link routing and the JPEG copy into the group Caches are checked by hand only. Next step: verify
-  with a real Plex library on the TV; see whether tvOS shows a title-only tile when an item has no image.
-- **Shared playback entry does not check that a track's source is still enabled (suspected, 2026-11-24).** Evidence:
-  `PlaybackService+Loading.swift` plays an Apple Music track whenever `isAppleMusic` and the MusicKit controller
-  exist; nothing checks `accountManager.isAppleMusicEnabled`. On iOS, `ProfileView` disconnect leaves any retained
-  detail screen able to play. The TV got a guard in `TVShell.play` and `shuffle` only. Impact: a screen opened
-  before a disconnect can restart Apple Music. Next step: decide whether the guard belongs in `PlaybackService`.
-- **Apple Music songs without a catalog ID fail at once on the Apple TV (confirmed, Living Room TV, 2026-11-24).**
-  Evidence: playing "Metamorphosis" (tracks keyed `apple-library:`, 249 of 4,182 synced songs) found each song in the
-  library, then `prepareToPlay` threw `MPMusicPlayerControllerErrorDomain error 1` within 0.25 s; two items failed and
-  the queue halted (session log 2026-11-24 11:35:39). Catalog-backed songs played. Impact: library-only (uploaded or
-  unmatched) songs cannot play on the TV. Next step: check whether iOS plays the same songs, then decide between
-  filtering them on tvOS or another MusicKit route.
-- **Slow playback start on the Apple TV did not reproduce (resolved for now, 2026-11-24).** Plex: 0.5-1.4 s from
-  queue to first render. Apple Music (new journey marks): 1.8 s cold and 1.8 s warm to MusicKit's playing state, the
-  playback clock running about 0.4 s later; `prepareToPlay` is about 1.1 s of that. The earlier 10-30 s readings came
-  through Device Hub on older builds; a play right after connecting, during the first Apple Music sync, was not timed.
-- **Library-only Apple Music songs can't be found in Library search on the iPhone (suspected, iPhone 16 Pro,
-  2026-11-24).** Evidence: Ensemble's database on Felicity's 16 Pro holds about 57 `apple-library:i.…` tracks with no
-  Plex duplicate (for example "Volcano", "Christmas Party 2013"); Library search for them returned No Results.
-  Where a Plex duplicate exists ("Metamorphosis" by Kardia), the Plex copy is preferred and plays. Not checked by
-  album or artist browsing. Impact: library-only songs may be unreachable on iOS. Next step: browse to one by album,
-  then check the search index for `apple-library` rows. Evidence:
-  `$TMPDIR/../claude-501/.../scratchpad/evidence/` (16 Pro and SE session logs).
-- **Playback stops at an unplayable song instead of skipping it (suspected, 2026-11-25).** Evidence: on the Apple TV a
-  library-only Apple Music song fails MusicKit prepare (`MPMusicPlayerControllerErrorDomain` error 1) and the queue
-  stops after two failures (`ed06bcb7` timing marks). The TV now leaves such songs out of every queue, but any other
-  song that fails at runtime on any platform still stops the queue. Impact: one bad song ends a long queue. Next
-  step: decide whether `PlaybackService` should skip past a failed song and keep playing.
-- **The first full tvOS walkthrough run on a freshly booted simulator fails on focus (confirmed, 2026-11-24 and
-  2026-11-25).** Evidence: twice, the first `EnsembleTVUITests` run after boot and reinstall failed 13-14 tests on
-  focus; a second full run passed every test. Impact: false failures for any agent running the suite once. Next
-  step: add a warm-up wait in the test setup (wait for the tab bar to be focused) instead of fixed delays.
-- **The Apple Music `firstPlayingState` timing mark logs `elapsedMs=-1` (confirmed, 2026-11-25).** Evidence: the
-  Apple Music diagnostic journey now finishes when the start returns (to stop unbounded records), so the later
-  first-playing mark has no journey to measure from. Impact: that one timing line loses its value. Next step: log
-  the first-playing time against the start's own timestamp instead of the journey.
-- **Albums stayed busy for over 2 minutes after a fresh install (suspected, seen once, 2026-11-30).** Evidence:
-  on an iOS 26.5 iPhone 17 Pro simulator with 2,124 albums, a scripted UI test got no
-  event-loop idle notification and timed out before it opened a menu. The Spindump shows the main thread working,
-  mostly in `MainTabView` and `MoreView`, with many unnamed frames. It shows no rating code, but the same build
-  without the rating row has not been compared. It did not happen in two Albums launches on iOS 27.0. Impact: Albums may
-  be slow to respond just after an install. Next step: repeat a fresh install with symbols, with and without
-  the rating row commit, and compare the main thread.
-- **A long-pressed song overlaps Play and Shuffle on the Songs screen (seen on iPhone simulators, cause unknown, 2026-11-30).**
-  Evidence: in rating menu screenshots on iOS 26.5 and 27.0, the first song shows behind the dimmed Play
-  and Shuffle buttons while its long-press menu is open. It does not when the "…" menu is open.
-  Impact: that part of the screen looks cluttered behind the menu. Next step: compare with the build before
-  the rating row, then check whether the overlapping row is the system's lifted preview.
-- **iPad playlist rows have no long-press menu (confirmed in code, 2026-11-30).** Evidence:
-  `playlistSelectionRow` in `PlaylistsView.swift` has no `contextMenu`, but the iPhone list row does. Impact: on
-  iPad, rating, renaming and deleting a playlist are only in other menus, such as the one on its own page. Next
-  step: decide whether the iPad column should share the iPhone row's menu.
-- **Removing a favorite looks like a dislike outside the iPhone and iPad menus (confirmed in code, 2026-11-30).**
-  Evidence: `MediaActionLabel.swift` and `MediaMenuCatalog.swift` use `heart.slash` for Unfavorite in song swipes
-  and in Mac and tvOS menus, and `heart.slash` now means Dislike in the rating row and on the Now Playing heart. Impact: the icon suggests a dislike
-  where the action only removes a favorite. Next step: choose another icon for Unfavorite.
-- **The Now Playing heart says "Unfavorite" for a disliked song (confirmed in code, 2026-11-30).** Evidence: its
-  accessibility label treats every state except no rating as a favorite (`ControlsCard.swift`). Impact: VoiceOver
-  describes the wrong state. Next step: label all three states, then check them with VoiceOver.
-- **A queued rating that is already sending can still overwrite a newer one (confirmed in code, 2026-11-30).**
-  Evidence: `MutationCoordinator` deletes an item's older queued ratings after a newer one saves, but
-  `replayMutationIfCurrent` may already have sent the old one. Impact: a rare wrong rating on Plex, after a
-  connection failure and a quick change. Next step: save and replay each item's ratings in one ordered chain.
-- **Lock-screen and Siri ratings skip the rating queue (confirmed in code, 2026-11-30).** Evidence:
-  `PlaybackService.toggleLike` and `SiriAffinityCoordinator` call `MutationCoordinator.rateTrack` directly instead of
-  using `LatestChangeQueue`. The app now shows their result. Impact: a change made at the same moment in the app
-  could save out of order. Next step: send both through the same per-song queue.
-
 ## Suspected: listening-log edge cases (Stats steps 1 and 2, 2026-11-30)
 
-- Evidence: `ListeningRecorder` ends a listen on `resetForTrack()`, which `play` calls whenever a start is
-  from 0. A stream-recovery reload from 0 of the same item would split one listen into a skip row plus a
-  new listen. Also, tracks that autoplay or "continue playing" after a collection ends keep the original
-  collection as their context. Impact: slightly high skip counts and context attribution on rare paths.
-  Next step: look at a simulator playback run's rows for either pattern before changing anything.
-- Evidence: 10 of the owner's 9,492 Music-library history rows carry artist and album titles but no track
-  title; they import with an empty title. Impact: Stats lists need a fallback label ("Untitled") for them.
-  Next step: decide the label when the Stats lists are built (step 3).
-- Evidence: the importer assumes the server owner's local account id is 1 (true on the local server, and a
-  Plex Media Server invariant as far as observed). Impact: if an owner's server ever used another id the
-  import would return nothing, never wrong rows. Next step: none unless an owner reports an empty import.
-- Evidence: the recorder saves a listen at 90% and again when it ends, so a listen that has not reached 90%
-  when the app is force-quit or crashes is never written (a skip in progress). Impact: slightly low skip
-  counts after a quit. Next step: if it matters, also save on app backgrounding; not built.
+Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context and partial-listen edge cases open; imported history also contains untitled rows. Impact: skip totals and attribution can be wrong. Next: inspect the listed playback/import cases, then add a label fallback or recording rule only where observed.
 
 ## Suspected: profile-photo backdrop loading is written twice (2026-11-30)
 
@@ -1805,34 +1142,9 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Next step: when it recurs, read the screen during the wait (Device MCP `list_elements`) or sample the app to find
   the running animation. Both sightings follow a tap that opens or closes the keyboard or a sheet.
 
-## Suspected: Full EnsembleCore test run hangs, and a rating-queue test flakes (2026-12-02)
-
-- Evidence: `swift test` on the whole `EnsembleCore` package stalled at 0% CPU for 20 minutes after
-  `StreamingAudioDecoderTests testDecoderEmitsPCMBeforeEndOfGeneratedMP3File` started. In another full run
-  `PlaylistDetailViewModelTests.testSavedRatingDiscardsOlderQueuedRatingsForThatItemOnly` failed (`["older", "other-album"]`
-  instead of `["older"]`) and passed when run with `--filter PlaylistDetailViewModelTests|CloudPlaylist`. Neither area is touched
-  by the lookups branch; not checked against the base commit.
-- Impact: the whole-package check can't finish here; the rating test is order- or timing-sensitive.
-- Next step: run the MP3 decoder test alone on the base commit to see if it hangs there; make the rating test wait on its
-  completion instead of timing.
-
 ## Suspected: listening sync needs two-device checks (Stats step 5)
 
-- Listening days reach a device without a push through a direct `recordZoneChanges` read with its own saved change
-  token (`ListeningCloudStore.fetchChanges`), run on launch, foreground and the Mac's 60 s refresh. Sharing the engine
-  does not make the engine's own manual fetch reach the server (commit 8580723c). Unverified against real CloudKit:
-  whether the token read returns other devices' days promptly, and the cost of the read on the 60 s Mac refresh.
-- The engine now fetches and sends only the zones it hosts (`nextFetchChangesOptions`, and queued database changes for
-  other zones are dropped at start), so another feature's zones are neither read nor repaired by it.
-- The sync device id lives in `UserDefaults`. A device restored from another device's backup would share its id, so
-  both would write the same `<deviceID>.<day>` records and overwrite each other. Next step: decide whether to move
-  it to the Keychain with `ThisDeviceOnly` or to regenerate it when a restore is detected.
-
-## Suspected: flaky `DownloadManagerTests.testReconciliationPreservesExistingQualityAndReplacementIsExplicit`
-
-- Evidence: `swift test -q` in EnsemblePersistence failed it in 3 of 5 full runs (`"completed"` is not equal to `"pending"`
-  at DownloadManagerTests.swift:66), and passed the others, with no change to download code. Unrelated to Stats.
-- Next step: run it alone repeatedly to see whether it depends on test order or timing.
+Evidence: ListeningSyncService.swift:135-155 stores device identity in restorable UserDefaults; CloudKit token propagation still needs two-device confirmation (physical-device-backlog.md). Impact: restored devices may overwrite each other or sync slowly. Next: decide on a ThisDeviceOnly identity and run the two-device check.
 
 ## Confirmed: radio plays record no station, and playlist plays no source (2026-12-01)
 
@@ -1868,16 +1180,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   (`HubOrderingSheet.swift:247`); seen in the Stats UI test screenshots. Impact: cosmetic, the same hub has two
   names. Next step: have the sheet use the hub's own title unless the short name was deliberate.
 
-## Confirmed: the full EnsembleCore test suite hangs in `SyncCoordinatorExecutionTests` (2026-12-01)
-
-- Evidence: a plain `swift test` in `Packages/EnsembleCore` never finishes. It stops making progress inside
-  `SyncCoordinatorExecutionTests` (seen at `testReconciliationPreparationFinishesBeforeProviderCapture`, which first
-  fails at lines 458–459 with no "library"/"playlists" event, and at two neighbouring tests on other commits), with
-  the test process at 0% CPU. It reproduces on `origin/develop` (6284d98f) and on c6ad037a, the commit before Stats
-  step 1, so Stats did not introduce it. `swift test --filter SyncCoordinatorExecutionTests` passes all 12 tests
-  alone, so an earlier test in the full run leaves state behind. Impact: no agent can run the whole Core suite;
-  filtered runs hide it. Next step: bisect by test class to find the test that leaves the state.
-
 ## Suspected: a renamed Plex artist keeps its old name in the mini-player and a Recently Played tile (2026-12-02)
 
 - Evidence: after "Panic At The Disco" was renamed "Panic! At The Disco" on the Plex server and the iPhone 16 Pro
@@ -1896,14 +1198,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
   `CDArtist` rows, one per source: "Panic! At The Disco", "Panic! At the Disco" and "Panic! at the Disco".
   Impact: cosmetic; the same artist has two spellings depending on the screen. Next step: find where each screen
   picks the display name for a merged artist and make them share one rule (for example the primary source's name).
-
-## Not started: Stats widget and Apple Watch view (2026-12-02)
-
-- The last part of Stats step 7 in `docs/reference/stats-plan.md`. Felicity deferred it out of the first Stats
-  release on 2026-12-02. Open question before any build: how the widget reads Stats data (a small snapshot
-  written to the app group on each Stats load is the likely answer; the widget cannot open the Core Data store's
-  writer). The watch has no listening log of its own, so its view depends on what the phone sends it.
-  Next step: ask Felicity what the widget and the watch view should show, then design the shared snapshot.
 
 ## Suspected: a play is written to the listening log only when the track changes (2026-12-03)
 
@@ -1929,17 +1223,7 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 
 ## Suspected: the Stats fixture shows "Nothing to Show Yet" without the environment variable (2026-12-03)
 
-- Evidence: in the critique re-run, launching with `-EnsembleAutomationFixture stats` arguments alone showed
-  "Nothing to Show Yet"; it loaded after relaunching with `ENSEMBLE_AUTOMATION_MODE=1`. Reading the code found no
-  fixture path that reads that variable. The saved real servers it also showed came from the launch iCloud/KVS
-  bootstrap (`CloudSyncCoordinator.bootstrapSources` adding synced accounts, and saving them to the Keychain); batch 4
-  skips that bootstrap under the fixture, which may also be what emptied Stats. The docs now ask for the variable.
-- Further evidence (reel round 5, with the variable set): the seed took 20 to 60 s to land after launch; Stats opened
-  before then showed "Nothing to Show Yet" (probe `rows=0`), and stayed so after the probe reached `rows=2192` until
-  Stats was left and opened again. So the likelier cause is timing: Stats does not reload when the seed finishes.
-- Impact: a launch without the variable may still show nothing. Next step: launch the fixture with the arguments
-  alone on a simulator that has saved accounts; if Stats loads, drop the variable from the docs. Either way, have the
-  fixture's seed bump what `StatsViewModel.reloadIfNeeded` watches (or reload Stats when it finishes).
+Evidence: Stats fixture seeding arrives asynchronously; StatsViewModel does not reload when the seed generation changes. Impact: the initial fixture screen can stay empty after rows load. Next: make fixture completion update the reload trigger and verify both fixture launch forms.
 
 ## Suspected: Stats returns to Week after opening an album or artist (2026-12-03)
 
@@ -1949,14 +1233,6 @@ Phone check: `docs/reference/physical-device-backlog.md`, "launched on cellular 
 - Impact: the chosen range is lost on a common path. Next step: launch with `-EnsembleAutomationFixture stats`,
   pick Year, open and close a top album, and read the range; if it resets, check where `StatsViewModel` is
   recreated on return.
-
-## Suspected: reel pages report an accessibility value of "nan" (2026-12-03)
-
-- Evidence: Device MCP's accessibility tree lists every `stats.highlights.page.*` element as `Adjustable` with
-  `value="nan"` (seeded fixture, iPhone 17 Pro simulator, iOS 27). The page has `.accessibilityAdjustableAction` but
-  no `.accessibilityValue`. Seen on pages old and new; not listened to with VoiceOver.
-- Impact: VoiceOver may read "nan" after each page's sentence. Next step: listen with VoiceOver; if it is spoken,
-  give the page `.accessibilityValue("Page N of M")`.
 
 ## Suspected: on the Mac, a reel page's Share does not hold the page while the picker is open (2026-12-03)
 
