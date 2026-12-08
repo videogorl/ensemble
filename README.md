@@ -176,7 +176,8 @@ For agent-driven development, passing tests are only part of verification. User-
 ### Code Guidelines
 - **Target:** iOS/iPadOS 17+, macOS 15+, watchOS 10+; keep reads paged and caches bounded
 - Use clear, descriptive names
-- Comment logical sections (not every line)
+- Express intent through names and types, and enforce constraints in code or tests.
+- Run `python3 scripts/lint_swift.py` before committing. It rejects new Swift prose comments and warns about new raw timers in production code. Enable the staged check with `git config --local core.hooksPath .githooks`.
 - Favor simplicity over premature optimization
 - App is in active beta testing — handle edge cases defensively, especially in CoreData model
 

@@ -6,6 +6,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$REPO_ROOT"
 
+python3 "$SCRIPT_DIR/lint_swift.py"
+
 echo "[baseline] Recompiling Core Data model snapshot"
 "$SCRIPT_DIR/compile_coredata_model.sh"
 

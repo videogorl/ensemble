@@ -11,9 +11,8 @@ native framework, or installed dependency before adding code.
 
 ## Mandatory Rules
 
-- Use descriptive names and focused types/functions. Comment only non-obvious
-  intent, invariants, or algorithms; document public API when its contract is
-  not obvious from its declaration.
+- Use descriptive names and focused types/functions. Express implementation
+  constraints through APIs, types, lint, or behavioral tests.
 - Use package `AppLogger` / `EnsembleLogger` category loggers and intentional
   levels. Never use `print` in production paths or hide `Logger` calls behind
   `#if DEBUG`.
