@@ -5,7 +5,7 @@ description: "Active Ensemble limitations, watchlist items, and fragile areas. U
 
 # Ensemble Known Issues
 
-This skill is for active limitations and watchlist items only. Resolved history was archived to `docs/investigations/2026-05-13-known-issues-archive.md`.
+This skill is for active limitations and watchlist items only. Resolved history is in git (`git log -- .claude/skills/known-issues`).
 
 ## Critical
 
