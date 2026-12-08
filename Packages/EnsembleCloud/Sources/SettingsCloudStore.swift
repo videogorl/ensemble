@@ -25,6 +25,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     private var changeHandler: (@Sendable (Set<String>) async -> Void)?
     private var sendFilter: (@Sendable (String) async -> Bool)?
     private var zoneHandlers: [CKRecordZone.ID: any CloudZoneHandler] = [:]
+    private var accountEpoch = 0
+    private var isPersonalVerified = true
+    private var accountObserver: NSObjectProtocol?
 
     /// - Parameter directory: where the snapshot and profile image are kept.
     /// - Parameter isEnabled: false when the build lacks the container entitlement.
@@ -132,6 +135,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     public func sharedPlaylistPersonal() -> [String: SharedPlaylistPersonalEntry]? {
+        guard isPersonalVerified else { return nil }
         switch state.value(for: SettingsCloudRecord.sharedPlaylistPersonalName) {
         case nil: return [:]
         case let .setting(payload, _)?: return SharedPlaylistPersonalEntry.decoded(from: payload)
@@ -139,7 +143,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         }
     }
 
-    public func mergeSharedPlaylistPersonal(_ entries: [String: SharedPlaylistPersonalEntry]) {
+    public func mergeSharedPlaylistPersonal(
+        _ entries: [String: SharedPlaylistPersonalEntry], ifCurrent isCurrent: @Sendable () -> Bool
+    ) {
+        guard isPersonalVerified, isCurrent() else {
+            EnsembleCloudLogger.info(
+                "Settings cloud: dropped a Shared Playlist personal change from before an account change")
+            return
+        }
         guard let current = sharedPlaylistPersonal() else {
             EnsembleCloudLogger.error("Settings cloud: kept the unreadable Shared Playlist personal record unchanged")
             return
@@ -225,6 +236,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         )
         let engine = CKSyncEngine(configuration)
         self.engine = engine
+        accountObserver = NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) {
+            [weak self] _ in Task { await self?.accountMayHaveChanged() }
+        }
+        if state.personalOwner == nil {
+            Task { await verifyAccount() }
+        }
         if serialization == nil {
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: Self.zoneID))])
         }
@@ -246,6 +263,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     public func fetchChanges() async throws {
         await start()
         guard let engine, let container else { throw CKError(.notAuthenticated) }
+        if !isPersonalVerified { await verifyAccount() }
+        let epoch = accountEpoch
         // Only this zone, and a failure of the engine's fetch never skips the by-ID read below: the
         // read decides whether the settings are known. Another zone's fetch cannot hold this up.
         var engineError: (any Error)?
@@ -264,6 +283,10 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
         } catch let error as CKError where error.code == .zoneNotFound {
             results = [:] // Nothing migrated yet; the first save creates the zone.
+        }
+        guard epoch == accountEpoch else {
+            EnsembleCloudLogger.info("Settings cloud: discarded a zone read that finished after an account change")
+            return
         }
         var changed = Set<String>()
         for case let (id, .success(record)) in results where receive(record) {
@@ -328,19 +351,18 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             state.engineState = try? JSONEncoder().encode(update.stateSerialization)
             persist()
         case .accountChange(let change):
+            accountEpoch += 1
             switch change.changeType {
-            case .signIn:
+            case .signIn(let currentUser):
                 // The engine resets its queue on account changes; resend what is still unsent.
                 EnsembleCloudLogger.info("Settings cloud: iCloud account signed in")
-                requeuePending(on: syncEngine)
-            case .signOut, .switchAccounts:
-                // Unsent edits belonged to the previous account. Local values stay.
-                EnsembleCloudLogger.info(
-                    "Settings cloud: iCloud account signed out or switched; keeping local settings")
-                state.forgetServerState(dropPending: true)
-                let forgot = state.forgetAccountValues()
-                persist()
-                if forgot { notify([SettingsCloudRecord.sharedPlaylistPersonalName]) }
+                adoptAccount(currentUser.recordName)
+            case .signOut:
+                forgetPreviousAccount()
+                adoptAccount(nil)
+            case .switchAccounts(_, let currentUser):
+                forgetPreviousAccount()
+                adoptAccount(currentUser.recordName)
             @unknown default:
                 break
             }
@@ -485,6 +507,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     /// Returns true when the local value changed.
     private func receive(_ record: CKRecord) -> Bool {
         let name = record.recordID.recordName
+        guard isPersonalVerified || name != SettingsCloudRecord.sharedPlaylistPersonalName else { return false }
         let decoded = decode(record)
         let changed = state.receive(
             decoded.value,
@@ -534,7 +557,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     private func makeRecord(_ name: String) -> CKRecord? {
-        guard state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
+        guard isPersonalVerified || name != SettingsCloudRecord.sharedPlaylistPersonalName,
+            state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
               let value = entry.value,
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
         let record = entry.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
@@ -585,6 +609,36 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             EnsembleCloudLogger.error("Settings cloud: could not save \(name): \(CloudKitSupport.describe(error))")
         }
         return false
+    }
+
+    private func accountMayHaveChanged() async {
+        accountEpoch += 1
+        isPersonalVerified = false
+        await verifyAccount()
+    }
+
+    private func verifyAccount() async {
+        guard let container else { return }
+        let epoch = accountEpoch
+        guard let user = try? await container.userRecordID().recordName, epoch == accountEpoch else { return }
+        adoptAccount(user)
+    }
+
+    private func forgetPreviousAccount() {
+        // Unsent edits belonged to the previous account. Local values stay.
+        EnsembleCloudLogger.info("Settings cloud: iCloud account signed out or switched; keeping local settings")
+        state.forgetServerState(dropPending: true)
+        _ = state.forgetAccountValues()
+    }
+
+    private func adoptAccount(_ user: String?) {
+        if state.adoptPersonalOwner(user) {
+            EnsembleCloudLogger.info("Settings cloud: forgot another account's Shared Playlist personal record")
+        }
+        isPersonalVerified = true
+        persist()
+        if let engine { requeuePending(on: engine) }
+        notify([SettingsCloudRecord.sharedPlaylistPersonalName])
     }
 
     private func requeuePending(on engine: CKSyncEngine) {

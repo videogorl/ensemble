@@ -171,6 +171,22 @@ final class SettingsCloudStateTests: XCTestCase {
         }
     }
 
+    func testPersonalValuesNeverPassToAnotherAccount() {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let value = SettingsCloudValue.setting(payload: "{}", modifiedAt: old)
+        var state = SettingsCloudState()
+        XCTAssertTrue(state.saveLocal(value, for: name))
+
+        XCTAssertFalse(state.adoptPersonalOwner("A"), "values saved before an owner was known are claimed")
+        XCTAssertFalse(state.adoptPersonalOwner("A"))
+        XCTAssertEqual(state.value(for: name), value)
+
+        XCTAssertTrue(state.adoptPersonalOwner("B"))
+        XCTAssertNil(state.value(for: name))
+        XCTAssertFalse(state.pending.contains(name))
+        XCTAssertEqual(state.personalOwner, "B")
+    }
+
     func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
         let name = SettingsCloudRecord.sharedPlaylistPersonalName
         func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {

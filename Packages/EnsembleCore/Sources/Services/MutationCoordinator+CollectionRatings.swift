@@ -120,8 +120,11 @@ extension MutationCoordinator {
         showsResult: Bool
     ) async throws -> MutationOutcome {
         if let id = playlist.cloudPlaylistID, let cloudPlaylistService {
+            guard let target = cloudPlaylistService.personalTarget(id) else {
+                throw CloudPlaylistServiceError.couldNotConfirm
+            }
             let previous = cloudPlaylistService.rating(id)
-            cloudPlaylistService.setRating(rating, for: id)
+            cloudPlaylistService.setRating(rating, for: target)
             if showsResult {
                 toastCenter.show(
                     ratingResultToast(

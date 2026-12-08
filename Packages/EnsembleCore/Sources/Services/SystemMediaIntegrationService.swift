@@ -94,7 +94,7 @@ public struct PlaybackStartContext: Sendable, Equatable {
     public let reference: SystemMediaReference?
     /// The playlist entries behind the songs being started, when they came from a playlist.
     public let playlistOrigins: PlaylistQueueOrigins
-    public let sharedPlaylist: CloudPlaylistID?
+    public let sharedPlaylist: CloudPlaylistService.PersonalTarget?
     /// When supplied, one queue item ID per input track, assigned before the queue is filtered or shuffled.
     var queueItemIDs: [String]?
 
@@ -103,7 +103,7 @@ public struct PlaybackStartContext: Sendable, Equatable {
         source: PlaybackStartSource = .unknown,
         reference: SystemMediaReference? = nil,
         playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
-        sharedPlaylist: CloudPlaylistID? = nil
+        sharedPlaylist: CloudPlaylistService.PersonalTarget? = nil
     ) {
         self.origin = origin
         self.source = source

@@ -76,6 +76,7 @@ struct SettingsCloudState: Codable, Equatable {
     /// because the engine's own queue can lose an edit on a quick exit.
     var pending: Set<String> = []
     var engineState: Data?
+    var personalOwner: String?
 
     func value(for name: String) -> SettingsCloudValue? {
         entries[name]?.value
@@ -156,6 +157,12 @@ struct SettingsCloudState: Codable, Equatable {
     mutating func forgetAccountValues() -> Bool {
         pending.remove(SettingsCloudRecord.sharedPlaylistPersonalName)
         return entries.removeValue(forKey: SettingsCloudRecord.sharedPlaylistPersonalName) != nil
+    }
+
+    mutating func adoptPersonalOwner(_ user: String?) -> Bool {
+        defer { personalOwner = user }
+        guard let owner = personalOwner, owner != user else { return false }
+        return forgetAccountValues()
     }
 }
 

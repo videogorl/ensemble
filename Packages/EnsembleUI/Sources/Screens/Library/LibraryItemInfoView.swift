@@ -193,7 +193,10 @@ public struct LibraryItemInfoView: View {
                 infoRow(label: "Tracks", value: String(playlistTrackCount(for: playlist)))
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration ?? playlist.duration))
                 optionalRow(label: "Added", value: formatDate(playlist.dateAdded))
-                optionalRow(label: "Last Played", value: formatDate(playlist.lastPlayed))
+                optionalRow(
+                    label: "Last Played",
+                    value: formatDate(
+                        requested.cloudPlaylistID == nil ? requested.lastPlayed : sharedPlaylistRow?.lastPlayed))
             }
         }
     }

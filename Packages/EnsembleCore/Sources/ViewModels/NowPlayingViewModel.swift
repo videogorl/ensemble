@@ -968,7 +968,10 @@ public final class NowPlayingViewModel {
             guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
             let selected = tracks[index]
             let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
-            let context = PlaybackStartContext(playlistOrigins: origins, sharedPlaylist: model.playlistID)
+            let context = PlaybackStartContext(
+                playlistOrigins: origins,
+                sharedPlaylist: CloudPlaylistService.PersonalTarget(
+                    id: model.playlistID, generation: request.generation))
             switch action {
             case .playNext, .playLast:
                 let additions = request.recordName == nil ? tracks : [selected]
@@ -1083,7 +1086,7 @@ public final class NowPlayingViewModel {
             }
         }
 
-        var sharedPlaylist: CloudPlaylistID? {
+        var sharedPlaylist: CloudPlaylistService.PersonalTarget? {
             switch self {
             case let .play(_, _, context), let .shuffle(_, context), let .shuffleFrom(_, _, context):
                 context.sharedPlaylist
@@ -1175,7 +1178,7 @@ public final class NowPlayingViewModel {
             request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
         }
 
-        if let id = action.sharedPlaylist { cloudPlaylistService?.recordPlayed(id) }
+        if let target = action.sharedPlaylist { cloudPlaylistService?.recordPlayed(target) }
         switch action {
         case let .track(track, context):
             await playbackService.play(track: track, context: startContext(context))
