@@ -348,7 +348,15 @@ public actor CloudPlaylistMemoryCloud {
                         CKRecordChangedErrorServerRecordKey: view(stored, of: key, as: viewer)]))
                     continue
                 }
-                store(Self.copy(record, as: canonical), owner: key.owner)
+                let stored = Self.copy(record, as: canonical)
+                for field in stored.allKeys() {
+                    guard let url = (stored[field] as? CKAsset)?.fileURL else { continue }
+                    let owned = FileManager.default.temporaryDirectory.appendingPathComponent(
+                        "MemoryCloud-" + UUID().uuidString)
+                    try? FileManager.default.copyItem(at: url, to: owned)
+                    stored[field] = CKAsset(fileURL: owned)
+                }
+                store(stored, owner: key.owner)
                 let savedRecord = record.copy() as! CKRecord
                 if isRoot { savedRecord[Self.tagField] = bumpRootTag(key) } else if parentIsRoot { bumpRootTag(key) }
                 saved[record.recordID] = .success(savedRecord)
@@ -434,7 +442,9 @@ public actor CloudPlaylistMemoryCloud {
                 _ = CKShare(rootRecord: copy, shareID: CKRecord.ID(recordName: share.recordID.recordName, zoneID: id.zoneID))
             }
         }
-        for field in record.allKeys() { copy[field] = record[field] }
+        for field in record.allKeys() {
+            copy[field] = (record[field] as? CKAsset)?.fileURL.map(CKAsset.init(fileURL:)) ?? record[field]
+        }
         if let parent = record.parent { copy.setParent(CKRecord.ID(recordName: parent.recordID.recordName, zoneID: id.zoneID)) }
         return copy
     }

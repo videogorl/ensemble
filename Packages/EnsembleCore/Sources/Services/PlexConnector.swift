@@ -199,6 +199,19 @@ public final class PlexConnector:
         try await apiClient.renamePlaylist(playlistId: playlistID, newTitle: title)
     }
 
+    public func editPlaylistDetails(_ playlistID: String, summary: String?, cover: PlaylistDetailsEdit.Cover)
+        async throws
+    {
+        if let summary {
+            try await apiClient.setPlaylistSummary(playlistId: playlistID, summary: summary)
+        }
+        switch cover {
+        case .keep: break
+        case let .set(jpeg): try await apiClient.uploadPlaylistPoster(playlistId: playlistID, jpeg: jpeg)
+        case .remove: try await apiClient.removePlaylistPoster(playlistId: playlistID)
+        }
+    }
+
     /// Deletes a Plex playlist, treating an absent or inaccessible playlist as converged.
     public func deletePlaylist(_ playlistID: String) async throws {
         do {
@@ -756,7 +769,7 @@ public final class PlexConnector:
             key: playlist.key,
             title: playlist.title,
             summary: playlist.summary,
-            compositePath: playlist.composite,
+            compositePath: playlist.thumb ?? playlist.composite,
             isSmart: isSmart,
             duration: playlist.duration,
             trackCount: playlist.leafCount,

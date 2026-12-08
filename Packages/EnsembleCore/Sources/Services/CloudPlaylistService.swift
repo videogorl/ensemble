@@ -409,9 +409,9 @@ public final class CloudPlaylistService {
         return result
     }
 
-    public func rename(id: CloudPlaylistID, title: String, generation: Int) async throws {
+    public func editDetails(id: CloudPlaylistID, _ details: PlaylistDetailsEdit, generation: Int) async throws {
         try await edit(generation: generation, unclearIsUnconfirmed: true) {
-            try await $0.rename(id: id, title: title, generation: generation)
+            try await $0.editDetails(id: id, details, generation: generation)
         }
     }
 

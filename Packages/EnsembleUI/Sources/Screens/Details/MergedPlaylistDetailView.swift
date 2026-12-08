@@ -9,10 +9,8 @@ public struct MergedPlaylistDetailView: View {
     let nowPlayingVM: NowPlayingViewModel
     private let displayPlaylist: DisplayPlaylist
 
-    @State private var showRenamePrompt = false
-    @State private var renamePromptText = ""
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var showDeleteConfirmation = false
-    @State private var renameTargets: [Playlist] = []
     @State private var deleteTarget: Playlist?
     @State private var editTarget: Playlist?
     @Environment(DependencyContainer.self) private var deps
@@ -78,16 +76,15 @@ public struct MergedPlaylistDetailView: View {
                         },
                         onRename: {
                             sourceMutationAction(
-                                title: "Rename Playlist",
+                                title: "Edit Details",
                                 items: viewModel.displayPlaylist.editablePlaylists,
                                 id: \.sourceScopedID,
                                 itemTitle: \.title,
                                 sourceKey: \.sourceCompositeKey,
-                                allAction: presentRenamePrompt(for:),
                                 presenter: sourceActionPresenter,
                                 deps: deps
                             ) { playlist in
-                                presentRenamePrompt(for: [playlist])
+                                detailsTarget = .source(playlist)
                             }?()
                         },
                         onEdit: {
@@ -149,18 +146,7 @@ public struct MergedPlaylistDetailView: View {
         .onChange(of: displayPlaylist) { updated in
             Task { await viewModel.updateDisplayPlaylist(updated) }
         }
-        .alert("Rename Playlist", isPresented: $showRenamePrompt) {
-            TextField("Playlist name", text: $renamePromptText)
-            Button("Cancel", role: .cancel) {
-                renameTargets = []
-            }
-            Button("Save") {
-                renamePlaylistFromPrompt()
-            }
-            .disabled(renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Choose a new playlist name for the selected source or sources.")
-        }
+        .playlistDetailsEditing($detailsTarget, renameSource: renamePlaylist(_:to:))
         .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {
                 deleteTarget = nil
@@ -198,22 +184,6 @@ public struct MergedPlaylistDetailView: View {
         Task {
             await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlists)
         }
-    }
-
-    private func renamePlaylistFromPrompt() {
-        let playlists = renameTargets
-        renameTargets = []
-        let newTitle = renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        for playlist in playlists {
-            renamePlaylist(playlist, to: newTitle)
-        }
-    }
-
-    private func presentRenamePrompt(for playlists: [Playlist]) {
-        guard let first = playlists.first else { return }
-        renameTargets = playlists
-        renamePromptText = first.title
-        showRenamePrompt = true
     }
 
     private func renamePlaylist(_ playlist: Playlist, to newTitle: String) {

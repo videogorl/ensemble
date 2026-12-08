@@ -749,6 +749,7 @@ public struct PlexPlaylist: Codable, Sendable, Identifiable {
     public let lastViewedAt: Int?
     public let lastRatedAt: Int?
     public let userRating: Double?
+    public var thumb: String? = nil
 
     public var id: String { ratingKey }
 

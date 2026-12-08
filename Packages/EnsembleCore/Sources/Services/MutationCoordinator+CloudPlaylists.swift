@@ -41,18 +41,23 @@ extension MutationCoordinator {
         return nil
     }
 
-    public func renameCloudPlaylist(
-        id: CloudPlaylistID, to title: String, service: CloudPlaylistService, generation: Int
+    public func editCloudPlaylistDetails(
+        id: CloudPlaylistID, _ details: PlaylistDetailsEdit, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return false }
+        var details = details
+        details.title = details.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        details.summary = details.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !details.title.isEmpty else { return false }
         do {
-            try await service.rename(id: id, title: title, generation: generation)
-            syncCoordinator.renameLastPlaylistTarget(id: id.playlistRowID, sourceCompositeKey: nil, title: title)
-            show(.success, CloudIcon.success, "Renamed playlist", key: "cloud-rename-\(id.scopedZoneName)")
+            try await service.editDetails(id: id, details, generation: generation)
+            syncCoordinator.renameLastPlaylistTarget(
+                id: id.playlistRowID, sourceCompositeKey: nil, title: details.title)
+            show(.success, CloudIcon.success, "Saved \(details.title)", key: "cloud-details-\(id.scopedZoneName)")
             return true
         } catch {
-            showCloudFailure("Could not rename playlist", error, playlist: id, key: "cloud-rename-error-\(id.scopedZoneName)")
+            showCloudFailure(
+                "Could not save playlist details", error, playlist: id, key: "cloud-details-error-\(id.scopedZoneName)"
+            )
             return false
         }
     }

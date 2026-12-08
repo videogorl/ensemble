@@ -90,6 +90,20 @@ extension PlexAPIClient {
         )
     }
 
+    public func setPlaylistSummary(playlistId: String, summary: String) async throws {
+        _ = try await serverRequestPUT(path: "/playlists/\(playlistId)", query: ["summary": summary])
+    }
+
+    public func uploadPlaylistPoster(playlistId: String, jpeg: Data) async throws {
+        _ = try await serverRequest(
+            method: "POST", path: "/library/metadata/\(playlistId)/posters", body: (jpeg, "image/jpeg")
+        )
+    }
+
+    public func removePlaylistPoster(playlistId: String) async throws {
+        _ = try await serverRequestDELETE(path: "/library/metadata/\(playlistId)/thumb")
+    }
+
     /// Add tracks to an existing playlist
     public func addItemsToPlaylist(playlistId: String, trackRatingKeys: [String], serverIdentifier: String) async throws {
         let uri = buildMetadataURI(serverIdentifier: serverIdentifier, ratingKeys: trackRatingKeys)

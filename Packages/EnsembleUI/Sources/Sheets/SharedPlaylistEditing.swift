@@ -39,19 +39,14 @@ private struct SharedPlaylistEditing: ViewModifier {
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
     @Environment(DependencyContainer.self) private var deps
-    @State private var newTitle = ""
 
     func body(content: Content) -> some View {
         content
-            .alert("Rename Playlist", isPresented: isPresented($renaming), presenting: renaming) { target in
-                TextField("Playlist name", text: $newTitle)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { rename(target) }
-                    .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } message: { _ in
-                Text("Choose a new playlist name.")
-            }
-            .onChange(of: renaming) { _, target in newTitle = target?.title ?? "" }
+            .playlistDetailsEditing(
+                Binding(
+                    get: { renaming.map(PlaylistDetailsTarget.shared) }, set: { if $0 == nil { renaming = nil } }
+                )
+            )
             .alert("Delete Playlist?", isPresented: isPresented($deleting), presenting: deleting) { target in
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { delete(target) }
@@ -83,15 +78,6 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     private func isPresented(_ binding: Binding<SharedPlaylistActionTarget?>) -> Binding<Bool> {
         Binding(get: { binding.wrappedValue != nil }, set: { if !$0 { binding.wrappedValue = nil } })
-    }
-
-    private func rename(_ target: SharedPlaylistActionTarget) {
-        let title = newTitle
-        Task {
-            _ = await deps.mutationCoordinator.renameCloudPlaylist(
-                id: target.id, to: title, service: deps.cloudPlaylistService, generation: target.generation
-            )
-        }
     }
 
     private func delete(_ target: SharedPlaylistActionTarget) {

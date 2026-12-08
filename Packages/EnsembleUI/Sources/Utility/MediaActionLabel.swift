@@ -87,7 +87,7 @@ struct MediaActionLabel: View {
         case .editMetadata:
             return "Edit Metadata…"
         case .rename:
-            return "Rename…"
+            return "Edit Details…"
         case .editPlaylist:
             return "Edit Playlist…"
         case .download(let isDownloaded):

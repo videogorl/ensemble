@@ -716,11 +716,13 @@ public actor PlexAPIClient {
         path: String,
         query: [String: String] = [:],
         accept: String = "application/json",
+        body: (data: Data, contentType: String)? = nil,
         retryAfterFailover: Bool = true
     ) async throws -> Data {
         let attempt = try await authorizedServerAttempt()
         do {
-            return try await performServerRequest(attempt, method: method, path: path, query: query, accept: accept)
+            return try await performServerRequest(
+                attempt, method: method, path: path, query: query, accept: accept, body: body)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -730,7 +732,8 @@ public actor PlexAPIClient {
                   serverConnection.endpoints.count > 1, shouldAttemptFailover(after: error) else { throw error }
             _ = try await attemptFailover(excluding: attempt.endpoint.url)
             let retry = try await authorizedServerAttempt()
-            return try await performServerRequest(retry, method: method, path: path, query: query, accept: accept)
+            return try await performServerRequest(
+                retry, method: method, path: path, query: query, accept: accept, body: body)
         }
     }
 
@@ -749,12 +752,17 @@ public actor PlexAPIClient {
         method: String,
         path: String,
         query: [String: String],
-        accept: String
+        accept: String,
+        body: (data: Data, contentType: String)?
     ) async throws -> Data {
-        let request = try makeServerRequest(
+        var request = try makeServerRequest(
             url: attempt.endpoint.url, token: attempt.token,
             method: method, path: path, query: query, accept: accept
         )
+        if let body {
+            request.httpBody = body.data
+            request.setValue(body.contentType, forHTTPHeaderField: "Content-Type")
+        }
         let (data, _) = try await performRequest(request)
         try await recordServerAttemptSuccess(attempt)
         return data

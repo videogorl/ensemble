@@ -1,4 +1,5 @@
 import CloudKit
+import EnsembleDomain
 import Foundation
 
 public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
@@ -148,6 +149,24 @@ public enum CloudPlaylistStoreError: Error, Equatable {
 /// Requests and cache writes share a lane. Cached reads run directly on the actor.
 /// One store reads the private database (playlists this account owns) and the shared
 /// database (playlists others shared with it) behind one account gate and one lane.
+struct CloudPlaylistCoverUpload {
+    let asset: CKAsset?
+
+    init(_ cover: PlaylistDetailsEdit.Cover) throws {
+        guard case let .set(data) = cover else {
+            asset = nil
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+        try data.write(to: url, options: .atomic)
+        asset = CKAsset(fileURL: url)
+    }
+
+    func remove() {
+        if let url = asset?.fileURL { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
 public actor CloudPlaylistStore {
     private typealias Ticket = CloudPlaylistAccountGate.Ticket
     private let gate: CloudPlaylistAccountGate
@@ -622,33 +641,42 @@ public actor CloudPlaylistStore {
         }
     }
 
-    public func rename(id: CloudPlaylistID, title: String, generation: Int) async throws {
+    public func editDetails(id: CloudPlaylistID, _ details: PlaylistDetailsEdit, generation: Int) async throws {
         try await edit(id, writing: true, generation: generation) { store, ticket, folder in
             var file = try store.editableFile(id, folder: folder, ticket: ticket)
-            guard var value = file.root?.value else { throw CloudPlaylistStoreError.notEditable }
+            guard file.root?.value != nil else { throw CloudPlaylistStoreError.notEditable }
+            let upload = try CloudPlaylistCoverUpload(details.cover)
+            defer { upload.remove() }
+            func write(_ record: CKRecord) {
+                record[CloudPlaylistRecord.Field.title] = details.title
+                record[CloudPlaylistRecord.Field.summary] = details.summary.isEmpty ? nil : details.summary
+                if let asset = upload.asset {
+                    record[CloudPlaylistRecord.Field.cover] = asset
+                } else if details.cover == .remove {
+                    record[CloudPlaylistRecord.Field.cover] = nil
+                }
+            }
+            let saved: CKRecord
             do {
-                // Any song saved under the root moves its change tag, so a cached tag is almost always stale.
                 let record = try await store.liveRoot(id, ticket: ticket)
-                record[CloudPlaylistRecord.Field.title] = title
+                write(record)
                 try await store.confirmSharedAccount(id, ticket)
-                do { _ = try await store.saveRecord(record, in: id, ticket: ticket) }
+                do { saved = try await store.saveRecord(record, in: id, ticket: ticket) }
                 catch let error as CKError where error.code == .serverRecordChanged {
                     guard let server = error.serverRecord, server.recordID == record.recordID,
-                          case let .root(serverRoot) = Self.decode(server) else { throw CloudPlaylistStoreError.notEditable }
-                    value = serverRoot
-                    server[CloudPlaylistRecord.Field.title] = title
+                        case .root = Self.decode(server)
+                    else { throw CloudPlaylistStoreError.notEditable }
+                    write(server)
                     try await store.confirmSharedAccount(id, ticket)
-                    _ = try await store.saveRecord(server, in: id, ticket: ticket)
+                    saved = try await store.saveRecord(server, in: id, ticket: ticket)
                 }
             } catch {
-                // Both change-tag conflicts are definite rejections. Keep the cached title.
                 if (error as? CKError)?.code == .serverRecordChanged { throw error }
                 try await store.repairMissing(error, id, folder: folder, ticket: ticket)
                 throw error
             }
             try await store.confirmSharedAccount(id, ticket)
-            value.title = title
-            file.root = .init(value: value)
+            try store.apply(saved, name: CloudPlaylistRecord.rootName, to: &file, folder: folder)
             store.cacheEdit(file, folder: folder, ticket: ticket)
         }
     }

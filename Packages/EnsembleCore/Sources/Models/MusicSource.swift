@@ -52,6 +52,7 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
     /// Fallback for regular cached playlists that predate item-level capability persistence.
     public let supportsRegularPlaylistMutationsByDefault: Bool
     public let playlistEditsRequireItemIdentifiers: Bool
+    public let playlistDetails: PlaylistDetailsCapabilities
     public let playlistsAreServerScoped: Bool
     public let supportsOfflineDownloads: Bool
     /// Whether provider-owned Feed items remain actionable without a matching local library row.
@@ -80,6 +81,7 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
         supportsQueuedPlaylistMutations: false,
         supportsRegularPlaylistMutationsByDefault: false,
         playlistEditsRequireItemIdentifiers: true,
+        playlistDetails: .nameOnly,
         playlistsAreServerScoped: false,
         supportsOfflineDownloads: false,
         retainsHubItemsWithoutLocalCache: false,
@@ -113,6 +115,7 @@ public extension MusicSourceType {
                 supportsQueuedPlaylistMutations: true,
                 supportsRegularPlaylistMutationsByDefault: true,
                 playlistEditsRequireItemIdentifiers: true,
+                playlistDetails: .all,
                 playlistsAreServerScoped: true,
                 supportsOfflineDownloads: true,
                 retainsHubItemsWithoutLocalCache: false,
@@ -141,6 +144,7 @@ public extension MusicSourceType {
                 supportsQueuedPlaylistMutations: false,
                 supportsRegularPlaylistMutationsByDefault: false,
                 playlistEditsRequireItemIdentifiers: false,
+                playlistDetails: .init(canEditSummary: true, canEditCover: false),
                 playlistsAreServerScoped: false,
                 supportsOfflineDownloads: false,
                 retainsHubItemsWithoutLocalCache: true,

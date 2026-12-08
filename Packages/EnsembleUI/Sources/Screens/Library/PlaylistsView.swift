@@ -79,8 +79,7 @@ public struct PlaylistsView: View {
     @State private var playlistPendingSwipeDelete: Playlist?
     @State private var playlistForEditSheet: Playlist?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
-    @State private var renamePushPlaylists: [Playlist] = []
-    @State private var renamePushPlaylistTitle = ""
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var sharedRenaming: SharedPlaylistActionTarget?
     @State private var sharedDeleting: SharedPlaylistActionTarget?
     @State private var sharedLeaving: SharedPlaylistActionTarget?
@@ -332,26 +331,7 @@ public struct PlaylistsView: View {
             .onReceive(PlaylistMutationEvent.publisher) { event in
                 handlePlaylistMutationEvent(event)
             }
-            .alert("Rename Playlist", isPresented: Binding(
-                get: { !renamePushPlaylists.isEmpty },
-                set: { if !$0 { renamePushPlaylists = [] } }
-            )) {
-                TextField("Playlist name", text: $renamePushPlaylistTitle)
-                Button("Cancel", role: .cancel) {
-                    renamePushPlaylists = []
-                }
-                Button("Save") {
-                    let playlists = renamePushPlaylists
-                    let title = renamePushPlaylistTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    renamePushPlaylists = []
-                    for playlist in playlists {
-                        renamePlaylist(playlist, to: title)
-                    }
-                }
-                .disabled(renamePushPlaylistTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } message: {
-                Text("Choose a new playlist name.")
-            }
+        .playlistDetailsEditing($detailsTarget, renameSource: renamePlaylist(_:to:))
     }
 
     private struct SourceCreateRequest: Identifiable {
@@ -801,9 +781,7 @@ public struct PlaylistsView: View {
     }
 
     private func presentRenameAlert(for playlists: [Playlist]) {
-        guard let first = playlists.first else { return }
-        renamePushPlaylistTitle = first.title
-        renamePushPlaylists = playlists
+        detailsTarget = playlists.first.map(PlaylistDetailsTarget.source)
     }
 
 }
@@ -883,8 +861,7 @@ public struct PlaylistDetailView: View {
     @State private var viewModel: PlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
 
-    @State private var showRenamePrompt = false
-    @State private var renamePromptText = ""
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var showDeleteConfirmation = false
     @State private var isEditingPlaylist: Bool
     @State private var editedItems: [PlaylistItem] = []
@@ -981,8 +958,7 @@ public struct PlaylistDetailView: View {
                                     }
                                 },
                                 onRename: {
-                                    renamePromptText = viewModel.playlist.title
-                                    showRenamePrompt = true
+                                    detailsTarget = .source(viewModel.playlist)
                                 },
                                 onEdit: {
                                     editedItems = viewModel.playlistItems
@@ -1013,16 +989,7 @@ public struct PlaylistDetailView: View {
                 )
             }
         }
-        .alert("Rename Playlist", isPresented: $showRenamePrompt) {
-            TextField("Playlist name", text: $renamePromptText)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                renamePlaylistFromPrompt()
-            }
-            .disabled(renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Choose a new playlist name.")
-        }
+        .playlistDetailsEditing($detailsTarget) { _, title in renamePlaylist(to: title) }
         .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
@@ -1116,9 +1083,7 @@ public struct PlaylistDetailView: View {
         }
     }
     
-    private func renamePlaylistFromPrompt() {
-        let newTitle = renamePromptText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !newTitle.isEmpty else { return }
+    private func renamePlaylist(to newTitle: String) {
 
         let playlistIdentity = viewModel.playlist.sourceScopedID
         guard let start = deps.mutationCoordinator.beginRename(

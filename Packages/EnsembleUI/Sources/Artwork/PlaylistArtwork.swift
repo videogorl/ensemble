@@ -1,7 +1,9 @@
 import EnsembleDesignTokens
 import EnsembleCloud
 import EnsembleCore
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Playlist Artwork
 
@@ -45,6 +47,7 @@ public struct SharedPlaylistArtwork: View {
     let isResponsive: Bool
     @Environment(DependencyContainer.self) private var deps
     @State private var covers: [Track]?
+    @State private var customCover: (url: URL, image: PlatformImage)?
 
     public init(id: CloudPlaylistID, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
         self.id = id
@@ -54,10 +57,17 @@ public struct SharedPlaylistArtwork: View {
     }
 
     public var body: some View {
+        let coverURL = deps.cloudPlaylistService.playlists.first { $0.id == id }?.coverURL
         PlaylistCoverMosaic(
             covers: covers ?? deps.cloudPlaylistResolverContext.lastCovers[id] ?? [],
+            customCover: customCover?.url == coverURL ? customCover?.image : nil,
             size: size, cornerRadius: cornerRadius, isResponsive: isResponsive
         )
+        .task(id: coverURL) {
+            guard let coverURL else { return customCover = nil }
+            let data = await Task.detached { try? Data(contentsOf: coverURL) }.value
+            customCover = data.flatMap(PlatformImage.init(data:)).map { (coverURL, $0) }
+        }
             .task(id: "\(id.playlistRowID)|\(deps.cloudPlaylistService.revision)") {
                 covers = await deps.cloudPlaylistResolverContext.covers(
                     of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
@@ -70,12 +80,13 @@ public struct SharedPlaylistArtwork: View {
 /// Four covers in a 2×2 grid, one cover, or the Shared Playlist icon when there are none.
 struct PlaylistCoverMosaic: View {
     let covers: [Track]
+    var customCover: PlatformImage?
     let size: ArtworkSize
     let cornerRadius: CGFloat
     let isResponsive: Bool
 
     var body: some View {
-        if covers.count < 4, let cover = covers.first {
+        if customCover == nil, covers.count < 4, let cover = covers.first {
             ArtworkView(track: cover, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
         } else if isResponsive {
             GeometryReader { proxy in
@@ -95,7 +106,9 @@ struct PlaylistCoverMosaic: View {
 
     @ViewBuilder
     private var tiles: some View {
-        if covers.count >= 4 {
+        if let customCover {
+            ResolvedArtworkImageView(image: customCover)
+        } else if covers.count >= 4 {
             VStack(spacing: 0) {
                 ForEach(0..<2, id: \.self) { row in
                     HStack(spacing: 0) {
@@ -108,6 +121,30 @@ struct PlaylistCoverMosaic: View {
         } else {
             ResolvedArtworkImageView(image: nil, placeholderSystemName: EnsembleDesign.Icon.sharedPlaylist)
         }
+    }
+}
+
+enum PlaylistCoverImage {
+    nonisolated static func jpeg(from data: Data, maxPixelSize: Int) -> Data? {
+        let options =
+            [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            ] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        else { return nil }
+        return jpeg(image)
+    }
+
+    nonisolated static func jpeg(_ image: CGImage) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(
+            destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 }
 

@@ -1,4 +1,5 @@
 import CloudKit
+import EnsembleDomain
 import XCTest
 @testable import EnsembleCloud
 
@@ -296,7 +297,8 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 XCTAssertEqual(fixture.index.zones[zone.key]?.token, Fixture.zoneToken)
             case .renameConflict, .renameConflictRejected, .renameConflictMissing, .renameSaveFails:
                 do {
-                    try await store.rename(id: zone, title: "Renamed", generation: generation)
+                    try await store.editDetails(
+                        id: zone, PlaylistDetailsEdit(title: "Renamed", summary: ""), generation: generation)
                     XCTAssertFalse([.renameConflictMissing, .renameConflictRejected].contains(scenario))
                 } catch {
                     if scenario == .renameConflictRejected {
@@ -353,7 +355,10 @@ final class CloudPlaylistStoreTests: XCTestCase {
             case .accountChangeDuringModify:
                 let file = fixture.file(zone)
                 let index = fixture.index
-                let edit = Task { try await store.rename(id: zone, title: "New", generation: generation) }
+                let edit = Task {
+                    try await store.editDetails(
+                        id: zone, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation)
+                }
                 await fulfillment(of: [modifying], timeout: 5)
                 store.accountDidChange()
                 await request.resume()
@@ -816,7 +821,10 @@ extension CloudPlaylistStoreTests {
             let generation = await store.summaries().generation
             let edits: [() async throws -> Void] = [
                 { _ = try await store.add([CloudPlaylistItem(addedAt: Date(), title: "Song")], to: id, generation: generation) },
-                { try await store.rename(id: id, title: "New", generation: generation) },
+                {
+                    try await store.editDetails(
+                        id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation)
+                },
                 { _ = try await store.remove(["00000000-0000-0000-0000-0000000000AA"], from: id, generation: generation) },
             ]
             if writable {
@@ -882,7 +890,11 @@ extension CloudPlaylistStoreTests {
                 let result = try await store.remove([itemName], from: id, generation: generation)
                 XCTAssertEqual([result.failed, result.unknown, result.removed.count], [1, 0, 0], "\(edit)")
             case .rename:
-                do { try await store.rename(id: id, title: "New", generation: generation); XCTFail("Rename accepted") }
+                do {
+                    try await store.editDetails(
+                        id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation);
+                    XCTFail("Rename accepted")
+                }
                 catch { XCTAssertEqual((error as? CKError)?.code, .permissionFailure) }
             }
             XCTAssertEqual(fixture.sharedIndex.work[id.key], .fetch, "\(edit)")
@@ -1087,7 +1099,8 @@ extension CloudPlaylistStoreTests {
             }
             let store = fixture.store(account, shared: shared)
             do {
-                try await store.rename(id: id, title: "New", generation: store.accountGeneration)
+                try await store.editDetails(
+                    id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: store.accountGeneration)
                 XCTFail("Rename succeeded under a different account")
             } catch {
                 XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
@@ -1390,6 +1403,54 @@ extension CloudPlaylistStoreTests {
 
 #if DEBUG
 extension CloudPlaylistStoreTests {
+    func testDetailsReachAParticipantAndATitleOnlySaveKeepsThem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cloud = CloudPlaylistMemoryCloud(user: "_a")
+        let store = cloud.makeStore(directory: directory) { true }
+        func open(as user: String) async throws -> CloudPlaylistSummary? {
+            await cloud.switchUser(user)
+            _ = try await store.checkAccount()
+            _ = try await store.fetch()
+            return await store.summaries().value.first
+        }
+        let cover = Data("cover".utf8)
+
+        let id = await cloud.seed(
+            user: "_a", title: "Mix", items: [CloudPlaylistItem(addedAt: Date(), title: "Song")])
+        await cloud.share(title: "Mix", with: "_b", access: .edit)
+        _ = try await open(as: "_a")
+        try await store.editDetails(
+            id: id, PlaylistDetailsEdit(title: "Mix", summary: "For the road", cover: .set(cover)),
+            generation: await store.summaries().generation
+        )
+
+        let joinedSummary = try await open(as: "_b")
+        let joined = try XCTUnwrap(joinedSummary)
+        XCTAssertEqual(joined.summary, "For the road")
+        XCTAssertEqual(try joined.coverURL.map { try Data(contentsOf: $0) }, cover)
+
+        let shared = cloud.transport(shared: true)
+        let live = try await shared.record(joined.id.rootID)
+        live[CloudPlaylistRecord.Field.title] = "Older build rename"
+        _ = try await shared.modify([live], [], true)
+        let renamedSummary = try await open(as: "_b")
+        let renamed = try XCTUnwrap(renamedSummary)
+        XCTAssertEqual(renamed.title, "Older build rename")
+        XCTAssertEqual(renamed.summary, "For the road")
+        XCTAssertEqual(try renamed.coverURL.map { try Data(contentsOf: $0) }, cover)
+
+        try await store.editDetails(
+            id: joined.id, PlaylistDetailsEdit(title: "Mix", summary: "", cover: .remove),
+            generation: await store.summaries().generation
+        )
+        let clearedSummary = await store.summaries().value.first
+        let cleared = try XCTUnwrap(clearedSummary)
+        XCTAssertNil(cleared.summary)
+        XCTAssertNil(cleared.coverURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(renamed.coverURL).path))
+    }
+
     /// The Debug stand-in for two people: one store, switching users like an account change.
     func testTheMemoryCloudSharesAPlaylistBetweenTwoUsers() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1445,7 +1506,9 @@ extension CloudPlaylistStoreTests {
         // A song saved under the root moves the root's change tag. A rename still saves, from a fresh read.
         try await cloud.add(user: "_a", to: "Mix", items: [song])
         let joinedID = try XCTUnwrap(rejoined.first).id
-        try await store.rename(id: joinedID, title: "Renamed", generation: await store.summaries().generation)
+        try await store.editDetails(
+            id: joinedID, PlaylistDetailsEdit(title: "Renamed", summary: ""),
+            generation: await store.summaries().generation)
         let renamed = await store.playlist(id: joinedID).value?.summary.title
         XCTAssertEqual(renamed, "Renamed")
 
