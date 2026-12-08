@@ -87,6 +87,15 @@ struct CloudPlaylistDetailView: View {
                 configuration: DetailConfiguration(
                     menu: .cloud(CloudDetailMenuActions(
                         pinID: viewModel.playlistID.playlistRowID,
+                            rating: MediaRatingControl(
+                                playlists: [
+                                    Playlist(
+                                        id: viewModel.playlistID.playlistRowID, key: Playlist.cloudPlaylistKey,
+                                        title: viewModel.title
+                                    )
+                                ],
+                                deps: deps
+                            ),
                         onPlayNext: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playNext) },
                         onPlayLast: { nowPlayingVM.playSharedPlaylist(viewModel, action: .playLast) },
                         onAddToPlaylist: {

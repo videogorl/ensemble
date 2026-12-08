@@ -231,6 +231,7 @@ struct SharedPlaylistActionsMenu: View {
             let hiddenIdentity = HiddenMediaIdentity(playlist)
             let isHidden = hiddenIdentity.map(deps.hiddenMediaStore.snapshot.contains) ?? false
             SwiftUIMediaMenuRenderer(
+                rating: MediaRatingControl(playlists: [playlist], deps: deps),
                 sections: MediaMenuCatalog.sections(
                     for: .playlist(isSmart: false),
                     context: .library,
