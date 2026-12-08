@@ -33,6 +33,9 @@ public enum CloudPlaylistRecord {
         static let schemaVersion = "schemaVersion"
         static let title = "title"
         static let createdAt = "createdAt"
+        static let summary = "summary"
+        static let cover = "cover"
+        static let position = "position"
         static let addedAt = "addedAt"
         static let artist = "artist"
         static let album = "album"
@@ -61,7 +64,8 @@ public enum CloudPlaylistRecord {
             guard version != nil,
                   let title = field(Field.title) as? String,
                   let createdAt = field(Field.createdAt) as? Date else { return .unreadable(.malformed) }
-            return .root(CloudPlaylistRoot(title: title, createdAt: createdAt))
+            return .root(
+                CloudPlaylistRoot(title: title, createdAt: createdAt, summary: field(Field.summary) as? String))
         case itemType:
             guard version != nil,
                   let addedAt = field(Field.addedAt) as? Date,
@@ -77,7 +81,8 @@ public enum CloudPlaylistRecord {
                 plexServerID: field(Field.plexServerID) as? String,
                 plexRatingKey: field(Field.plexRatingKey) as? String,
                 appleCatalogID: field(Field.appleCatalogID) as? String,
-                appleLibraryID: field(Field.appleLibraryID) as? String
+                    appleLibraryID: field(Field.appleLibraryID) as? String,
+                    position: field(Field.position) as? Double
             ))
         default:
             return .foreign
@@ -86,7 +91,11 @@ public enum CloudPlaylistRecord {
 
     /// The fields an edit writes, keyed by field name. Nil values are left out.
     static func fields(of root: CloudPlaylistRoot) -> [String: any Sendable] {
-        [Field.schemaVersion: schemaVersion, Field.title: root.title, Field.createdAt: root.createdAt]
+        var fields: [String: any Sendable] = [
+            Field.schemaVersion: schemaVersion, Field.title: root.title, Field.createdAt: root.createdAt,
+        ]
+        if let summary = root.summary { fields[Field.summary] = summary }
+        return fields
     }
 
     static func fields(of item: CloudPlaylistItem) -> [String: any Sendable] {
@@ -100,6 +109,7 @@ public enum CloudPlaylistRecord {
             Field.plexRatingKey: item.plexRatingKey,
             Field.appleCatalogID: item.appleCatalogID,
             Field.appleLibraryID: item.appleLibraryID,
+            Field.position: item.position
         ]
         var fields: [String: any Sendable] = [
             Field.schemaVersion: schemaVersion, Field.addedAt: item.addedAt, Field.title: item.title,
@@ -113,10 +123,12 @@ public enum CloudPlaylistRecord {
 public struct CloudPlaylistRoot: Codable, Equatable, Sendable {
     public var title: String
     public var createdAt: Date
+    public var summary: String?
 
-    public init(title: String, createdAt: Date) {
+    public init(title: String, createdAt: Date, summary: String? = nil) {
         self.title = title
         self.createdAt = createdAt
+        self.summary = summary
     }
 }
 
@@ -135,12 +147,13 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
     public var plexRatingKey: String?
     public var appleCatalogID: String?
     public var appleLibraryID: String?
+    public var position: Double?
 
     public init(
         addedAt: Date, title: String, artist: String? = nil, album: String? = nil,
         trackNumber: Int? = nil, discNumber: Int? = nil, durationMs: Int64? = nil,
         plexServerID: String? = nil, plexRatingKey: String? = nil,
-        appleCatalogID: String? = nil, appleLibraryID: String? = nil
+        appleCatalogID: String? = nil, appleLibraryID: String? = nil, position: Double? = nil
     ) {
         self.addedAt = addedAt
         self.title = title
@@ -153,6 +166,7 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
         self.plexRatingKey = plexRatingKey
         self.appleCatalogID = appleCatalogID
         self.appleLibraryID = appleLibraryID
+        self.position = position
     }
 
     /// One add gives its songs times 1 ms apart, so they keep their order.

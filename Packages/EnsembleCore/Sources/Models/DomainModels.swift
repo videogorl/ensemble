@@ -901,7 +901,8 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     public init?(cloudPlaylist summary: CloudPlaylistSummary) {
         self.init(
             id: summary.id.playlistRowID, key: Self.cloudPlaylistKey,
-            title: summary.title ?? "Shared Playlist", trackCount: summary.itemCount, duration: summary.duration,
+            title: summary.title ?? "Shared Playlist", summary: summary.summary, trackCount: summary.itemCount,
+            duration: summary.duration,
             dateAdded: summary.createdAt, dateModified: summary.modifiedAt
         )
     }

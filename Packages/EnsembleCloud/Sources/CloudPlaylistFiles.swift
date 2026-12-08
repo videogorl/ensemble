@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Shared Playlists' local JSON files: `account.json` at the root, then one folder per
@@ -44,11 +45,36 @@ struct CloudPlaylistFiles: Sendable {
     func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
         guard let id = file.id else { throw CocoaError(.fileWriteInvalidFileName) }
         try save(file, to: fileURL(id, folder: folder))
+        removeCovers(id, folder: folder, keeping: file.cover)
     }
 
     /// Only for an authorized deletion: a zone deleted in iCloud, left, or confirmed here.
     func removeFile(_ id: CloudPlaylistID, folder: String) throws {
         try remove(fileURL(id, folder: folder))
+        removeCovers(id, folder: folder, keeping: nil)
+    }
+
+    func saveCover(_ data: Data, _ id: CloudPlaylistID, folder: String) throws -> String {
+        let name = "\(id.zoneName)-\(SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()).jpg"
+        let url = coverURL(name, id, folder: folder)
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+        return name
+    }
+
+    func coverURL(_ name: String, _ id: CloudPlaylistID, folder: String) -> URL {
+        fileURL(id, folder: folder).deletingLastPathComponent().appendingPathComponent(name)
+    }
+
+    private func removeCovers(_ id: CloudPlaylistID, folder: String, keeping kept: String?) {
+        let parent = fileURL(id, folder: folder).deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name != kept && name.hasPrefix(id.zoneName + "-") && name.hasSuffix(".jpg") {
+            try? FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+        }
     }
 
     private func remove(_ url: URL) throws {

@@ -450,6 +450,7 @@ public actor CloudPlaylistMemoryCloud {
             case let value as String: record[key] = value
             case let value as Date: record[key] = value
             case let value as Int64: record[key] = value
+                case let value as Double: record[key] = value
             default: break
             }
         }

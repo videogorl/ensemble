@@ -11,6 +11,9 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
     public let createdAt: Date?
     public let modifiedAt: Date?
     public let duration: TimeInterval
+    public let summary: String?
+    let cover: String?
+    public internal(set) var coverURL: URL?
     let share: CloudPlaylistShareInfo?
 
     /// The owner for a private playlist. For a joined one, as the share reports it for this
@@ -34,7 +37,8 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
 
     init(
         id: CloudPlaylistID, title: String?, itemCount: Int, isNewerSchema: Bool, share: CloudPlaylistShareInfo?,
-        createdAt: Date? = nil, modifiedAt: Date? = nil, duration: TimeInterval = 0
+        createdAt: Date? = nil, summary: String? = nil, cover: String? = nil, modifiedAt: Date? = nil,
+        duration: TimeInterval = 0
     ) {
         self.id = id
         self.title = title
@@ -44,11 +48,13 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
         self.createdAt = createdAt
         self.modifiedAt = modifiedAt
         self.duration = duration
+        self.summary = summary
+        self.cover = cover
     }
 
     // Stage 1 wrote `zoneName` and no owner or share; those files still decode.
     private enum CodingKeys: String, CodingKey {
-        case zoneName, owner, title, itemCount, isNewerSchema, share, createdAt, modifiedAt, duration
+        case zoneName, owner, title, itemCount, isNewerSchema, share, createdAt, modifiedAt, duration, summary, cover
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,6 +71,8 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
         createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
         modifiedAt = try values.decodeIfPresent(Date.self, forKey: .modifiedAt)
         duration = try values.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
+        summary = try values.decodeIfPresent(String.self, forKey: .summary)
+        cover = try values.decodeIfPresent(String.self, forKey: .cover)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -78,6 +86,8 @@ public struct CloudPlaylistSummary: Codable, Equatable, Sendable {
         try values.encodeIfPresent(createdAt, forKey: .createdAt)
         try values.encodeIfPresent(modifiedAt, forKey: .modifiedAt)
         try values.encode(duration, forKey: .duration)
+        try values.encodeIfPresent(summary, forKey: .summary)
+        try values.encodeIfPresent(cover, forKey: .cover)
     }
 }
 
@@ -279,8 +289,10 @@ public actor CloudPlaylistStore {
                 let index = loadIndex(folder, database)
                 return index.zones.filter { index.work[$0.key] != .delete }.values.map { zone in
                     // An entry saved before the dates were kept takes them from its file until its next save.
-                    guard zone.summary.createdAt == nil, !zone.summary.isNewerSchema else { return zone.summary }
-                    return files.loadFile(zone.summary.id, folder: folder)?.summary ?? zone.summary
+                        guard zone.summary.createdAt == nil, !zone.summary.isNewerSchema else {
+                            return served(zone.summary, folder)
+                        }
+                        return served(files.loadFile(zone.summary.id, folder: folder)?.summary ?? zone.summary, folder)
                 }
             }
                 .sorted { ($0.id.zoneName, $0.id.owner ?? "") < ($1.id.zoneName, $1.id.owner ?? "") }
@@ -302,10 +314,26 @@ public actor CloudPlaylistStore {
             }
             return read(nil, fallback: nil, ticket: ticket)
         }
-        let items = file.items.sorted {
-            $0.value.addedAt == $1.value.addedAt ? $0.key < $1.key : $0.value.addedAt < $1.value.addedAt
-        }.map { CloudPlaylistSnapshot.Item(recordName: $0.key, value: $0.value) }
-        return read(CloudPlaylistSnapshot(summary: summary, items: items), fallback: nil, ticket: ticket)
+        let items = Self.ordered(file.items).map { CloudPlaylistSnapshot.Item(recordName: $0.key, value: $0.value) }
+        return read(
+            CloudPlaylistSnapshot(summary: served(summary, folder), items: items), fallback: nil, ticket: ticket)
+    }
+
+    static func ordered(_ items: [String: CloudPlaylistItem]) -> [(key: String, value: CloudPlaylistItem)] {
+        items.sorted { a, b in
+            switch (a.value.position, b.value.position) {
+            case let (x?, y?) where x != y: return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return (a.value.addedAt, a.key) < (b.value.addedAt, b.key)
+            }
+        }
+    }
+
+    private func served(_ summary: CloudPlaylistSummary, _ folder: String) -> CloudPlaylistSummary {
+        var summary = summary
+        summary.coverURL = summary.cover.map { files.coverURL($0, summary.id, folder: folder) }
+        return summary
     }
 
     private func read<T: Sendable>(_ value: T, fallback: T, ticket: Ticket) -> CloudPlaylistRead<T> {
@@ -463,7 +491,7 @@ public actor CloudPlaylistStore {
                         shares[recordID] = page.shares[recordID] ?? CloudPlaylistTransport.shareInfo(record)
                     case let .success(record) where isPlaylistRecord:
                         if recordID == id.rootID { shareID = record.share?.recordID }
-                        Self.apply(record, name: name, to: &file)
+                        try apply(record, name: name, to: &file, folder: folder)
                     case let .failure(error):
                         shares[recordID] = nil
                         errors[recordID] = error
@@ -588,7 +616,7 @@ public actor CloudPlaylistStore {
                 return .unknown
             }
             var file = CloudPlaylistFile(id)
-            Self.apply(saved, name: CloudPlaylistRecord.rootName, to: &file)
+            try store.apply(saved, name: CloudPlaylistRecord.rootName, to: &file, folder: folder)
             store.cacheEdit(file, folder: folder, ticket: ticket)
             return .saved(id)
         }
@@ -715,7 +743,9 @@ public actor CloudPlaylistStore {
                 // A device can delete the root between preflight and the add. Keep orphans out of the cache.
                 _ = try await liveRoot(id, ticket: ticket)
                 try await confirmSharedAccount(id, ticket)
-                for record in confirmed { Self.apply(record, name: record.recordID.recordName, to: &file) }
+                for record in confirmed {
+                    try apply(record, name: record.recordID.recordName, to: &file, folder: folder)
+                }
                 cacheEdit(file, folder: folder, ticket: ticket)
             } catch {
                 try requireCurrent(ticket.generation)
@@ -1165,8 +1195,13 @@ public actor CloudPlaylistStore {
         CloudPlaylistRecord.decode(name: record.recordID.recordName, type: record.recordType) { record.object(forKey: $0) }
     }
 
-    private static func apply(_ record: CKRecord, name: String, to file: inout CloudPlaylistFile) {
-        file.apply(decode(record), name: name)
+    private func apply(_ record: CKRecord, name: String, to file: inout CloudPlaylistFile, folder: String) throws {
+        let decoded = Self.decode(record)
+        file.apply(decoded, name: name)
+        if case .root = decoded, let id = file.id {
+            let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset
+            file.cover = try asset?.fileURL.map { try files.saveCover(Data(contentsOf: $0), id, folder: folder) }
+        }
         if let date = record.modificationDate, date > file.modifiedAt ?? .distantPast { file.modifiedAt = date }
     }
 
@@ -1184,6 +1219,7 @@ public actor CloudPlaylistStore {
             case let value as String: record[key] = value
             case let value as Date: record[key] = value
             case let value as Int64: record[key] = value
+            case let value as Double: record[key] = value
             default: break
             }
         }
