@@ -915,10 +915,21 @@ public actor CloudPlaylistStore {
         }
     }
 
+    public nonisolated func playlistID(sharedBy metadata: CKShare.Metadata) -> CloudPlaylistID? {
+        guard containerIdentifier == nil || metadata.containerIdentifier == containerIdentifier,
+            let root = metadata.hierarchicalRootRecordID
+        else { return nil }
+        return Self.playlistID(root: root, role: metadata.participantRole)
+    }
+
+    static func playlistID(root: CKRecord.ID, role: CKShare.ParticipantRole) -> CloudPlaylistID? {
+        guard root.recordName == CloudPlaylistRecord.rootName else { return nil }
+        return CloudPlaylistID(zoneID: root.zoneID, database: role == .owner ? .private : .shared)
+    }
+
     /// Joins the playlist a share link names, then reads the shared database so it is cached.
     public func accept(_ metadata: CKShare.Metadata, generation: Int) async throws -> CloudPlaylistID {
-        guard containerIdentifier == nil || metadata.containerIdentifier == containerIdentifier,
-              let root = metadata.hierarchicalRootRecordID
+        guard playlistID(sharedBy: metadata) != nil, let root = metadata.hierarchicalRootRecordID
         else { throw CloudPlaylistStoreError.notAPlaylistZone }
         let transport = privateTransport
         return try await accept(
@@ -932,9 +943,7 @@ public actor CloudPlaylistStore {
         root: CKRecord.ID, role: CKShare.ParticipantRole, status: CKShare.ParticipantAcceptanceStatus,
         owner: String? = nil, generation: Int, accepting: @escaping @Sendable () async throws -> Void
     ) async throws -> CloudPlaylistID {
-        guard root.recordName == CloudPlaylistRecord.rootName,
-              let id = CloudPlaylistID(zoneID: root.zoneID, database: role == .owner ? .private : .shared)
-        else { throw CloudPlaylistStoreError.notAPlaylistZone }
+        guard let id = Self.playlistID(root: root, role: role) else { throw CloudPlaylistStoreError.notAPlaylistZone }
         if status == .removed { throw CloudPlaylistStoreError.playlistMissing }
         return try await edit(generation: generation) { store, ticket, folder in
             if id.isOwned {

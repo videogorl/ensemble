@@ -209,9 +209,7 @@ public final class HomeViewModel {
     /// Places Shared with You third unless a saved Feed order already positions it.
     private func withSharedWithYou(_ hubs: [Hub]) -> [Hub] {
         let isVisible = visibleItemFilter()
-        sharedWithYouEntries = (sharedWithYou?.entries ?? []).compactMap {
-            $0.keeping($0.displayItem.items.filter(isVisible))
-        }
+        sharedWithYouEntries = (sharedWithYou?.entries ?? []).compactMap { $0.keeping(isVisible) }
         return Self.inserting(
             SharedWithYouStore.hub(for: sharedWithYouEntries),
             into: hubs,

@@ -1,3 +1,4 @@
+import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 #if canImport(SharedWithYou)
@@ -28,14 +29,19 @@ struct SharedWithYouSection: View {
                 LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-                            HubItemCard(
-                                displayItem: entry.displayItem,
-                                nowPlayingVM: nowPlayingVM,
-                                navigationCoordinator: navigationCoordinator,
-                                includesHidden: false,
-                                playlistActionRequest: $playlistActionRequest,
-                                libraryItemInfoRequest: $libraryItemInfoRequest
-                            )
+                            switch entry.content {
+                            case let .library(displayItem):
+                                HubItemCard(
+                                    displayItem: displayItem,
+                                    nowPlayingVM: nowPlayingVM,
+                                    navigationCoordinator: navigationCoordinator,
+                                    includesHidden: false,
+                                    playlistActionRequest: $playlistActionRequest,
+                                    libraryItemInfoRequest: $libraryItemInfoRequest
+                                )
+                            case let .sharedPlaylist(invitation):
+                                SharedPlaylistInvitationCard(invitation: invitation)
+                            }
                             #if canImport(SharedWithYou)
                             if let highlight = entry.highlight {
                                 SharedWithYouAttribution(highlight: highlight)
@@ -48,6 +54,50 @@ struct SharedWithYouSection: View {
                 .padding(.horizontal)
             }
         }
+    }
+}
+
+private struct SharedPlaylistInvitationCard: View {
+    let invitation: SharedPlaylistInvitation
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+
+    var body: some View {
+        if invitation.isAccepted {
+            navigationCoordinator.routeLink(to: .cloudPlaylist(id: invitation.playlistID)) {
+                content(subtitle: invitation.ownerName)
+            }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                guard let metadata = invitation.metadata else { return }
+                Task { await deps.joinSharedPlaylist(metadata) }
+            } label: {
+                content(subtitle: "Invitation")
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Joins this Shared Playlist")
+        }
+    }
+
+    private func content(subtitle: String?) -> some View {
+        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
+            SharedPlaylistArtwork(id: invitation.playlistID, size: .thumbnail, isResponsive: true)
+            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
+                Text(invitation.title ?? "Shared Playlist")
+                    .font(EnsembleDesign.Typography.cardTitle)
+                    .lineLimit(2)
+                    .foregroundColor(EnsembleDesign.Color.primaryText)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(EnsembleDesign.Typography.cardSubtitle)
+                        .foregroundColor(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

@@ -1773,3 +1773,20 @@ with fixture or real-but-empty downloads. Still owed on the iPhone 16 Pro:
   server names, and their sizes roughly add up to the Downloads row (that row measures the folder, the library rows add
   up the size recorded for each download).
 - The storage numbers settle without a visible stall on a large library (sizes are read when the screen opens).
+
+## Shared Playlist invitations in Shared with You (`feat/playlist-parity-invites`, 2026-12-08)
+
+Built and unit-tested; the simulator can show the card only from the Debug stand-in
+(`ENSEMBLE_AUTOMATION_SHARED_PLAYLIST_INVITATION`), which cannot be joined. Needs two iCloud accounts (the iPhone SE
+has the second one) and Ensemble turned on in Settings › Apps › Messages › Shared with You on the receiving device:
+
+- Mac (owner, Felicity's account): share a "ZZ Test Invite" Shared Playlist to the SE's account by choosing Messages in
+  the share sheet. On the SE, Feed › Shared with You shows a card titled "ZZ Test Invite" with "Invitation" under it
+  and the "From …" pill; the session log has `SHARED_WITH_YOU: … invitations=1`.
+- Tap the card: the "Joining …" toast shows, then the playlist opens, and after the refresh the card loses
+  "Invitation" and shows the owner's name; tapping it again opens the playlist without joining.
+- Repeat from the iPhone's sharing sheet (UICloudSharingController › Messages) and record whether the SE gets a card,
+  since the SDK documents collaboration highlights only for shares sent through the share sheet.
+- Send the same link by Mail and as a pasted plain link in Messages; record whether either produces a card.
+- Owner stops sharing: the card disappears on the SE once Shared with You drops the highlight, or the metadata fetch
+  fails; nothing local is removed.
