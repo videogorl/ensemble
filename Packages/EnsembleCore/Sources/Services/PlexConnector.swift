@@ -199,14 +199,12 @@ public final class PlexConnector:
         try await apiClient.renamePlaylist(playlistId: playlistID, newTitle: title)
     }
 
-    public func editPlaylistDetails(_ playlistID: String, summary: String?, cover: PlaylistDetailsEdit.Cover)
-        async throws
-    {
-        if let summary {
+    public func editPlaylistDetails(_ playlistID: String, _ edit: PlaylistDetailsEdit) async throws {
+        if let summary = edit.summary {
             try await apiClient.setPlaylistSummary(playlistId: playlistID, summary: summary)
         }
-        switch cover {
-        case .keep: break
+        switch edit.cover {
+        case nil: break
         case let .set(jpeg): try await apiClient.uploadPlaylistPoster(playlistId: playlistID, jpeg: jpeg)
         case .remove: try await apiClient.removePlaylistPoster(playlistId: playlistID)
         }

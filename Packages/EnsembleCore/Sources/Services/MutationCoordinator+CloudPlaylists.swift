@@ -42,17 +42,18 @@ extension MutationCoordinator {
     }
 
     public func editCloudPlaylistDetails(
-        id: CloudPlaylistID, _ details: PlaylistDetailsEdit, service: CloudPlaylistService, generation: Int
+        id: CloudPlaylistID, title: String, _ details: PlaylistDetailsEdit, service: CloudPlaylistService,
+        generation: Int
     ) async -> Bool {
-        var details = details
-        details.title = details.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        details.summary = details.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !details.title.isEmpty else { return false }
         do {
             try await service.editDetails(id: id, details, generation: generation)
-            syncCoordinator.renameLastPlaylistTarget(
-                id: id.playlistRowID, sourceCompositeKey: nil, title: details.title)
-            show(.success, CloudIcon.success, "Saved \(details.title)", key: "cloud-details-\(id.scopedZoneName)")
+            if let renamed = details.title {
+                syncCoordinator.renameLastPlaylistTarget(id: id.playlistRowID, sourceCompositeKey: nil, title: renamed)
+            }
+            show(
+                .success, CloudIcon.success, "Saved \(details.title ?? title)",
+                key: "cloud-details-\(id.scopedZoneName)"
+            )
             return true
         } catch {
             showCloudFailure(

@@ -1218,9 +1218,7 @@ public final class SyncCoordinator {
         }
     }
 
-    public func editPlaylistDetails(_ playlist: Playlist, summary: String?, cover: PlaylistDetailsEdit.Cover)
-        async throws
-    {
+    public func editPlaylistDetails(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) async throws {
         guard playlist.supportsPlaylistEditing, !playlist.isSmart else {
             throw PlaylistMutationError.smartPlaylistReadOnly
         }
@@ -1232,7 +1230,7 @@ public final class SyncCoordinator {
         defer { finishSourcePersistenceOperation(persistenceOperation) }
 
         let provider = try playlistMutationProvider(for: sourceKey)
-        try await provider.capability.editPlaylistDetails(playlist.id, summary: summary, cover: cover)
+        try await provider.capability.editPlaylistDetails(playlist.id, edit)
         await refreshProviderPlaylists(
             provider.provider, sourceKey: sourceKey, persistenceOperation: persistenceOperation)
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else {

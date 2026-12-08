@@ -483,12 +483,10 @@ public final class MutationCoordinator {
     }
 
     /// Siri and Shortcuts list playlists from the shared media index, so a local playlist change rebuilds it.
-    public func editPlaylistDetails(_ playlist: Playlist, summary: String?, cover: PlaylistDetailsEdit.Cover)
-        async throws
-    {
+    public func editPlaylistDetails(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) async throws {
         _ = try requireSourceKey(for: playlist)
         if syncCoordinator.isOffline { throw MutationError.unavailableOffline("Edit playlist details") }
-        try await syncCoordinator.editPlaylistDetails(playlist, summary: summary, cover: cover)
+        try await syncCoordinator.editPlaylistDetails(playlist, edit)
         playlistCatalogChanged()
     }
 

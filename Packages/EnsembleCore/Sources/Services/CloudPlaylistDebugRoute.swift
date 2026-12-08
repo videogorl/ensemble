@@ -181,11 +181,8 @@ public enum CloudPlaylistDebugRoute {
             }
         case .rename:
             let generation = try await requireTestPlaylist(id, service: service)
-            let summary = service.playlists.first { $0.id == id }?.summary ?? ""
             try await service.editDetails(
-                id: id!, PlaylistDetailsEdit(title: testTitle(query["title"]), summary: summary),
-                generation: generation
-            )
+                id: id!, PlaylistDetailsEdit(title: testTitle(query["title"])), generation: generation)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG renamed a playlist")
         case .add:
             let generation = try await requireTestPlaylist(id, service: service)

@@ -25,10 +25,12 @@ struct PlaylistDetailsSheet: View {
     let hasCustomCover: Bool
     let artwork: AnyView
     let onSave: (PlaylistDetailsEdit) -> Void
+    private let originalTitle: String
+    private let originalSummary: String
 
     @State private var name: String
     @State private var summary: String
-    @State private var cover: PlaylistDetailsEdit.Cover = .keep
+    @State private var cover: PlaylistDetailsEdit.Cover?
     @State private var isPreparingCover = false
     #if os(iOS) || os(macOS)
     @State private var photo: PhotosPickerItem?
@@ -41,6 +43,8 @@ struct PlaylistDetailsSheet: View {
     ) {
         _name = State(initialValue: title)
         _summary = State(initialValue: summary)
+        originalTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        originalSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         self.capabilities = capabilities
         self.hasCustomCover = hasCustomCover
         self.artwork = artwork
@@ -77,13 +81,23 @@ struct PlaylistDetailsSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    onSave(PlaylistDetailsEdit(title: name, summary: summary, cover: cover))
+                    if !changes.isEmpty { onSave(changes) }
                     dismiss()
                 }
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPreparingCover)
                 .accessibilityIdentifier("playlistDetails.save")
             }
         }
+    }
+
+    private var changes: PlaylistDetailsEdit {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PlaylistDetailsEdit(
+            title: title == originalTitle ? nil : title,
+            summary: capabilities.canEditSummary && summary != originalSummary ? summary : nil,
+            cover: capabilities.canEditCover ? cover : nil
+        )
     }
 
     #if os(iOS) || os(macOS)
@@ -111,9 +125,9 @@ struct PlaylistDetailsSheet: View {
                     prepareCover { try Data(contentsOf: url) }
                 }
             }
-            if hasCustomCover || cover != .keep {
+            if hasCustomCover || cover != nil {
                 Button("Use Generated Cover", role: .destructive) {
-                    cover = hasCustomCover ? .remove : .keep
+                    cover = hasCustomCover ? .remove : nil
                 }
                 .disabled(cover == .remove)
             }
@@ -127,7 +141,7 @@ struct PlaylistDetailsSheet: View {
             ResolvedArtworkImageView(image: PlatformImage(data: data))
         case .remove:
             ResolvedArtworkImageView(image: nil, placeholderSystemName: EnsembleDesign.Icon.sharedPlaylist)
-        case .keep:
+        case nil:
             artwork
         }
     }
@@ -198,7 +212,8 @@ private struct PlaylistDetailsEditing: ViewModifier {
             ) { edit in
                 Task {
                     _ = await deps.mutationCoordinator.editCloudPlaylistDetails(
-                        id: shared.id, edit, service: deps.cloudPlaylistService, generation: shared.generation
+                        id: shared.id, title: shared.title, edit, service: deps.cloudPlaylistService,
+                        generation: shared.generation
                     )
                 }
             }
@@ -206,24 +221,19 @@ private struct PlaylistDetailsEditing: ViewModifier {
     }
 
     private func save(_ playlist: Playlist, _ edit: PlaylistDetailsEdit) {
-        let title = edit.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let summary = edit.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        let capabilities = playlist.detailsCapabilities
-        let summaryChange = capabilities.canEditSummary && summary != (playlist.summary ?? "") ? summary : nil
-        let cover = capabilities.canEditCover ? edit.cover : .keep
-        let renames = !title.isEmpty && title != playlist.title
+        var details = edit
+        details.title = nil
         Task {
-            if summaryChange != nil || cover != .keep {
+            if !details.isEmpty {
                 let pending = ToastPayload(
                     style: .info, iconSystemName: "pencil", title: "Saving \(playlist.title)…", isPersistent: true,
                     dedupeKey: "playlist-details-\(playlist.sourceScopedID)", showsActivityIndicator: true
                 )
                 deps.toastCenter.show(pending)
                 do {
-                    try await deps.mutationCoordinator.editPlaylistDetails(
-                        playlist, summary: summaryChange, cover: cover)
+                    try await deps.mutationCoordinator.editPlaylistDetails(playlist, details)
                     deps.toastCenter.dismiss(id: pending.id)
-                    if !renames {
+                    if edit.title == nil {
                         deps.toastCenter.show(
                             ToastPayload(
                                 style: .success, iconSystemName: "checkmark.circle.fill",
@@ -243,7 +253,7 @@ private struct PlaylistDetailsEditing: ViewModifier {
                     return
                 }
             }
-            if renames { renameSource(playlist, title) }
+            if let title = edit.title { renameSource(playlist, title) }
         }
     }
 }
