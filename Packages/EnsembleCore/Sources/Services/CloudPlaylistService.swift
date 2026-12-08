@@ -259,7 +259,7 @@ public final class CloudPlaylistService {
                 await cloudSync.setSharedPlaylistPersonalChangeHandler { entries in
                     await MainActor.run { self?.personal = entries }
                 }
-                let entries = await cloudSync.settingsStore.sharedPlaylistPersonal()
+                guard let entries = await cloudSync.settingsStore.sharedPlaylistPersonal() else { return }
                 self?.personal = SharedPlaylistPersonalEntry.merged(self?.personal ?? [:], entries)
             }
         }

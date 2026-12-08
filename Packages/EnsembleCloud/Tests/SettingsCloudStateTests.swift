@@ -142,6 +142,34 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertNil(state.value(for: name))
         XCTAssertFalse(state.pending.contains(name), "nothing of one account is sent to the next")
     }
+
+    func testUnreadablePersonalRecordKeepsTheLastGoodValue() throws {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let good = SettingsCloudValue.setting(
+            payload: try XCTUnwrap(SharedPlaylistPersonalEntry.payload(["a": .init(rating: 8, ratedAt: old)])),
+            modifiedAt: old)
+        let unreadable: [SettingsCloudValue] = [
+            .setting(payload: #"{"a":{"rating":"#, modifiedAt: new),
+            .profile(displayName: nil, lastModified: new, hasImage: false),
+        ]
+        for value in unreadable {
+            var state = SettingsCloudState()
+            _ = state.receive(good, isNewerSchema: false, systemFields: fields, for: name)
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertEqual(state.value(for: name), good)
+
+            let edit = SettingsCloudValue.setting(
+                payload: try XCTUnwrap(
+                    SharedPlaylistPersonalEntry.payload([
+                        "a": .init(rating: 8, ratedAt: old), "b": .init(lastPlayed: old),
+                    ])),
+                modifiedAt: old)
+            XCTAssertTrue(state.saveLocal(edit, for: name))
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertEqual(state.value(for: name), edit)
+            XCTAssertTrue(state.pending.contains(name))
+        }
+    }
 }
 
 final class SettingsCloudStoreTests: XCTestCase {

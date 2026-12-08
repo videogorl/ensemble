@@ -224,7 +224,9 @@ public actor CloudSyncService {
                     await onRemoteHiddenMediaChanged?(mutations)
                 }
             case SettingsCloudRecord.sharedPlaylistPersonalName:
-                await onSharedPlaylistPersonalChanged?(await settingsStore.sharedPlaylistPersonal())
+                if let entries = await settingsStore.sharedPlaylistPersonal() {
+                    await onSharedPlaylistPersonalChanged?(entries)
+                }
             default:
                 if let payload = await settingsStore.settingPayload(for: name) {
                     await onRemoteSettingChanged?(name, payload)

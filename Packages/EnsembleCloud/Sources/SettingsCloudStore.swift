@@ -131,13 +131,19 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         save(.hiddenMedia(mutations), for: SettingsCloudRecord.hiddenMediaName)
     }
 
-    public func sharedPlaylistPersonal() -> [String: SharedPlaylistPersonalEntry] {
-        settingPayload(for: SettingsCloudRecord.sharedPlaylistPersonalName)
-            .flatMap(SharedPlaylistPersonalEntry.decoded(from:)) ?? [:]
+    public func sharedPlaylistPersonal() -> [String: SharedPlaylistPersonalEntry]? {
+        switch state.value(for: SettingsCloudRecord.sharedPlaylistPersonalName) {
+        case nil: return [:]
+        case let .setting(payload, _)?: return SharedPlaylistPersonalEntry.decoded(from: payload)
+        default: return nil
+        }
     }
 
     public func mergeSharedPlaylistPersonal(_ entries: [String: SharedPlaylistPersonalEntry]) {
-        let current = sharedPlaylistPersonal()
+        guard let current = sharedPlaylistPersonal() else {
+            EnsembleCloudLogger.error("Settings cloud: kept the unreadable Shared Playlist personal record unchanged")
+            return
+        }
         let merged = SharedPlaylistPersonalEntry.merged(current, entries)
         guard merged != current, let payload = SharedPlaylistPersonalEntry.payload(merged) else { return }
         save(.setting(payload: payload, modifiedAt: Date()), for: SettingsCloudRecord.sharedPlaylistPersonalName)
