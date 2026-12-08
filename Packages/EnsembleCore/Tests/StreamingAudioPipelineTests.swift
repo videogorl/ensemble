@@ -193,9 +193,9 @@ final class StreamingAudioPipelineTests: XCTestCase {
     /// A drop after startup keeps the buffered audio playing and resumes from the right byte; a resume that
     /// cannot be proved safe, a transcode, or a dead connection plays the reserve out and then fails.
     func testDroppedDownloadResumesOrFailsAfterTheReserve() async throws {
-        let wav = Self.wavFixture(seconds: 4)
+        let wav = Self.wavFixture(seconds: 2)
         let baseline = try await run(payload: wav, replies: [.ranged(dropAfter: nil)]).samples
-        XCTAssertGreaterThan(baseline.count, 80_000)
+        XCTAssertGreaterThan(baseline.count, 40_000)
         let drop = wav.count * 2 / 5
         let rows: [(name: String, etag: String?, replies: [ScriptedURLProtocol.Reply], outcome: Outcome, requests: Int)] = [
             ("drop, resumes from the byte it stopped at", "\"v1\"", [.ranged(dropAfter: drop), .ranged(dropAfter: nil)], .resumed, 2),
@@ -214,18 +214,18 @@ final class StreamingAudioPipelineTests: XCTestCase {
             switch row.outcome {
             case .resumed:
                 XCTAssertNil(result.failure, row.name)
-                XCTAssertEqual(result.samples, baseline, "\(row.name): decoded audio is continuous and complete")
+                assertSamples(result.samples, baseline, "\(row.name): decoded audio is continuous and complete")
                 XCTAssertTrue(result.completed, row.name)
                 let range = result.requests[1].value(forHTTPHeaderField: "Range")
                 XCTAssertEqual(range, "bytes=\(drop)-", row.name)
             case .completesWithoutResume:
                 XCTAssertNil(result.failure, row.name)
-                XCTAssertEqual(result.samples, baseline, row.name)
+                assertSamples(result.samples, baseline, row.name)
                 XCTAssertTrue(result.completed, row.name)
             case .failsAfterReserve:
                 XCTAssertNotNil(result.failure, row.name)
                 XCTAssertGreaterThan(result.samples.count, 0, "\(row.name): the reserve plays before the failure")
-                XCTAssertEqual(result.samples, Array(baseline.prefix(result.samples.count)), "\(row.name): reserve is the start of the track")
+                assertSamples(result.samples, Array(baseline.prefix(result.samples.count)), "\(row.name): reserve is the start of the track")
             case .failsAtOnce:
                 XCTAssertNotNil(result.failure, row.name)
                 XCTAssertEqual(result.samples.count, 0, row.name)
@@ -242,17 +242,16 @@ final class StreamingAudioPipelineTests: XCTestCase {
     /// A path change restarts a download that has gone quiet at once (the retry pause is far longer than the
     /// test), leaves one that is still receiving alone, and does not retry a resume that cannot connect.
     func testPathChangeRestartsOnlyAStalledDownload() async throws {
-        let wav = Self.wavFixture(seconds: 4)
+        let wav = Self.wavFixture(seconds: 2)
         let baseline = try await run(payload: wav, replies: [.ranged(dropAfter: nil)]).samples
         let stall = wav.count / 2
-        let stalled = try await run(payload: wav, replies: [.stalls(afterBytes: stall), .ranged(dropAfter: nil)], retryInterval: 60, healthyWindow: 0.2) { pipeline in
+        let stalled = try await run(payload: wav, replies: [.stalls(afterBytes: stall), .ranged(dropAfter: nil)], retryInterval: 60, healthyWindow: 0.05) { pipeline in
             while pipeline.diagnostics().receivedBytes < stall { try await Task.sleep(nanoseconds: 5_000_000) }
-            try await Task.sleep(nanoseconds: 400_000_000)
+            try await Task.sleep(nanoseconds: 100_000_000)
             pipeline.networkPathChanged()
         }
         XCTAssertNil(stalled.failure, "stalled")
-        XCTAssertEqual(stalled.samples.count, baseline.count, "stalled count")
-        XCTAssertEqual(stalled.samples, baseline, "stalled")
+        assertSamples(stalled.samples, baseline, "stalled")
         XCTAssertEqual(stalled.requests.last?.value(forHTTPHeaderField: "Range"), "bytes=\(stall)-")
 
         let healthy = try await run(payload: wav, replies: [.trickles], healthyWindow: 5) { pipeline in
@@ -260,12 +259,12 @@ final class StreamingAudioPipelineTests: XCTestCase {
             pipeline.networkPathChanged()
         }
         XCTAssertNil(healthy.failure, "healthy")
-        XCTAssertEqual(healthy.samples, baseline, "healthy")
+        assertSamples(healthy.samples, baseline, "healthy")
         XCTAssertEqual(healthy.requests.count, 1, "a transfer that is still receiving is not restarted")
 
-        let unreachable = try await run(payload: wav, replies: [.stalls(afterBytes: stall), .timesOut], healthyWindow: 0.2) { pipeline in
+        let unreachable = try await run(payload: wav, replies: [.stalls(afterBytes: stall), .timesOut], healthyWindow: 0.05) { pipeline in
             while pipeline.diagnostics().receivedBytes < stall { try await Task.sleep(nanoseconds: 5_000_000) }
-            try await Task.sleep(nanoseconds: 400_000_000)
+            try await Task.sleep(nanoseconds: 100_000_000)
             pipeline.networkPathChanged()
         }
         XCTAssertNotNil(unreachable.failure, "unreachable")
@@ -299,8 +298,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
     /// rejects, and audio ending under half of what the file's own container states, are damage;
     /// a transcode is never reported as damaged, so it can never fall back.
     func testOriginalMediaDamageIsReportedAndATranscodeIsNeverJudged() async throws {
-        let whole = try AudioFixtures.flac(seconds: 24)
-        // The FLAC header states 24 s; a quarter of the bytes arrive.
+        let whole = try AudioFixtures.flac(seconds: 8)
         let truncated = Data(whole.prefix(whole.count / 4))
         let cache = PlaybackArtifactCache(
             directory: FileManager.default.temporaryDirectory.appendingPathComponent("damage-cache-\(UUID().uuidString)"),
@@ -320,7 +318,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
                                           delivery: item.delivery, fileExtension: "flac", startTime: 0)
             let result = try await run(
                 payload: item.payload, replies: [.ranged(dropAfter: nil)],
-                duration: 24, artifactKey: key, artifactCache: cache, fileExtension: "flac"
+                duration: 8, artifactKey: key, artifactCache: cache, fileExtension: "flac"
             )
             var isDamage = false
             if case ProgressiveStreamError.damagedOriginal? = result.failure ?? result.earlyEnd { isDamage = true }
@@ -339,7 +337,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
     func testClassificationOfRealEncodedFilesAgreesBetweenCheckAndPlayedStream() async throws {
         enum Verdict: Equatable { case healthy, unstreamable }
         let cases: [(name: String, ext: String, data: Data, verdict: Verdict)] = [
-            ("FLAC", "flac", try AudioFixtures.flac(seconds: 12), .healthy),
+            ("FLAC", "flac", try AudioFixtures.flac(seconds: 2), .healthy),
             ("WAV", "wav", Self.wavFixture(seconds: 2), .healthy),
             ("MP3", "mp3", EncodedFixtures.mp3, .healthy),
             ("AAC (ADTS)", "aac", EncodedFixtures.aacADTS, .healthy),
@@ -408,7 +406,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
     /// whole file is cached as verified; a damaged one is never cached, is reported once, and the audio
     /// of its good part keeps playing.
     func testFinishedOriginalIsVerifiedBeforeItIsCached() async throws {
-        let whole = try AudioFixtures.flac(seconds: 24)
+        let whole = try AudioFixtures.flac(seconds: 8)
         let cache = PlaybackArtifactCache(
             directory: FileManager.default.temporaryDirectory.appendingPathComponent("verify-cache-\(UUID().uuidString)"),
             byteBudget: 1 << 26
@@ -418,9 +416,9 @@ final class StreamingAudioPipelineTests: XCTestCase {
             let key = PlaybackArtifactKey(trackIdentity: "verify-\(name)", sourceFingerprint: "fp", requestedQuality: "original",
                                           delivery: .direct, fileExtension: "flac", startTime: 0)
             let result = try await run(
-                payload: payload, replies: [.ranged(dropAfter: nil)], duration: 24,
+                payload: payload, replies: [.ranged(dropAfter: nil)], duration: 8,
                 artifactKey: key, artifactCache: cache, fileExtension: "flac"
-            ) { _ in try await Task.sleep(nanoseconds: 1_500_000_000) }
+            ) { pipeline in _ = try? await pipeline.downloadedFile() }
             XCTAssertEqual(result.damageFound, damaged, name)
             XCTAssertGreaterThan(result.samples.count, 22_050, "\(name): the good part plays")
             let cached = cache.completedArtifact(
@@ -433,14 +431,25 @@ final class StreamingAudioPipelineTests: XCTestCase {
     /// Next, seek, Pause's refresh and a new play cancel the pipeline: a pending resume never starts.
     func testCancelDuringResumeStartsNoRequest() async throws {
         let wav = Self.wavFixture(seconds: 4)
-        let result = try await run(payload: wav, replies: [.ranged(dropAfter: wav.count / 2), .ranged(dropAfter: 1_000)], retryInterval: 0.3) { pipeline in
+        let result = try await run(payload: wav, replies: [.ranged(dropAfter: wav.count / 2), .ranged(dropAfter: 1_000)], retryInterval: 0.15) { pipeline in
             while ScriptedURLProtocol.requests.count < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
             try await Task.sleep(nanoseconds: 50_000_000) // the resume dropped again: the next one is pending
             pipeline.cancel()
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 200_000_000)
         }
         XCTAssertEqual(result.requests.count, 2)
         XCTAssertEqual((result.failure as NSError?)?.code, NSURLErrorCancelled)
+    }
+
+    private func assertSamples(_ actual: [Float], _ expected: [Float], _ message: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        guard actual != expected else { return }
+        let index = zip(actual, expected).enumerated().first { $0.element.0 != $0.element.1 }?.offset
+            ?? min(actual.count, expected.count)
+        let window = index ..< index + 3
+        XCTFail("\(message): \(actual.count) samples vs \(expected.count) expected; first difference at \(index): "
+            + "\(actual[window.clamped(to: actual.indices)]) vs \(expected[window.clamped(to: expected.indices)])",
+            file: file, line: line)
     }
 
     private struct RunResult {

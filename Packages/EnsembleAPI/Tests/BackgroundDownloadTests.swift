@@ -78,7 +78,7 @@ final class BackgroundDownloadTests: XCTestCase {
 
 /// Real HTTP is necessary: URLProtocol does not exercise CFNetwork's resume archive or range behavior.
 private final class FileServer: @unchecked Sendable {
-    static let data = Data(repeating: 42, count: 2_097_152)
+    static let data = Data(repeating: 42, count: 262_144)
     let listener: NWListener
     let queue = DispatchQueue(label: "BackgroundDownloadTests.HTTP")
     private let lock = NSLock()

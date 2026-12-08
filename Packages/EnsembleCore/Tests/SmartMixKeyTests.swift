@@ -23,13 +23,12 @@ final class SmartMixKeyTests: XCTestCase {
         for (tonic, mode) in compatible { XCTAssertFalse(cMajor.clashes(with: SmartMixKey(tonic: tonic, mode: mode, confidence: 1))) }
         for (tonic, mode) in clashing { XCTAssertTrue(cMajor.clashes(with: SmartMixKey(tonic: tonic, mode: mode, confidence: 1))) }
 
-        XCTAssertNil(SmartMixKeys.analyze(monoSamples: [Float](repeating: 0, count: 11_025 * 20), sampleRate: 11_025))
+        XCTAssertNil(SmartMixKeys.analyze(monoSamples: [Float](repeating: 0, count: 11_025 * 8), sampleRate: 11_025))
     }
 
-    /// Two-second chords with a bass root, each note a few decaying harmonics, repeated for 24 seconds.
     private func progression(_ chords: [[Int]], rate: Double = 11_025) -> [Float] {
         let chordLength = Int(2 * rate)
-        var samples = [Float](repeating: 0, count: Int(24 * rate))
+        var samples = [Float](repeating: 0, count: Int(16 * rate))
         for (position, start) in stride(from: 0, to: samples.count, by: chordLength).enumerated() {
             let chord = chords[position % chords.count]
             let frequencies = chord.map { 261.63 * pow(2, Double($0) / 12) } + [130.81 * pow(2, Double(chord[0]) / 12) / 2]

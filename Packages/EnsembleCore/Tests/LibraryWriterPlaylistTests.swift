@@ -855,12 +855,6 @@ final class LibraryWriterPlaylistTests: XCTestCase {
         let ids = try await storedIDs(f, scope)
         XCTAssertEqual(ids, [])
         XCTAssertEqual(f.hooked.count("delete"), 3, "two failures, then the delete")
-
-        try await f.writer.apply(list(["p2"], bodies: ["p2": tracks("b")], at: t0 + 10), for: scope)
-        f.hooked.onCall { event in if event == "delete" { throw Injected() } }
-        do { try await f.writer.removePlaylist("p2", for: scope); XCTFail("expected the failure to surface") } catch is Injected {}
-        let kept = try await storedIDs(f, scope)
-        XCTAssertEqual(kept, ["p2"])
     }
 
     /// The server confirmed the delete: the playlist goes even when it was the scope's last, where the

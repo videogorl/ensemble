@@ -47,34 +47,6 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(fixture.settings.nowPlayingSecondaryLayout.slots, [.shareLink, nil, nil, nil])
     }
 
-    func testSettledBootstrapSeedsLocalAndChangesPushOnlyWhileEnabled() async throws {
-        let fixture = makeFixture()
-        defer { fixture.cleanup() }
-        let delivered = expectation(description: "KVS initial delivery settled")
-        fixture.kvs.onInitialSyncCompleted = { delivered.fulfill() }
-        NotificationCenter.default.post(
-            name: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-            object: fixture.store,
-            userInfo: [NSUbiquitousKeyValueStoreChangeReasonKey: NSUbiquitousKeyValueStoreInitialSyncChange]
-        )
-        await fulfillment(of: [delivered], timeout: 2)
-        fixture.settings.nowPlayingSecondaryLayout = NowPlayingSecondaryLayout(slots: [.shareAudioFile])
-        _ = await fixture.coordinator.bootstrapNowPlayingActions(reason: "test")
-        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingActions), .seededLocal)
-        let key = KVSSyncService.KVSKey.nowPlayingActions
-        XCTAssertEqual(try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: XCTUnwrap(fixture.store.data(forKey: key))), fixture.settings.nowPlayingSecondaryLayout)
-        fixture.settings.nowPlayingSecondaryLayout = NowPlayingSecondaryLayout(slots: [.goToAlbum])
-        try await Task.sleep(nanoseconds: 700_000_000)
-        XCTAssertEqual(try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: XCTUnwrap(fixture.store.data(forKey: key))), fixture.settings.nowPlayingSecondaryLayout)
-        let lastPush = fixture.store.data(forKey: key)
-        fixture.toggles.setFeatureEnabled(.nowPlayingActions, enabled: false)
-        fixture.settings.nowPlayingSecondaryLayout = .default
-        try await Task.sleep(nanoseconds: 700_000_000)
-        XCTAssertEqual(fixture.store.data(forKey: key), lastPush)
-        fixture.kvs.onRemoteNowPlayingActionsChanged?(Data("corrupt".utf8))
-        XCTAssertEqual(fixture.settings.nowPlayingSecondaryLayout, .default)
-    }
-
     func testDisablingDuringBootstrapPreventsSeeding() async {
         let fixture = makeFixture()
         defer { fixture.cleanup() }

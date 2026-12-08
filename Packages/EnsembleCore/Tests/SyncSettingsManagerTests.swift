@@ -17,17 +17,15 @@ final class SyncSettingsManagerTests: XCTestCase {
     // MARK: - Default State
 
     @MainActor
-    func testDefaultsToMasterEnabled() {
+    func testInitialState() {
         let manager = SyncSettingsManager()
         XCTAssertTrue(manager.isMasterSyncEnabled)
-    }
-
-    @MainActor
-    func testAllFeaturesEnabledByDefault() {
-        let manager = SyncSettingsManager()
         for feature in SyncSettingsManager.SyncFeature.allCases {
             XCTAssertTrue(manager.isFeatureEnabled(feature), "\(feature) should be enabled by default")
+            XCTAssertEqual(manager.featureState(for: feature), .idle)
         }
+        XCTAssertEqual(manager.profileStatus.phase, .unknown)
+        XCTAssertEqual(manager.profileStatus.detail, "Profile sync has not run yet.")
     }
 
     // MARK: - Master Toggle
@@ -76,15 +74,6 @@ final class SyncSettingsManagerTests: XCTestCase {
         manager.setFeatureEnabled(.pins, enabled: true)
 
         XCTAssertEqual(calledFeature, .pins)
-    }
-
-    @MainActor
-    func testFeatureStateDefaultsToIdle() {
-        let manager = SyncSettingsManager()
-
-        for feature in SyncSettingsManager.SyncFeature.allCases {
-            XCTAssertEqual(manager.featureState(for: feature), .idle)
-        }
     }
 
     @MainActor
@@ -170,14 +159,6 @@ final class SyncSettingsManagerTests: XCTestCase {
     }
 
     // MARK: - Profile Status
-
-    @MainActor
-    func testProfileStatusDefaultsToUnknown() {
-        let manager = SyncSettingsManager()
-
-        XCTAssertEqual(manager.profileStatus.phase, .unknown)
-        XCTAssertEqual(manager.profileStatus.detail, "Profile sync has not run yet.")
-    }
 
     @MainActor
     func testProfileStatusCanBeUpdated() {

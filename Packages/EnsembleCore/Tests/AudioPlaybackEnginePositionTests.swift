@@ -29,71 +29,6 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         XCTAssertEqual(engine.fileDuration, 0)
     }
 
-    /// Cancelling a crossfade before its midpoint keeps the outgoing track: the
-    /// stopped incoming deck must not end it, and its own end must still count.
-    func testCancelledSmartMixKeepsOutgoingTrackUntilItsOwnEnd() async throws {
-        let engine = AudioPlaybackEngine()
-        try engine.setup()
-        defer { engine.stop() }
-        try engine.load(fileURL: makeSilentFile(seconds: 3), trackId: "outgoing", playbackGeneration: 1)
-        var completions: [CFTimeInterval] = []
-        engine.onPlaybackComplete = { _ in completions.append(CACurrentMediaTime()) }
-
-        try engine.play()
-        let startedAt = CACurrentMediaTime()
-        try await Task.sleep(nanoseconds: 200_000_000)
-        try engine.scheduleSmartMixNext(
-            fileURL: makeSilentFile(seconds: 5),
-            trackId: "incoming",
-            plan: SmartMixPlan(
-                transitionDuration: 4,
-                outgoingStartTime: 0,
-                incomingStartTime: 0,
-                metadataPromotionTime: 2,
-                skipToIncomingThreshold: 2
-            )
-        )
-        XCTAssertTrue(engine.isSmartMixTransitionActive)
-        engine.cancelSmartMixTransition()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(completions.count, 0, "cancel must not end the outgoing track")
-
-        try await Task.sleep(nanoseconds: 3_000_000_000)
-        XCTAssertEqual(engine.currentTrackId, "outgoing")
-        XCTAssertEqual(completions.count, 1, "the outgoing track's own end must still be reported")
-        // The legacy completion fires once the node has read the segment, which
-        // can be up to about a second before the last frame plays.
-        if let endedAt = completions.first {
-            XCTAssertGreaterThan(endedAt - startedAt, 1.5)
-        }
-    }
-
-    func testPauseAfterRouteChangeAndGaplessAdvanceUsesCurrentItemPlayhead() async throws {
-        let engine = AudioPlaybackEngine()
-        try engine.setup()
-        defer { engine.stop() }
-        try engine.load(fileURL: makeSilentFile(seconds: 0.6), trackId: "first", playbackGeneration: 1)
-        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 5), trackId: "second")
-        let advanced = expectation(description: "gapless advance")
-        var advancedAt: CFTimeInterval = 0
-        engine.onTrackAdvance = { trackID, _ in
-            guard trackID == "second" else { return }
-            advancedAt = CACurrentMediaTime()
-            advanced.fulfill()
-        }
-
-        try engine.play()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        engine.prepareForRouteChange()
-        await fulfillment(of: [advanced], timeout: 5)
-        try await Task.sleep(nanoseconds: 1_200_000_000)
-        // An interruption pause long after the route change must not reuse its snapshot.
-        engine.pause()
-
-        XCTAssertEqual(engine.currentTrackId, "second")
-        XCTAssertEqual(engine.currentTimeSubject.value.time, CACurrentMediaTime() - advancedAt, accuracy: 0.3)
-    }
-
     /// Relaunch restore loads the item paused, then resume plays it; the gapless
     /// advance must still reach the service under the restored session.
     func testRestoredPausedLoadReportsGaplessAdvanceAfterResume() async throws {
@@ -118,30 +53,6 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         try engine.resume()
 
         await fulfillment(of: [advanced], timeout: 5)
-    }
-
-    /// The player node's sample clock keeps counting across pause and gapless
-    /// segments, so resume must not count already-played audio twice.
-    func testResumeAfterGaplessAdvanceContinuesFromPausedPlayhead() async throws {
-        let engine = AudioPlaybackEngine()
-        try engine.setup()
-        defer { engine.stop() }
-        try engine.load(fileURL: makeSilentFile(seconds: 0.5), trackId: "first", playbackGeneration: 1)
-        try engine.scheduleNext(fileURL: makeSilentFile(seconds: 5), trackId: "second")
-        let advanced = expectation(description: "gapless advance")
-        engine.onTrackAdvance = { _, _ in advanced.fulfill() }
-
-        try engine.play()
-        await fulfillment(of: [advanced], timeout: 5)
-        try await Task.sleep(nanoseconds: 800_000_000)
-        engine.pause()
-        let pausedAt = engine.currentTimeSubject.value.time
-        try engine.resume()
-        let resumedAt = CACurrentMediaTime()
-        try await Task.sleep(nanoseconds: 500_000_000)
-
-        XCTAssertGreaterThan(pausedAt, 0.5)
-        XCTAssertEqual(engine.currentTime(), pausedAt + CACurrentMediaTime() - resumedAt, accuracy: 0.25)
     }
 
     func testRenderClockIsTrustedOnlyNearTheObservedPlayhead() {

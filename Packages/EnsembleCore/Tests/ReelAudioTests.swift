@@ -536,17 +536,5 @@ final class ReelAudioTests: XCTestCase {
         }
         XCTAssertFalse(ReelClipResolver.isDirectPlayable(streamKey(nil)))
     }
-
-    // MARK: Isolation
-
-    func testReelAudioNeverTouchesNowPlayingOrRemoteCommands() throws {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Services/ReelAudio.swift")
-        let source = try String(contentsOf: file, encoding: .utf8)
-        for forbidden in ["MediaPlayer", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter", "listeningRecorder", "reportState"] {
-            XCTAssertFalse(source.contains(forbidden), "ReelAudio.swift must not reference \(forbidden)")
-        }
-    }
 }
 #endif

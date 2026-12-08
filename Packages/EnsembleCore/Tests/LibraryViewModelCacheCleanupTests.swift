@@ -79,7 +79,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await viewModel.loadLibrary()
 
         XCTAssertEqual(viewModel.tracks.map(\.sourceCompositeKey), [sourceKey])
-        try await Task.sleep(nanoseconds: 1_200_000_000)
 
         let persistedSources = try await harness.libraryRepository.fetchMusicSources()
         let persistedTracks = try await harness.libraryRepository.fetchTracks()
@@ -103,7 +102,6 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         await viewModel.loadLibrary()
 
         XCTAssertTrue(viewModel.tracks.isEmpty)
-        try await Task.sleep(nanoseconds: 1_200_000_000)
 
         let sourceKeys = Set(try await harness.libraryRepository.fetchMusicSources().map(\.compositeKey))
         XCTAssertEqual(sourceKeys, [sourceKey])
@@ -321,11 +319,9 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
                       "The first snapshot must honor the persisted download filter")
 
         func waitForSources(_ expected: Set<String>) async throws {
-            let predicate = NSPredicate { _, _ in
+            await waitUntil(timeout: 3) {
                 Set(viewModel.artistBrowse.snapshot.displayArtists.flatMap(\.artists).compactMap(\.sourceCompositeKey)) == expected
             }
-            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-            await fulfillment(of: [expectation], timeout: 3)
         }
         for enabled in [false, true, false, true] {
             viewModel.artistsFilterOptions.showDownloadedOnly = enabled
@@ -417,7 +413,7 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
 
         let viewModel = makeViewModel(harness: harness)
         await viewModel.loadLibrary()
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        try await waitForTrackCount(viewModel: viewModel, expectedCount: 1)
 
         XCTAssertEqual(
             Set(viewModel.tracks.compactMap(\.sourceCompositeKey)),

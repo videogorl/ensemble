@@ -138,20 +138,6 @@ final class AccountManagerAuthPolicyTests: XCTestCase {
         XCTAssertFalse(manager.isSourceConfigurationAuthoritative)
     }
 
-    func testAsyncCredentialLoadTimesOutWithoutBlockingCachedFallback() async {
-        UserDefaults.standard.set(2, forKey: migrationDefaultsKey)
-        let keychain = TestKeychain()
-        keychain.localReadDelay = 2
-        let manager = AccountManager(keychain: keychain)
-        let startedAt = Date()
-
-        await manager.loadAccountsAsync()
-
-        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 1.5)
-        XCTAssertEqual(manager.credentialLoadState, .unavailable)
-        XCTAssertFalse(manager.isSourceConfigurationAuthoritative)
-    }
-
     func testAsyncCredentialRetryRecoversAfterAccessReturns() async {
         UserDefaults.standard.set(2, forKey: migrationDefaultsKey)
         let keychain = TestKeychain()

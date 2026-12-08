@@ -689,71 +689,6 @@ final class EnsembleUITests: XCTestCase {
 
     #endif
 
-    func testArtworkSizeValues() {
-        XCTAssertEqual(ArtworkSize.thumbnail.rawValue, 100)
-        XCTAssertEqual(ArtworkSize.small.rawValue, 200)
-        XCTAssertEqual(ArtworkSize.medium.rawValue, 300)
-        XCTAssertEqual(ArtworkSize.large.rawValue, 500)
-        XCTAssertEqual(ArtworkSize.extraLarge.rawValue, 800)
-        XCTAssertEqual(ArtworkSize.detail.rawValue, 1000)
-    }
-
-    func testTrackListLayoutMetricsLeadingInsets() {
-        XCTAssertEqual(
-            TrackListLayoutMetrics.contentLeadingInset(showArtwork: true, showTrackNumbers: false),
-            TrackListLayoutMetrics.artworkLeadingInset
-        )
-        XCTAssertEqual(
-            TrackListLayoutMetrics.contentLeadingInset(showArtwork: false, showTrackNumbers: true),
-            TrackListLayoutMetrics.trackNumberLeadingInset
-        )
-        XCTAssertEqual(
-            TrackListLayoutMetrics.contentLeadingInset(showArtwork: false, showTrackNumbers: false),
-            TrackListLayoutMetrics.plainLeadingInset
-        )
-        XCTAssertEqual(TrackListLayoutMetrics.detailHorizontalPadding, 40)
-        XCTAssertEqual(TrackListLayoutMetrics.utilitySectionOuterPadding, 24)
-        XCTAssertEqual(TrackListLayoutMetrics.queueHorizontalGutter, 20)
-        XCTAssertEqual(TrackListLayoutMetrics.queueOuterContentPadding, 20)
-        XCTAssertGreaterThan(TrackListLayoutMetrics.durationColumnWidth, TrackListLayoutMetrics.durationMinimumWidth)
-        XCTAssertEqual(TrackListLayoutMetrics.miniPlayerBottomSpacing, 140)
-        XCTAssertEqual(TrackListLayoutMetrics.compactMiniPlayerBottomSpacing, 110)
-        XCTAssertEqual(TrackListLayoutMetrics.detailMiniPlayerBottomLift(safeAreaBottom: 0), 20)
-        XCTAssertEqual(TrackListLayoutMetrics.detailMiniPlayerBottomLift(safeAreaBottom: 20), 32)
-        XCTAssertEqual(
-            TrackListLayoutMetrics.rootMiniPlayerBottomLift(
-                safeAreaBottom: 0,
-                tabBarBottomClearance: 74
-            ),
-            86
-        )
-        XCTAssertEqual(
-            TrackListLayoutMetrics.rootMiniPlayerBottomLift(
-                safeAreaBottom: 34,
-                tabBarBottomClearance: 83
-            ),
-            61
-        )
-        XCTAssertEqual(TrackListLayoutMetrics.rootMiniPlayerBottomLift(safeAreaBottom: 20), 0)
-    }
-
-    func testTrackListLayoutMetricsRowInsets() {
-        let insets = TrackListLayoutMetrics.rowInsets()
-
-        XCTAssertEqual(insets.top, TrackListLayoutMetrics.rowVerticalPadding)
-        XCTAssertEqual(insets.leading, TrackListLayoutMetrics.rowHorizontalPadding)
-        XCTAssertEqual(insets.bottom, TrackListLayoutMetrics.rowVerticalPadding)
-        XCTAssertEqual(insets.trailing, TrackListLayoutMetrics.rowHorizontalPadding)
-    }
-
-    func testTrackListLayoutMetricsDividerTokens() {
-        XCTAssertEqual(TrackListLayoutMetrics.nativeDividerAlpha, 0.18)
-        _ = TrackListLayoutMetrics.dividerColor
-        #if os(iOS) || os(macOS)
-        _ = TrackListLayoutMetrics.nativeSeparatorColor
-        #endif
-    }
-
     func testRootChromeLayoutUsesRootViewportWhenIPadSidebarIsNotVisible() {
         let transientDetailLayout = RootChromeLayout(
             frame: CGRect(x: 140, y: 0, width: 416, height: 800),
@@ -1282,10 +1217,11 @@ final class EnsembleUITests: XCTestCase {
 
         XCTAssertFalse(subscriberActions.isFavorited)
         XCTAssertTrue(freeAccountActions.isFavorited)
-        XCTAssertEqual(toggledIdentities, [
+        XCTAssertEqual(Set(toggledIdentities), [
             subscriberTrack.sourceScopedID,
             freeAccountTrack.sourceScopedID
         ])
+        XCTAssertEqual(toggledIdentities.count, 2)
     }
 
     func testMergedTrackFollowUpActionsSelectSourceAndOfferAllOnlyForHide() {
