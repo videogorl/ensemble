@@ -1123,9 +1123,20 @@ public actor CloudPlaylistStore {
 
     public nonisolated func playlistID(sharedBy metadata: CKShare.Metadata) -> CloudPlaylistID? {
         guard containerIdentifier == nil || metadata.containerIdentifier == containerIdentifier,
-            let root = metadata.hierarchicalRootRecordID
+            let root = metadata.hierarchicalRootRecordID, metadata.rootRecord.map(Self.isPlaylistRoot) ?? true
         else { return nil }
         return Self.playlistID(root: root, role: metadata.participantRole)
+    }
+
+    public static let rootValidationKeys = [
+        CloudPlaylistRecord.Field.schemaVersion, CloudPlaylistRecord.Field.title, CloudPlaylistRecord.Field.createdAt,
+    ]
+
+    static func isPlaylistRoot(_ record: CKRecord) -> Bool {
+        switch decode(record) {
+        case .root, .unreadable(.newer): record.recordID.recordName == CloudPlaylistRecord.rootName
+        default: false
+        }
     }
 
     static func playlistID(root: CKRecord.ID, role: CKShare.ParticipantRole) -> CloudPlaylistID? {
@@ -1138,6 +1149,11 @@ public actor CloudPlaylistStore {
         guard playlistID(sharedBy: metadata) != nil, let root = metadata.hierarchicalRootRecordID
         else { throw CloudPlaylistStoreError.notAPlaylistZone }
         let transport = privateTransport
+        if metadata.participantRole != .owner, metadata.participantStatus != .accepted, metadata.rootRecord == nil {
+            try await requireSync()
+            guard let fetched = try await transport.shareRoot(metadata), Self.isPlaylistRoot(fetched)
+            else { throw CloudPlaylistStoreError.notAPlaylistZone }
+        }
         return try await accept(
             root: root, role: metadata.participantRole, status: metadata.participantStatus,
             owner: metadata.ownerIdentity.userRecordID?.recordName, generation: generation
@@ -1455,6 +1471,7 @@ struct CloudPlaylistTransport: Sendable {
     var deleteZone: @Sendable (CKRecordZone.ID) async throws -> Void
     var modify: @Sendable ([CKRecord], [CKRecord.ID], Bool) async throws -> Modification
     var acceptShare: @Sendable (CKShare.Metadata) async throws -> Void
+    var shareRoot: @Sendable (CKShare.Metadata) async throws -> CKRecord? = { _ in nil }
     /// A content-available subscription to this database, with a fixed ID.
     var saveSubscription: @Sendable () async throws -> Void
 }
@@ -1496,6 +1513,25 @@ extension CloudPlaylistTransport {
         }
         acceptShare = { metadata in
             _ = try await container.configuredWith(configuration: configuration) { try await $0.accept(metadata) }
+        }
+        shareRoot = { metadata in
+            guard let url = metadata.share.url else { return nil }
+            return try await withCheckedThrowingContinuation { continuation in
+                let operation = CKFetchShareMetadataOperation(shareURLs: [url])
+                operation.configuration = configuration
+                operation.shouldFetchRootRecord = true
+                operation.rootRecordDesiredKeys = CloudPlaylistStore.rootValidationKeys
+                var root: Result<CKRecord?, Error> = .success(nil)
+                operation.perShareMetadataResultBlock = { _, result in root = result.map(\.rootRecord) }
+                operation.fetchShareMetadataResultBlock = { result in
+                    if case let .failure(error) = result {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(with: root)
+                    }
+                }
+                container.add(operation)
+            }
         }
         saveSubscription = {
             let subscription = CKDatabaseSubscription(subscriptionID: Self.subscriptionID)
