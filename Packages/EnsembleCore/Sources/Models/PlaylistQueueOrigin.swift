@@ -1,23 +1,70 @@
+import EnsembleCloud
 import Foundation
 
 /// The playlist a queued song came from, kept per queue item so the queue can offer to remove the song
-/// from it. It names the playlist, not an entry: removal looks the entry up again when it runs.
 public struct PlaylistQueueOrigin: Codable, Equatable, Hashable, Sendable {
-    /// The exact (constituent) playlist, never a merged group.
-    public let playlistID: String
-    public let sourceCompositeKey: String
+    public enum Target: Equatable, Hashable, Sendable {
+        case source(playlistID: String, sourceCompositeKey: String)
+        case shared(CloudPlaylistID, itemRecordName: String)
+    }
+
+    public let target: Target
     /// The name the user saw, which for a merged playlist is the merged name.
     public let title: String
 
-    public init(playlistID: String, sourceCompositeKey: String, title: String) {
-        self.playlistID = playlistID
-        self.sourceCompositeKey = sourceCompositeKey
+    public init(_ target: Target, title: String) {
+        self.target = target
         self.title = title
+    }
+
+    public init(playlistID: String, sourceCompositeKey: String, title: String) {
+        self.init(.source(playlistID: playlistID, sourceCompositeKey: sourceCompositeKey), title: title)
+    }
+
+    public var playlistID: String {
+        switch target {
+        case .source(let playlistID, _): playlistID
+        case .shared(let id, _): id.playlistRowID
+        }
     }
 
     /// Whether both name the same stored playlist, whatever title each was queued under.
     public func isSamePlaylist(as other: PlaylistQueueOrigin) -> Bool {
-        playlistID == other.playlistID && sourceCompositeKey == other.sourceCompositeKey
+        target == other.target
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case playlistID, sourceCompositeKey, title, sharedItemRecordName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let playlistID = try container.decode(String.self, forKey: .playlistID)
+        title = try container.decode(String.self, forKey: .title)
+        if let recordName = try container.decodeIfPresent(String.self, forKey: .sharedItemRecordName) {
+            guard let id = CloudPlaylistID(playlistRowID: playlistID) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .playlistID, in: container, debugDescription: "Not a Shared Playlist row ID")
+            }
+            target = .shared(id, itemRecordName: recordName)
+        } else {
+            target = .source(
+                playlistID: playlistID,
+                sourceCompositeKey: try container.decode(String.self, forKey: .sourceCompositeKey))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(playlistID, forKey: .playlistID)
+        try container.encode(title, forKey: .title)
+        switch target {
+        case .source(_, let sourceCompositeKey):
+            try container.encode(sourceCompositeKey, forKey: .sourceCompositeKey)
+        case .shared(_, let itemRecordName):
+            try container.encode(Playlist.cloudPlaylistKey, forKey: .sourceCompositeKey)
+            try container.encode(itemRecordName, forKey: .sharedItemRecordName)
+        }
     }
 }
 
@@ -64,6 +111,13 @@ public struct PlaylistQueueOrigins: Equatable, Sendable {
             for index in Self.soleEntries(of: playlist, items: items).values {
                 originsBySong[items[index].track.sourceScopedID] = origin
             }
+        }
+    }
+
+    public init(shared id: CloudPlaylistID, title: String, rows: [(track: Track, recordName: String)]) {
+        let rowsBySong = Dictionary(grouping: rows, by: \.track.sourceScopedID)
+        for (song, songRows) in rowsBySong where songRows.count == 1 {
+            originsBySong[song] = PlaylistQueueOrigin(.shared(id, itemRecordName: songRows[0].recordName), title: title)
         }
     }
 

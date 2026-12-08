@@ -1,4 +1,5 @@
 import XCTest
+import EnsembleCloud
 import EnsemblePersistence
 @testable import EnsembleCore
 
@@ -56,6 +57,22 @@ final class PlaylistQueueOriginTests: XCTestCase {
         json["playlistOrigin"] = ["playlistID": "p1", "sourceCompositeKey": serverKey, "title": "Mix", "playlistItemID": "i1"]
         let entryBased = try JSONDecoder().decode(QueueItem.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(entryBased.playlistOrigin, origin)
+    }
+
+    func testASharedPlaylistOriginNamesItsItemAndSavesInTheCurrentShape() throws {
+        let id = CloudPlaylistID(uuid: UUID(), owner: "_owner")
+        let origins = PlaylistQueueOrigins(
+            shared: id, title: "Road Trip",
+            rows: [(track("a"), "item-a"), (track("b"), "item-b1"), (track("b"), "item-b2")]
+        )
+        let origin = try XCTUnwrap(origins.origin(for: track("a")))
+        XCTAssertEqual(origin.target, .shared(id, itemRecordName: "item-a"))
+        XCTAssertNil(origins.origin(for: track("b")))
+
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(origin)) as? [String: String])
+        XCTAssertEqual(json["playlistID"], id.playlistRowID)
+        XCTAssertEqual(json["sourceCompositeKey"], Playlist.cloudPlaylistKey)
+        XCTAssertEqual(try JSONDecoder().decode(PlaylistQueueOrigin.self, from: JSONEncoder().encode(origin)), origin)
     }
 
     // MARK: Which songs get an origin

@@ -207,13 +207,21 @@ public final class CloudPlaylistResolverContext {
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
         libraryChanges: LibraryChanges?
     ) async -> [Track] {
+        await playableRows(of: id, service: service, preferences: preferences, libraryChanges: libraryChanges)
+            .map(\.track)
+    }
+
+    public func playableRows(
+        of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
+        libraryChanges: LibraryChanges?
+    ) async -> [(track: Track, rowID: String)] {
         guard let (_, choice) = await currentChoice(
             of: id, service: service, preferences: preferences, libraryChanges: libraryChanges
         ) else { return [] }
         // The saved filter carries the last search typed on any Shared Playlist's page; a menu has no search field.
         var filter = FilterPersistence.load(for: CloudPlaylistDetailViewModel.filterKey)
         filter.searchText = ""
-        return playable(choice.items, filter: filter).map(\.track)
+        return playable(choice.items, filter: filter)
     }
 
     public func downloadableTracks(

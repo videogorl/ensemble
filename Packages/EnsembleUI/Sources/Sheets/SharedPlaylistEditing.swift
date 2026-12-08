@@ -241,10 +241,18 @@ struct SharedPlaylistActionsMenu: View {
                     isHidden: isHidden
                 ),
                 handlers: MediaMenuHandlers(
-                    play: { withTracks(of: id) { nowPlayingVM.play(tracks: $0) } },
-                    shuffle: { withTracks(of: id) { nowPlayingVM.shufflePlay(tracks: $0, context: .userInitiated) } },
-                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0) } },
-                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0) } },
+                    play: {
+                        withTracks(of: id) {
+                            nowPlayingVM.play(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                        }
+                    },
+                    shuffle: {
+                        withTracks(of: id) {
+                            nowPlayingVM.shufflePlay(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                        }
+                    },
+                    playNext: { withTracks(of: id) { nowPlayingVM.playNext($0, playlistOrigins: $1) } },
+                    playLast: { withTracks(of: id) { nowPlayingVM.playLast($0, playlistOrigins: $1) } },
                     addToPlaylist: presentPlaylistPicker.map { present in
                         {
                             Task {
@@ -278,14 +286,14 @@ struct SharedPlaylistActionsMenu: View {
         }
     }
 
-    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track]) -> Void) {
+    private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {
         Task {
-            let tracks = await deps.cloudPlaylistResolverContext.playableTracks(
+            let rows = await deps.cloudPlaylistResolverContext.playableRows(
                 of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
                 libraryChanges: deps.libraryChanges
             )
-            guard !tracks.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
-            action(tracks)
+            guard !rows.isEmpty else { return deps.toastCenter.show(.unavailableSharedPlaylistPlayback) }
+            action(rows.map(\.track), nowPlayingVM.sharedPlaylistOrigins(id, rows: rows.map { ($0.track, $0.rowID) }))
         }
     }
 }
