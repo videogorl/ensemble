@@ -170,6 +170,25 @@ final class SettingsCloudStateTests: XCTestCase {
             XCTAssertTrue(state.pending.contains(name))
         }
     }
+
+    func testLatePersonalResponseNeverRegressesAConfirmedEdit() throws {
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        func value(_ rating: Int, at date: Date) throws -> SettingsCloudValue {
+            .setting(
+                payload: try XCTUnwrap(
+                    SharedPlaylistPersonalEntry.payload(["a": .init(rating: rating, ratedAt: date)])),
+                modifiedAt: date)
+        }
+        var state = SettingsCloudState()
+        _ = state.receive(try value(8, at: old), isNewerSchema: false, systemFields: fields, for: name)
+        XCTAssertTrue(state.saveLocal(try value(10, at: new), for: name))
+        state.confirmSaved(try value(10, at: new), systemFields: fields, for: name)
+        XCTAssertFalse(state.pending.contains(name))
+
+        XCTAssertFalse(state.receive(try value(8, at: old), isNewerSchema: false, systemFields: fields, for: name))
+        XCTAssertEqual(state.value(for: name), try value(10, at: new))
+        XCTAssertFalse(state.pending.contains(name))
+    }
 }
 
 final class SettingsCloudStoreTests: XCTestCase {

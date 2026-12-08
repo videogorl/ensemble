@@ -115,7 +115,8 @@ struct SettingsCloudState: Codable, Equatable {
         // An unreadable record never replaces a good local value.
         guard let server, SettingsCloudRecord.isReadable(server, for: name) else { return false }
 
-        guard pending.contains(name), let local = entry.value else {
+        guard pending.contains(name) || name == SettingsCloudRecord.sharedPlaylistPersonalName, let local = entry.value
+        else {
             let changed = entry.value != server
             entry.value = server
             return changed
