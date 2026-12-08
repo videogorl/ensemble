@@ -222,6 +222,8 @@ public final class NowPlayingViewModel {
 
     @ObservationIgnored private let libraryChanges: LibraryChanges?
     @ObservationIgnored private let cloudPlaylistService: CloudPlaylistService?
+    @ObservationIgnored private var startedSharedPlaylist:
+        (target: CloudPlaylistService.PersonalTarget, revision: UInt64)?
 
     public init(
         playbackService: PlaybackServiceProtocol,
@@ -272,6 +274,7 @@ public final class NowPlayingViewModel {
                 model.setIfChanged(\.currentTrack, snapshot.currentTrack)
                 model.showPlaybackRatingIfChanged(snapshot.currentTrack)
                 model.setIfChanged(\.playbackState, snapshot.playbackState)
+                model.recordSharedPlaylistPlayIfStarted(snapshot.playbackState)
                 // Queue changes also reset chord presentation after the active queue is replaced.
                 // The queue projection independently owns the UI-facing values.
                 model.resetChordModeIfQueueRebuilt(snapshot.queue)
@@ -1178,7 +1181,7 @@ public final class NowPlayingViewModel {
             request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
         }
 
-        if let target = action.sharedPlaylist { cloudPlaylistService?.recordPlayed(target) }
+        let revision = playbackService.playbackRequestRevision
         switch action {
         case let .track(track, context):
             await playbackService.play(track: track, context: startContext(context))
@@ -1200,6 +1203,27 @@ public final class NowPlayingViewModel {
             if !playbackService.isShuffleEnabled {
                 playbackService.toggleShuffle()
             }
+        }
+        if let target = action.sharedPlaylist, isCurrentRequest(), revision == playbackService.playbackRequestRevision {
+            startedSharedPlaylist = (target, revision)
+            recordSharedPlaylistPlayIfStarted(playbackService.playbackState)
+        }
+    }
+
+    private func recordSharedPlaylistPlayIfStarted(_ state: PlaybackState) {
+        guard let started = startedSharedPlaylist else { return }
+        guard started.revision == playbackService.playbackRequestRevision else {
+            startedSharedPlaylist = nil
+            return
+        }
+        switch state {
+        case .playing:
+            startedSharedPlaylist = nil
+            cloudPlaylistService?.recordPlayed(started.target)
+        case .failed, .stopped:
+            startedSharedPlaylist = nil
+        case .loading, .buffering, .paused:
+            break
         }
     }
 
