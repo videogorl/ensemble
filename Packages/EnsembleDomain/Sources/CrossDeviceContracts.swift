@@ -272,6 +272,38 @@ public enum EnsembleLibraryFlagPolicy {
     }
 }
 
+public struct SharedPlaylistPersonalEntry: Codable, Equatable, Sendable {
+    public let rating: Int
+    public let ratedAt: Date?
+    public let lastPlayed: Date?
+
+    public init(rating: Int = 0, ratedAt: Date? = nil, lastPlayed: Date? = nil) {
+        self.rating = rating
+        self.ratedAt = ratedAt
+        self.lastPlayed = lastPlayed
+    }
+
+    public func merged(with other: Self) -> Self {
+        let rated = (ratedAt ?? .distantPast, rating) >= (other.ratedAt ?? .distantPast, other.rating) ? self : other
+        let plays = [lastPlayed, other.lastPlayed].compactMap { $0 }
+        return Self(rating: rated.rating, ratedAt: rated.ratedAt, lastPlayed: plays.max())
+    }
+
+    public static func merged(_ lhs: [String: Self], _ rhs: [String: Self]) -> [String: Self] {
+        lhs.merging(rhs) { $0.merged(with: $1) }
+    }
+
+    public static func decoded(from payload: String) -> [String: Self]? {
+        try? JSONDecoder().decode([String: Self].self, from: Data(payload.utf8))
+    }
+
+    public static func payload(_ entries: [String: Self]) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(entries)).map { String(decoding: $0, as: UTF8.self) }
+    }
+}
+
 public struct EnsembleSourceScope: Equatable, Sendable {
     public let provider: String
     public let accountID: String

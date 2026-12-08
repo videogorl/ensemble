@@ -105,6 +105,7 @@ public struct PlaylistDetailMenuActions {
 public struct CloudDetailMenuActions {
     /// The playlist row's ID, which its pin uses with no source key.
     let pinID: String
+    let rating: MediaRatingControl?
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
     let onAddToPlaylist: () -> Void
@@ -872,6 +873,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
     private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
         Menu {
+            #if os(iOS)
+            if let headerRating {
+                MediaRatingMenuRow(control: headerRating)
+            }
+            #endif
+
             Button {
                 actions.onPlayNext()
             } label: {
@@ -892,6 +899,15 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 MediaActionLabel(kind: .addToPlaylist)
             }
             .accessibilityIdentifier("cloudPlaylist.detail.menu.addToPlaylist")
+
+            if !showsRatingRow, let rating = actions.rating {
+                Button {
+                    rating.tap(.favorite)
+                } label: {
+                    MediaActionLabel(kind: .favorite(isFavorited: rating.selection == .favorite, usesFilledIcon: false))
+                }
+                .accessibilityIdentifier("cloudPlaylist.detail.menu.favorite")
+            }
 
             let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
             Button {
@@ -1365,11 +1381,11 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         if let playlistMenuActions {
             return playlistMenuActions.isFavorite || playlistMenuActions.favoriteAvailability.isAvailable
         }
-        return false
+        return cloudMenuActions?.rating != nil
     }
 
     private var headerRating: MediaRatingControl? {
-        albumMenuActions?.rating ?? playlistMenuActions?.rating
+        albumMenuActions?.rating ?? playlistMenuActions?.rating ?? cloudMenuActions?.rating
     }
 
     /// Whether the menu has the rating row instead of a Favorite item.
@@ -1384,8 +1400,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private func favoriteHeaderArtwork() {
         if let albumMenuActions {
             albumMenuActions.onFavorite()
-        } else {
-            playlistMenuActions?.onFavorite()
+        } else if let playlistMenuActions {
+            playlistMenuActions.onFavorite()
+        } else if let rating = cloudMenuActions?.rating, rating.selection != .favorite {
+            rating.tap(.favorite)
         }
     }
 

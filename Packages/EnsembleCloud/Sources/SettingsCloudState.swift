@@ -8,6 +8,7 @@ public enum SettingsCloudRecord {
     public static let zoneName = "EnsembleSettings"
     public static let profileName = "currentUserProfile"
     public static let hiddenMediaName = "currentHiddenMediaState"
+    public static let sharedPlaylistPersonalName = "sharedPlaylistPersonal"
     public static let settingRecordType = "SyncedSetting"
     public static let profileRecordType = "UserProfile"
     public static let hiddenMediaRecordType = "HiddenMediaState"
@@ -25,7 +26,7 @@ public enum SettingsCloudRecord {
     ]
 
     static func recordType(for name: String) -> String? {
-        if settingNames.contains(name) { return settingRecordType }
+        if settingNames.contains(name) || name == sharedPlaylistPersonalName { return settingRecordType }
         switch name {
         case profileName: return profileRecordType
         case hiddenMediaName: return hiddenMediaRecordType
@@ -139,6 +140,11 @@ struct SettingsCloudState: Codable, Equatable {
             pending.removeAll()
         }
     }
+
+    mutating func forgetAccountValues() -> Bool {
+        pending.remove(SettingsCloudRecord.sharedPlaylistPersonalName)
+        return entries.removeValue(forKey: SettingsCloudRecord.sharedPlaylistPersonalName) != nil
+    }
 }
 
 /// Conflict rules. Library flags and hidden media merge per entry with their
@@ -158,6 +164,16 @@ enum SettingsCloudMerge {
                 if merged == serverEntries { return server }
                 if merged == localEntries { return local }
                 guard let payload = encodedLibraryFlags(merged) else { return server }
+                return .setting(payload: payload, modifiedAt: max(localDate, serverDate))
+            }
+            if name == SettingsCloudRecord.sharedPlaylistPersonalName,
+                let localEntries = SharedPlaylistPersonalEntry.decoded(from: localPayload),
+                let serverEntries = SharedPlaylistPersonalEntry.decoded(from: serverPayload)
+            {
+                let merged = SharedPlaylistPersonalEntry.merged(localEntries, serverEntries)
+                if merged == serverEntries { return server }
+                if merged == localEntries { return local }
+                guard let payload = SharedPlaylistPersonalEntry.payload(merged) else { return server }
                 return .setting(payload: payload, modifiedAt: max(localDate, serverDate))
             }
             return localDate > serverDate ? local : server

@@ -686,7 +686,7 @@ public final class PlaylistViewModel {
         guard let cloudPlaylistService else { return }
         withObservationTracking {
             _ = cloudPlaylistService.revision
-            _ = cloudPlaylistService.playlists
+            _ = cloudPlaylistService.playlistRows
             _ = cloudPlaylistService.generation
             _ = hiddenMediaStore.snapshot
         } onChange: { [weak self] in
@@ -698,7 +698,7 @@ public final class PlaylistViewModel {
     }
 
     private func updateCloudPlaylists() {
-        let next = (cloudPlaylistService?.playlists ?? []).compactMap(Playlist.init(cloudPlaylist:))
+        let next = (cloudPlaylistService?.playlistRows ?? [])
             .filter { !hiddenMediaStore.snapshot.isHidden($0) }
         cloudGeneration = cloudPlaylistService?.generation
         cloudPresentationRevision = cloudPlaylistService?.revision

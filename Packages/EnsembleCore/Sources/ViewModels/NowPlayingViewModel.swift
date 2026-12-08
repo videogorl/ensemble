@@ -968,7 +968,7 @@ public final class NowPlayingViewModel {
             guard let self, let model, revision == playbackService.playbackRequestRevision else { return }
             let selected = tracks[index]
             let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
-            let context = PlaybackStartContext(playlistOrigins: origins)
+            let context = PlaybackStartContext(playlistOrigins: origins, sharedPlaylist: model.playlistID)
             switch action {
             case .playNext, .playLast:
                 let additions = request.recordName == nil ? tracks : [selected]
@@ -993,7 +993,7 @@ public final class NowPlayingViewModel {
                 case .shuffle:
                     replacement = .shuffle(tracks: visible, context: context)
                 case .shuffleFromTrack:
-                    replacement = .shuffleFrom(tracks: visible, startingAt: startIndex ?? 0, playlistOrigins: origins)
+                    replacement = .shuffleFrom(tracks: visible, startingAt: startIndex ?? 0, context: context)
                 case .trackRadio:
                     replacement = .trackRadio(track: visible[startIndex ?? 0])
                 default:
@@ -1031,7 +1031,10 @@ public final class NowPlayingViewModel {
     ) {
         let playableTracks = tracksWithDisplayRatings(tracksForNewQueue(tracks))
         guard let index = playableTracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else { return }
-        requestPlayback(.shuffleFrom(tracks: playableTracks, startingAt: index, playlistOrigins: playlistOrigins))
+        requestPlayback(
+            .shuffleFrom(
+                tracks: playableTracks, startingAt: index,
+                context: PlaybackStartContext(playlistOrigins: playlistOrigins)))
     }
 
     /// Starts the queued action after the user accepts replacing manual queue edits.
@@ -1067,7 +1070,7 @@ public final class NowPlayingViewModel {
         case shuffle(tracks: [Track], context: PlaybackStartContext)
         case radio(tracks: [Track])
         case trackRadio(track: Track)
-        case shuffleFrom(tracks: [Track], startingAt: Int, playlistOrigins: PlaylistQueueOrigins)
+        case shuffleFrom(tracks: [Track], startingAt: Int, context: PlaybackStartContext)
 
         var journeyName: String {
             switch self {
@@ -1077,6 +1080,15 @@ public final class NowPlayingViewModel {
             case .radio: "radio"
             case .trackRadio: "trackRadio"
             case .shuffleFrom: "shuffleFrom"
+            }
+        }
+
+        var sharedPlaylist: CloudPlaylistID? {
+            switch self {
+            case let .play(_, _, context), let .shuffle(_, context), let .shuffleFrom(_, _, context):
+                context.sharedPlaylist
+            case .track, .radio, .trackRadio:
+                nil
             }
         }
 
@@ -1163,6 +1175,7 @@ public final class NowPlayingViewModel {
             request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
         }
 
+        if let id = action.sharedPlaylist { cloudPlaylistService?.recordPlayed(id) }
         switch action {
         case let .track(track, context):
             await playbackService.play(track: track, context: startContext(context))
@@ -1178,12 +1191,8 @@ public final class NowPlayingViewModel {
             if !playbackService.isAutoplayEnabled {
                 playbackService.toggleAutoplay()
             }
-        case let .shuffleFrom(tracks, startingAt, playlistOrigins):
-            await playbackService.play(
-                tracks: tracks,
-                startingAt: startingAt,
-                context: startContext(PlaybackStartContext(playlistOrigins: playlistOrigins))
-            )
+        case let .shuffleFrom(tracks, startingAt, context):
+            await playbackService.play(tracks: tracks, startingAt: startingAt, context: startContext(context))
             guard isCurrentRequest(), playbackService.currentTrack?.sourceScopedID == tracks[startingAt].sourceScopedID else { return }
             if !playbackService.isShuffleEnabled {
                 playbackService.toggleShuffle()

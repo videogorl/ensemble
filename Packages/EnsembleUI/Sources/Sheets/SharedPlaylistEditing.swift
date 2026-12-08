@@ -231,6 +231,7 @@ struct SharedPlaylistActionsMenu: View {
             let hiddenIdentity = HiddenMediaIdentity(playlist)
             let isHidden = hiddenIdentity.map(deps.hiddenMediaStore.snapshot.contains) ?? false
             SwiftUIMediaMenuRenderer(
+                rating: MediaRatingControl(playlists: [playlist], deps: deps),
                 sections: MediaMenuCatalog.sections(
                     for: .playlist(isSmart: false),
                     context: .library,
@@ -243,12 +244,14 @@ struct SharedPlaylistActionsMenu: View {
                 handlers: MediaMenuHandlers(
                     play: {
                         withTracks(of: id) {
-                            nowPlayingVM.play(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                            nowPlayingVM.play(
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
                         }
                     },
                     shuffle: {
                         withTracks(of: id) {
-                            nowPlayingVM.shufflePlay(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                            nowPlayingVM.shufflePlay(
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
                         }
                     },
                     playNext: { withTracks(of: id) { nowPlayingVM.playNext($0, playlistOrigins: $1) } },

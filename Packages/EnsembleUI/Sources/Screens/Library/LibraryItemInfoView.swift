@@ -92,6 +92,11 @@ public struct LibraryItemInfoView: View {
         return deps.cloudPlaylistService.playlists.first { $0.id == id }
     }
 
+    private var sharedPlaylistRow: Playlist? {
+        guard case .playlist(let playlist, _) = viewModel.request, playlist.cloudPlaylistID != nil else { return nil }
+        return deps.cloudPlaylistService.playlistRows.first { $0.id == playlist.id }
+    }
+
     private var header: some View {
         HStack(alignment: .center, spacing: EnsembleDesign.Spacing.md) {
             Group {
@@ -180,13 +185,15 @@ public struct LibraryItemInfoView: View {
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration))
                 optionalRow(label: "Added", value: formatDate(album.dateAdded))
 
-            case .playlist(let playlist, _):
+            case .playlist(let requested, _):
+                let playlist = sharedPlaylistRow ?? requested
                 infoRow(label: "Title", value: playlist.title)
                 infoRow(label: "Type", value: itemKindTitle)
                 optionalRow(label: "Description", value: playlist.summary)
                 infoRow(label: "Tracks", value: String(playlistTrackCount(for: playlist)))
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration ?? playlist.duration))
                 optionalRow(label: "Added", value: formatDate(playlist.dateAdded))
+                optionalRow(label: "Last Played", value: formatDate(playlist.lastPlayed))
             }
         }
     }
