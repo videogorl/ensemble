@@ -122,8 +122,10 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         }
     }
 
+    private let store = CoreDataStack.inMemory()
+
     private var context: NSManagedObjectContext {
-        CoreDataStack.shared.viewContext
+        store.viewContext
     }
 
     override func tearDown() {

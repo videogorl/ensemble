@@ -136,8 +136,10 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         func totalTrackDurationMs() async throws -> Int64 { 0 }
     }
 
+    private let store = CoreDataStack.inMemory()
+
     private var context: NSManagedObjectContext {
-        CoreDataStack.shared.viewContext
+        store.viewContext
     }
 
     func testReconcileLibraryTargetDeduplicatesReferencesAndDeletesOrphans() async throws {

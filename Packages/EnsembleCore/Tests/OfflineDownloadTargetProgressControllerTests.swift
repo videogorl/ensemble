@@ -84,8 +84,10 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         func totalTrackDurationMs() async throws -> Int64 { try await base.totalTrackDurationMs() }
     }
 
+    private let store = CoreDataStack.inMemory()
+
     private var context: NSManagedObjectContext {
-        CoreDataStack.shared.viewContext
+        store.viewContext
     }
 
     func testActiveDownloadTrackIdentitiesDistinguishDuplicateRatingKeysAcrossSources() async throws {
