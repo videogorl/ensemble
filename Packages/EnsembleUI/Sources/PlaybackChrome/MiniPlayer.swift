@@ -76,10 +76,17 @@ public struct MiniPlayer: View {
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
         .onTapGesture(perform: onTap)
         .modifier(
-            MiniPlayerVerticalSwipeModifier(
-                isEnabled: supportsCustomMiniPlayerSwipeGestures,
-                verticalOffset: $verticalOffset,
-                onOpen: onTap
+            MiniPlayerSwipeModifier(
+                animation: .spring(),
+                onChange: { translation in
+                    if translation.height < 0 {
+                        verticalOffset = translation.height * EnsembleScaffold.MiniPlayer.verticalSwipeRubberBandFactor
+                    }
+                },
+                onCommit: { translation in
+                    if translation.height < -EnsembleScaffold.MiniPlayer.verticalOpenThreshold { onTap() }
+                },
+                reset: { verticalOffset = 0 }
             )
         )
         .padding(.horizontal, horizontalPadding)
@@ -364,12 +371,29 @@ private struct MiniPlayerTrackInfo: View {
         .opacity(opacity)
         .contentShape(Rectangle())
         .modifier(
-            MiniPlayerHorizontalSwipeModifier(
-                isEnabled: supportsCustomMiniPlayerSwipeGestures,
-                dragOffset: $dragOffset,
-                opacity: $opacity,
-                onPrevious: viewModel.previous,
-                onNext: viewModel.next
+            MiniPlayerSwipeModifier(
+                animation: .spring(response: 0.3),
+                onChange: { translation in
+                    if abs(translation.width) > abs(translation.height) {
+                        dragOffset = translation.width
+                        opacity = 1.0 - min(
+                            abs(translation.width) / EnsembleScaffold.MiniPlayer.horizontalSwipeFadeDistance,
+                            EnsembleScaffold.MiniPlayer.horizontalSwipeMaximumFade
+                        )
+                    }
+                },
+                onCommit: { translation in
+                    let threshold = EnsembleScaffold.MiniPlayer.horizontalSwipeThreshold
+                    if translation.width > threshold {
+                        viewModel.previous()
+                    } else if translation.width < -threshold {
+                        viewModel.next()
+                    }
+                },
+                reset: {
+                    dragOffset = 0
+                    opacity = 1
+                }
             )
         )
     }

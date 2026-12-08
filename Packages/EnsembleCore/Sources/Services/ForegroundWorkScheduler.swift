@@ -17,7 +17,6 @@ public enum ForegroundInteractionState: String, CaseIterable, Hashable, Sendable
     case idle
     case scrolling
     case navigating
-    case nowPlayingInteractive
     case shareSheetPresenting
     case streamingStarved
     case audioCritical
@@ -131,6 +130,7 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
     private let now: () -> Date
     private let thermalState: () -> ProcessInfo.ThermalState
     private var lastInteractionAt: Date
+    private var nowPlayingInteractions: Set<UUID> = []
 
     public init(
         configuration: ForegroundWorkSchedulerConfiguration = .live,
@@ -147,6 +147,7 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
         isForegroundActive &&
             !isThermallyConstrained &&
             !startupSyncInFlight &&
+            nowPlayingInteractions.isEmpty &&
             blockingInteractionStates.isDisjoint(with: activeStates) &&
             now().timeIntervalSince(lastInteractionAt) >= configuration.idleDelay
     }
@@ -163,6 +164,20 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
         if activeStates.remove(state) != nil {
             lastInteractionAt = now()
         }
+    }
+
+    public func beginNowPlayingInteraction() -> @MainActor () -> Void {
+        let id = UUID()
+        nowPlayingInteractions.insert(id)
+        recordInteraction()
+        return { [weak self] in
+            guard let self, nowPlayingInteractions.remove(id) != nil else { return }
+            recordInteraction()
+        }
+    }
+
+    public func recordInteraction() {
+        lastInteractionAt = now()
     }
 
     public func setStartupSyncInFlight(_ inFlight: Bool) {
@@ -206,7 +221,7 @@ public final class ForegroundWorkScheduler: ForegroundWorkScheduling {
     }
 
     private var blockingInteractionStates: Set<ForegroundInteractionState> {
-        [.launching, .scrolling, .navigating, .nowPlayingInteractive, .shareSheetPresenting, .streamingStarved, .audioCritical, .downloadTransfer]
+        [.launching, .scrolling, .navigating, .shareSheetPresenting, .streamingStarved, .audioCritical, .downloadTransfer]
     }
 
     private var isThermallyConstrained: Bool {
