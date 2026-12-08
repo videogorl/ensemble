@@ -124,17 +124,17 @@ public final class CloudPlaylistService {
         playlists.compactMap { Playlist(cloudPlaylist: $0, personal: personal[$0.id.playlistRowID]) }
     }
 
-    public private(set) var personal: [String: SharedPlaylistPersonalEntry] = [:]
+    private(set) var personal: [String: SharedPlaylistPersonalEntry] = [:]
 
-    public func rating(_ id: CloudPlaylistID) -> MediaRating {
+    func rating(_ id: CloudPlaylistID) -> MediaRating {
         MediaRating(rating: personal[id.playlistRowID]?.rating ?? 0)
     }
 
-    public func setRating(_ rating: MediaRating, for id: CloudPlaylistID) {
+    func setRating(_ rating: MediaRating, for id: CloudPlaylistID) {
         updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: id)
     }
 
-    public func recordPlayed(_ id: CloudPlaylistID) {
+    func recordPlayed(_ id: CloudPlaylistID) {
         updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: id)
     }
 
