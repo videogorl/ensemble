@@ -1,5 +1,6 @@
 import CloudKit
 import EnsembleCloud
+import EnsembleDomain
 import Foundation
 import Observation
 
@@ -119,7 +120,29 @@ public final class CloudPlaylistService {
     }
 
     /// The Shared Playlists shown now as display rows. Take them together with `generation`.
-    public var playlistRows: [Playlist] { playlists.compactMap(Playlist.init(cloudPlaylist:)) }
+    public var playlistRows: [Playlist] {
+        playlists.compactMap { Playlist(cloudPlaylist: $0, personal: personal[$0.id.playlistRowID]) }
+    }
+
+    public private(set) var personal: [String: SharedPlaylistPersonalEntry] = [:]
+
+    public func rating(_ id: CloudPlaylistID) -> MediaRating {
+        MediaRating(rating: personal[id.playlistRowID]?.rating ?? 0)
+    }
+
+    public func setRating(_ rating: MediaRating, for id: CloudPlaylistID) {
+        updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: id)
+    }
+
+    public func recordPlayed(_ id: CloudPlaylistID) {
+        updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: id)
+    }
+
+    private func updatePersonal(_ entry: SharedPlaylistPersonalEntry, for id: CloudPlaylistID) {
+        let change = [id.playlistRowID: entry]
+        personal = SharedPlaylistPersonalEntry.merged(personal, change)
+        Task { [cloudSync] in await cloudSync?.settingsStore.mergeSharedPlaylistPersonal(change) }
+    }
 
     static let viewOnlyMessage = "You can view this Shared Playlist but not change it."
 
@@ -140,6 +163,7 @@ public final class CloudPlaylistService {
     /// Nil when the build lacks the CloudKit entitlement.
     private let store: CloudPlaylistStore?
     private let syncSettings: SyncSettingsManager
+    private let cloudSync: CloudSyncService?
     private var list: CloudPlaylistRead<[CloudPlaylistSummary]>?
     private var canPublishCache = false
     private var hiddenGeneration: Int?
@@ -183,13 +207,13 @@ public final class CloudPlaylistService {
             let folder = environment["ENSEMBLE_AUTOMATION_CLOUD_PLAYLISTS_FOLDER"].map { URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory.appendingPathComponent("SharedPlaylists-" + UUID().uuidString)
             self.init(store: cloud.makeStore(directory: folder, isSyncAllowed: { await syncSettings.isMasterSyncEnabled }),
-                      syncSettings: syncSettings)
+                syncSettings: syncSettings, cloudSync: cloudSync)
             memoryCloud = cloud
             return
         }
         #endif
         guard cloudSync.isCloudKitEnabled else {
-            self.init(store: nil, syncSettings: syncSettings)
+            self.init(store: nil, syncSettings: syncSettings, cloudSync: cloudSync)
             return
         }
         let container = CKContainer(identifier: Self.containerIdentifier)
@@ -201,16 +225,19 @@ public final class CloudPlaylistService {
         // Agent test runs keep their own cache, apart from the real account's playlists.
         if let session = ProcessInfo.processInfo.environment["ENSEMBLE_CLOUD_PLAYLIST_DEBUG_SESSION"].flatMap(UUID.init(uuidString:)) {
             self.init(store: CloudPlaylistStore(container: container, debugSession: session, isSyncAllowed: isSyncAllowed),
-                      syncSettings: syncSettings)
+                syncSettings: syncSettings, cloudSync: cloudSync)
             return
         }
         #endif
-        self.init(store: CloudPlaylistStore(container: container, isSyncAllowed: isSyncAllowed), syncSettings: syncSettings)
+        self.init(
+            store: CloudPlaylistStore(container: container, isSyncAllowed: isSyncAllowed), syncSettings: syncSettings,
+            cloudSync: cloudSync)
     }
 
-    init(store: CloudPlaylistStore?, syncSettings: SyncSettingsManager) {
+    init(store: CloudPlaylistStore?, syncSettings: SyncSettingsManager, cloudSync: CloudSyncService? = nil) {
         self.store = store
         self.syncSettings = syncSettings
+        self.cloudSync = cloudSync
     }
 
     /// Stages the saved copy and follows account changes. Initial publication waits for the launch probe.
@@ -224,6 +251,15 @@ public final class CloudPlaylistService {
             for await event in store.accountEvents {
                 guard let self else { return }
                 await self.handle(event)
+            }
+        }
+        if let cloudSync {
+            Task { [weak self] in
+                await cloudSync.setSharedPlaylistPersonalChangeHandler { entries in
+                    await MainActor.run { self?.personal = entries }
+                }
+                let entries = await cloudSync.settingsStore.sharedPlaylistPersonal()
+                self?.personal = SharedPlaylistPersonalEntry.merged(self?.personal ?? [:], entries)
             }
         }
         Task { await reload() }

@@ -1038,6 +1038,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private func wirePlaybackCallbacks() {
         let offlineDownloadService = activeOfflineDownloadService
         playbackService.setMutationCoordinator(mutationCoordinator)
+        mutationCoordinator.cloudPlaylistService = cloudPlaylistService
         playbackService.onNetworkWorkPressureChanged = { [weak syncCoordinator, weak offlineDownloadService] low in
             syncCoordinator?.isPlaybackBufferLow = low
             Task { @MainActor in await offlineDownloadService?.setPlaybackBufferLow(low) }

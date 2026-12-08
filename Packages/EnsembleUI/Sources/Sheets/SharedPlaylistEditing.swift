@@ -243,12 +243,14 @@ struct SharedPlaylistActionsMenu: View {
                 handlers: MediaMenuHandlers(
                     play: {
                         withTracks(of: id) {
-                            nowPlayingVM.play(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                            nowPlayingVM.play(
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
                         }
                     },
                     shuffle: {
                         withTracks(of: id) {
-                            nowPlayingVM.shufflePlay(tracks: $0, context: PlaybackStartContext(playlistOrigins: $1))
+                            nowPlayingVM.shufflePlay(
+                                tracks: $0, context: PlaybackStartContext(playlistOrigins: $1, sharedPlaylist: id))
                         }
                     },
                     playNext: { withTracks(of: id) { nowPlayingVM.playNext($0, playlistOrigins: $1) } },

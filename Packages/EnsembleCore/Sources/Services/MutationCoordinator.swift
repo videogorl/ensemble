@@ -134,6 +134,7 @@ public final class MutationCoordinator {
     /// Album and playlist ratings chosen in this session. See `rating(for:)`.
     var chosenCollectionRatings: [String: ChosenCollectionRating] = [:]
     @ObservationIgnored let collectionRatingChanges = LatestChangeQueue<CollectionRating>()
+    @ObservationIgnored public weak var cloudPlaylistService: CloudPlaylistService?
 
     private static let maxRetries: Int16 = 3
 

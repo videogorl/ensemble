@@ -103,8 +103,7 @@ public final class HiddenMediaViewModel {
             ).lookupKey
             switch identity.kind {
             case .playlist where identity.sourceCompositeKey == Playlist.cloudPlaylistKey:
-                return cloudPlaylistService?.playlists.first { $0.id.playlistRowID == identity.itemID }
-                    .flatMap(Playlist.init(cloudPlaylist:)).map { .playlist($0) }
+                return cloudPlaylistService?.playlistRows.first { $0.id == identity.itemID }.map { .playlist($0) }
             case .playlist: return playlists[lookupKey].map { .playlist(Playlist(from: $0)) }
             case .artist: return artists[lookupKey].map { .artist(Artist(from: $0)) }
             case .album: return albums[lookupKey].map { .album(Album(from: $0)) }

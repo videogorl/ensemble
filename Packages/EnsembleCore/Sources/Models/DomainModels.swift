@@ -904,12 +904,13 @@ public struct Playlist: Identifiable, Hashable, Sendable, Codable {
     public static let cloudPlaylistKey = "cloud-playlist"
 
     /// A display-only row for a Shared Playlist, with `CloudPlaylistID.playlistRowID` as its `id`.
-    public init?(cloudPlaylist summary: CloudPlaylistSummary) {
+    public init?(cloudPlaylist summary: CloudPlaylistSummary, personal: SharedPlaylistPersonalEntry? = nil) {
         self.init(
             id: summary.id.playlistRowID, key: Self.cloudPlaylistKey,
             title: summary.title ?? "Shared Playlist", summary: summary.summary, trackCount: summary.itemCount,
             duration: summary.duration,
-            dateAdded: summary.createdAt, dateModified: summary.modifiedAt
+            dateAdded: summary.createdAt, dateModified: summary.modifiedAt,
+            lastPlayed: personal?.lastPlayed, lastRatedAt: personal?.ratedAt, rating: personal?.rating
         )
     }
 

@@ -1,6 +1,7 @@
 #if !os(tvOS)
 import CoreSpotlight
 #endif
+import EnsembleCloud
 import EnsemblePersistence
 import EnsembleSiriShared
 import EnsembleSupport
@@ -93,6 +94,7 @@ public struct PlaybackStartContext: Sendable, Equatable {
     public let reference: SystemMediaReference?
     /// The playlist entries behind the songs being started, when they came from a playlist.
     public let playlistOrigins: PlaylistQueueOrigins
+    public let sharedPlaylist: CloudPlaylistID?
     /// When supplied, one queue item ID per input track, assigned before the queue is filtered or shuffled.
     var queueItemIDs: [String]?
 
@@ -100,12 +102,14 @@ public struct PlaybackStartContext: Sendable, Equatable {
         origin: PlaybackStartOrigin = .appUI,
         source: PlaybackStartSource = .unknown,
         reference: SystemMediaReference? = nil,
-        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins()
+        playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
+        sharedPlaylist: CloudPlaylistID? = nil
     ) {
         self.origin = origin
         self.source = source
         self.reference = reference
         self.playlistOrigins = playlistOrigins
+        self.sharedPlaylist = sharedPlaylist
     }
 
     public static let userInitiated = PlaybackStartContext(origin: .appUI)

@@ -41,10 +41,12 @@ extension MutationCoordinator {
 
     /// The rating to show. A choice made here covers only the ratings it replaced.
     public func rating(for playlist: Playlist) -> MediaRating {
-        MediaRating(rating: shownRating(
-            for: ratingChangeKey(.playlist, id: playlist.sourceScopedID),
-            stored: CollectionRating(rating: playlist.rating ?? 0, ratedAt: playlist.lastRatedAt)
-        ).rating)
+        if let id = playlist.cloudPlaylistID { return cloudPlaylistService?.rating(id) ?? .unrated }
+        return MediaRating(
+            rating: shownRating(
+                for: ratingChangeKey(.playlist, id: playlist.sourceScopedID),
+                stored: CollectionRating(rating: playlist.rating ?? 0, ratedAt: playlist.lastRatedAt)
+            ).rating)
     }
 
     @discardableResult
@@ -117,7 +119,19 @@ extension MutationCoordinator {
         for playlist: Playlist,
         showsResult: Bool
     ) async throws -> MutationOutcome {
-        try await changeRating(
+        if let id = playlist.cloudPlaylistID, let cloudPlaylistService {
+            let previous = cloudPlaylistService.rating(id)
+            cloudPlaylistService.setRating(rating, for: id)
+            if showsResult {
+                toastCenter.show(
+                    ratingResultToast(
+                        itemTitle: playlist.title, itemID: playlist.sourceScopedID, from: previous, to: rating,
+                        outcome: .completed
+                    ))
+            }
+            return .completed
+        }
+        return try await changeRating(
             to: rating,
             kind: .playlist,
             ratingKey: playlist.id,
