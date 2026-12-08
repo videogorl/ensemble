@@ -40,6 +40,8 @@ public actor CloudPlaylistMemoryCloud {
     }
 
     private var users: [String: User] = [:]
+    private let assets = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "MemoryCloud-" + UUID().uuidString)
     private var clock = 0
     private var current: String
     private var isSignedOut = false
@@ -53,6 +55,8 @@ public actor CloudPlaylistMemoryCloud {
         current = user
         hold = startsHeld ? .accountAndFeeds : .none
     }
+
+    deinit { try? FileManager.default.removeItem(at: assets) }
 
     /// A store reading and writing this cloud, caching under `directory`.
     public nonisolated func makeStore(directory: URL, isSyncAllowed: @escaping @Sendable () async -> Bool) -> CloudPlaylistStore {
@@ -350,9 +354,10 @@ public actor CloudPlaylistMemoryCloud {
                 }
                 let stored = Self.copy(record, as: canonical)
                 for field in stored.allKeys() {
-                    guard let url = (stored[field] as? CKAsset)?.fileURL else { continue }
-                    let owned = FileManager.default.temporaryDirectory.appendingPathComponent(
-                        "MemoryCloud-" + UUID().uuidString)
+                    guard let url = (stored[field] as? CKAsset)?.fileURL, url.deletingLastPathComponent() != assets
+                    else { continue }
+                    let owned = assets.appendingPathComponent(UUID().uuidString)
+                    try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
                     try? FileManager.default.copyItem(at: url, to: owned)
                     stored[field] = CKAsset(fileURL: owned)
                 }

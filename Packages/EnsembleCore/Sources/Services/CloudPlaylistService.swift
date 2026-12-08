@@ -451,7 +451,9 @@ public final class CloudPlaylistService {
     // MARK: - Sharing
 
     /// Owner only: the zone's share, created if there is none, for the system sharing UI.
-    public func prepareShare(_ id: CloudPlaylistID, thumbnail: Data?, generation: Int) async throws -> CKShare {
+    public func prepareShare(
+        _ id: CloudPlaylistID, thumbnail: CloudPlaylistShareThumbnail, generation: Int
+    ) async throws -> CKShare {
         try await edit(generation: generation, unclearIsUnconfirmed: true) {
             try await $0.prepareShare(id, thumbnail: thumbnail, generation: generation)
         }

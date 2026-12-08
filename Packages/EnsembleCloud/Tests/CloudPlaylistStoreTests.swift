@@ -1297,6 +1297,50 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(separate, 0)
     }
 
+    func testACoverIsKeptOnlyFromACommittedReadAndSurvivesAMissingAsset() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let id = fixture.zone
+        let asset = fixture.files.root.appendingPathComponent("upload.jpg")
+        try Data("cover".utf8).write(to: asset)
+        let missing = fixture.files.root.appendingPathComponent("missing.jpg")
+        let calls = Calls()
+        var transport = fixture.transport
+        transport.databaseChanges = { _ in ([id.zoneID], [], Data([2]), false) }
+        transport.zoneChanges = { _, _ in
+            let root = Fixture.root(id)
+            switch await calls.count("zone") {
+            case 1:
+                root[CloudPlaylistRecord.Field.cover] = CKAsset(fileURL: asset)
+                return Fixture.page([root], token: Data([5]), more: true)
+            case 2: throw CKError(.internalError)
+            case 3:
+                root[CloudPlaylistRecord.Field.cover] = CKAsset(fileURL: asset)
+                return Fixture.page([root], token: Data([6]))
+            default:
+                root[CloudPlaylistRecord.Field.cover] = CKAsset(fileURL: missing)
+                return Fixture.page([root], token: Data([7]))
+            }
+        }
+        let folder = fixture.fileURL(id).deletingLastPathComponent()
+        func covers() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".jpg") }
+        }
+        let store = fixture.store(transport)
+
+        _ = try await store.fetch()
+        XCTAssertEqual(try covers(), [], "A failed read leaves no cover behind")
+
+        _ = try await store.fetch()
+        let cover = try XCTUnwrap(fixture.file(id)?.cover)
+        XCTAssertEqual(try covers(), [cover])
+
+        _ = try await store.fetch()
+        XCTAssertEqual(fixture.file(id)?.cover, cover, "An asset without its data keeps the last cover")
+        XCTAssertEqual(try covers(), [cover])
+        XCTAssertNil(fixture.index.zones[id.key]?.token, "and the playlist is read again")
+    }
+
     func testAThreeThousandSongZoneReadsEveryMoreComingPage() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

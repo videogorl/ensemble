@@ -148,23 +148,27 @@ enum PlaylistCoverImage {
     }
 
     @MainActor
-    static func shareThumbnail(of id: CloudPlaylistID, deps: DependencyContainer) async -> Data? {
+    static func shareThumbnail(of id: CloudPlaylistID, deps: DependencyContainer) async -> CloudPlaylistShareThumbnail {
         let side = 300
         if let url = deps.cloudPlaylistService.playlists.first(where: { $0.id == id })?.coverURL {
-            return await Task.detached { (try? Data(contentsOf: url)).flatMap { jpeg(from: $0, maxPixelSize: side) } }
+            let data = await Task.detached {
+                (try? Data(contentsOf: url)).flatMap { jpeg(from: $0, maxPixelSize: side) }
+            }
                 .value
+            return data.map { .set($0) } ?? .keep
         }
         let covers = await deps.cloudPlaylistResolverContext.covers(
             of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
             libraryChanges: deps.libraryChanges
         )
+        guard !covers.isEmpty else { return .clear }
         var images: [PlatformImage] = []
         for track in covers.prefix(covers.count >= 4 ? 4 : 1) {
             let request = ArtworkRequest(track: track, tier: .standard, priority: .high)
             if let image = await deps.artworkLoader.resolvedImage(for: request)?.image { images.append(image) }
         }
         let tiles = images.count == 4 ? images : Array(images.prefix(1))
-        guard !tiles.isEmpty else { return nil }
+        guard !tiles.isEmpty else { return .keep }
         let columns = tiles.count == 4 ? 2 : 1
         let tile = CGFloat(side) / CGFloat(columns)
         let renderer = ImageRenderer(
@@ -182,7 +186,7 @@ enum PlaylistCoverImage {
                 }
             })
         renderer.scale = 1
-        return renderer.cgImage.flatMap(jpeg)
+        return renderer.cgImage.flatMap(jpeg).map { .set($0) } ?? .keep
     }
 }
 

@@ -42,8 +42,16 @@ struct CloudPlaylistFiles: Sendable {
         return file?.id == id ? file : nil
     }
 
-    func saveFile(_ file: CloudPlaylistFile, folder: String) throws {
+    func saveFile(_ file: CloudPlaylistFile, folder: String, stagedCovers: [String: URL] = [:]) throws {
         guard let id = file.id else { throw CocoaError(.fileWriteInvalidFileName) }
+        if let name = file.cover, let staged = stagedCovers[name] {
+            let destination = coverURL(name, id, folder: folder)
+            if !FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.createDirectory(
+                    at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.moveItem(at: staged, to: destination)
+            }
+        }
         try save(file, to: fileURL(id, folder: folder))
         removeCovers(id, folder: folder, keeping: file.cover)
     }
@@ -54,15 +62,36 @@ struct CloudPlaylistFiles: Sendable {
         removeCovers(id, folder: folder, keeping: nil)
     }
 
-    func saveCover(_ data: Data, _ id: CloudPlaylistID, folder: String) throws -> String {
-        let name = "\(id.zoneName)-\(SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()).jpg"
-        let url = coverURL(name, id, folder: folder)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+    static let coverByteLimit = 10 << 20
+
+    func stageCover(from source: URL, _ id: CloudPlaylistID) throws -> (name: String, url: URL)? {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "CloudPlaylistCover-" + UUID().uuidString)
+        guard FileManager.default.createFile(atPath: staged.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
         }
-        return name
+        let output = try FileHandle(forWritingTo: staged)
+        defer { try? output.close() }
+        var hash = SHA256()
+        var size = 0
+        do {
+            while let chunk = try input.read(upToCount: 1 << 16), !chunk.isEmpty {
+                size += chunk.count
+                guard size <= Self.coverByteLimit else {
+                    try? FileManager.default.removeItem(at: staged)
+                    return nil
+                }
+                hash.update(data: chunk)
+                try output.write(contentsOf: chunk)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        let digest = hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+        return ("\(id.zoneName)-\(digest).jpg", staged)
     }
 
     func coverURL(_ name: String, _ id: CloudPlaylistID, folder: String) -> URL {
