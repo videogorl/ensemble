@@ -56,6 +56,7 @@ public final class SharedWithYouStore {
     @ObservationIgnored private var resolveTask: Task<Void, Never>?
     @ObservationIgnored private var center: SWHighlightCenter?
     @ObservationIgnored private var centerDelegate: CenterDelegate?
+    @ObservationIgnored private var isObservingCloudGeneration = false
 
     public init(resolver: EnsemblePermalinkResolver, cloudPlaylists: CloudPlaylistService) {
         self.resolver = resolver
@@ -82,6 +83,7 @@ public final class SharedWithYouStore {
 
     /// Starts watching highlights on first call, then re-matches the current links against the library.
     public func refresh() {
+        observeCloudGeneration()
         if center == nil {
             let center = SWHighlightCenter()
             let delegate = CenterDelegate { [weak self] in
@@ -137,6 +139,20 @@ public final class SharedWithYouStore {
                 "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
             invitationGeneration = generation
             if Array(resolved) != resolvedEntries { resolvedEntries = Array(resolved) }
+        }
+    }
+
+    private func observeCloudGeneration() {
+        guard !isObservingCloudGeneration else { return }
+        isObservingCloudGeneration = true
+        withObservationTracking {
+            _ = cloudPlaylists.generation
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isObservingCloudGeneration = false
+                self.refresh()
+            }
         }
     }
 
