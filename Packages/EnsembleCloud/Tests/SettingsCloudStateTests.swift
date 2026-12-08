@@ -124,6 +124,9 @@ final class SettingsCloudStateTests: XCTestCase {
         XCTAssertEqual(
             Entry(rating: 10, ratedAt: old).merged(with: Entry(rating: 2, ratedAt: old)),
             Entry(rating: 2, ratedAt: old).merged(with: Entry(rating: 10, ratedAt: old)))
+        XCTAssertEqual(
+            Entry(rating: 4).merged(with: Entry(rating: 4, ratedAt: .distantPast)),
+            Entry(rating: 4, ratedAt: .distantPast).merged(with: Entry(rating: 4)))
 
         var state = SettingsCloudState()
         let localPayload = try XCTUnwrap(Entry.payload(local))

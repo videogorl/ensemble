@@ -286,7 +286,11 @@ public struct SharedPlaylistPersonalEntry: Codable, Equatable, Sendable {
     public func merged(with other: Self) -> Self {
         let rated = (ratedAt ?? .distantPast, rating) >= (other.ratedAt ?? .distantPast, other.rating) ? self : other
         let plays = [lastPlayed, other.lastPlayed].compactMap { $0 }
-        return Self(rating: rated.rating, ratedAt: rated.ratedAt, lastPlayed: plays.max())
+        return Self(rating: rated.rating, ratedAt: Self.known(rated.ratedAt), lastPlayed: Self.known(plays.max()))
+    }
+
+    private static func known(_ date: Date?) -> Date? {
+        date == .distantPast ? nil : date
     }
 
     public static func merged(_ lhs: [String: Self], _ rhs: [String: Self]) -> [String: Self] {
