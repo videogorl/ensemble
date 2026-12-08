@@ -17,6 +17,7 @@ struct CloudPlaylistFile: Codable, Equatable {
     var cover: String?
     /// The latest modification date iCloud gave for the playlist record or one of its songs.
     var modifiedAt: Date?
+    var unreadable: Set<String>?
 
     init(_ id: CloudPlaylistID) {
         zoneName = id.zoneName
@@ -39,18 +40,36 @@ struct CloudPlaylistFile: Codable, Equatable {
         )
     }
 
+    var unreadableItems: [String] {
+        (unreadable ?? []).filter { CloudPlaylistRecord.isItemName($0) && items[$0] == nil }.sorted()
+    }
+
     mutating func apply(_ decoded: CloudPlaylistDecoded?, name: String) {
-        if name == CloudPlaylistRecord.rootName {
-            switch decoded {
-            case let .root(value): root = Root(value: value)
-            case .unreadable(.newer): root = Root()
-            default: root = nil
+        let isRoot = name == CloudPlaylistRecord.rootName
+        guard isRoot || CloudPlaylistRecord.isItemName(name) else { return }
+        switch decoded {
+        case let .root(value)? where isRoot:
+            root = Root(value: value)
+        case let .item(item)? where !isRoot:
+            items[name] = item
+        case nil:
+            if isRoot {
+                root = nil
+                cover = nil
+            } else {
+                items[name] = nil
             }
-            if root?.value == nil { cover = nil }
-        } else if CloudPlaylistRecord.isItemName(name) {
-            if case let .item(item) = decoded { items[name] = item }
-            else { items[name] = nil }
+        case .unreadable(.newer)? where isRoot:
+            root = Root()
+            cover = nil
+            unreadable = (unreadable ?? []).union([name])
+            return
+        default:
+            unreadable = (unreadable ?? []).union([name])
+            return
         }
+        unreadable?.remove(name)
+        if unreadable?.isEmpty == true { unreadable = nil }
     }
 }
 
@@ -64,16 +83,35 @@ struct CloudPlaylistIndex: Codable, Equatable {
         case fetch, delete
     }
 
+    static let currentFormat = 1
+    var format: Int? = Self.currentFormat
     var databaseToken: Data?
     /// Keyed by `CloudPlaylistID.key`.
     var zones: [String: Zone] = [:]
     var work: [String: Work] = [:]
     /// Only in the shared database's index: its push subscription is saved.
     var subscriptionSaved: Bool?
+    var removed: Set<String>?
 
     mutating func invalidate(_ id: CloudPlaylistID) {
         zones[id.key]?.token = nil
         if work[id.key] == nil { work[id.key] = .fetch }
+    }
+
+    mutating func replayIfOlderFormat() {
+        guard format != Self.currentFormat else { return }
+        for id in zones.keys.compactMap(CloudPlaylistID.init(key:)) { invalidate(id) }
+        format = Self.currentFormat
+    }
+
+    mutating func setZone(_ zone: Zone?, for id: CloudPlaylistID) {
+        zones[id.key] = zone
+        if zone == nil {
+            removed = (removed ?? []).union([id.key])
+        } else {
+            removed?.remove(id.key)
+            if removed?.isEmpty == true { removed = nil }
+        }
     }
 
     /// Every playlist this index knows of, with a cache or queued work.

@@ -1152,7 +1152,7 @@ extension CloudPlaylistStoreTests {
         }
     }
 
-    func testAStageOneCacheFolderIsStillReadAsItWasWritten() async throws {
+    func testAStageOneCacheFolderIsStillReadAndReplayedInFullOnce() async throws {
         let fixture = try Fixture()
         fixture.remove()
         defer { fixture.remove() }
@@ -1172,17 +1172,93 @@ extension CloudPlaylistStoreTests {
         "items":{"\#(item)":{"addedAt":200,"title":"Song"}}}
         """#.utf8).write(to: user.appendingPathComponent(id.zoneName + ".json"))
 
-        let store = fixture.store(fixture.transport)
+        let calls = Calls()
+        var transport = fixture.transport
+        transport.zoneChanges = { _, cursor in
+            XCTAssertNil(cursor, "An upgraded cache reads each playlist again in full")
+            if await calls.count("zone") == 1 { throw CKError(.networkFailure) }
+            let root = Fixture.root(id, title: "Old")
+            root[CloudPlaylistRecord.Field.summary] = "Notes"
+            let song = CKRecord(
+                recordType: CloudPlaylistRecord.itemType, recordID: CKRecord.ID(recordName: item, zoneID: id.zoneID))
+            song[CloudPlaylistRecord.Field.schemaVersion] = CloudPlaylistRecord.schemaVersion
+            song[CloudPlaylistRecord.Field.title] = "Song"
+            song[CloudPlaylistRecord.Field.addedAt] = Date(timeIntervalSince1970: 200)
+            song[CloudPlaylistRecord.Field.position] = 1.0
+            return Fixture.page([root, song], token: Data([5]))
+        }
+        let store = fixture.store(transport)
         let summaries = await store.summaries().value
         XCTAssertEqual(summaries.map(\.id), [id])
         XCTAssertEqual(summaries.first?.access, .owner)
         let detail = await store.playlist(id: id).value
         XCTAssertEqual(detail?.items.map(\.recordName), [item])
-        // A pass with nothing new keeps it, and its token.
+
+        do { _ = try await store.fetch(); XCTFail("The replay's failure was hidden") } catch {}
+        let kept = await store.playlist(id: id).value
+        XCTAssertEqual(kept?.summary.title, "Old", "The old copy stays until the replay succeeds")
+        XCTAssertEqual(kept?.isComplete, false)
+        XCTAssertEqual(fixture.index.format, CloudPlaylistIndex.currentFormat)
+
         _ = try await store.fetch()
-        XCTAssertEqual(fixture.cached, [id])
-        XCTAssertEqual(fixture.index.zones[id.key]?.token, Data([4]))
-        XCTAssertEqual(fixture.index.databaseToken, Data([2]))
+        let replayed = await store.playlist(id: id).value
+        XCTAssertEqual(replayed?.summary.summary, "Notes")
+        XCTAssertEqual(replayed?.items.first?.value.position, 1)
+        XCTAssertEqual(replayed?.isComplete, true)
+        XCTAssertEqual(fixture.index.zones[id.key]?.token, Data([5]))
+        _ = try await store.fetch()
+        let zoneReads = await calls.total("zone")
+        XCTAssertEqual(zoneReads, 2, "The replay happens once")
+    }
+
+    func testAnUnreadableRecordNeverDropsWhatIsCachedAndLeavesTheCopyIncomplete() async throws {
+        let fixture = try Fixture(itemCount: 1)
+        defer { fixture.remove() }
+        let id = fixture.zone
+        let cachedSong = try XCTUnwrap(fixture.file(id)?.items.keys.first)
+        let newer = UUID().uuidString
+        let calls = Calls()
+        var transport = fixture.transport
+        transport.databaseChanges = { _ in ([id.zoneID], [], Data([2]), false) }
+        transport.zoneChanges = { _, cursor in
+            let read = await calls.count("zone")
+            XCTAssertEqual(cursor, read == 1 ? Fixture.zoneToken : Data([5]))
+            let root = Fixture.root(id)
+            let song = Fixture.item(id)
+            let sameSong = CKRecord(
+                recordType: CloudPlaylistRecord.itemType,
+                recordID: CKRecord.ID(recordName: cachedSong, zoneID: id.zoneID))
+            let newerSong = CKRecord(
+                recordType: CloudPlaylistRecord.itemType, recordID: CKRecord.ID(recordName: newer, zoneID: id.zoneID))
+            newerSong[CloudPlaylistRecord.Field.schemaVersion] = CloudPlaylistRecord.schemaVersion + 1
+            if read == 1 {
+                root[CloudPlaylistRecord.Field.title] = nil
+                return Fixture.page([root, sameSong, newerSong], token: Data([5]))
+            }
+            for field in [
+                CloudPlaylistRecord.Field.schemaVersion, CloudPlaylistRecord.Field.title,
+                CloudPlaylistRecord.Field.addedAt,
+            ] {
+                sameSong[field] = song[field]
+            }
+            return Fixture.page([root, sameSong], token: Data([6]))
+        }
+        let store = fixture.store(transport)
+        _ = try await store.fetch()
+
+        let read = await store.playlist(id: id).value
+        let unreadable = try XCTUnwrap(read)
+        XCTAssertEqual(unreadable.summary.title, "Cached", "A malformed root keeps the cached playlist")
+        XCTAssertEqual(
+            unreadable.items.map(\.recordName), [cachedSong], "A malformed song keeps its last readable value")
+        XCTAssertEqual(unreadable.unreadableItems, [newer])
+        XCTAssertFalse(unreadable.isComplete)
+
+        _ = try await store.fetch()
+        let readable = await store.playlist(id: id).value
+        XCTAssertEqual(readable?.unreadableItems, [newer], "Only a newer read of that record clears it")
+        XCTAssertEqual(readable?.isComplete, false)
+        XCTAssertEqual(readable?.items.map(\.recordName), [cachedSong])
     }
 
     func testAThreeThousandSongZoneReadsEveryMoreComingPage() async throws {

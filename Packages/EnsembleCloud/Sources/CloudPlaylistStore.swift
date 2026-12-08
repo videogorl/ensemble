@@ -100,6 +100,8 @@ public struct CloudPlaylistSnapshot: Equatable, Sendable {
 
     public let summary: CloudPlaylistSummary
     public let items: [Item]
+    public let unreadableItems: [String]
+    public let isComplete: Bool
 }
 
 public struct CloudPlaylistRead<Value: Sendable>: Sendable {
@@ -323,19 +325,31 @@ public actor CloudPlaylistStore {
         let ticket = gate.ticket()
         // A recorded deletion is never served again, even while its cleanup is still being retried.
         guard let folder = ticket.folder, case let index = loadIndex(folder, id.database),
-              index.zones[id.key] != nil, index.work[id.key] != .delete
+            index.zones[id.key] != nil, index.work[id.key] != .delete
         else { return read(nil, fallback: nil, ticket: ticket) }
         guard let file = files.loadFile(id, folder: folder), let summary = file.summary else {
             _ = enqueue { store in
-                guard store.isCurrent(generation: ticket.generation), store.loadIndex(folder, id.database).zones[id.key] != nil,
-                      store.files.loadFile(id, folder: folder)?.summary == nil else { return }
+                guard store.isCurrent(generation: ticket.generation),
+                    store.loadIndex(folder, id.database).zones[id.key] != nil,
+                    store.files.loadFile(id, folder: folder)?.summary == nil
+                else { return }
                 store.queueRepair(id, folder: folder, ticket: ticket)
             }
             return read(nil, fallback: nil, ticket: ticket)
         }
         let items = Self.ordered(file.items).map { CloudPlaylistSnapshot.Item(recordName: $0.key, value: $0.value) }
+        let isComplete = index.zones[id.key]?.token != nil && index.work[id.key] == nil && file.unreadable == nil
         return read(
-            CloudPlaylistSnapshot(summary: served(summary, folder), items: items), fallback: nil, ticket: ticket)
+            CloudPlaylistSnapshot(
+                summary: served(summary, folder), items: items, unreadableItems: file.unreadableItems,
+                isComplete: isComplete),
+            fallback: nil, ticket: ticket)
+    }
+
+    public func isRemoved(_ id: CloudPlaylistID) async -> CloudPlaylistRead<Bool> {
+        let ticket = gate.ticket()
+        let removed = ticket.folder.map { loadIndex($0, id.database).removed?.contains(id.key) == true } ?? false
+        return read(removed, fallback: false, ticket: ticket)
     }
 
     static func ordered(_ items: [String: CloudPlaylistItem]) -> [(key: String, value: CloudPlaylistItem)] {
@@ -413,13 +427,13 @@ public actor CloudPlaylistStore {
                 switch work {
                 case .delete:
                     // Leave the row first, so a failed cleanup below is retried without serving it.
-                    index.zones[key] = nil
+                    index.setZone(nil, for: id)
                     try removeFile(id, folder: folder, ticket: ticket)
                     index.work[key] = nil
                 case .fetch:
                     let zone = try await readZone(id, token: index.zones[key]?.token, folder: folder,
                                                   ticket: ticket, summary: &summary)
-                    index.zones[key] = zone
+                    index.setZone(zone, for: id)
                     if zone == nil || zone?.token != nil { index.work[key] = nil }
                 }
             } catch {
@@ -558,6 +572,9 @@ public actor CloudPlaylistStore {
             start = nil
             file = empty
             end = try await collect(into: &file, from: nil)
+        }
+        if file.root == nil, file.unreadable?.contains(CloudPlaylistRecord.rootName) == true {
+            throw CloudPlaylistStoreError.unexpectedResponse
         }
         if id.database == .shared || start == nil || file.root == nil { _ = try await confirmAccount(ticket) }
         try requireCurrent(ticket.generation)
@@ -1178,6 +1195,7 @@ public actor CloudPlaylistStore {
 
     private func loadIndex(_ folder: String, _ database: CloudPlaylistDatabase) -> CloudPlaylistIndex {
         var index = files.loadIndex(folder: folder, database: database) ?? CloudPlaylistIndex()
+        index.replayIfOlderFormat()
         for (id, work) in repairs[folder] ?? [:] where id.database == database {
             index.invalidate(id)
             if work == .delete { index.work[id.key] = .delete }
@@ -1211,7 +1229,7 @@ public actor CloudPlaylistStore {
             if index.work[id.key] == .delete { return }
             guard let summary = file.summary else { throw CloudPlaylistStoreError.unexpectedResponse }
             try files.saveFile(file, folder: folder)
-            index.zones[id.key] = .init(summary: summary, token: index.zones[id.key]?.token)
+            index.setZone(.init(summary: summary, token: index.zones[id.key]?.token), for: id)
             if index.zones[id.key]?.token == nil { index.invalidate(id) }
             try writeIndex(index, folder: folder, database: id.database, ticket: ticket)
         } catch { queueRepair(id, folder: folder, ticket: ticket) }
@@ -1222,7 +1240,7 @@ public actor CloudPlaylistStore {
         var index = loadIndex(folder, id.database)
         do {
             try removeFile(id, folder: folder, ticket: ticket)
-            index.zones[id.key] = nil
+            index.setZone(nil, for: id)
             index.work[id.key] = nil
             try writeIndex(index, folder: folder, database: id.database, ticket: ticket)
         } catch {
