@@ -13,7 +13,14 @@ struct CloudPlaylistDetailView: View {
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
+    @State private var itemsEdit: ItemsEdit?
     @Environment(DependencyContainer.self) private var deps
+
+    private struct ItemsEdit {
+        let target: SharedPlaylistActionTarget
+        let original: [PlaylistItem]
+        var items: [PlaylistItem]
+    }
 
     init(playlistID: CloudPlaylistID, nowPlayingVM: NowPlayingViewModel, dependencies: DependencyContainer) {
         _viewModel = State(initialValue: CloudPlaylistDetailViewModel(
@@ -53,6 +60,12 @@ struct CloudPlaylistDetailView: View {
                 message: "This Shared Playlist isn't available right now."
             )
             .accessibilityIdentifier("cloudPlaylist.detail.failed")
+        } else if let itemsEdit {
+            PlaylistItemsEditor(
+                title: viewModel.title,
+                items: Binding(get: { itemsEdit.items }, set: { self.itemsEdit?.items = $0 }),
+                isSaving: false, onSave: saveEdits, onCancel: { self.itemsEdit = nil }
+            )
         } else {
             let service = viewModel.service
             let target = SharedPlaylistActionTarget(id: viewModel.playlistID, service: service).flatMap {
@@ -81,6 +94,16 @@ struct CloudPlaylistDetailView: View {
                             )
                             Task { playlistActionRequest = await PlaylistActionPresentationHost.request(copyingShared: row, deps: deps) }
                         },
+                            edit: target.flatMap { target -> MusicItemActionAvailability? in
+                                guard target.summary.access != .view else { return nil }
+                                return target.editBlockedReason.map { .unavailable(reason: $0) } ?? .available
+                            },
+                            onEdit: {
+                                if let target {
+                                    itemsEdit = ItemsEdit(
+                                        target: target, original: viewModel.items, items: viewModel.items)
+                                }
+                            },
                         editing: target.map {
                             SharedPlaylistEditButtons(
                                 target: $0, identifierPrefix: "cloudPlaylist.detail.menu",
@@ -93,6 +116,20 @@ struct CloudPlaylistDetailView: View {
                         stats: .collection(songs: viewModel.tracks, allCopies: viewModel.tracks, countsPlays: false)
                     )
                 )
+            )
+        }
+    }
+
+    private func saveEdits() {
+        guard let itemsEdit else { return }
+        self.itemsEdit = nil
+        let kept = Set(itemsEdit.items.map(\.id))
+        let target = itemsEdit.target
+        Task {
+            _ = await deps.mutationCoordinator.saveCloudPlaylistEdits(
+                id: target.id, title: target.title,
+                removing: itemsEdit.original.map(\.id).filter { !kept.contains($0) },
+                order: itemsEdit.items.map(\.id), service: deps.cloudPlaylistService, generation: target.generation
             )
         }
     }

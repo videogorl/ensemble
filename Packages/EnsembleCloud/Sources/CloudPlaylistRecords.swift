@@ -178,6 +178,59 @@ public struct CloudPlaylistItem: Codable, Equatable, Sendable {
             return item
         }
     }
+
+    static func positions(for order: [String], in items: [String: CloudPlaylistItem]) -> [String: Double] {
+        let current = order.map { items[$0]?.position }
+        var assigned = current
+        var start = 0
+        for end in keptRun(current) + [order.count] {
+            let count = end - start
+            let low = start > 0 ? assigned[start - 1] : nil
+            let high = end < order.count ? current[end] : nil
+            for offset in 0..<max(count, 0) {
+                assigned[start + offset] =
+                    switch (low, high) {
+                    case let (low?, high?): low + (high - low) * Double(offset + 1) / Double(count + 1)
+                    case let (low?, nil): low + Double(offset + 1)
+                    case let (nil, high?): high - Double(count - offset)
+                    case (nil, nil): Double(offset + 1)
+                    }
+            }
+            start = end + 1
+        }
+        let values = assigned.compactMap { $0 }
+        if zip(values, values.dropFirst()).contains(where: { $0 >= $1 }) {
+            assigned = order.indices.map { Double($0 + 1) }
+        }
+        var changes: [String: Double] = [:]
+        for (name, position) in zip(order, assigned) where position != items[name]?.position {
+            changes[name] = position
+        }
+        return changes
+    }
+
+    private static func keptRun(_ positions: [Double?]) -> [Int] {
+        var tails: [Int] = []
+        var previous = Array(repeating: -1, count: positions.count)
+        for (index, position) in positions.enumerated() {
+            guard let position else { continue }
+            var low = 0
+            var high = tails.count
+            while low < high {
+                let middle = (low + high) / 2
+                if positions[tails[middle]]! < position { low = middle + 1 } else { high = middle }
+            }
+            if low > 0 { previous[index] = tails[low - 1] }
+            if low == tails.count { tails.append(index) } else { tails[low] = index }
+        }
+        var run: [Int] = []
+        var index = tails.last ?? -1
+        while index >= 0 {
+            run.append(index)
+            index = previous[index]
+        }
+        return run.reversed()
+    }
 }
 
 enum CloudPlaylistUnreadable: Equatable {

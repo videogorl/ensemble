@@ -57,6 +57,31 @@ extension MutationCoordinator {
         }
     }
 
+    public func saveCloudPlaylistEdits(
+        id: CloudPlaylistID, title: String, removing removed: [String], order: [String],
+        service: CloudPlaylistService, generation: Int
+    ) async -> Bool {
+        let zone = id.scopedZoneName
+        do {
+            if !removed.isEmpty {
+                let result = try await service.remove(removed, from: id, generation: generation)
+                if result.failed + result.unknown > 0 {
+                    let message = result.unknown > 0 ? Self.couldNotConfirmMessage : "iCloud didn’t remove every song."
+                    show(
+                        .warning, CloudIcon.warning, "Could not save \(title)", message, key: "cloud-edit-error-\(zone)"
+                    )
+                    return false
+                }
+            }
+            try await service.reorder(order, in: id, generation: generation)
+            show(.success, CloudIcon.success, "Saved \(title)", key: "cloud-edit-\(zone)")
+            return true
+        } catch {
+            showCloudFailure("Could not save \(title)", error, playlist: id, key: "cloud-edit-error-\(zone)")
+            return false
+        }
+    }
+
     /// Owner only. Call only after the user confirmed.
     public func deleteCloudPlaylist(
         id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int

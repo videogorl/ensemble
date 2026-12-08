@@ -850,6 +850,79 @@ public actor CloudPlaylistStore {
         return result
     }
 
+    public func reorder(_ order: [String], in id: CloudPlaylistID, generation: Int) async throws {
+        try await edit(id, writing: true, generation: generation) { store, ticket, folder in
+            try await store.performReorder(order, id: id, folder: folder, ticket: ticket)
+        }
+    }
+
+    private func performReorder(_ order: [String], id: CloudPlaylistID, folder: String, ticket: Ticket) async throws {
+        var file = try editableFile(id, folder: folder, ticket: ticket)
+        var seen: Set<String> = []
+        let names = order.filter { file.items[$0] != nil && seen.insert($0).inserted }
+        let positions = CloudPlaylistItem.positions(for: names, in: file.items)
+        if positions.isEmpty { return }
+        let transport = transport(id.database)
+        let field = CloudPlaylistRecord.Field.position
+        var saved: [CKRecord] = []
+        do {
+            for batch in Self.batches(try await liveItems(Set(positions.keys), id: id, ticket: ticket)) {
+                try await confirmSharedAccount(id, ticket)
+                for record in batch { record[field] = positions[record.recordID.recordName] }
+                let responses = try await cloud(ticket.generation) {
+                    try await transport.modify(Array(batch), [], false)
+                }
+                for record in batch {
+                    switch responses.saveResults[record.recordID] {
+                    case let .success(server)?: saved.append(server)
+                    case let .failure(error as CKError)? where error.code == .unknownItem: continue
+                    case let .failure(error as CKError)? where error.code == .serverRecordChanged:
+                        guard let server = error.serverRecord, server.recordID == record.recordID,
+                            case .item = Self.decode(server)
+                        else { throw error }
+                        server[field] = positions[record.recordID.recordName]
+                        try await confirmSharedAccount(id, ticket)
+                        saved.append(try await saveRecord(server, in: id, ticket: ticket))
+                    case let .failure(error)?: throw error
+                    case nil: throw CloudPlaylistStoreError.unexpectedResponse
+                    }
+                }
+            }
+        } catch {
+            try requireCurrent(ticket.generation)
+            for record in saved { try? apply(record, name: record.recordID.recordName, to: &file, folder: folder) }
+            if !saved.isEmpty { cacheEdit(file, folder: folder, ticket: ticket) }
+            try await repairMissing(error, id, folder: folder, ticket: ticket)
+            throw error
+        }
+        try await confirmSharedAccount(id, ticket)
+        for record in saved { try apply(record, name: record.recordID.recordName, to: &file, folder: folder) }
+        cacheEdit(file, folder: folder, ticket: ticket)
+    }
+
+    private func liveItems(_ names: Set<String>, id: CloudPlaylistID, ticket: Ticket) async throws -> [CKRecord] {
+        let transport = transport(id.database)
+        var records: [String: CKRecord] = [:]
+        if names.count <= 20 {
+            for name in names.sorted() {
+                let recordID = CKRecord.ID(recordName: name, zoneID: id.zoneID)
+                do {
+                    records[name] = try await cloud(ticket.generation) { try await transport.record(recordID) }
+                } catch let error as CKError where error.code == .unknownItem { continue }
+            }
+        } else {
+            _ = try await zonePages(id, from: nil, ticket: ticket) { page in
+                for (recordID, result) in page.records where names.contains(recordID.recordName) {
+                    records[recordID.recordName] = try result.get()
+                }
+            }
+        }
+        return records.values.filter {
+            if case .item = Self.decode($0) { return true }
+            return false
+        }
+    }
+
     /// Owner only: deletes the zone for everyone it is shared with.
     public func delete(id: CloudPlaylistID, generation: Int) async throws {
         guard id.isOwned else { throw CloudPlaylistStoreError.notEditable }

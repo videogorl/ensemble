@@ -936,7 +936,10 @@ public struct PlaylistDetailView: View {
         let isDownloaded = deps.offlineDownloadService.isPlaylistDownloadEnabled(viewModel.playlist)
         Group {
             if isEditingPlaylist {
-                inlinePlaylistEditor
+                PlaylistItemsEditor(
+                    title: viewModel.playlist.title, items: $editedItems, isSaving: isSavingPlaylistEdits,
+                    onSave: saveEdits, onCancel: cancelEdits
+                )
             } else {
                 MediaDetailView(
                     viewModel: viewModel,
@@ -1010,62 +1013,6 @@ public struct PlaylistDetailView: View {
                 )
             }
         }
-        .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if isEditingPlaylist {
-                    Button("Save") {
-                        let editedSnapshot = editedItems
-                        isSavingPlaylistEdits = true
-                        isEditingPlaylist = false
-                        editedItems = []
-                        Task {
-                            await viewModel.saveEditedItems(editedSnapshot)
-                            isSavingPlaylistEdits = false
-                        }
-                    }
-                    .disabled(isSavingPlaylistEdits)
-                }
-            }
-            ToolbarItem(placement: .navigationBarLeading) {
-                if isEditingPlaylist {
-                    Button("Cancel") {
-                        if startedInEditMode {
-                            dismiss()
-                        } else {
-                            isEditingPlaylist = false
-                            editedItems = []
-                        }
-                    }
-                }
-            }
-            #else
-            ToolbarItemGroup(placement: .primaryActionIfAvailable) {
-                if isEditingPlaylist {
-                    Button("Save") {
-                        let editedSnapshot = editedItems
-                        isSavingPlaylistEdits = true
-                        isEditingPlaylist = false
-                        editedItems = []
-                        Task {
-                            await viewModel.saveEditedItems(editedSnapshot)
-                            isSavingPlaylistEdits = false
-                        }
-                    }
-                    .disabled(isSavingPlaylistEdits)
-
-                    Button("Cancel") {
-                        if startedInEditMode {
-                            dismiss()
-                        } else {
-                            isEditingPlaylist = false
-                            editedItems = []
-                        }
-                    }
-                }
-            }
-            #endif
-        }
         .alert("Rename Playlist", isPresented: $showRenamePrompt) {
             TextField("Playlist name", text: $renamePromptText)
             Button("Cancel", role: .cancel) {}
@@ -1136,9 +1083,26 @@ public struct PlaylistDetailView: View {
                 editedItems = items
             }
         }
-        #if os(iOS)
-        .navigationBarBackButtonHidden(isEditingPlaylist)
-        #endif
+    }
+
+    private func saveEdits() {
+        let editedSnapshot = editedItems
+        isSavingPlaylistEdits = true
+        isEditingPlaylist = false
+        editedItems = []
+        Task {
+            await viewModel.saveEditedItems(editedSnapshot)
+            isSavingPlaylistEdits = false
+        }
+    }
+
+    private func cancelEdits() {
+        if startedInEditMode {
+            dismiss()
+        } else {
+            isEditingPlaylist = false
+            editedItems = []
+        }
     }
 
     private var isFavorite: Bool {
@@ -1214,100 +1178,6 @@ public struct PlaylistDetailView: View {
             sourceKey: playlist.sourceCompositeKey,
             ratingKey: playlist.id
         )
-    }
-
-    private var inlinePlaylistEditor: some View {
-        EnsembleAdaptiveUtilityScaffold(title: viewModel.playlist.title) {
-            List {
-                ForEach(editedItems) { item in
-                    editableTrackSummary(item.track)
-                }
-                .onMove { source, destination in
-                    editedItems.move(fromOffsets: source, toOffset: destination)
-                }
-                .onDelete { offsets in
-                    editedItems.remove(atOffsets: offsets)
-                }
-            }
-            .listStyle(.plain)
-            #if os(iOS)
-            .environment(\.editMode, .constant(.active))
-            #endif
-        } regularContent: {
-            EnsembleUtilityCardSection {
-                if editedItems.isEmpty {
-                    EnsembleUtilityCardRow {
-                        Text("No songs in this playlist.")
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    }
-                } else {
-                    ForEach(Array(editedItems.enumerated()), id: \.element.id) { index, item in
-                        EnsembleUtilityCardRow {
-                            editableTrackCardRow(item.track, index: index)
-                        }
-
-                        if index < editedItems.count - 1 {
-                            EnsembleUtilityCardDivider()
-                        }
-                    }
-                }
-            }
-        }
-        .miniPlayerBottomSpacing(TrackListLayoutMetrics.compactMiniPlayerBottomSpacing)
-    }
-
-    private func editableTrackSummary(_ track: Track) -> some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            ArtworkView(track: track, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
-            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-                Text(track.title)
-                Text(track.unavailableReason ?? track.artistName ?? "")
-                    .font(EnsembleDesign.Typography.rowSecondary)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-            }
-        }
-    }
-
-    private func editableTrackCardRow(_ track: Track, index: Int) -> some View {
-        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            editableTrackSummary(track)
-
-            Spacer()
-
-            HStack(spacing: EnsembleDesign.Spacing.xs) {
-                Button {
-                    moveEditedTrack(from: index, to: max(0, index - 1))
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chevronUp)
-                }
-                .disabled(index == 0)
-                .accessibilityLabel("Move Song Up")
-
-                Button {
-                    moveEditedTrack(from: index, to: min(editedItems.count - 1, index + 1))
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chevronDown)
-                }
-                .disabled(index >= editedItems.count - 1)
-                .accessibilityLabel("Move Song Down")
-
-                Button(role: .destructive) {
-                    editedItems.remove(at: index)
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.delete)
-                }
-                .accessibilityLabel("Remove Song")
-            }
-            .buttonStyle(.borderless)
-        }
-    }
-
-    private func moveEditedTrack(from sourceIndex: Int, to destinationIndex: Int) {
-        guard editedItems.indices.contains(sourceIndex),
-              editedItems.indices.contains(destinationIndex),
-              sourceIndex != destinationIndex else { return }
-        let item = editedItems.remove(at: sourceIndex)
-        editedItems.insert(item, at: destinationIndex)
     }
 }
 

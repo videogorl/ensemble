@@ -429,6 +429,12 @@ public final class CloudPlaylistService {
         try await edit(generation: generation) { try await $0.remove(recordNames, from: id, generation: generation) }
     }
 
+    public func reorder(_ order: [String], in id: CloudPlaylistID, generation: Int) async throws {
+        try await edit(generation: generation, unclearIsUnconfirmed: true) {
+            try await $0.reorder(order, in: id, generation: generation)
+        }
+    }
+
     /// Owner only. Call only after the user confirmed.
     public func delete(id: CloudPlaylistID, generation: Int) async throws {
         try await edit(generation: generation, unclearIsUnconfirmed: true) { try await $0.delete(id: id, generation: generation) }

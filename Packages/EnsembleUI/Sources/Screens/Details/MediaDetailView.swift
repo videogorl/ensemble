@@ -108,6 +108,8 @@ public struct CloudDetailMenuActions {
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
     let onAddToPlaylist: () -> Void
+    let edit: MusicItemActionAvailability?
+    let onEdit: () -> Void
     let editing: SharedPlaylistEditButtons?
 }
 
@@ -903,6 +905,16 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
             if let editing = actions.editing {
                 Divider()
+                if let edit = actions.edit {
+                    Button {
+                        actions.onEdit()
+                    } label: {
+                        MediaActionLabel(kind: .editPlaylist)
+                    }
+                    .disabled(!edit.isAvailable || viewModel.tracks.isEmpty)
+                    .accessibilityHint(edit.reason ?? "")
+                    .accessibilityIdentifier("cloudPlaylist.detail.menu.edit")
+                }
                 editing
             }
 
