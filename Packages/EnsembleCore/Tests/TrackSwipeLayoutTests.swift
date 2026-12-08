@@ -9,51 +9,26 @@ final class TrackSwipeLayoutTests: XCTestCase {
         XCTAssertEqual(layout.trailing, [.favoriteToggle, .addToPlaylist])
     }
 
-    func testSanitizeTrimsToTwoSlotsPerEdge() {
-        var layout = TrackSwipeLayout(
-            leading: [.playNext, .playLast, .favoriteToggle],
-            trailing: [.addToPlaylist, .favoriteToggle, .playNext]
-        )
-
-        layout.sanitize()
-
-        XCTAssertEqual(layout.leading.count, 2)
-        XCTAssertEqual(layout.trailing.count, 2)
-    }
-
-    func testSanitizeAllowsSameActionOnOppositeEdges() {
-        var layout = TrackSwipeLayout(
-            leading: [.playNext, .playLast],
-            trailing: [.playNext, .favoriteToggle]
-        )
-
-        layout.sanitize()
-
-        XCTAssertEqual(layout.leading, [.playNext, .playLast])
-        XCTAssertEqual(layout.trailing, [.playNext, .favoriteToggle])
-    }
-
-    func testSanitizeRemovesDuplicatesWithinEachEdge() {
-        var layout = TrackSwipeLayout(
-            leading: [.playNext, .playNext],
-            trailing: [.favoriteToggle, .favoriteToggle]
-        )
-
-        layout.sanitize()
-
-        XCTAssertEqual(layout.leading, [.playNext, nil])
-        XCTAssertEqual(layout.trailing, [.favoriteToggle, nil])
-    }
-
-    func testSanitizeRestoresDefaultsWhenAllSlotsEmpty() {
-        var layout = TrackSwipeLayout(
-            leading: [nil, nil],
-            trailing: [nil, nil]
-        )
-
-        layout.sanitize()
-
-        XCTAssertEqual(layout.leading, [.playNext, .playLast])
-        XCTAssertEqual(layout.trailing, [.favoriteToggle, .addToPlaylist])
+    func testSanitize() {
+        let cases: [(name: String, input: TrackSwipeLayout, leading: [TrackSwipeAction?], trailing: [TrackSwipeAction?])] = [
+            ("trims to two slots per edge",
+             TrackSwipeLayout(leading: [.playNext, .playLast, .favoriteToggle], trailing: [.addToPlaylist, .favoriteToggle, .playNext]),
+             [.playNext, .playLast], [.addToPlaylist, .favoriteToggle]),
+            ("allows the same action on opposite edges",
+             TrackSwipeLayout(leading: [.playNext, .playLast], trailing: [.playNext, .favoriteToggle]),
+             [.playNext, .playLast], [.playNext, .favoriteToggle]),
+            ("removes duplicates within each edge",
+             TrackSwipeLayout(leading: [.playNext, .playNext], trailing: [.favoriteToggle, .favoriteToggle]),
+             [.playNext, nil], [.favoriteToggle, nil]),
+            ("restores defaults when all slots are empty",
+             TrackSwipeLayout(leading: [nil, nil], trailing: [nil, nil]),
+             [.playNext, .playLast], [.favoriteToggle, .addToPlaylist]),
+        ]
+        for testCase in cases {
+            var layout = testCase.input
+            layout.sanitize()
+            XCTAssertEqual(layout.leading, testCase.leading, testCase.name)
+            XCTAssertEqual(layout.trailing, testCase.trailing, testCase.name)
+        }
     }
 }
