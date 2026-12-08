@@ -45,6 +45,12 @@ STAGED_RULES = [
      NOT_PRODUCTION + ["**/DI/DependencyContainer.swift"],
      "Take `defaults: UserDefaults` in the initializer with no default value. Only DependencyContainer passes "
      "`.standard`; tests pass `.isolated()`."),
+    ("raw-wait", r"\bTask\.sleep\b|\.sleep\((for|until|nanoseconds):|\basyncAfter\(|\bTimer\.(scheduledTimer|publish)\b|"
+     r"Clock<Duration>\s*=",
+     PRODUCTION, NOT_PRODUCTION + ["Packages/EnsembleSupport/Sources/Timing/**", "**/DI/DependencyContainer.swift"],
+     "Wait through an intent-named helper in EnsembleSupport/Sources/Timing (Debouncer), or add one there. Take "
+     "`clock: any Clock<Duration>` with no default value; DependencyContainer passes `dependencies.clock` and tests "
+     "pass `ImmediateClock()`. Prefer awaiting the event itself over any wait."),
 ]
 
 

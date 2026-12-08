@@ -105,8 +105,8 @@ public final class SearchViewModel {
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
-    private var searchDebounceTask: Task<Void, Never>?
-    private var historyDebounceTask: Task<Void, Never>?
+    @ObservationIgnored private let searchDebouncer: Debouncer
+    @ObservationIgnored private let historyDebouncer: Debouncer
     private var lastHistoryQuery: String?
     private var lastExploreLoadTime: Date?
     private let exploreDebounceInterval: TimeInterval = 2.0
@@ -134,7 +134,8 @@ public final class SearchViewModel {
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
         syncCoordinator: SyncCoordinator? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        clock: any Clock<Duration>
     ) {
         self.init(
             libraryRepository: libraryRepository,
@@ -147,7 +148,8 @@ public final class SearchViewModel {
             settingsManager: settingsManager,
             syncCoordinator: syncCoordinator,
             appleMusicCatalogSearch: .live,
-            libraryChanges: libraryChanges
+            libraryChanges: libraryChanges,
+            clock: clock
         )
     }
 
@@ -164,8 +166,11 @@ public final class SearchViewModel {
         settingsManager: SettingsManager? = nil,
         syncCoordinator: SyncCoordinator? = nil,
         appleMusicCatalogSearch: AppleMusicCatalogSearchClient,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        clock: any Clock<Duration>
     ) {
+        self.searchDebouncer = Debouncer(delay: .milliseconds(300), clock: clock)
+        self.historyDebouncer = Debouncer(delay: .milliseconds(1500), clock: clock)
         self.libraryChanges = libraryChanges
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
@@ -503,16 +508,11 @@ public final class SearchViewModel {
     /// recent searches after 1.5 s, once per distinct query.
     private func scheduleQueryDebounces() {
         let query = searchQuery
-        searchDebounceTask?.cancel()
-        searchDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
+        searchDebouncer.schedule { [weak self] in
             self?.performSearch(query: query)
         }
-        historyDebounceTask?.cancel()
-        historyDebounceTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(1500))
-            guard !Task.isCancelled, let self, self.lastHistoryQuery != query else { return }
+        historyDebouncer.schedule { [weak self] in
+            guard let self, self.lastHistoryQuery != query else { return }
             self.lastHistoryQuery = query
             self.commitSearchToHistory(query: query)
         }

@@ -41,6 +41,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let playbackService: PlaybackService
     public let artworkLoader: ArtworkLoaderProtocol
     public let settingsManager: SettingsManager
+    public let clock: any Clock<Duration> = ContinuousClock()
     public let cacheManager: CacheManager
     public let sourceCacheCleanupService: SourceCacheCleaning
     public let homeHubLoader: HomeHubLoaderProtocol

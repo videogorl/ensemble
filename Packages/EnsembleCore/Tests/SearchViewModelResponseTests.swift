@@ -1,5 +1,6 @@
 import Combine
 import EnsemblePersistence
+import EnsembleSupport
 import XCTest
 @testable import EnsembleCore
 
@@ -740,7 +741,8 @@ final class SearchViewModelResponseTests: XCTestCase {
             visibilityStore: visibilityStore,
             settingsManager: settings,
             syncCoordinator: syncCoordinator,
-            appleMusicCatalogSearch: appleMusicCatalogSearch
+            appleMusicCatalogSearch: appleMusicCatalogSearch,
+            clock: ImmediateClock()
         )
         viewModel.start()
         return SearchHarness(

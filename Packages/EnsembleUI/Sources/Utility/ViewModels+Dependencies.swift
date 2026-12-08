@@ -112,7 +112,8 @@ public extension SearchViewModel {
             hiddenMediaStore: dependencies.hiddenMediaStore,
             settingsManager: dependencies.settingsManager,
             syncCoordinator: dependencies.syncCoordinator,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            clock: dependencies.clock
         )
     }
 }
