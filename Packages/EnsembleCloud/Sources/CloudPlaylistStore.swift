@@ -536,7 +536,9 @@ public actor CloudPlaylistStore {
     private func readZone(
         _ id: CloudPlaylistID, token: Data?, folder: String, ticket: Ticket, summary: inout CloudPlaylistFetchSummary
     ) async throws -> CloudPlaylistIndex.Zone? {
-        func collect(into file: inout CloudPlaylistFile, from start: Data?) async throws -> Data? {
+        func collect(into file: inout CloudPlaylistFile, seen: inout Set<String>, from start: Data?) async throws
+            -> Data?
+        {
             var shareID = file.share?.recordName.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) }
             var shares: [CKRecord.ID: CloudPlaylistShareInfo] = [:]
             var errors: [CKRecord.ID: Error] = [:]
@@ -544,6 +546,7 @@ public actor CloudPlaylistStore {
             let end = try await zonePages(id, from: start, ticket: ticket) { page in
                 for (recordID, result) in page.records {
                     let name = recordID.recordName
+                    seen.insert(name)
                     let isPlaylistRecord = CloudPlaylistRecord.isPlaylistRecordName(name)
                     if isPlaylistRecord { summary.recordsRead += 1 }
                     deleted.remove(recordID)
@@ -563,6 +566,7 @@ public actor CloudPlaylistStore {
                     if recordID == id.rootID { shareID = nil }
                     shares[recordID] = nil
                     deleted.insert(recordID)
+                    seen.remove(recordID.recordName)
                     file.apply(nil, name: recordID.recordName)
                 }
                 summary.deletionsRead += page.deleted.lazy.filter { CloudPlaylistRecord.isPlaylistRecordName($0.recordName) }.count
@@ -592,17 +596,21 @@ public actor CloudPlaylistStore {
 
         stagedCovers.discard()
         defer { stagedCovers.discard() }
-        let empty = CloudPlaylistFile(id)
-        var file = token.flatMap { _ in files.loadFile(id, folder: folder) } ?? empty
+        let cachedFile = files.loadFile(id, folder: folder) ?? CloudPlaylistFile(id)
+        var file = cachedFile
         var start = file.root == nil ? nil : token
+        var seen: Set<String> = []
         let end: Data?
         do {
-            end = try await collect(into: &file, from: start)
+            end = try await collect(into: &file, seen: &seen, from: start)
         } catch let error as CKError where error.code == .changeTokenExpired && start != nil {
             start = nil
-            file = empty
-            end = try await collect(into: &file, from: nil)
+            file = cachedFile
+            seen = []
+            stagedCovers.discard()
+            end = try await collect(into: &file, seen: &seen, from: nil)
         }
+        if start == nil { file.keepOnly(seen) }
         if file.root == nil, file.unreadable?.contains(CloudPlaylistRecord.rootName) == true {
             throw CloudPlaylistStoreError.unexpectedResponse
         }
@@ -694,7 +702,7 @@ public actor CloudPlaylistStore {
     public func editDetails(id: CloudPlaylistID, _ details: PlaylistDetailsEdit, generation: Int) async throws {
         try await edit(id, writing: true, generation: generation) { store, ticket, folder in
             var file = try store.editableFile(id, folder: folder, ticket: ticket)
-            guard file.root?.value != nil else { throw CloudPlaylistStoreError.notEditable }
+            guard file.root?.isEditable == true else { throw CloudPlaylistStoreError.notEditable }
             let upload = try CloudPlaylistCoverUpload(details.cover)
             defer { upload.remove() }
             func write(_ record: CKRecord) {
@@ -1345,7 +1353,7 @@ public actor CloudPlaylistStore {
             queueRepair(id, folder: folder, ticket: ticket)
             throw CloudPlaylistStoreError.notEditable
         }
-        guard root.value != nil else { throw CloudPlaylistStoreError.notEditable }
+        guard root.isEditable else { throw CloudPlaylistStoreError.notEditable }
         return file
     }
 
@@ -1429,9 +1437,11 @@ public actor CloudPlaylistStore {
             if let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset {
                 do {
                     guard let source = uploadedCover ?? asset.fileURL else { throw CocoaError(.fileNoSuchFile) }
-                    let staged = try files.stageCover(from: source, id)
-                    file.cover = staged?.name
-                    if let staged { stagedCovers.add(staged.name, at: staged.url) }
+                    guard let staged = try files.stageCover(from: source, id) else {
+                        throw CocoaError(.fileReadTooLarge)
+                    }
+                    file.cover = staged.name
+                    stagedCovers.add(staged.name, at: staged.url)
                 } catch {
                     stagedCovers.isMissingAsset = true
                 }
