@@ -146,6 +146,44 @@ enum PlaylistCoverImage {
             destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
+
+    @MainActor
+    static func shareThumbnail(of id: CloudPlaylistID, deps: DependencyContainer) async -> Data? {
+        let side = 300
+        if let url = deps.cloudPlaylistService.playlists.first(where: { $0.id == id })?.coverURL {
+            return await Task.detached { (try? Data(contentsOf: url)).flatMap { jpeg(from: $0, maxPixelSize: side) } }
+                .value
+        }
+        let covers = await deps.cloudPlaylistResolverContext.covers(
+            of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
+            libraryChanges: deps.libraryChanges
+        )
+        var images: [PlatformImage] = []
+        for track in covers.prefix(covers.count >= 4 ? 4 : 1) {
+            let request = ArtworkRequest(track: track, tier: .standard, priority: .high)
+            if let image = await deps.artworkLoader.resolvedImage(for: request)?.image { images.append(image) }
+        }
+        let tiles = images.count == 4 ? images : Array(images.prefix(1))
+        guard !tiles.isEmpty else { return nil }
+        let columns = tiles.count == 4 ? 2 : 1
+        let tile = CGFloat(side) / CGFloat(columns)
+        let renderer = ImageRenderer(
+            content: VStack(spacing: 0) {
+                ForEach(0..<columns, id: \.self) { row in
+                    HStack(spacing: 0) {
+                        ForEach(0..<columns, id: \.self) { column in
+                            Image(platformImage: tiles[row * columns + column])
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: tile, height: tile)
+                                .clipped()
+                        }
+                    }
+                }
+            })
+        renderer.scale = 1
+        return renderer.cgImage.flatMap(jpeg)
+    }
 }
 
 // MARK: - Display Playlist Card

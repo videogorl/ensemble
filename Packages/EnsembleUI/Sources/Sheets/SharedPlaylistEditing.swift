@@ -205,7 +205,7 @@ struct SharedPlaylistShareButton: View {
     }
 
     static func share(_ target: SharedPlaylistActionTarget, deps: DependencyContainer) {
-        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, service: deps.cloudPlaylistService, toasts: deps.toastCenter)
+        ShareSheetPresenter.prepareCloudPlaylistShare(target: target, deps: deps)
     }
 }
 #endif

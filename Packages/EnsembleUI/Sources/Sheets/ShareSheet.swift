@@ -97,9 +97,9 @@ public enum ShareSheetPresenter {
 #if os(iOS) || os(macOS)
 extension ShareSheetPresenter {
     @MainActor
-    static func prepareCloudPlaylistShare(
-        target: SharedPlaylistActionTarget, service: CloudPlaylistService, toasts: ToastCenter
-    ) {
+    static func prepareCloudPlaylistShare(target: SharedPlaylistActionTarget, deps: DependencyContainer) {
+        let service = deps.cloudPlaylistService
+        let toasts = deps.toastCenter
         #if os(iOS)
         guard let presenter = activePresenter else { return }
         #else
@@ -116,7 +116,9 @@ extension ShareSheetPresenter {
 
         Task { @MainActor [weak presenter] in
             do {
-                let share = try await service.prepareShare(target.id, generation: target.generation)
+                let thumbnail = await PlaylistCoverImage.shareThumbnail(of: target.id, deps: deps)
+                let share = try await service.prepareShare(
+                    target.id, thumbnail: thumbnail, generation: target.generation)
                 guard service.generation == target.generation, let presenter else { return }
                 let refresh: @MainActor () -> Void = { service.scheduleRefresh(.shareChanged) }
                 #if os(iOS)

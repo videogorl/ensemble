@@ -975,7 +975,7 @@ public actor CloudPlaylistStore {
 
     /// Owner only: the root's share, created invited-only if there is none and renamed to the playlist's
     /// current title if it differs. A save that cannot be confirmed throws and queues a refresh.
-    public func prepareShare(_ id: CloudPlaylistID, generation: Int) async throws -> CKShare {
+    public func prepareShare(_ id: CloudPlaylistID, thumbnail: Data? = nil, generation: Int) async throws -> CKShare {
         guard id.isOwned else { throw CloudPlaylistStoreError.notEditable }
         return try await edit(generation: generation) { store, ticket, folder in
             guard let title = try store.editableFile(id, folder: folder, ticket: ticket).root?.value?.title
@@ -991,8 +991,14 @@ public actor CloudPlaylistStore {
                     if let reference = root.share {
                         let record = try await store.cloud(generation) { try await store.privateTransport.record(reference.recordID) }
                         guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        if existing[CKShare.SystemFieldKey.title] as? String == title { return existing }
+                        let thumbnailChanged =
+                            thumbnail != nil
+                            && existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data != thumbnail
+                        if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
+                            return existing
+                        }
                         existing[CKShare.SystemFieldKey.title] = title
+                        if let thumbnail { existing[CKShare.SystemFieldKey.thumbnailImageData] = thumbnail as NSData }
                         guard let saved = try await store.saveRecord(existing, in: id, ticket: ticket) as? CKShare
                         else { throw CloudPlaylistStoreError.unexpectedResponse }
                         return saved
@@ -1000,6 +1006,7 @@ public actor CloudPlaylistStore {
                     let share = CKShare(rootRecord: root)
                     share.publicPermission = .none
                     share[CKShare.SystemFieldKey.title] = title
+                    if let thumbnail { share[CKShare.SystemFieldKey.thumbnailImageData] = thumbnail as NSData }
                     do {
                         let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
                         let rootResult = responses.saveResults[root.recordID]

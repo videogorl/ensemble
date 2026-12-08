@@ -202,7 +202,7 @@ public enum CloudPlaylistDebugRoute {
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG deleted a playlist")
         case .share:
             let generation = try await requireTestPlaylist(id, service: service)
-            let share = try await service.prepareShare(id!, generation: generation)
+            let share = try await service.prepareShare(id!, thumbnail: nil, generation: generation)
             guard let link = share.url else { throw CloudPlaylistStoreError.unexpectedResponse }
             copyToPasteboard(link.absoluteString)
             EnsembleLogger.info("CLOUD_PLAYLIST_DEBUG share link copied to the pasteboard")
