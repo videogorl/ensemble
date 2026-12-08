@@ -158,8 +158,8 @@ ensemble/
 
 ### Building & Testing
 ```bash
-# Build full app
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+# Build full app (shared build lock, two jobs)
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 
 # Build individual package
 swift build --package-path Packages/EnsembleCore
@@ -168,10 +168,13 @@ swift build --package-path Packages/EnsembleCore
 swift test --package-path Packages/EnsembleCore
 
 # Run all tests
-xcodebuild -workspace Ensemble.xcworkspace -scheme Ensemble test
+python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme Ensemble test
+
+# Repository lint (also runs before each commit once `git config core.hooksPath .githooks` is set)
+python3 scripts/lint.py
 ```
 
-For agent-driven development, passing tests are only part of verification. User-visible changes should also be validated in the running app with the iOS Simulator MCP server so the agent can launch the app, interact with the UI, and confirm behavior without manual user input.
+Passing tests are only part of verification: check user-visible changes in the running app.
 
 ### Code Guidelines
 - **Target:** iOS/iPadOS 17+, macOS 15+, watchOS 10+; keep reads paged and caches bounded

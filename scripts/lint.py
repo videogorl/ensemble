@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Repository rules that a search can prove. Run: python3 scripts/lint.py
 
-Each rule names the fix. The git pre-commit hook (.githooks) runs this.
+Each rule names the fix. The git pre-commit hook (.githooks) runs this. Mark a deliberate
+exception on its line with `lint:allow <rule>` and say why.
 """
 
 from pathlib import Path
@@ -12,15 +13,30 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 PRODUCTION = ["Packages/*/Sources/**/*.swift", "Ensemble*/**/*.swift"]
 NOT_PRODUCTION = ["**/Tests/**", "**/*Tests/**", "**/.build/**", "**/DerivedData/**"]
+AGENT_DOCS = ["CLAUDE.md", "README.md", ".claude/skills/**/*.md", "docs/reference/**/*.md"]
 
-# (name, regex, globs, excluded globs, fix)
-RULES = [
-    (
-        "print-in-production",
-        r"(^|[^.\w])(print|debugPrint|NSLog|dump)\(",
-        PRODUCTION, NOT_PRODUCTION,
-        "Use a structured os.Logger call (privacy-annotated interpolation) instead.",
-    ),
+# (rule, regex, globs, excluded globs, fix)
+SEARCH_RULES = [
+    ("print-in-production", r"(^|[^.\w])(print|debugPrint|NSLog|dump)\(", PRODUCTION, NOT_PRODUCTION,
+     "Use a structured os.Logger call (privacy-annotated interpolation) instead."),
+    ("track-list-host", r"\bMediaTrackList\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
+     ["**/TrackListHost.swift"],
+     "Build track lists through TrackListHost, which owns MediaTrackList's configuration."),
+    ("connector-writes-repository", r"\b\w*[Rr]epository\.(upsert|delete|remove|save|insert|update)\w*\(",
+     ["Packages/EnsembleCore/Sources/**/*Connector*.swift"], [],
+     "Connectors return batches; the shared library writer applies them to the repository."),
+    ("secret-in-synced-settings", r"(?i)\b\w*(token|credential|password|secret)\w*\b",
+     ["Packages/EnsembleCloud/Sources/SettingsCloudState.swift"], [],
+     "Synced settings travel through iCloud; keep credentials in the Keychain, never in this payload."),
+    ("shared-store-in-tests", r"CoreDataStack\.shared", ["Packages/*/Tests/**/*.swift"], [],
+     "Tests use an in-memory CoreDataStack so they can't read or damage the app's real store."),
+    ("unserialized-build-in-docs", r"^\s*(\$ )?(xcrun )?xcodebuild\s(?!.*-(list|showBuildSettings|showdestinations|version))",
+     AGENT_DOCS, [],
+     "Show builds as `python3 scripts/build_serial.py <xcodebuild arguments>`; the command guard blocks bare xcodebuild."),
+    ("booted-simulator-in-docs", r"simctl\b.*\bbooted\b", AGENT_DOCS, [],
+     "Name simulators by exact UDID; the command guard blocks `booted`."),
+    ("simctl-driving-in-docs", r"simctl (launch|openurl|terminate|io|ui|location|status_bar|push)\b", AGENT_DOCS, [],
+     "Show simulator driving through Device MCP (launch_app, open_url, take_screenshot); the command guard blocks simctl."),
 ]
 
 
@@ -33,14 +49,53 @@ def search(pattern, globs, excluded):
     result = subprocess.run(command + ["."], cwd=ROOT, capture_output=True, text=True)
     if result.returncode > 1:
         sys.exit(result.stderr)
-    lines = result.stdout.splitlines()
-    return [line for line in lines if not re.search(r"//\s*lint:allow\b", line)]
+    return result.stdout.splitlines()
+
+
+def view_models_without_observation():
+    """Core and UI view models are @MainActor @Observable classes."""
+    hits = []
+    for path in ROOT.glob("Packages/Ensemble*/Sources/**/*.swift"):
+        lines = path.read_text(errors="ignore").splitlines()
+        for number, line in enumerate(lines):
+            if re.match(r"\s*(public |final |open )*class \w+ViewModel\b", line):
+                attributes = " ".join(lines[max(0, number - 4):number + 1])
+                if "@Observable" not in attributes or "@MainActor" not in attributes:
+                    hits.append(f"./{path.relative_to(ROOT)}:{number + 1}:{line.strip()}")
+    return hits
+
+
+def app_shortcuts_over_limit():
+    """iOS shows at most 10 App Shortcuts per app."""
+    hits = search(r"\bAppShortcut\(", ["Ensemble/**/*.swift"], [])
+    return hits if len(hits) > 10 else []
+
+
+def broken_doc_links():
+    """Relative markdown links in agent-facing docs point at files that exist."""
+    hits = []
+    for line in search(r"\]\((?!https?:|mailto:|#)[^)]+\)", AGENT_DOCS + ["ON_DECK.md"], []):
+        path, number, text = line.split(":", 2)
+        for target in re.findall(r"\]\((?!https?:|mailto:|#)([^)#\s]+)", text):
+            if not (ROOT / path).parent.joinpath(target).resolve().exists():
+                hits.append(f"{path}:{number}: {target}")
+    return hits
+
+
+CODE_RULES = [
+    ("broken-doc-link", broken_doc_links, "Point the link at an existing file, or drop it."),
+    ("view-model-observation", view_models_without_observation,
+     "Declare view models `@MainActor @Observable final class`."),
+    ("app-shortcuts-limit", app_shortcuts_over_limit,
+     "Keep 10 or fewer AppShortcut declarations; the system drops the rest."),
+]
 
 
 def main():
     failed = False
-    for name, pattern, globs, excluded, fix in RULES:
-        hits = search(pattern, globs, excluded)
+    checks = [(name, lambda p=p, g=g, x=x: search(p, g, x), fix) for name, p, g, x, fix in SEARCH_RULES]
+    for name, check, fix in checks + CODE_RULES:
+        hits = [hit for hit in check() if not re.search(rf"lint:allow {re.escape(name)}\b", hit)]
         if hits:
             failed = True
             print(f"[{name}] {fix}")

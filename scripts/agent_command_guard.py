@@ -13,6 +13,7 @@ INFO_FLAGS = {
     "-list", "-showBuildSettings", "-showdestinations", "-showsdks", "-showTestPlans",
     "-version", "-help", "-usage", "-license",
 }
+DEVICE_MCP_ACTIONS = {"launch", "openurl", "terminate", "io", "ui", "location", "status_bar", "push"}
 WRAPPERS = {"time", "exec", "command", "nohup", "env", "caffeinate"}
 
 
@@ -46,6 +47,10 @@ def problem(command):
                         "Run `xcrun simctl list devices` for the UDID.")
             if args[1:3] == ["shutdown", "all"]:
                 return "Never `simctl shutdown all`; shut down only the simulators you booted, by UDID."
+            if args[1:2] and args[1] in DEVICE_MCP_ACTIONS:
+                return (f"Drive simulators through Device MCP, not `simctl {args[1]}`: launch_app, open_url, "
+                        "terminate_app, take_screenshot, set_location, set_status_bar. simctl stays fine for "
+                        "boot, install, list, addmedia and keychain.")
     return None
 
 
