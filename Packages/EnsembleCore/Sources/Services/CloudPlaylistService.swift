@@ -88,6 +88,7 @@ public final class CloudPlaylistService {
     /// Capture with the rows or when presenting Create. Pass it back with the action.
     public var generation: Int? { visibleList?.generation }
     public func isCurrent(generation: Int) -> Bool { store?.isCurrent(generation: generation) == true }
+    public func account(generation: Int) -> String? { store?.account(generation: generation) }
 
     public var isRefreshing: Bool { refreshTask != nil }
     /// Advances each time the saved copy is reread. An open page reloads on it, because another

@@ -116,6 +116,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         var membershipCounts: [OfflineTrackReference: Int] = [:]
         var replacedMemberships: [String: [OfflineTrackReference]] = [:]
         var deletedTargetKeys: [String] = []
+        var cloudAccounts: [String: String] = [:]
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
@@ -137,6 +138,10 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
             keyedReferencesByTarget[targetKey] = keyedReferences
             replacedMemberships[targetKey] = Set(keyedReferences.values).sorted { $0.membershipID < $1.membershipID }
+        }
+        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
+            if cloudAccounts[key] == nil { cloudAccounts[key] = claimant }
+            return cloudAccounts[key]
         }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { (membershipCounts[reference] ?? 0) > 0 }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { membershipCounts[reference] ?? 0 }
@@ -453,7 +458,8 @@ final class DownloadTargetReconcilerTests: XCTestCase {
                 downloadManager: downloadManager,
                 currentDownloadQuality: { "original" },
                 didRemoveDownloads: { _ in },
-                sharedPlaylistContents: { _ in contents }
+                sharedPlaylistContents: { _ in contents },
+                committedSharedPlaylist: { _ in contents }
             )
         )
         let target = DownloadTargetReconciler.TargetDescriptor(
@@ -475,7 +481,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
                 .init(
                     recordName: added,
                     copies: [catalog, Track(id: "b", key: "b", title: "B", sourceCompositeKey: otherPlex)]),
-            ], isComplete: false)
+            ], isComplete: false, account: "A")
         _ = try await reconciler.reconcileTarget(target)
         let addedReference = OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: otherPlex)
         XCTAssertEqual(
@@ -483,16 +489,74 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
 
         contents = .items(
-            [.init(recordName: staying, copies: []), .init(recordName: added, copies: [])], isComplete: true)
+            [.init(recordName: staying, copies: []), .init(recordName: added, copies: [])], isComplete: true,
+            account: "A")
         _ = try await reconciler.reconcileTarget(target)
         XCTAssertEqual(targetRepository.keyedReferencesByTarget["shared"], [staying: kept, added: addedReference])
         XCTAssertEqual(downloadManager.deletedReferences, [left], "Only a complete read releases a song's file")
 
-        contents = .removed
+        contents = .removed(account: "B")
         targetRepository.previousReferencesByTarget["shared"] = [kept, addedReference]
+        do {
+            _ = try await reconciler.reconcileTarget(target)
+            XCTFail("Another account's removal deleted this account's download")
+        } catch {}
+        XCTAssertTrue(targetRepository.deletedTargetKeys.isEmpty)
+
+        contents = .removed(account: "A")
         let removed = try await reconciler.reconcileTarget(target)
         XCTAssertTrue(removed.targetWasRemoved)
         XCTAssertEqual(targetRepository.deletedTargetKeys, ["shared"])
+    }
+
+    func testAnOlderSharedPlaylistPassKeepsASongAddedDuringIt() async throws {
+        let downloadManager = DownloadManagerMock()
+        let targetRepository = TargetRepositoryMock()
+        let plex = "plex:account:server:library"
+        let a = OfflineTrackReference(trackRatingKey: "a", trackSourceCompositeKey: plex)
+        let b = OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: plex)
+        let songA = UUID().uuidString, songB = UUID().uuidString
+        targetRepository.keyedReferencesByTarget["shared"] = [songA: a]
+        let trackA = Track(id: "a", key: "a", title: "A", sourceCompositeKey: plex)
+        let trackB = Track(id: "b", key: "b", title: "B", sourceCompositeKey: plex)
+        let older = DownloadTargetReconciler.SharedPlaylistContents.items(
+            [.init(recordName: songA, copies: [trackA])], isComplete: true, account: "A")
+        let latest = DownloadTargetReconciler.SharedPlaylistContents.items(
+            [.init(recordName: songA, copies: [trackA]), .init(recordName: songB, copies: [trackB])],
+            isComplete: true, account: "A")
+        var reads = 0
+        var resumeOlderPass: CheckedContinuation<Void, Never>?
+        let reconciler = DownloadTargetReconciler(
+            dependencies: .init(
+                targetRepository: targetRepository,
+                libraryRepository: LibraryRepositoryMock(),
+                playlistRepository: PlaylistRepositoryMock(),
+                downloadManager: downloadManager,
+                currentDownloadQuality: { "original" },
+                didRemoveDownloads: { _ in },
+                sharedPlaylistContents: { _ in
+                    reads += 1
+                    guard reads == 1 else { return latest }
+                    await withCheckedContinuation { resumeOlderPass = $0 }
+                    return older
+                },
+                committedSharedPlaylist: { _ in latest }
+            )
+        )
+        let target = DownloadTargetReconciler.TargetDescriptor(
+            key: "shared", kind: .playlist, ratingKey: UUID().uuidString, sourceCompositeKey: Playlist.cloudPlaylistKey
+        )
+
+        let libraryPass = Task { try await reconciler.reconcileTarget(target) }
+        while resumeOlderPass == nil { await Task.yield() }
+        let cloudPass = Task { try await reconciler.reconcileTarget(target) }
+        for _ in 0..<50 { await Task.yield() }
+        resumeOlderPass?.resume()
+        _ = try await libraryPass.value
+        _ = try await cloudPass.value
+
+        XCTAssertEqual(targetRepository.keyedReferencesByTarget["shared"], [songA: a, songB: b])
+        XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
     }
 
     private func makeTrack(ratingKey: String, sourceCompositeKey: String) -> CDTrack {

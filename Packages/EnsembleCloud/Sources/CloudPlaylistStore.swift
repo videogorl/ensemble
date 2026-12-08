@@ -246,6 +246,11 @@ public actor CloudPlaylistStore {
 
     public nonisolated func isCurrent(generation: Int) -> Bool { gate.isCurrent(generation) }
 
+    public nonisolated func account(generation: Int) -> String? {
+        let ticket = gate.ticket()
+        return ticket.generation == generation ? ticket.folder : nil
+    }
+
     private func enqueue<T: Sendable>(
         _ work: @escaping @Sendable (isolated CloudPlaylistStore) async throws -> T
     ) -> Task<T, Error> {

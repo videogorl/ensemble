@@ -380,6 +380,7 @@ public class CDOfflineDownloadTarget: NSManagedObject {
     @NSManaged public var kind: String
     @NSManaged public var ratingKey: String?
     @NSManaged public var sourceCompositeKey: String?
+    @NSManaged public var cloudAccount: String?
     @NSManaged public var displayName: String?
     @NSManaged public var status: String?
     @NSManaged public var totalTrackCount: Int32
