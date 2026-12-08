@@ -131,6 +131,18 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         save(.hiddenMedia(mutations), for: SettingsCloudRecord.hiddenMediaName)
     }
 
+    public func sharedPlaylistPersonal() -> [String: SharedPlaylistPersonalEntry] {
+        settingPayload(for: SettingsCloudRecord.sharedPlaylistPersonalName)
+            .flatMap(SharedPlaylistPersonalEntry.decoded(from:)) ?? [:]
+    }
+
+    public func mergeSharedPlaylistPersonal(_ entries: [String: SharedPlaylistPersonalEntry]) {
+        let current = sharedPlaylistPersonal()
+        let merged = SharedPlaylistPersonalEntry.merged(current, entries)
+        guard merged != current, let payload = SharedPlaylistPersonalEntry.payload(merged) else { return }
+        save(.setting(payload: payload, modifiedAt: Date()), for: SettingsCloudRecord.sharedPlaylistPersonalName)
+    }
+
     private func save(_ value: SettingsCloudValue, for name: String) {
         guard state.saveLocal(value, for: name) else {
             EnsembleCloudLogger.error("Settings cloud: kept \(name) unchanged because iCloud holds a newer schema")
@@ -237,7 +249,10 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             engineError = error
             EnsembleCloudLogger.debug("Settings cloud: engine fetch returned \(CloudKitSupport.describe(error))")
         }
-        let names = SettingsCloudRecord.settingNames.union([SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName])
+        let names = SettingsCloudRecord.settingNames.union([
+            SettingsCloudRecord.profileName, SettingsCloudRecord.hiddenMediaName,
+            SettingsCloudRecord.sharedPlaylistPersonalName,
+        ])
         let results: [CKRecord.ID: Result<CKRecord, any Error>]
         do {
             results = try await container.privateCloudDatabase.records(for: names.map(Self.recordID))
@@ -314,9 +329,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 requeuePending(on: syncEngine)
             case .signOut, .switchAccounts:
                 // Unsent edits belonged to the previous account. Local values stay.
-                EnsembleCloudLogger.info("Settings cloud: iCloud account signed out or switched; keeping local values")
+                EnsembleCloudLogger.info(
+                    "Settings cloud: iCloud account signed out or switched; keeping local settings")
                 state.forgetServerState(dropPending: true)
+                let forgot = state.forgetAccountValues()
                 persist()
+                if forgot { notify([SettingsCloudRecord.sharedPlaylistPersonalName]) }
             @unknown default:
                 break
             }

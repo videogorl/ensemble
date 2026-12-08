@@ -100,6 +100,45 @@ final class SettingsCloudStateTests: XCTestCase {
         state.confirmSaved(.setting(payload: "green", modifiedAt: new), systemFields: fields, for: EnsembleKVSKey.accentColor)
         XCTAssertFalse(state.pending.contains(EnsembleKVSKey.accentColor))
     }
+
+    func testSharedPlaylistPersonalEntriesMergeInAnyOrderAndLeaveWithTheAccount() throws {
+        typealias Entry = SharedPlaylistPersonalEntry
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let later = Date(timeIntervalSince1970: 3_000)
+        let local: [String: Entry] = [
+            "a": Entry(rating: 10, ratedAt: new, lastPlayed: old),
+            "b": Entry(lastPlayed: later),
+        ]
+        let server: [String: Entry] = [
+            "a": Entry(rating: 2, ratedAt: old, lastPlayed: later),
+            "c": Entry(rating: 0, ratedAt: later),
+        ]
+        let expected: [String: Entry] = [
+            "a": Entry(rating: 10, ratedAt: new, lastPlayed: later),
+            "b": Entry(lastPlayed: later),
+            "c": Entry(rating: 0, ratedAt: later),
+        ]
+        XCTAssertEqual(Entry.merged(local, server), expected)
+        XCTAssertEqual(Entry.merged(server, local), expected)
+        XCTAssertEqual(Entry.merged(expected, local), expected)
+        XCTAssertEqual(
+            Entry(rating: 10, ratedAt: old).merged(with: Entry(rating: 2, ratedAt: old)),
+            Entry(rating: 2, ratedAt: old).merged(with: Entry(rating: 10, ratedAt: old)))
+
+        var state = SettingsCloudState()
+        let localPayload = try XCTUnwrap(Entry.payload(local))
+        XCTAssertTrue(state.saveLocal(.setting(payload: localPayload, modifiedAt: old), for: name))
+        _ = state.receive(
+            .setting(payload: try XCTUnwrap(Entry.payload(server)), modifiedAt: new),
+            isNewerSchema: false, systemFields: fields, for: name)
+        guard case let .setting(payload, _)? = state.value(for: name) else { return XCTFail("no value") }
+        XCTAssertEqual(Entry.decoded(from: payload), expected)
+        XCTAssertTrue(state.pending.contains(name), "the merge still has to reach the server")
+
+        XCTAssertTrue(state.forgetAccountValues())
+        XCTAssertNil(state.value(for: name))
+        XCTAssertFalse(state.pending.contains(name), "nothing of one account is sent to the next")
+    }
 }
 
 final class SettingsCloudStoreTests: XCTestCase {
