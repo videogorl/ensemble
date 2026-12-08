@@ -155,7 +155,7 @@ public protocol MusicSourcePlaylistMutating: Sendable {
     func createPlaylist(title: String, tracks: [Track]) async throws -> Playlist?
     func addTracks(_ tracks: [Track], to playlistID: String) async throws -> Int
     func renamePlaylist(_ playlistID: String, title: String) async throws
-    func editPlaylistDetails(_ playlistID: String, summary: String?, cover: PlaylistDetailsEdit.Cover) async throws
+    func editPlaylistDetails(_ playlistID: String, _ edit: PlaylistDetailsEdit) async throws
     func deletePlaylist(_ playlistID: String) async throws
     func replacePlaylistContents(_ playlistID: String, tracks: [Track]) async throws
     func editPlaylistItems(
@@ -166,9 +166,7 @@ public protocol MusicSourcePlaylistMutating: Sendable {
 }
 
 extension MusicSourcePlaylistMutating {
-    public func editPlaylistDetails(_ playlistID: String, summary: String?, cover: PlaylistDetailsEdit.Cover)
-        async throws
-    {
+    public func editPlaylistDetails(_ playlistID: String, _ edit: PlaylistDetailsEdit) async throws {
         throw PlaylistMutationError.detailsUnsupported
     }
 }

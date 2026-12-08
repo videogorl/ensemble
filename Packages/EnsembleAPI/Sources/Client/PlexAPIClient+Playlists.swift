@@ -90,8 +90,9 @@ extension PlexAPIClient {
         )
     }
 
-    public func setPlaylistSummary(playlistId: String, summary: String) async throws {
-        _ = try await serverRequestPUT(path: "/playlists/\(playlistId)", query: ["summary": summary])
+    public func editPlaylistMetadata(playlistId: String, title: String?, summary: String?) async throws {
+        let query = ["title": title, "summary": summary].compactMapValues { $0 }
+        _ = try await serverRequestPUT(path: "/playlists/\(playlistId)", query: query)
     }
 
     public func uploadPlaylistPoster(playlistId: String, jpeg: Data) async throws {

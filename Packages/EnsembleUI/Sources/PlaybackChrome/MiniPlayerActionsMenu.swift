@@ -162,8 +162,7 @@ struct MiniPlayerActionsMenuButton: View {
 
     /// Bound to the item the menu was built for, so a song change while it is open cannot redirect it.
     private var removeFromPlaylist: (() -> Void)? {
-        guard let (origin, track) = viewModel.currentPlaylistRemoval else { return nil }
-        return { viewModel.removeFromPlaylist(origin, track: track) }
+        viewModel.currentPlaylistRemoval?.remove
     }
 
     private func playNext() {

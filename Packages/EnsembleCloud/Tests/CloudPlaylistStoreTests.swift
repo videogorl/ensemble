@@ -298,7 +298,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
             case .renameConflict, .renameConflictRejected, .renameConflictMissing, .renameSaveFails:
                 do {
                     try await store.editDetails(
-                        id: zone, PlaylistDetailsEdit(title: "Renamed", summary: ""), generation: generation)
+                        id: zone, PlaylistDetailsEdit(title: "Renamed"), generation: generation)
                     XCTAssertFalse([.renameConflictMissing, .renameConflictRejected].contains(scenario))
                 } catch {
                     if scenario == .renameConflictRejected {
@@ -357,7 +357,7 @@ final class CloudPlaylistStoreTests: XCTestCase {
                 let index = fixture.index
                 let edit = Task {
                     try await store.editDetails(
-                        id: zone, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation)
+                        id: zone, PlaylistDetailsEdit(title: "New"), generation: generation)
                 }
                 await fulfillment(of: [modifying], timeout: 5)
                 store.accountDidChange()
@@ -625,6 +625,15 @@ private actor Calls {
     func rememberZone(_ zone: CKRecordZone.ID) { createdZone = zone }
 }
 
+private actor Saves {
+    private(set) var values: [[String?]] = []
+
+    func append(_ value: [String?]) -> Int {
+        values.append(value)
+        return values.count
+    }
+}
+
 private actor SuspendedRequest {
     private var continuation: CheckedContinuation<Void, Never>?
     private var released = false
@@ -823,7 +832,7 @@ extension CloudPlaylistStoreTests {
                 { _ = try await store.add([CloudPlaylistItem(addedAt: Date(), title: "Song")], to: id, generation: generation) },
                 {
                     try await store.editDetails(
-                        id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation)
+                        id: id, PlaylistDetailsEdit(title: "New"), generation: generation)
                 },
                 { _ = try await store.remove(["00000000-0000-0000-0000-0000000000AA"], from: id, generation: generation) },
             ]
@@ -843,6 +852,54 @@ extension CloudPlaylistStoreTests {
                 let requests = await [calls.total("account"), calls.total("record"), calls.total("modify")]
                 XCTAssertEqual(requests, [0, 0, 0], "A refused edit sends nothing")
             }
+        }
+    }
+
+    func testEditDetailsWritesOnlyChangedFieldsOnTheLiveRootAndOnAConflictRetry() async throws {
+        func root(_ id: CloudPlaylistID, title: String, summary: String) -> CKRecord {
+            let record = Fixture.root(id, title: title)
+            record[CloudPlaylistRecord.Field.summary] = summary
+            return record
+        }
+        let cases: [(PlaylistDetailsEdit, title: String, summary: String, hasCover: Bool)] = [
+            (PlaylistDetailsEdit(cover: .set(Data("cover".utf8))), "Owner renamed", "Owner newer", true),
+            (PlaylistDetailsEdit(summary: "Mine"), "Owner renamed", "Mine", false),
+        ]
+        for (edit, title, summary, hasCover) in cases {
+            let id = Self.sharedA
+            let fixture = try Fixture()
+            defer { fixture.remove() }
+            try fixture.cacheShared(id, share: .init(access: .edit))
+            let saves = Saves()
+            var shared = fixture.transport
+            shared.record = { _ in root(id, title: "Owner title", summary: "Owner note") }
+            shared.modify = { records, _, _ in
+                let record = records[0]
+                let attempt = await saves.append(
+                    [
+                        record[CloudPlaylistRecord.Field.title] as? String,
+                        record[CloudPlaylistRecord.Field.summary] as? String,
+                    ])
+                if attempt == 1 {
+                    throw CKError(
+                        .serverRecordChanged,
+                        userInfo: [
+                            CKRecordChangedErrorServerRecordKey: root(
+                                id, title: "Owner renamed", summary: "Owner newer")
+                        ])
+                }
+                return ([record.recordID: .success(record)], [:])
+            }
+            let store = fixture.store(fixture.transport, shared: shared)
+            try await store.editDetails(id: id, edit, generation: await store.summaries().generation)
+            let written = await saves.values
+            XCTAssertEqual(
+                written.first, ["Owner title", edit.summary ?? "Owner note"], "The live read keeps untouched fields")
+            XCTAssertEqual(written.last, [title, summary], "The retry keeps the newer untouched fields")
+            let saved = await store.playlist(id: id).value?.summary
+            XCTAssertEqual(saved?.title, title)
+            XCTAssertEqual(saved?.summary, summary)
+            XCTAssertEqual(saved?.coverURL != nil, hasCover)
         }
     }
 
@@ -892,7 +949,7 @@ extension CloudPlaylistStoreTests {
             case .rename:
                 do {
                     try await store.editDetails(
-                        id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: generation);
+                        id: id, PlaylistDetailsEdit(title: "New"), generation: generation);
                     XCTFail("Rename accepted")
                 }
                 catch { XCTAssertEqual((error as? CKError)?.code, .permissionFailure) }
@@ -1100,7 +1157,7 @@ extension CloudPlaylistStoreTests {
             let store = fixture.store(account, shared: shared)
             do {
                 try await store.editDetails(
-                    id: id, PlaylistDetailsEdit(title: "New", summary: ""), generation: store.accountGeneration)
+                    id: id, PlaylistDetailsEdit(title: "New"), generation: store.accountGeneration)
                 XCTFail("Rename succeeded under a different account")
             } catch {
                 XCTAssertEqual(error as? CloudPlaylistStoreError, .accountChanged)
@@ -1577,7 +1634,7 @@ extension CloudPlaylistStoreTests {
         await cloud.share(title: "Mix", with: "_b", access: .edit)
         _ = try await open(as: "_a")
         try await store.editDetails(
-            id: id, PlaylistDetailsEdit(title: "Mix", summary: "For the road", cover: .set(cover)),
+            id: id, PlaylistDetailsEdit(summary: "For the road", cover: .set(cover)),
             generation: await store.summaries().generation
         )
 
@@ -1597,7 +1654,7 @@ extension CloudPlaylistStoreTests {
         XCTAssertEqual(try renamed.coverURL.map { try Data(contentsOf: $0) }, cover)
 
         try await store.editDetails(
-            id: joined.id, PlaylistDetailsEdit(title: "Mix", summary: "", cover: .remove),
+            id: joined.id, PlaylistDetailsEdit(summary: "", cover: .remove),
             generation: await store.summaries().generation
         )
         let clearedSummary = await store.summaries().value.first
@@ -1663,7 +1720,7 @@ extension CloudPlaylistStoreTests {
         try await cloud.add(user: "_a", to: "Mix", items: [song])
         let joinedID = try XCTUnwrap(rejoined.first).id
         try await store.editDetails(
-            id: joinedID, PlaylistDetailsEdit(title: "Renamed", summary: ""),
+            id: joinedID, PlaylistDetailsEdit(title: "Renamed"),
             generation: await store.summaries().generation)
         let renamed = await store.playlist(id: joinedID).value?.summary.title
         XCTAssertEqual(renamed, "Renamed")

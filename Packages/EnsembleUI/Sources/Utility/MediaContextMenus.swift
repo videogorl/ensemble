@@ -77,6 +77,10 @@ struct TrackActionsContextMenu: View {
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
+    private var originRemoval: (() -> Void)? {
+        nowPlayingVM.playlistRemoval(for: playlistOrigin, track: track)
+    }
+
     private var mutationTracks: [Track] {
         sourceTracks.isEmpty ? [track] : sourceTracks
     }
@@ -137,7 +141,7 @@ struct TrackActionsContextMenu: View {
                     canEditPlaylist: false,
                     canRemoveFromPlaylist: onRemoveFromPlaylist != nil,
                     canRemoveFromQueue: onRemoveFromQueue != nil,
-                    canRemoveFromOriginPlaylist: playlistOrigin != nil,
+                    canRemoveFromOriginPlaylist: originRemoval != nil,
                     itemActions: [
                         .favorite: favoriteAvailability,
                         .editMetadata: editAvailability,
@@ -253,9 +257,7 @@ struct TrackActionsContextMenu: View {
                 shareAudioFile: {
                     ShareActions.shareTrackFile(track, deps: deps)
                 },
-                removeFromPlaylist: onRemoveFromPlaylist ?? playlistOrigin.map { origin in
-                    { nowPlayingVM.removeFromPlaylist(origin, track: track) }
-                },
+                removeFromPlaylist: onRemoveFromPlaylist ?? originRemoval,
                 removeFromQueue: onRemoveFromQueue,
                 deleteTrack: onDelete.flatMap { callback in
                     sourceMutationAction(

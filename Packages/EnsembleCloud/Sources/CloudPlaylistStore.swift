@@ -175,7 +175,7 @@ struct CloudPlaylistStagedCovers {
 struct CloudPlaylistCoverUpload {
     let asset: CKAsset?
 
-    init(_ cover: PlaylistDetailsEdit.Cover) throws {
+    init(_ cover: PlaylistDetailsEdit.Cover?) throws {
         guard case let .set(data) = cover else {
             asset = nil
             return
@@ -691,8 +691,10 @@ public actor CloudPlaylistStore {
             let upload = try CloudPlaylistCoverUpload(details.cover)
             defer { upload.remove() }
             func write(_ record: CKRecord) {
-                record[CloudPlaylistRecord.Field.title] = details.title
-                record[CloudPlaylistRecord.Field.summary] = details.summary.isEmpty ? nil : details.summary
+                if let title = details.title { record[CloudPlaylistRecord.Field.title] = title }
+                if let summary = details.summary {
+                    record[CloudPlaylistRecord.Field.summary] = summary.isEmpty ? nil : summary
+                }
                 if let asset = upload.asset {
                     record[CloudPlaylistRecord.Field.cover] = asset
                 } else if details.cover == .remove {

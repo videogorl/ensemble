@@ -41,7 +41,15 @@ public final class SharedWithYouStore {
     /// Bounds the library and Apple Music lookups one refresh makes, since unmatched links cost the most.
     private static let maximumLookups = 30
 
-    public private(set) var entries: [Entry] = []
+    public var entries: [Entry] {
+        guard cloudPlaylists.generation != invitationGeneration else { return resolvedEntries }
+        return resolvedEntries.filter {
+            if case .sharedPlaylist = $0.content { false } else { true }
+        }
+    }
+
+    private var resolvedEntries: [Entry] = []
+    private var invitationGeneration: Int?
 
     @ObservationIgnored private let resolver: EnsemblePermalinkResolver
     @ObservationIgnored private let cloudPlaylists: CloudPlaylistService
@@ -86,13 +94,17 @@ public final class SharedWithYouStore {
 
         let links = currentLinks()
         let currentURLs = Set(links.map(\.url))
-        let remaining = entries.filter { currentURLs.contains($0.url) }
-        if remaining != entries { entries = remaining }
+        let remaining = resolvedEntries.filter { currentURLs.contains($0.url) }
+        if remaining != resolvedEntries { resolvedEntries = remaining }
 
         resolveTask?.cancel()
+        var uniqueShareURLs = Set<URL>()
+        let shareURLs = Array(
+            links.map(\.url).filter { Self.isShareURL($0) && uniqueShareURLs.insert($0).inserted }
+                .prefix(Self.maximumEntries))
+        let generation = cloudPlaylists.generation
         resolveTask = Task { [resolver, cloudPlaylists] in
-            let shareURLs = links.lazy.map(\.url).filter(Self.isShareURL).prefix(Self.maximumEntries)
-            async let invitations = cloudPlaylists.invitations(for: Array(shareURLs))
+            async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
             var found: [Int: Entry] = [:]
             for (index, link) in links.prefix(Self.maximumLookups).enumerated() where found.count < Self.maximumEntries
             {
@@ -123,7 +135,8 @@ public final class SharedWithYouStore {
                 .prefix(Self.maximumEntries)
             EnsembleLogger.info(
                 "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
-            if Array(resolved) != entries { entries = Array(resolved) }
+            invitationGeneration = generation
+            if Array(resolved) != resolvedEntries { resolvedEntries = Array(resolved) }
         }
     }
 
