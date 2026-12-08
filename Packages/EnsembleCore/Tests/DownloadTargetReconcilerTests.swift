@@ -112,6 +112,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
 
     private final class TargetRepositoryMock: OfflineDownloadTargetRepositoryProtocol, @unchecked Sendable {
         var previousReferencesByTarget: [String: [OfflineTrackReference]] = [:]
+        var keyedReferencesByTarget: [String: [String: OfflineTrackReference]] = [:]
         var membershipCounts: [OfflineTrackReference: Int] = [:]
         var replacedMemberships: [String: [OfflineTrackReference]] = [:]
         var deletedTargetKeys: [String] = []
@@ -129,6 +130,13 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {
             replacedMemberships[targetKey] = trackReferences
+        }
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] {
+            keyedReferencesByTarget[targetKey] ?? [:]
+        }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
+            keyedReferencesByTarget[targetKey] = keyedReferences
+            replacedMemberships[targetKey] = Set(keyedReferences.values).sorted { $0.membershipID < $1.membershipID }
         }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { (membershipCounts[reference] ?? 0) > 0 }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { membershipCounts[reference] ?? 0 }
@@ -427,15 +435,16 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertEqual(downloadManager.batchCreateCalls.first?.0, [matchingReference])
     }
 
-    func testASharedPlaylistTargetKeepsItsDownloadsUntilThePlaylistCanBeRead() async throws {
+    func testASharedPlaylistSongKeepsItsDownloadWhileItStaysInThePlaylist() async throws {
         let downloadManager = DownloadManagerMock()
         let targetRepository = TargetRepositoryMock()
         let plex = "plex:account:server:library"
         let otherPlex = "plex:account:other:library"
         let kept = OfflineTrackReference(trackRatingKey: "kept", trackSourceCompositeKey: plex)
-        targetRepository.previousReferencesByTarget["shared"] = [kept]
-        targetRepository.membershipCounts[kept] = 0
-        var tracks: [Track]?
+        let left = OfflineTrackReference(trackRatingKey: "left", trackSourceCompositeKey: plex)
+        let staying = UUID().uuidString, leaving = UUID().uuidString, added = UUID().uuidString
+        targetRepository.keyedReferencesByTarget["shared"] = [staying: kept, leaving: left]
+        var contents = DownloadTargetReconciler.SharedPlaylistContents.unavailable
         let reconciler = DownloadTargetReconciler(
             dependencies: .init(
                 targetRepository: targetRepository,
@@ -444,36 +453,46 @@ final class DownloadTargetReconcilerTests: XCTestCase {
                 downloadManager: downloadManager,
                 currentDownloadQuality: { "original" },
                 didRemoveDownloads: { _ in },
-                sharedPlaylistTracks: { _ in tracks }
+                sharedPlaylistContents: { _ in contents }
             )
         )
         let target = DownloadTargetReconciler.TargetDescriptor(
             key: "shared", kind: .playlist, ratingKey: UUID().uuidString, sourceCompositeKey: Playlist.cloudPlaylistKey
         )
+        let catalog = Track(
+            id: "catalog", key: "catalog", title: "Catalog",
+            sourceCompositeKey: MusicSourceIdentifier.appleMusic.compositeKey)
 
         do {
             _ = try await reconciler.reconcileTarget(target)
             XCTFail("An unreadable Shared Playlist reconciled")
         } catch {}
         XCTAssertTrue(targetRepository.deletedTargetKeys.isEmpty)
+
+        contents = .items(
+            [
+                .init(recordName: staying, copies: [catalog]),
+                .init(
+                    recordName: added,
+                    copies: [catalog, Track(id: "b", key: "b", title: "B", sourceCompositeKey: otherPlex)]),
+            ], isComplete: false)
+        _ = try await reconciler.reconcileTarget(target)
+        let addedReference = OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: otherPlex)
+        XCTAssertEqual(
+            targetRepository.keyedReferencesByTarget["shared"], [staying: kept, leaving: left, added: addedReference])
         XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
 
-        tracks = [
-            Track(id: "a", key: "a", title: "A", sourceCompositeKey: plex),
-            Track(id: "b", key: "b", title: "B", sourceCompositeKey: otherPlex),
-            Track(id: "catalog", key: "catalog", title: "Catalog"),
-        ]
-        let result = try await reconciler.reconcileTarget(target)
+        contents = .items(
+            [.init(recordName: staying, copies: []), .init(recordName: added, copies: [])], isComplete: true)
+        _ = try await reconciler.reconcileTarget(target)
+        XCTAssertEqual(targetRepository.keyedReferencesByTarget["shared"], [staying: kept, added: addedReference])
+        XCTAssertEqual(downloadManager.deletedReferences, [left], "Only a complete read releases a song's file")
 
-        XCTAssertEqual(result.trackReferenceCount, 2)
-        XCTAssertEqual(
-            targetRepository.replacedMemberships["shared"],
-            [
-                OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: otherPlex),
-                OfflineTrackReference(trackRatingKey: "a", trackSourceCompositeKey: plex),
-            ]
-        )
-        XCTAssertEqual(downloadManager.deletedReferences, [kept])
+        contents = .removed
+        targetRepository.previousReferencesByTarget["shared"] = [kept, addedReference]
+        let removed = try await reconciler.reconcileTarget(target)
+        XCTAssertTrue(removed.targetWasRemoved)
+        XCTAssertEqual(targetRepository.deletedTargetKeys, ["shared"])
     }
 
     private func makeTrack(ratingKey: String, sourceCompositeKey: String) -> CDTrack {

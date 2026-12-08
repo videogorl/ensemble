@@ -301,13 +301,13 @@ public final class MetadataMutationService {
     private func removeTrackMemberships(_ reference: OfflineTrackReference) async throws {
         let targetKeys = try await targetRepository.fetchTargetKeys(containing: reference)
         for targetKey in targetKeys {
-            let remaining = try await targetRepository.fetchTrackReferences(targetKey: targetKey)
-                .filter { $0 != reference }
+            let remaining = try await targetRepository.fetchKeyedTrackReferences(targetKey: targetKey)
+                .filter { $0.value != reference }
 
             if remaining.isEmpty {
                 try await targetRepository.deleteTarget(key: targetKey)
             } else {
-                try await targetRepository.replaceMemberships(targetKey: targetKey, trackReferences: remaining)
+                try await targetRepository.replaceMemberships(targetKey: targetKey, keyedReferences: remaining)
             }
         }
     }

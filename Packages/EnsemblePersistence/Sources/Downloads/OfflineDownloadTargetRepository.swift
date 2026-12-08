@@ -48,6 +48,10 @@ public protocol OfflineDownloadTargetRepositoryProtocol: Sendable {
 
     func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws
 
+    func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference]
+
+    func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws
+
     func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool
     func membershipCount(for reference: OfflineTrackReference) async throws -> Int
     /// Returns only references that are not present in any offline target.
@@ -243,11 +247,13 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
             request.resultType = .dictionaryResultType
             request.predicate = NSPredicate(format: "targetKey == %@", targetKey)
             request.propertiesToFetch = ["trackRatingKey", "trackSourceCompositeKey"]
-            return try context.fetch(request).compactMap { row -> OfflineTrackReference? in
+            return Set(
+                try context.fetch(request).compactMap { row -> OfflineTrackReference? in
                 guard let ratingKey = row["trackRatingKey"] as? String,
                       let sourceCompositeKey = row["trackSourceCompositeKey"] as? String else { return nil }
                 return OfflineTrackReference(trackRatingKey: ratingKey, trackSourceCompositeKey: sourceCompositeKey)
-            }
+                }
+            )
             .sorted {
                 if $0.trackSourceCompositeKey != $1.trackSourceCompositeKey {
                     return $0.trackSourceCompositeKey < $1.trackSourceCompositeKey
@@ -258,6 +264,35 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
     }
 
     public func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {
+        try await replaceMemberships(
+            targetKey: targetKey,
+            keyedReferences: Dictionary(trackReferences.map { ($0.membershipID, $0) }) { first, _ in first }
+        )
+    }
+
+    public func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] {
+        let prefix = membershipID(targetKey: targetKey, key: "")
+        return try await coreDataStack.performBackgroundContext { context in
+            let request = NSFetchRequest<NSDictionary>(entityName: "CDOfflineDownloadMembership")
+            request.resultType = .dictionaryResultType
+            request.predicate = NSPredicate(format: "targetKey == %@", targetKey)
+            request.propertiesToFetch = ["id", "trackRatingKey", "trackSourceCompositeKey"]
+            var references: [String: OfflineTrackReference] = [:]
+            for row in try context.fetch(request) {
+                guard let id = row["id"] as? String, id.hasPrefix(prefix),
+                    let ratingKey = row["trackRatingKey"] as? String,
+                    let sourceCompositeKey = row["trackSourceCompositeKey"] as? String
+                else { continue }
+                references[String(id.dropFirst(prefix.count))] = OfflineTrackReference(
+                    trackRatingKey: ratingKey, trackSourceCompositeKey: sourceCompositeKey
+                )
+            }
+            return references
+        }
+    }
+
+    public func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
+        let trackReferences = keyedReferences
         try await coreDataStack.performBackgroundContext { context in
             // Use merge-by-property policy to handle concurrent writes from
             // different targets referencing the same CDTrack objects.
@@ -291,7 +326,7 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
     /// Core membership replacement logic, extracted for retry support.
     private func performReplaceMemberships(
         targetKey: String,
-        trackReferences: [OfflineTrackReference],
+        trackReferences: [String: OfflineTrackReference],
         context: NSManagedObjectContext
     ) throws {
         let targetRequest = CDOfflineDownloadTarget.fetchRequest()
@@ -307,28 +342,19 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
         let existingMemberships = try context.fetch(membershipRequest)
         let existingByID = Dictionary(uniqueKeysWithValues: existingMemberships.map { ($0.id, $0) })
 
-        let normalizedReferences = Array(Set(trackReferences)).sorted {
-            if $0.trackSourceCompositeKey != $1.trackSourceCompositeKey {
-                return $0.trackSourceCompositeKey < $1.trackSourceCompositeKey
-            }
-            return $0.trackRatingKey < $1.trackRatingKey
-        }
-
-        let incomingMembershipIDs = Set(
-            normalizedReferences.map { self.membershipID(targetKey: targetKey, reference: $0) }
-        )
+        let incomingMembershipIDs = Set(trackReferences.keys.map { self.membershipID(targetKey: targetKey, key: $0) })
 
         for membership in existingMemberships where !incomingMembershipIDs.contains(membership.id) {
             context.delete(membership)
         }
 
         let tracksByReference = try resolveTracks(
-            references: normalizedReferences,
+            references: Array(Set(trackReferences.values)),
             in: context
         )
 
-        for reference in normalizedReferences {
-            let id = self.membershipID(targetKey: targetKey, reference: reference)
+        for (key, reference) in trackReferences.sorted(by: { $0.key < $1.key }) {
+            let id = self.membershipID(targetKey: targetKey, key: key)
             let membership = existingByID[id] ?? CDOfflineDownloadMembership(context: context)
             membership.id = id
             membership.targetKey = targetKey
@@ -462,7 +488,7 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
         }
     }
 
-    private func membershipID(targetKey: String, reference: OfflineTrackReference) -> String {
-        "\(targetKey)|\(reference.trackSourceCompositeKey)|\(reference.trackRatingKey)"
+    private func membershipID(targetKey: String, key: String) -> String {
+        "\(targetKey)|\(key)"
     }
 }

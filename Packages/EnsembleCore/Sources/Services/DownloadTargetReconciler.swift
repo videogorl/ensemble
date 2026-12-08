@@ -27,7 +27,18 @@ final class DownloadTargetReconciler {
         let downloadManager: DownloadManagerProtocol
         let currentDownloadQuality: @MainActor () -> String
         let didRemoveDownloads: ([OfflineTrackReference]) async -> Void
-        var sharedPlaylistTracks: @MainActor (String) async -> [Track]? = { _ in nil }
+        var sharedPlaylistContents: @MainActor (String) async -> SharedPlaylistContents = { _ in .unavailable }
+    }
+
+    struct SharedPlaylistItem {
+        let recordName: String
+        let copies: [Track]
+    }
+
+    enum SharedPlaylistContents {
+        case items([SharedPlaylistItem], isComplete: Bool)
+        case removed
+        case unavailable
     }
 
     enum ReconcileError: Error {
@@ -41,21 +52,16 @@ final class DownloadTargetReconciler {
     }
 
     func reconcileTarget(_ target: TargetDescriptor) async throws -> ReconcileResult {
+        if target.kind == .playlist, target.sourceCompositeKey == Playlist.cloudPlaylistKey,
+            let rowID = target.ratingKey
+        {
+            return try await reconcileSharedPlaylist(target, rowID: rowID)
+        }
         let previousReferences = try await dependencies.targetRepository.fetchTrackReferences(targetKey: target.key)
         let downloadQuality = dependencies.currentDownloadQuality()
         guard let trackReferences = try await resolveTrackReferences(for: target) else {
-            try await dependencies.targetRepository.deleteTarget(key: target.key)
-            let unreferenced = try await dependencies.targetRepository.unreferencedTrackReferences(
-                from: previousReferences
-            )
-            try await dependencies.downloadManager.deleteDownloads(forReferences: unreferenced)
-            await dependencies.didRemoveDownloads(unreferenced)
-            return ReconcileResult(
-                trackReferenceCount: 0,
-                newPendingCount: 0,
-                downloadQuality: downloadQuality,
-                targetWasRemoved: true
-            )
+            return try await removeTarget(
+                target, previousReferences: previousReferences, downloadQuality: downloadQuality)
         }
         let membershipsChanged = previousReferences != trackReferences
         if membershipsChanged {
@@ -87,6 +93,81 @@ final class DownloadTargetReconciler {
         )
     }
 
+    private func removeTarget(
+        _ target: TargetDescriptor, previousReferences: [OfflineTrackReference], downloadQuality: String
+    ) async throws -> ReconcileResult {
+        try await dependencies.targetRepository.deleteTarget(key: target.key)
+        try await release(previousReferences)
+        return ReconcileResult(
+            trackReferenceCount: 0,
+            newPendingCount: 0,
+            downloadQuality: downloadQuality,
+            targetWasRemoved: true
+        )
+    }
+
+    private func release(_ references: [OfflineTrackReference]) async throws {
+        let unreferenced = try await dependencies.targetRepository.unreferencedTrackReferences(from: references)
+        try await dependencies.downloadManager.deleteDownloads(forReferences: unreferenced)
+        await dependencies.didRemoveDownloads(unreferenced)
+    }
+
+    private func reconcileSharedPlaylist(_ target: TargetDescriptor, rowID: String) async throws -> ReconcileResult {
+        let repository = dependencies.targetRepository
+        let downloadQuality = dependencies.currentDownloadQuality()
+        let items: [SharedPlaylistItem]
+        let isComplete: Bool
+        switch await dependencies.sharedPlaylistContents(rowID) {
+        case .unavailable:
+            throw ReconcileError.sharedPlaylistUnavailable
+        case .removed:
+            let previous = try await repository.fetchTrackReferences(targetKey: target.key)
+            return try await removeTarget(target, previousReferences: previous, downloadQuality: downloadQuality)
+        case let .items(contents, complete):
+            items = contents
+            isComplete = complete
+        }
+
+        let previous = try await repository.fetchKeyedTrackReferences(targetKey: target.key)
+        let present = Set(items.map(\.recordName))
+        var next = previous.filter { key, _ in present.contains(key) || !isComplete || !Self.isItemKey(key) }
+        var unclaimed = previous.filter { !Self.isItemKey($0.key) }
+        for item in items where next[item.recordName] == nil {
+            let copies = item.copies.compactMap { copy -> OfflineTrackReference? in
+                guard let source = copy.sourceCompositeKey, Self.isDownloadable(source) else { return nil }
+                return OfflineTrackReference(trackRatingKey: copy.id, trackSourceCompositeKey: source)
+            }
+            if let (key, reference) = unclaimed.first(where: { copies.contains($0.value) }) {
+                unclaimed[key] = nil
+                next[key] = nil
+                next[item.recordName] = reference
+            } else if let reference = copies.first {
+                next[item.recordName] = reference
+            }
+        }
+        if next != previous {
+            try await repository.replaceMemberships(targetKey: target.key, keyedReferences: next)
+        }
+        let references = Set(next.values).sorted { $0.membershipID < $1.membershipID }
+        let newPendingCount = try await dependencies.downloadManager.batchCreateDownloads(
+            references: references, quality: downloadQuality
+        )
+        let released = Set(previous.values).subtracting(next.values)
+        if !released.isEmpty { try await release(Array(released)) }
+        return ReconcileResult(
+            trackReferenceCount: references.count,
+            newPendingCount: newPendingCount,
+            downloadQuality: downloadQuality,
+            targetWasRemoved: false
+        )
+    }
+
+    private static func isItemKey(_ key: String) -> Bool { !key.contains("|") }
+
+    private static func isDownloadable(_ sourceCompositeKey: String) -> Bool {
+        MediaSourceIdentity.parse(sourceCompositeKey)?.sourceType.capabilities.supportsOfflineDownloads == true
+    }
+
     private func resolveTrackReferences(for target: TargetDescriptor) async throws -> [OfflineTrackReference]? {
         switch target.kind {
         case .library:
@@ -115,12 +196,6 @@ final class DownloadTargetReconciler {
             return normalizedTrackReferences(from: tracks, for: target)
 
         case .playlist:
-            if target.sourceCompositeKey == Playlist.cloudPlaylistKey, let rowID = target.ratingKey {
-                guard let tracks = await dependencies.sharedPlaylistTracks(rowID) else {
-                    throw ReconcileError.sharedPlaylistUnavailable
-                }
-                return normalizedTrackReferences(from: tracks.map { ($0.id, $0.sourceCompositeKey) }, for: target)
-            }
             guard let ratingKey = target.ratingKey,
                   let sourceKey = target.sourceCompositeKey,
                   MediaSourceIdentity.parse(sourceKey) != nil else { return nil }
@@ -150,8 +225,7 @@ final class DownloadTargetReconciler {
         for target: TargetDescriptor
     ) -> [OfflineTrackReference] {
         let references = tracks.compactMap { track -> OfflineTrackReference? in
-            guard let sourceCompositeKey = track.sourceCompositeKey else { return nil }
-            guard MediaSourceIdentity.parse(sourceCompositeKey)?.sourceType.capabilities.supportsOfflineDownloads == true else {
+            guard let sourceCompositeKey = track.sourceCompositeKey, Self.isDownloadable(sourceCompositeKey) else {
                 return nil
             }
             guard isSourceCompatible(sourceCompositeKey, with: target) else { return nil }
@@ -177,8 +251,7 @@ final class DownloadTargetReconciler {
 
         switch target.kind {
         case .playlist:
-            return targetSourceCompositeKey == Playlist.cloudPlaylistKey
-                || trackSourceCompositeKey == targetSourceCompositeKey
+            return trackSourceCompositeKey == targetSourceCompositeKey
                 || MediaSourceIdentity.isSameServer(trackSourceCompositeKey, targetSourceCompositeKey)
         case .library, .album, .artist:
             return trackSourceCompositeKey == targetSourceCompositeKey

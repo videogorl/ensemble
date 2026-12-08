@@ -224,14 +224,25 @@ public final class CloudPlaylistResolverContext {
         return playable(choice.items, filter: filter)
     }
 
-    public func downloadableTracks(
+    func downloadContents(
         of id: CloudPlaylistID, service: CloudPlaylistService, preferences: EnsembleMergingPreferences,
         libraryChanges: LibraryChanges?
-    ) async -> [Track]? {
-        await currentChoice(
+    ) async -> DownloadTargetReconciler.SharedPlaylistContents {
+        guard
+            let (snapshot, choice) = await currentChoice(
             of: id, service: service, preferences: preferences, libraryChanges: libraryChanges,
             requiresLibraryRows: true
-        )?.1.items.map(\.track)
+            )
+        else {
+            return await service.isRemoved(id) ? .removed : .unavailable
+        }
+        let readable = zip(choice.items, choice.copies).map { item, copies in
+            DownloadTargetReconciler.SharedPlaylistItem(recordName: item.id, copies: [item.track] + copies)
+        }
+        let unreadable = snapshot.unreadableItems.map {
+            DownloadTargetReconciler.SharedPlaylistItem(recordName: $0, copies: [])
+        }
+        return .items(readable + unreadable, isComplete: snapshot.isComplete)
     }
 
     /// What Add to Playlist copies: the saved items, for another Shared Playlist, and for source playlists one copy of

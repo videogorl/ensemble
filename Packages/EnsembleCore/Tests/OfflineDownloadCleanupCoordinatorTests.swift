@@ -56,6 +56,8 @@ final class OfflineDownloadCleanupCoordinatorTests: XCTestCase {
         func fetchMemberships(targetKey: String) async throws -> [CDOfflineDownloadMembership] { [] }
         func fetchTrackReferences(targetKey: String) async throws -> [OfflineTrackReference] { [] }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { (membershipCounts[reference] ?? 0) > 0 }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { membershipCounts[reference] ?? 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }

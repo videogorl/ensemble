@@ -81,6 +81,14 @@ final class OfflineDownloadTargetRepositoryTests: XCTestCase {
         XCTAssertEqual(finalFirstCount, 1)
         XCTAssertEqual(finalSecondCount, 0)
         XCTAssertFalse(hasFinalSecondMembership)
+        let keyed = ["ITEM-A": firstReference, "ITEM-B": firstReference, secondReference.membershipID: secondReference]
+        try await repository.replaceMemberships(targetKey: "offline:playlist:plex:a:s:*:abc", keyedReferences: keyed)
+        let keyedBack = try await repository.fetchKeyedTrackReferences(targetKey: "offline:playlist:plex:a:s:*:abc")
+        let distinct = try await repository.fetchTrackReferences(targetKey: "offline:playlist:plex:a:s:*:abc")
+        let sharedCount = try await repository.membershipCount(for: firstReference)
+        XCTAssertEqual(keyedBack, keyed)
+        XCTAssertEqual(distinct, [firstReference, secondReference])
+        XCTAssertEqual(sharedCount, 2)
     }
 
     func testMembershipCountIsSourceAwareForSameRatingKey() async throws {

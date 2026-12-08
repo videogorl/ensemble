@@ -150,6 +150,8 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
             referencesByTarget[targetKey] ?? []
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { false }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int {
             membershipCounts[reference] ?? 0

@@ -243,10 +243,12 @@ public final class OfflineDownloadService {
             didRemoveDownloads: { [weak self] references in
                 await self?.didRemoveDownloads(references)
             },
-            sharedPlaylistTracks: { [weak self] rowID in await self?.sharedPlaylistTracks?(rowID) }
+            sharedPlaylistContents: { [weak self] rowID in await self?.sharedPlaylistContents?(rowID) ?? .unavailable }
         )
     )
-    public var sharedPlaylistTracks: (@MainActor (String) async -> [Track]?)?
+    var sharedPlaylistContents: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
+    @ObservationIgnored private var sharedPlaylistReconcile: Task<Void, Never>?
+    @ObservationIgnored private var isSharedPlaylistReconcileDue = false
     @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
         dependencies: .init(
             downloadManager: downloadManager,
@@ -874,6 +876,8 @@ public final class OfflineDownloadService {
                 && (foregroundWorkScheduler?.isIdleForNonessentialWork ?? true)
             do {
                 try await reconcileTarget(target, refreshProgress: refreshProgress)
+            } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
+                continue
             } catch {
                 EnsembleLogger.debug(
                     "Failed reconciling offline target after sync: \(error.localizedDescription)"
@@ -890,6 +894,38 @@ public final class OfflineDownloadService {
             await refreshTargetSnapshots()
         }
         return !Task.isCancelled
+    }
+
+    public func scheduleSharedPlaylistReconcile() {
+        isSharedPlaylistReconcileDue = true
+        guard sharedPlaylistReconcile == nil else { return }
+        sharedPlaylistReconcile = Task { [weak self] in
+            while let self, self.isSharedPlaylistReconcileDue {
+                self.isSharedPlaylistReconcileDue = false
+                await self.reconcileSharedPlaylistTargets()
+            }
+            self?.sharedPlaylistReconcile = nil
+        }
+    }
+
+    private func reconcileSharedPlaylistTargets() async {
+        guard PlatformCapabilities.supportsOfflineDownloads,
+            let targets = try? await targetRepository.fetchTargets()
+        else { return }
+        let shared = targets.filter { $0.targetKind == .playlist && $0.sourceCompositeKey == Playlist.cloudPlaylistKey }
+        guard !shared.isEmpty else { return }
+        defer { startQueueIfNeeded() }
+        for target in shared.map(targetDescriptor(for:)) {
+            guard !Task.isCancelled else { return }
+            do {
+                try await reconcileTarget(target, refreshProgress: !isAppInBackground)
+            } catch DownloadTargetReconciler.ReconcileError.sharedPlaylistUnavailable {
+                continue
+            } catch {
+                EnsembleLogger.debug("Failed reconciling a Shared Playlist download: \(error.localizedDescription)")
+            }
+        }
+        if !isAppInBackground { await refreshTargetSnapshots() }
     }
 
     /// Requeue a failed/offline download for a specific track and wake the queue immediately.

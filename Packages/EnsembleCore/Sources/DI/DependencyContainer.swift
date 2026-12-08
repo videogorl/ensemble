@@ -991,13 +991,16 @@ public final class DependencyContainer: @unchecked Sendable {
     @MainActor
     private func wireOfflineCallbacks() {
         let offlineDownloadService = activeOfflineDownloadService
-        offlineDownloadService?.sharedPlaylistTracks = {
+        offlineDownloadService?.sharedPlaylistContents = {
             [weak cloudPlaylistService, cloudPlaylistResolverContext, settingsManager, libraryChanges] rowID in
-            guard let cloudPlaylistService, let id = CloudPlaylistID(playlistRowID: rowID) else { return nil }
-            return await cloudPlaylistResolverContext.downloadableTracks(
+            guard let cloudPlaylistService, let id = CloudPlaylistID(playlistRowID: rowID) else { return .unavailable }
+            return await cloudPlaylistResolverContext.downloadContents(
                 of: id, service: cloudPlaylistService, preferences: settingsManager.mergingPreferences,
                 libraryChanges: libraryChanges
             )
+        }
+        cloudPlaylistService.onSavedCopyChanged = { [weak offlineDownloadService] in
+            offlineDownloadService?.scheduleSharedPlaylistReconcile()
         }
         syncCoordinator.onRefreshRecoveryStarted = { [weak systemMediaIntegrationService] in
             await systemMediaIntegrationService?.refreshSiriCatalog() ?? false

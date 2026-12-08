@@ -150,6 +150,7 @@ public final class CloudPlaylistService {
     }
     /// Called with the cached title of a joined playlist that stopped being shared with this account.
     public var onNoLongerShared: (@MainActor (String) -> Void)?
+    public var onSavedCopyChanged: (@MainActor () -> Void)?
     /// Joined playlists this device is leaving, so their disappearance isn't announced as a loss.
     private var leaving: Set<CloudPlaylistID> = []
     private var refreshTask: Task<Void, Never>?
@@ -378,6 +379,7 @@ public final class CloudPlaylistService {
         guard read.generation != hiddenGeneration, store.isCurrent(generation: read.generation) else { return }
         let before = visibleList
         list = read
+        if before?.generation != read.generation || before?.value != read.value { onSavedCopyChanged?() }
         // Within one account generation a row only leaves on authoritative evidence. A joined one that
         // did, and that this device didn't just leave, was unshared, removed or deleted by its owner.
         if let before, before.generation == read.generation {
@@ -398,6 +400,12 @@ public final class CloudPlaylistService {
         let read = await store.playlist(id: id)
         guard read.generation == generation, store.isCurrent(generation: generation), let snapshot = read.value else { return nil }
         return (snapshot, generation)
+    }
+
+    public func isRemoved(_ id: CloudPlaylistID) async -> Bool {
+        guard let store, let generation else { return false }
+        let read = await store.isRemoved(id)
+        return read.generation == generation && store.isCurrent(generation: generation) && read.value
     }
 
     // MARK: - Edits

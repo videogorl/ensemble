@@ -45,6 +45,8 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         func fetchMemberships(targetKey: String) async throws -> [CDOfflineDownloadMembership] { [] }
         func fetchTrackReferences(targetKey: String) async throws -> [OfflineTrackReference] { [] }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { false }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }
@@ -77,6 +79,12 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         }
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {
             try await base.replaceMemberships(targetKey: targetKey, trackReferences: trackReferences)
+        }
+        func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] {
+            try await base.fetchKeyedTrackReferences(targetKey: targetKey)
+        }
+        func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
+            try await base.replaceMemberships(targetKey: targetKey, keyedReferences: keyedReferences)
         }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { try await base.hasAnyMembership(for: reference) }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { try await base.membershipCount(for: reference) }
