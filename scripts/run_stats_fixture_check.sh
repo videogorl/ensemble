@@ -1,7 +1,11 @@
 #!/bin/bash
-# Runs the seeded Stats fixture test on one simulator. Needs no account, token or network: the app seeds an
-# in-memory data set at launch (-EnsembleAutomationFixture stats with ENSEMBLE_AUTOMATION_MODE=1 in the environment,
-# both set by StatsFixtureUITests; see docs/reference/agent-runtime-testing.md).
+# Runs the seeded Stats fixture test on one simulator. Needs no account, token or network: a Simulator DEBUG launch
+# with -EnsembleAutomationFixture stats (or stats-empty, stats-sparse) and ENSEMBLE_AUTOMATION_MODE=1 in the
+# environment (both set by StatsFixtureUITests; the arguments alone showed "Nothing to Show Yet") seeds ~420 days
+# of listening across a Plex- and an Apple-Music-shaped source in a throwaway temp store. It never touches the real
+# store, Keychain, iCloud, Plex or MusicKit, runs offline, and is compiled out of Release and device builds; the
+# reel is silent. Code: AutomationFixture.swift. With hot reload, pass the fixture arguments plus
+# ENSEMBLE_AUTOMATION_MODE=1 and the launch-env.json values to Device MCP launch_app.
 # Usage: scripts/run_stats_fixture_check.sh <simulator-udid> <derived-data-path> [test-method; default all]
 set -euo pipefail
 

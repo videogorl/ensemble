@@ -25,7 +25,7 @@ specific to Ensemble.
   non-trivial contract that existing coverage doesn't protect.
 - "Verified" means exercised on the physical iPhone. Proceed on simulator evidence and owe the rest in
   `docs/reference/physical-device-backlog.md`. Before driving a physical device or a signed-in account,
-  read "Rules For Felicity's Devices And Accounts" in `docs/reference/agent-runtime-testing.md`.
+  read `docs/reference/device-and-account-rules.md`.
 - Runtime evidence counts only for the build you just made: on macOS launch the built `.app` and check
   the process path and build version; on devices check the installed version.
 - Plex credentials come from 1Password or `request_secret`, never `.env`. On Minibar, if the saved server

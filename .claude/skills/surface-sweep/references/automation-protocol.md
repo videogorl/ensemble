@@ -9,7 +9,7 @@ The coordinator stays in the main thread and owns:
 - Assigning platform runners when agent delegation is available and permitted.
 - Keeping source edits out of runner scopes.
 - Merging runner `platform-report.json` files into `surface-sweep-notes.md`.
-- Loading `app-policies`, routing each finding to relevant policy references, and merging policy discrepancies or missing-policy gaps.
+- Comparing each finding with the expected behavior, and merging discrepancies or unclear expectations.
 - Reproducing or downgrading any severe finding before finalizing.
 - Producing `fix-report.json` for a later fixing agent, plus optional `surface-sweep-fix-report.md` for human scanning.
 
@@ -49,7 +49,7 @@ Runner rules:
 - Do not perform destructive final actions.
 - Save screenshots, accessibility dumps, and logs with stable names: `<surface>-<state>-<step>.<ext>`.
 - For every issue, try one immediate reproduction from a clean nearby state.
-- Compare observed behavior against relevant `app-policies` references. If the behavior contradicts policy, record a policy discrepancy; if no policy covers an important behavior, record a missing-policy gap.
+- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). If the behavior contradicts policy, record a policy discrepancy; if no policy covers an important behavior, record a missing-policy gap.
 - Inspect likely source files only enough to identify owner and hypothesis; do not patch.
 - Return a concise Markdown report and `platform-report.json` with completed surfaces, blocked surfaces, findings, and artifact paths.
 
@@ -69,7 +69,7 @@ DerivedData path. Use Device MCP, naming that UUID on every call that takes a
 `device`; do not accept an
 input command's success response without a changed hierarchy, screenshot, or
 correlated app log. Device Hub and Computer Use are a serialized GUI lane, not
-per-runner transports. See `docs/reference/agent-runtime-testing.md`.
+per-runner transports. See `docs/reference/device-and-account-rules.md` before touching a physical device.
 
 Supported automation surfaces: `home`, `songs`, `artists`, `albums`, `genres`, `playlists`, `favorites`, `search`, `downloads`, `settings`, `profile`, `profile-storage`.
 
@@ -93,19 +93,19 @@ Policy status values:
 iPhone runner:
 
 ```text
-Use $surface-sweep and $app-policies for the iPhone compact slice only. Build/launch the Ensemble iPhone simulator if needed, drive every iPhone compact surface from surface-map.md, compare observed behavior against relevant app-policies references, save artifacts under <ARTIFACT_ROOT>/iphone, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/iphone/runner-report.md plus <ARTIFACT_ROOT>/iphone/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
+Use $surface-sweep for the iPhone compact slice only. Build/launch the Ensemble iPhone simulator if needed, drive every iPhone compact surface from surface-map.md, compare observed behavior against the expected behavior, save artifacts under <ARTIFACT_ROOT>/iphone, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/iphone/runner-report.md plus <ARTIFACT_ROOT>/iphone/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
 ```
 
 iPad runner:
 
 ```text
-Use $surface-sweep and $app-policies for the iPad regular slice only. Build/launch the Ensemble iPad simulator if needed, drive every iPad/sidebar surface from surface-map.md, compare observed behavior against relevant app-policies references, save artifacts under <ARTIFACT_ROOT>/ipad, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/ipad/runner-report.md plus <ARTIFACT_ROOT>/ipad/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
+Use $surface-sweep for the iPad regular slice only. Build/launch the Ensemble iPad simulator if needed, drive every iPad/sidebar surface from surface-map.md, compare observed behavior against the expected behavior, save artifacts under <ARTIFACT_ROOT>/ipad, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/ipad/runner-report.md plus <ARTIFACT_ROOT>/ipad/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
 ```
 
 macOS runner:
 
 ```text
-Use $surface-sweep and $app-policies for the macOS slice only. Build/launch the macOS Ensemble app if needed, use Computer Use or macOS UI tooling to touch every macOS surface from surface-map.md, compare observed behavior against relevant app-policies references, save artifacts under <ARTIFACT_ROOT>/macos, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/macos/runner-report.md plus <ARTIFACT_ROOT>/macos/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
+Use $surface-sweep for the macOS slice only. Build/launch the macOS Ensemble app if needed, use Computer Use or macOS UI tooling to touch every macOS surface from surface-map.md, compare observed behavior against the expected behavior, save artifacts under <ARTIFACT_ROOT>/macos, reproduce suspected issues once, inspect likely logs/source owners, and write <ARTIFACT_ROOT>/macos/runner-report.md plus <ARTIFACT_ROOT>/macos/platform-report.json. Include policy discrepancies and missing-policy gaps. Do not edit source files or complete destructive actions.
 ```
 
 ## Detection Heuristics
@@ -128,12 +128,12 @@ Mark an issue when any of these are visible or logged:
 - Error/toast/log message appears during ordinary navigation.
 - Noticeable stutter, repeated redraw, audio interruption, or CPU/log storm during a simple interaction.
 - Platform parity drift where iPhone/iPad/macOS expose contradictory safe actions.
-- Observed behavior contradicts an `app-policies` reference, or a user-visible behavior is important enough to preserve but has no clear policy coverage.
+- Observed behavior contradicts the expected behavior, or a user-visible behavior is important enough to preserve but has no clear policy coverage.
 
 ## Log Capture
 
 iOS/iPadOS runner:
-- Use the `simulator-test` log stream pattern.
+- Stream logs for the exact simulator UDID (`xcrun simctl spawn <udid> log stream --predicate 'subsystem BEGINSWITH "com.videogorl"'`).
 - For post-action snapshots, use `xcrun simctl spawn <udid> log show --last 10m --predicate 'process CONTAINS "Ensemble"'`.
 - Save a full log for the platform plus a filtered issue excerpt next to each finding.
 - Useful filters: `fault|error|crash|assert|timeout|CoreData|Plex|player|migration|navigation|toolbar|search|NowPlaying|Playback|CoreAudio|sync|download|offline`.

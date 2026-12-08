@@ -7,7 +7,7 @@ description: "Use when the user asks to visually test, touch, automate, or walk 
 
 Run this skill when asked to touch every visible surface of Ensemble, automate a broad visual regression pass, or generate a fix-oriented issue report from live iPhone/iPad/macOS UI inspection.
 
-This is a runtime verification workflow, not a unit-test replacement. It should usually be loaded with `testing`; load `simulator-test` for iOS/iPadOS, and use Computer Use or Xcode/macOS UI tooling for macOS. Load `app-policies` for policy comparison during sweeps, and load `known-issues` when classifying findings.
+This is a runtime verification workflow, not a unit-test replacement. Drive iOS/iPadOS simulators with Device MCP, and use Computer Use or Xcode/macOS UI tooling for macOS. Classify findings against `ON_DECK.md`.
 
 ## Scope
 
@@ -78,7 +78,7 @@ Keep runners read-only against source files. They may create artifacts under the
 - Keep data-dependent coverage honest: if there are no playlists, pins, downloads, lyrics, queue items, or search results, record the blocker instead of inventing coverage.
 - When two providers are available, test each alone before testing merged views. Record the source identity of every representative item and verify provider-specific unavailable actions are visibly disabled with a reason instead of omitted or allowed to fail late.
 - Use a physical iPhone/iPad for MusicKit authorization, DRM playback, AirPlay, Siri, background system-player transitions, and remote Apple library mutations. A simulator pass can verify cached UI but cannot close those journeys.
-- Compare observed behavior against the relevant `app-policies` references. Record contradictions as policy discrepancies and record missing policy coverage when a behavior is important but not covered by a policy.
+- Compare observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). Record contradictions as policy discrepancies and record missing policy coverage when a behavior is important but not covered by a policy.
 
 ## Issue Loop
 
@@ -86,7 +86,7 @@ Every suspected issue gets a short closed loop before it becomes a finding:
 1. Reproduce it once from a clean nearby state.
 2. Capture screenshot/accessibility/log evidence.
 3. Inspect the likely owning source files with `rg` and focused reads.
-4. Compare the observed behavior against the relevant `app-policies` reference. If no relevant policy exists, record the missing policy gap.
+4. Compare the observed behavior against the expected behavior (code, tests, `PRODUCT.md`, `ON_DECK.md`). If no relevant policy exists, record the missing policy gap.
 5. Classify severity and confidence.
 6. Write an agent-readable JSON finding with suspected files, policy status, root-cause hypothesis, patch strategy, and verification commands.
 

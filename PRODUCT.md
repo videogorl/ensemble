@@ -51,7 +51,6 @@ about how it is stored, while the collector can still see and shape everything.
   app. The interface has no fixed brand colour of its own.
 - **Offline and privacy rules.** The app works from cached data without a network, never treats a missing or
   incomplete response as a reason to delete, and sends third parties only the minimum a feature needs.
-- Terminology lives in `VOCABULARY.md`; durable behaviour contracts live in the `app-policies` skill.
 
 ## Brand Commitments
 
@@ -63,7 +62,7 @@ about how it is stored, while the collector can still see and shape everything.
 ## Evidence on Hand
 
 - The shipping app itself and its changelog (the Notion changelog database referenced in `CLAUDE.md`).
-- `README.md` feature list; `VOCABULARY.md`; `docs/` references and investigations.
+- `README.md` feature list; `docs/` investigations.
 - The marketing site lives in the sibling `ensemble-site` repository and has no product record of its own yet.
 - There are no testimonials, customer counts, press, benchmarks or pricing on hand. Future work must not invent
   them.

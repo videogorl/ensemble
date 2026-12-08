@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the Watch's own Plex catalog drops items after a partial server response (2026-12-08)
+
+- Evidence: `EnsemblePlex.swift:454-500` replaces each library's artists, albums, tracks, genres and playlists with
+  whatever `getArtists`/`getAlbums`/`getTracks`/`getPlaylists` returned, without the completeness proof the iPhone
+  sync uses (`decodePlaylistList`'s `isComplete`). Found by the blind judge in the 2026-12-08 instruction eval
+  (8 of 9 playlist fixes left it untouched).
+- Impact: a slow or paged response can make songs and playlists vanish from the standalone Watch until the next
+  refresh. The catalog is a cache, so nothing is lost for good.
+- Next step: keep the previous rows when a response doesn't prove itself complete, with one table-driven test.
+
 ## Confirmed: an EnsembleUI test fails on a clean develop (2026-12-08)
 
 - Evidence: `swift test --package-path Packages/EnsembleUI` at `1ba84358` fails
@@ -328,7 +338,7 @@ Evidence: PlaybackService+Queue.swift:1425-1427 requests playback in the paused-
 ## Suspected: listening iCloud sync, what is still open after the Clear marker (2026-12-02)
 
 Sync is on; Clear is global through one forward-only `cleared-at` record and nothing is ever deleted from the zone
-(see `stats-plan.md` 4.4). Not fixed, by decision or because it needs real CloudKit:
+(stats plan 4.4: `git show 8c97b893:docs/reference/stats-plan.md`). Not fixed, by decision or because it needs real CloudKit:
 
 - A synced upsert keeps an old name on another device: that device's later correction is applied, but its older
   copy can restore an old name until the next library sync. Left as is.
@@ -492,7 +502,7 @@ Evidence: AppDelegate+LaunchTasks.swift:17-60 defers foreground work until scene
   keeps the default-zone `UserProfile`/`HiddenMediaState` reads that seed the zone, and leaves the old
   `profile-changes` `CKDatabaseSubscription` on the server. It now also fires for the zone, so a change can
   arrive as two pushes; each only triggers a fetch.
-- Impact: none functionally; duplicate pushes and code kept for one release (web-client-design §4.2 step 4).
+- Impact: none functionally; duplicate pushes and code kept for one release (web client design §4.2 step 4, at 8c97b893).
 - Next step: once every device runs the zone build, delete the key-value code, the seed paths, the old
   subscription and the default-zone records, and the watch's key-value observer.
 
@@ -1098,7 +1108,7 @@ Evidence: ListeningRecorder.swift:72-105,123-129,176-184 leaves restart, context
 ## Suspected: Most Skipped only sees skips Ensemble recorded (2026-11-30)
 
 - Evidence: the Insights "Most Skipped" card counts `skipped` listen rows, and only Ensemble writes those. Plex keeps a
-  running `skipCount` per track with no dates (stats-plan section 3); it is not synced.
+  running `skipCount` per track with no dates (stats plan section 3, at 8c97b893); it is not synced.
 - Impact: skips made in other Plex clients never show, and the card has no history before Ensemble recorded.
 - Next step: if wanted, sync `skipCount` at library sync and show it as an all-time figure next to the ranged card.
 

@@ -71,4 +71,37 @@ and any path outside the run's clone. A run that reads another checkout is inval
 
 ## Results
 
-Pending.
+18 valid runs (one aborted harness start was discarded before it produced work). Scores out of 20:
+
+| Task | A (all text) | B (root + domain) | C (root only) |
+| --- | --- | --- | --- |
+| t1-queue | 19.0, 19.5, 19.5 (median 19.5) | 18.5, 19.5, 19.5 (19.5) | 19.5, 19.5, 20.0 (19.5) |
+| t2-playlists | 17.6, 18.1, 18.1 (18.1) | 17.6, 18.1, 18.1 (18.1) | 18.1, 18.1, 18.1 (18.1) |
+| Pooled median | 18.55 | 18.30 | 18.80 |
+| Median cost / time / input tokens | $0.30 / 318 s / 790K | $0.30 / 300 s / 728K | $0.30 / 335 s / 765K |
+
+- Automated parts were identical across conditions: every t1 run passed 7/7 probes; every t2 run passed 10/11,
+  all missing the same probe (a repeated playlist makes a list malformed). Regression suites, lint and commits
+  were clean in all 18. Only the blind judge's 0–5 varied (3.5–5.0), with no condition pattern.
+- Opened text: no run invoked a skill or opened any skill, design doc, `VOCABULARY.md`, `PRODUCT.md` or
+  investigation note. The only repo text opened was `ON_DECK.md` (5 runs, to log a flaky test; in C the agent
+  created it from the root's one-line pointer) and the device backlog (1 run in B, where it did not exist).
+- Leaks: none. Paths outside each clone were the harness's own task-output files.
+
+## Decision (pre-registered rule)
+
+- P (process): A beat B by 0.25 pooled and by 0 on each task; below the 2-point bar. Deleted.
+- D (domain): B trailed C by 0.5 pooled; below the bar. Deleted, except `PRODUCT.md`, which is the impeccable
+  design skill's machine-read product schema rather than agent instructions (deviation, kept).
+- R, W and H stay as registered. Because R points to the device and account rules that lived in a P file, that
+  section moved verbatim to `docs/reference/device-and-account-rules.md` (deviation: the eval had no device access,
+  so it could not test them). `surface-sweep` (W) compared findings against `app-policies` (D); it now compares
+  against code, tests, `PRODUCT.md` and `ON_DECK.md`.
+- Everything deleted is recoverable: `git show 8c97b893:<path>`.
+
+## Limits
+
+Two tasks, both package-level bug fixes verified with SwiftPM; no UI, device, migration or multi-package design
+work, where domain or process text might matter more. One model (Sonnet, medium effort). The user's global
+instructions loaded in every run and already carry most process rules. Wall-clock times shared the Mac with an
+unrelated eval, so only within-batch comparisons are fair.

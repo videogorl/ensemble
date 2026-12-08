@@ -4,7 +4,7 @@ import Foundation
 import OSLog
 
 /// Record names, types and the schema version of the `EnsembleSettings` zone.
-/// See `docs/reference/web-client-design.md` section 3.
+/// Design: section 3 of `git show 8c97b893:docs/reference/web-client-design.md`.
 public enum SettingsCloudRecord {
     public static let zoneName = "EnsembleSettings"
     public static let profileName = "currentUserProfile"

@@ -82,8 +82,21 @@ def broken_doc_links():
     return hits
 
 
+def dangling_doc_paths():
+    """A markdown path under docs/ named in code, scripts or agent docs exists (history goes through `git show`)."""
+    hits = []
+    globs = ["**/*.swift", "scripts/**", "ci_scripts/**"] + AGENT_DOCS + ["ON_DECK.md"]
+    for line in search(r"docs/[\w./-]+\.md", globs, ["**/.build/**"]):
+        path, number, text = line.split(":", 2)
+        for target in re.findall(r"(?<![:\w])(docs/[\w./-]+\.md)", text):
+            if not (ROOT / target).exists():
+                hits.append(f"{path}:{number}: {target}")
+    return hits
+
+
 CODE_RULES = [
     ("broken-doc-link", broken_doc_links, "Point the link at an existing file, or drop it."),
+    ("dangling-doc-path", dangling_doc_paths, "Name an existing doc, or cite history as `git show <sha>:<path>`."),
     ("view-model-observation", view_models_without_observation,
      "Declare view models `@MainActor @Observable final class`."),
     ("app-shortcuts-limit", app_shortcuts_over_limit,

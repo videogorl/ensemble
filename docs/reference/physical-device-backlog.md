@@ -1,7 +1,6 @@
 # Physical device backlog
 
-Checks still owed on real hardware: what the simulator could not prove. See
-[`rearchitecture-plan.md`](rearchitecture-plan.md) section 7.
+Checks still owed on real hardware: what the simulator could not prove.
 
 - Add an item when a step's acceptance check cannot run, or runs only partly,
   on a simulator. Name the commit it applies to.
@@ -290,7 +289,7 @@ See [the step note](../investigations/2026-10-16-step-1b-queue-policy.md).
 
 ### Step 0, at `254691f2` or later
 
-Rows from [`surface-checklist.md`](surface-checklist.md). Results so far are in
+Rows from the surface checklist (`git show 8c97b893:docs/reference/surface-checklist.md`). Results so far are in
 [the step 0 note](../investigations/2026-10-13-step-0-verification.md).
 
 Not run or only partly run on the simulator:
@@ -805,7 +804,7 @@ delegate skips creating a window when off; confirm the display keeps mirroring r
 
 Living Room TV, Apple TV 4K (2nd gen), tvOS 27.2.1. Two profiles, each with
 its own Apple Account. Applies to the future `EnsembleTV` target; see
-[`apple-tv-design.md`](apple-tv-design.md) section 10.
+the Apple TV design, section 10 (`git show 8c97b893:docs/reference/apple-tv-design.md`).
 
 | Check | Result |
 |---|---|
@@ -1686,7 +1685,7 @@ classic visualizer reads the same feed, with its window ending at the sample bei
 - Mac and iPhone: switching output mid-song (speakers to headphones) keeps the classic visualizer moving and on the
   beat.
 - iPhone, iPad and Apple TV: heat and battery over 20 minutes with Aurora on.
-- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload (see known-issues).
+- Mac: sidebar navigation while playing shows no new pop-in or CoreAudio overload (see ON_DECK).
 
 ## Stereo glow Aurora (research/zune-aurora-reverse-engineering)
 
@@ -1709,7 +1708,7 @@ music:
 - Bottom row is the accent colour (the standout) and the top row its partner, in light and dark mode; Pink gives
   Zune's pink and orange.
 - Pause settles the tiles to zero over about 0.3 s where the surface stays mounted (tvOS removes the surface at once).
-- Beats land with the sound on the built-in speaker; read the `Aurora timing` log (`agent-runtime-testing.md`) for
+- Beats land with the sound on the built-in speaker; read the `Aurora timing` log for
   `windowCentre` and `lookahead` on the iPhone's speaker and on the Mac.
 - AirPlay and Bluetooth: the glow stays in time with the sound (`lookahead` should exceed 46 ms, so `windowCentre`
   reads +23 ms as Zune's does).
