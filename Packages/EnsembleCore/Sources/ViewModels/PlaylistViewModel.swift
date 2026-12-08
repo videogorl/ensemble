@@ -426,24 +426,6 @@ public final class PlaylistViewModel {
     
     // MARK: - Sort & Filter (static, used by Combine pipeline)
 
-    /// Sorts playlists using the same options as the Playlists screen.
-    public static func sortPlaylists(_ playlists: [Playlist], by option: PlaylistSortOption, ascending asc: Bool) -> [Playlist] {
-        switch option {
-        case .title:
-            return playlists.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: asc)
-        case .trackCount:
-            return playlists.sortedByComparableKey(\.trackCount, ascending: asc)
-        case .duration:
-            return playlists.sortedByComparableKey(\.duration, ascending: asc)
-        case .dateAdded:
-            return playlists.sortedByOptionalComparableKey(\.dateAdded, stableID: \.sourceScopedID, ascending: asc)
-        case .dateModified:
-            return playlists.sortedByOptionalComparableKey(\.dateModified, stableID: \.sourceScopedID, ascending: asc)
-        case .lastPlayed:
-            return playlists.sortedByOptionalComparableKey(\.lastPlayed, stableID: \.sourceScopedID, ascending: asc)
-        }
-    }
-
     nonisolated public static func sortDisplayPlaylists(
         _ playlists: [DisplayPlaylist],
         by option: PlaylistSortOption,

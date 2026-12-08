@@ -18,6 +18,7 @@ public struct PlaylistPickerSheet: View {
     @State private var inferredServerSourceKey: String?
     @State private var isSubmitting = false
     @State private var searchText = ""
+    @State private var listOptions = FilterOptions()
     @State private var pendingMissingPlaylist: DisplayPlaylist?
     /// The Shared Playlists and generation shown when the sheet opened. An add or create goes out under that
     /// generation, so it is refused if the account changed meanwhile.
@@ -178,31 +179,32 @@ public struct PlaylistPickerSheet: View {
                 }
             }
             createSection
-            let rows = filteredPlaylists
-            let sharedRows = rows.filter { $0.cloudPlaylistID != nil }
-            let sourceRows = rows.filter { $0.cloudPlaylistID == nil }
-            if !sharedRows.isEmpty {
-                Section("Shared Playlists") {
-                    ForEach(sharedRows) { playlist in
+            let noCompatibleSongs = !isLoading && compatibleTrackCountForSelectedServer == 0
+            let sections = DisplayPlaylist.sections(
+                noCompatibleSongs ? filteredPlaylists.filter { $0.cloudPlaylistID != nil } : filteredPlaylists,
+                by: listOptions.groupBy,
+                now: Date(),
+                calendar: .current
+            )
+            ForEach(sections) { section in
+                Section {
+                    ForEach(section.rows) { playlist in
                         playlistRow(for: playlist)
                     }
+                } header: {
+                    if let title = section.title { Text(title) }
                 }
             }
-            // With Shared Playlists listed, an empty server section says nothing useful.
-            if isLoading || !sourceRows.isEmpty || sharedRows.isEmpty {
-                Section("Playlists") {
+            if isLoading || noCompatibleSongs || sections.isEmpty {
+                Section {
                     if isLoading {
                         ProgressView("Loading playlists...")
-                    } else if compatibleTrackCountForSelectedServer == 0 {
+                    } else if noCompatibleSongs {
                         Text("None of these songs can be added to a playlist here.")
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    } else if sourceRows.isEmpty {
+                    } else {
                         Text("No playlists found.")
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    } else {
-                        ForEach(sourceRows) { playlist in
-                            playlistRow(for: playlist)
-                        }
                     }
                 }
             }
@@ -323,7 +325,12 @@ public struct PlaylistPickerSheet: View {
             merge: preferences.isEnabled && preferences.mergePlaylists, preferences: preferences)
             .filter { !$0.playlists.contains { excludedPlaylistIDs.contains($0.sourceScopedID) } }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        let matching = query.isEmpty ? grouped : grouped.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return PlaylistViewModel.sortDisplayPlaylists(
+            matching,
+            by: PlaylistSortOption(rawValue: listOptions.sortBy) ?? .title,
+            ascending: listOptions.sortDirection == .ascending
+        )
     }
 
     private var sharedGeneration: Int? {
@@ -462,15 +469,9 @@ public struct PlaylistPickerSheet: View {
         playlistsContainingSelection = []
         defer { isLoading = false }
         do {
-            let filters = FilterPersistence.load(for: "Playlists")
-            let sortOption = PlaylistSortOption(rawValue: filters.sortBy) ?? .title
+            listOptions = FilterPersistence.load(for: "Playlists")
             playlists = try await nowPlayingVM.loadPlaylists()
                 .filter { !$0.isSmart }
-            playlists = PlaylistViewModel.sortPlaylists(
-                playlists,
-                by: sortOption,
-                ascending: filters.sortDirection == .ascending
-            )
             if !createsPlaylistAcrossSources {
                 await loadCachedPlaylistMembership()
             }
