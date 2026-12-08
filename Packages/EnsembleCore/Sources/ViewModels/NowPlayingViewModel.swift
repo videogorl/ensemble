@@ -1204,7 +1204,7 @@ public final class NowPlayingViewModel {
                 playbackService.toggleShuffle()
             }
         }
-        if let target = action.sharedPlaylist, isCurrentRequest(), revision == playbackService.playbackRequestRevision {
+        if let target = action.sharedPlaylist, revision == playbackService.playbackRequestRevision {
             startedSharedPlaylist = (target, revision)
             recordSharedPlaylistPlayIfStarted(playbackService.playbackState)
         }
