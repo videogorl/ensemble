@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Debug memory cloud refuses every root save of a playlist seeded with no songs (2026-12-08)
+
+- Evidence: `CloudPlaylistMemoryCloud.seed(user:title:items: [])` stores the root without `memoryTag`, so `apply`
+  compares the saved tag (missing, read as -1) with the stored one (missing, read as 0) and returns
+  `serverRecordChanged` for every root save, including the retry. Seen while checking a details edit on an empty
+  seeded playlist; seeding one song bumps the tag and the edit succeeds.
+- Impact: Debug automation that edits, renames or shares an empty seeded playlist fails with a conflict. Release
+  builds are unaffected.
+- Next step: give the seeded root a tag (call `bumpRootTag` once in `seed`) and rerun the memory cloud tests.
+
 ## Suspected: deleting a track can delete a whole Shared Playlist download (2026-12-08)
 
 - Evidence: `MetadataMutationService.removeTrackMemberships` (`MetadataMutationService.swift:301`) deletes any
