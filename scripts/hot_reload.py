@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Build, install, or launch Ensemble's opt-in iOS simulator hot reload session."""
+"""Build, install, or launch Ensemble's opt-in iOS simulator hot reload session.
+
+Use a dedicated simulator and a trusted Git worktree. Once: `prepare --udid <UUID>`. Then either
+`launch --run-dir <run-dir>`, or from a Device MCP client: `install`, pass the raw launch-env.json
+values as launch_app.environment with relaunch: true, then `warmup`. Wait for "Warmup complete"
+before the first edit.
+
+After saving a Swift file, run `scripts/wait_for_hot_reload.py --run-dir <run-dir> <file.swift>` for
+reload timing, compiler errors or a timeout (events.jsonl, build.log and Build.xcresult are in the
+run directory), then confirm the UI. A reload recreates the scene, so navigation state can reset.
+
+Reloads: layout and styling that keep view types, existing method bodies, logic that runs on the
+next call. Rebuild for stored properties, enum cases, signatures, generics, changed view types,
+assets, Package.swift, macros, and for final PR verification.
+"""
 
 import argparse
 import filecmp
@@ -231,7 +245,7 @@ def warmup(directory):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("prepare", help="build the app and injector")
     build.add_argument("--udid", required=True, help="exact local iOS simulator UUID")
