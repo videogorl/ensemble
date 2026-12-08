@@ -17,6 +17,7 @@ struct CloudPlaylistFile: Codable, Equatable {
     var root: Root?
     var items: [String: CloudPlaylistItem] = [:]
     var cover: String?
+    var coverRemovedSinceShare: Bool?
     /// The latest modification date iCloud gave for the playlist record or one of its songs.
     var modifiedAt: Date?
     var unreadable: Set<String>?

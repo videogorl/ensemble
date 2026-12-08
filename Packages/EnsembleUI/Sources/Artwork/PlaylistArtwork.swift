@@ -161,7 +161,7 @@ enum PlaylistCoverImage {
             of: id, service: deps.cloudPlaylistService, preferences: deps.settingsManager.mergingPreferences,
             libraryChanges: deps.libraryChanges
         )
-        guard !covers.isEmpty else { return .clear }
+        guard !covers.isEmpty else { return .keep }
         var images: [PlatformImage] = []
         for track in covers.prefix(covers.count >= 4 ? 4 : 1) {
             let request = ArtworkRequest(track: track, tier: .standard, priority: .high)

@@ -1056,67 +1056,89 @@ public actor CloudPlaylistStore {
     ) async throws -> CKShare {
         guard id.isOwned else { throw CloudPlaylistStoreError.notEditable }
         return try await edit(generation: generation) { store, ticket, folder in
-            guard let title = try store.editableFile(id, folder: folder, ticket: ticket).root?.value?.title
-            else { throw CloudPlaylistStoreError.notEditable }
+            let file = try store.editableFile(id, folder: folder, ticket: ticket)
+            guard let title = file.root?.value?.title else { throw CloudPlaylistStoreError.notEditable }
+            let thumbnail = thumbnail == .keep && file.coverRemovedSinceShare == true ? .clear : thumbnail
             do {
-                var root = try await store.liveRoot(id, ticket: ticket)
-                if root.share == nil {
-                    // Parenting a song advances the root's change tag.
-                    try await store.parentOrphanedSongs(id, ticket: ticket)
-                    root = try await store.liveRoot(id, ticket: ticket)
-                }
-                for attempt in 0...1 {
-                    if let reference = root.share {
-                        let record = try await store.cloud(generation) { try await store.privateTransport.record(reference.recordID) }
-                        guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
-                        let thumbnailChanged =
-                            switch thumbnail {
-                            case .keep: false
-                            case let .set(data): current != data
-                            case .clear: current != nil
-                            }
-                        if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
-                            return existing
-                        }
-                        existing[CKShare.SystemFieldKey.title] = title
-                        switch thumbnail {
-                        case .keep: break
-                        case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
-                        case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
-                        }
-                        guard let saved = try await store.saveRecord(existing, in: id, ticket: ticket) as? CKShare
-                        else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        return saved
-                    }
-                    let share = CKShare(rootRecord: root)
-                    share.publicPermission = .none
-                    share[CKShare.SystemFieldKey.title] = title
-                    if case let .set(data) = thumbnail {
-                        share[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
-                    }
-                    do {
-                        let responses = try await store.cloud(generation) { try await store.privateTransport.modify([share, root], [], true) }
-                        let rootResult = responses.saveResults[root.recordID]
-                        let shareResult = responses.saveResults[share.recordID]
-                        if case let .failure(error)? = rootResult, (error as? CKError)?.code != .batchRequestFailed { throw error }
-                        guard let saved = try shareResult?.get() as? CKShare, try rootResult?.get() != nil
-                        else { throw CloudPlaylistStoreError.unexpectedResponse }
-                        return saved
-                    } catch let error as CKError where attempt == 0 && (
-                        error.code == .serverRecordChanged ||
-                        (error.partialErrorsByItemID?[root.recordID] as? CKError)?.code == .serverRecordChanged ||
-                        (error.partialErrorsByItemID?[share.recordID] as? CKError)?.code == .serverRecordChanged
-                    ) {
-                        root = try await store.liveRoot(id, ticket: ticket)
-                    }
-                }
-                throw CloudPlaylistStoreError.unexpectedResponse
+                let share = try await store.writeShare(id, title: title, thumbnail: thumbnail, ticket: ticket)
+                if file.coverRemovedSinceShare == true { store.forgetCoverRemoval(id, folder: folder, ticket: ticket) }
+                return share
             } catch {
                 try await store.repairMissing(error, id, folder: folder, ticket: ticket)
                 throw error
             }
         }
+    }
+
+    private func writeShare(
+        _ id: CloudPlaylistID, title: String, thumbnail: CloudPlaylistShareThumbnail, ticket: Ticket
+    ) async throws -> CKShare {
+        var root = try await liveRoot(id, ticket: ticket)
+        if root.share == nil {
+            // Parenting a song advances the root's change tag.
+            try await parentOrphanedSongs(id, ticket: ticket)
+            root = try await liveRoot(id, ticket: ticket)
+        }
+        for attempt in 0...1 {
+            if let reference = root.share {
+                let record = try await cloud(ticket.generation) {
+                    try await privateTransport.record(reference.recordID)
+                }
+                guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
+                let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
+                let thumbnailChanged =
+                    switch thumbnail {
+                    case .keep: false
+                    case let .set(data): current != data
+                    case .clear: current != nil
+                    }
+                if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
+                    return existing
+                }
+                existing[CKShare.SystemFieldKey.title] = title
+                switch thumbnail {
+                case .keep: break
+                case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
+                case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
+                }
+                guard let saved = try await saveRecord(existing, in: id, ticket: ticket) as? CKShare
+                else { throw CloudPlaylistStoreError.unexpectedResponse }
+                return saved
+            }
+            let share = CKShare(rootRecord: root)
+            share.publicPermission = .none
+            share[CKShare.SystemFieldKey.title] = title
+            if case let .set(data) = thumbnail {
+                share[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
+            }
+            do {
+                let responses = try await cloud(ticket.generation) {
+                    try await privateTransport.modify([share, root], [], true)
+                }
+                let rootResult = responses.saveResults[root.recordID]
+                let shareResult = responses.saveResults[share.recordID]
+                if case let .failure(error)? = rootResult, (error as? CKError)?.code != .batchRequestFailed {
+                    throw error
+                }
+                guard let saved = try shareResult?.get() as? CKShare, try rootResult?.get() != nil
+                else { throw CloudPlaylistStoreError.unexpectedResponse }
+                return saved
+            } catch let error as CKError
+                where attempt == 0
+                && (error.code == .serverRecordChanged
+                    || (error.partialErrorsByItemID?[root.recordID] as? CKError)?.code == .serverRecordChanged
+                    || (error.partialErrorsByItemID?[share.recordID] as? CKError)?.code == .serverRecordChanged)
+            {
+                root = try await liveRoot(id, ticket: ticket)
+            }
+        }
+        throw CloudPlaylistStoreError.unexpectedResponse
+    }
+
+    private func forgetCoverRemoval(_ id: CloudPlaylistID, folder: String, ticket: Ticket) {
+        guard var file = files.loadFile(id, folder: folder), file.coverRemovedSinceShare != nil else { return }
+        file.coverRemovedSinceShare = nil
+        cacheEdit(file, folder: folder, ticket: ticket)
     }
 
     /// Songs saved before sharing existed have no parent, and only records under the root are shared.
@@ -1328,7 +1350,7 @@ public actor CloudPlaylistStore {
             guard let summary = file.summary else { throw CloudPlaylistStoreError.unexpectedResponse }
             try saveFile(file, folder: folder)
             index.setZone(.init(summary: summary, token: index.zones[id.key]?.token), for: id)
-            if index.zones[id.key]?.token == nil { index.invalidate(id) }
+            if index.zones[id.key]?.token == nil || stagedCovers.isMissingAsset { index.invalidate(id) }
             try writeIndex(index, folder: folder, database: id.database, ticket: ticket)
         } catch { queueRepair(id, folder: folder, ticket: ticket) }
     }
@@ -1434,9 +1456,10 @@ public actor CloudPlaylistStore {
         let decoded = Self.decode(record)
         file.apply(decoded, name: name)
         if case .root = decoded, let id = file.id {
-            if let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset {
+            let asset = record[CloudPlaylistRecord.Field.cover] as? CKAsset
+            if uploadedCover != nil || asset != nil {
                 do {
-                    guard let source = uploadedCover ?? asset.fileURL else { throw CocoaError(.fileNoSuchFile) }
+                    guard let source = uploadedCover ?? asset?.fileURL else { throw CocoaError(.fileNoSuchFile) }
                     guard let staged = try files.stageCover(from: source, id) else {
                         throw CocoaError(.fileReadTooLarge)
                     }
@@ -1446,6 +1469,7 @@ public actor CloudPlaylistStore {
                     stagedCovers.isMissingAsset = true
                 }
             } else {
+                if file.cover != nil { file.coverRemovedSinceShare = true }
                 file.cover = nil
             }
         }
