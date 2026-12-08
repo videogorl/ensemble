@@ -1283,10 +1283,20 @@ public final class NowPlayingViewModel {
         playbackService.removeFromQueue(at: index)
     }
 
+    public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> (() -> Void)? {
+        guard let origin else { return nil }
+        var generation: Int?
+        if case let .shared(id, _) = origin.target {
+            guard let target = cloudPlaylistService?.editTarget(id: id) else { return nil }
+            generation = target.generation
+        }
+        return { [weak self] in self?.removeFromPlaylist(origin, track: track, generation: generation) }
+    }
+
     /// Removes the song from the playlist it was queued from, leaving the queue, its order, playback and
     /// history alone. A second tap while it is in flight does nothing; success ends the offer for that
     /// playlist and song on every item that held it.
-    public func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track) {
+    private func removeFromPlaylist(_ origin: PlaylistQueueOrigin, track: Track, generation: Int?) {
         let removalKey = "\(origin.target)|\(track.sourceScopedID)"
         guard playlistRemovalsInFlight.insert(removalKey).inserted else { return }
         Task { @MainActor in
@@ -1307,7 +1317,7 @@ public final class NowPlayingViewModel {
                     }
                 }
             case let .shared(id, recordName):
-                guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return }
+                guard let cloudPlaylistService, let generation else { return }
                 didRemove = await mutationCoordinator.removeFromCloudPlaylist(
                     recordName: recordName, trackTitle: track.title, id: id, service: cloudPlaylistService,
                     generation: generation
@@ -1327,16 +1337,13 @@ public final class NowPlayingViewModel {
 
     /// The playlist the displayed song was queued from, and that queue item's track, read together. Taken from
     /// the item at the current index and only while it is the displayed song; mid-transition it is nil.
-    public var currentPlaylistRemoval: (origin: PlaylistQueueOrigin, track: Track)? {
+    public var currentPlaylistRemoval: (origin: PlaylistQueueOrigin, remove: () -> Void)? {
         guard let item = queueProjection.currentQueueItem,
               let origin = item.playlistOrigin,
-              item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity else { return nil }
-        if case let .shared(id, _) = origin.target,
-            cloudPlaylistService?.playlists.first(where: { $0.id == id })?.access ?? .view == .view
-        {
-            return nil
-        }
-        return (origin, item.track)
+            item.track.playbackIdentity == playbackProjection.currentTrack?.playbackIdentity,
+            let remove = playlistRemoval(for: origin, track: item.track)
+        else { return nil }
+        return (origin, remove)
     }
 
     /// Clears the upcoming items; the current track keeps playing (G20).

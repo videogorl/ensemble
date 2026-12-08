@@ -191,6 +191,10 @@ extension MutationCoordinator {
             }
         }
         return await showingPlaylistRemovalFeedback(trackTitle: trackTitle, dedupeSuffix: "cloud-\(recordName)", undo: undo) {
+            guard service.editTarget(id: id)?.generation == generation else {
+                return service.editBlockedReason(forPlaylist: id)
+                    ?? Self.cloudFailureMessage(CloudPlaylistStoreError.accountChanged)
+            }
             do {
                 let result = try await service.remove([recordName], from: id, generation: generation)
                 if result.removed.contains(recordName) { return nil }
