@@ -721,7 +721,10 @@ public actor CloudPlaylistStore {
                 throw error
             }
             try await store.confirmSharedAccount(id, ticket)
-            try store.apply(saved, name: CloudPlaylistRecord.rootName, to: &file, folder: folder)
+            try store.apply(
+                saved, name: CloudPlaylistRecord.rootName, to: &file, folder: folder,
+                uploadedCover: upload.asset?.fileURL
+            )
             store.cacheEdit(file, folder: folder, ticket: ticket)
         }
     }
