@@ -4,6 +4,29 @@ import EnsembleAPI
 import EnsemblePersistence
 @testable import EnsembleCore
 
+private let asyncWaitLimit = Duration.seconds(5)
+
+private final class BoundedContinuation<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    init(_ continuation: CheckedContinuation<Value, Never>, valueAfterLimit: Value) {
+        self.continuation = continuation
+        Task { [weak self] in
+            try? await Task.sleep(for: asyncWaitLimit)
+            self?.resume(returning: valueAfterLimit)
+        }
+    }
+
+    func resume(returning value: Value) {
+        let pending = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        pending?.resume(returning: value)
+    }
+}
+
 @MainActor
 final class SyncCoordinatorExecutionTests: XCTestCase {
     private enum TestError: LocalizedError {
@@ -32,24 +55,30 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
 
     private actor AsyncGate {
         private var didEnter = false
-        private var entryWaiters: [CheckedContinuation<Void, Never>] = []
-        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var isReleased = false
+        private var entryWaiters: [BoundedContinuation<Bool>] = []
+        private var releaseWaiters: [BoundedContinuation<Bool>] = []
 
         func enterAndWait() async {
             didEnter = true
-            entryWaiters.forEach { $0.resume() }
+            entryWaiters.forEach { $0.resume(returning: true) }
             entryWaiters.removeAll()
-            await withCheckedContinuation { releaseContinuation = $0 }
+            guard !isReleased else { return }
+            _ = await withCheckedContinuation { releaseWaiters.append(BoundedContinuation($0, valueAfterLimit: false)) }
         }
 
-        func waitUntilEntered() async {
+        func waitUntilEntered(file: StaticString = #filePath, line: UInt = #line) async {
             guard !didEnter else { return }
-            await withCheckedContinuation { entryWaiters.append($0) }
+            let entered = await withCheckedContinuation {
+                entryWaiters.append(BoundedContinuation($0, valueAfterLimit: false))
+            }
+            XCTAssertTrue(entered, "The gated work did not start within \(asyncWaitLimit)", file: file, line: line)
         }
 
         func release() {
-            releaseContinuation?.resume()
-            releaseContinuation = nil
+            isReleased = true
+            releaseWaiters.forEach { $0.resume(returning: true) }
+            releaseWaiters.removeAll()
         }
     }
 
@@ -123,7 +152,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         XCTAssertNil(fence.begin(sourceKey: sourceKey))
 
         fence.finish(activeLease)
-        await cleanupTask.value
+        await value(of: cleanupTask)
         XCTAssertTrue(cleanupEntered)
         XCTAssertNil(
             fence.begin(sourceKey: sourceKey),
@@ -151,7 +180,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         XCTAssertNil(fence.begin(sourceKey: libraryKey))
 
         fence.finish(activeLease)
-        await cleanupTask.value
+        await value(of: cleanupTask)
         XCTAssertTrue(cleanupEntered)
         XCTAssertNil(fence.begin(sourceKey: libraryKey))
 
@@ -395,7 +424,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
             let replacement = RecordingProvider(sourceIdentifier: source, recorder: EventRecorder())
             coordinator.setSyncProvidersForTesting([source.compositeKey: replacement])
             await gate.release()
-            let outcome = await task.value
+            let outcome = await value(of: task)
             XCTAssertEqual(outcome, .failure(message: "The music source changed while syncing. Please try again."))
             XCTAssertNil(coordinator.lastContentChange)
             let events = await recorder.snapshot()
@@ -423,7 +452,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
                 source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: recorder)
             ])
             await healthGate.release()
-            await task.value
+            await value(of: task)
             let events = await recorder.snapshot()
             XCTAssertTrue(events.isEmpty)
             XCTAssertEqual(coordinator.sourceStatuses[source]?.syncStatus, .error("The music source changed while syncing. Please try again."))
@@ -451,7 +480,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
                 source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: newRecorder)
             ])
             await gate.release()
-            await task.value
+            await value(of: task)
             let oldEvents = await oldRecorder.snapshot()
             let newEvents = await newRecorder.snapshot()
             XCTAssertTrue(oldEvents.isEmpty)
@@ -566,6 +595,7 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         libraryChanges: LibraryChanges? = nil
     ) -> SyncCoordinator {
         let network = NetworkMonitor()
+        network.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         let accounts = AccountManager(keychain: TestKeychain(), networkMonitor: network)
         for accountID in Set(sources.filter { $0.type == .plex }.map(\.accountId)).sorted() {
             let accountSources = sources.filter { $0.type == .plex && $0.accountId == accountID }
@@ -590,6 +620,21 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         )
         coordinator.healthCheckRunnerForTesting = { _, _ in ServerHealthChecker.CheckSummary(checkedCount: 0, skippedCount: 0) }
         return coordinator
+    }
+
+    @discardableResult
+    private func value<Value: Sendable>(
+        of task: Task<Value, Never>, file: StaticString = #filePath, line: UInt = #line
+    ) async -> Value? {
+        let value: Value? = await withCheckedContinuation { continuation in
+            let bounded = BoundedContinuation<Value?>(continuation, valueAfterLimit: nil)
+            Task { bounded.resume(returning: await task.value) }
+        }
+        if value == nil {
+            task.cancel()
+            XCTFail("The task did not finish within \(asyncWaitLimit)", file: file, line: line)
+        }
+        return value
     }
 
     private func recordPreviousSync(stack: CoreDataStack, source: MusicSourceIdentifier) async throws {

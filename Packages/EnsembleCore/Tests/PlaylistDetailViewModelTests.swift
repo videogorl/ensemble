@@ -395,6 +395,20 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
     }
 
+    override func setUp() async throws {
+        try await super.setUp()
+        let defaults = UserDefaults.standard
+        let savedNetworkState = ["lastKnownNetworkState", "lastKnownNetworkWasConstrained"].map {
+            (key: $0, value: defaults.object(forKey: $0))
+        }
+        addTeardownBlock {
+            for saved in savedNetworkState {
+                if let value = saved.value { defaults.set(value, forKey: saved.key) }
+                else { defaults.removeObject(forKey: saved.key) }
+            }
+        }
+    }
+
     /// A new monitor starts from the state the last monitor saved, which an earlier
     /// offline test may have left behind. Start each test from a known online state.
     private func makeOnlineNetworkMonitor() -> NetworkMonitor {
@@ -3302,9 +3316,11 @@ extension PlaylistDetailViewModelTests {
         let sync = makeSyncCoordinator(providers: [provider])
         sync.networkMonitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
         await sync.handleAppWillEnterForeground()
+        let neverConnectedQueueMonitor = NetworkMonitor()
+        neverConnectedQueueMonitor.injectNetworkStateForTesting(.unknown, debounced: false)
         let coordinator = MutationCoordinator(
             repository: repository, coreDataStack: stack, toastCenter: ToastCenter(),
-            networkMonitor: sync.networkMonitor, syncCoordinator: sync
+            networkMonitor: neverConnectedQueueMonitor, syncCoordinator: sync
         )
         let album = Album(id: "album-1", key: "album-1", title: "Mix", sourceCompositeKey: source)
 
