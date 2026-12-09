@@ -331,6 +331,7 @@ public final class CloudPlaylistService {
             // The pass that owns the probe also owns the fetch. Reload the cache independently.
             await reload()
             await reloadPersonal()
+            await cloudSync?.settingsStore.resendPending()
         }
     }
 

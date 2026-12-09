@@ -548,12 +548,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         let name = record.recordID.recordName
         guard receivesPersonal || name != SettingsCloudRecord.sharedPlaylistPersonalName else { return false }
         let decoded = decode(record)
+        let wasUnreadable = state.entries[name]?.isServerUnreadable == true
         let changed = state.receive(
             decoded.value,
             isNewerSchema: decoded.isNewerSchema,
             systemFields: CloudKitSupport.systemFields(of: record),
             for: name
         )
+        if wasUnreadable, state.valueToSend(name) != nil { resendPending() }
         if name == SettingsCloudRecord.profileName, let server = decoded.value, state.value(for: name) == server {
             adoptProfileImage(from: record)
         }
@@ -677,8 +679,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         }
         confirmedOwner = user
         persist()
-        if let engine { requeuePending(on: engine) }
+        resendPending()
         notify([SettingsCloudRecord.sharedPlaylistPersonalName])
+    }
+
+    public func resendPending() {
+        if let engine { requeuePending(on: engine) }
     }
 
     private func requeuePending(on engine: CKSyncEngine) {
