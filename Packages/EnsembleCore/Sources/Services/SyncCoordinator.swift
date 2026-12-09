@@ -1371,6 +1371,8 @@ public final class SyncCoordinator {
             return
         }
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else { return }
+        await processArtworkInvalidations()
+        guard isSourcePersistenceOperationCurrent(persistenceOperation) else { return }
         await cachePlaylistArtwork(sourceId: provider.sourceIdentifier, provider: provider)
         guard isSourcePersistenceOperationCurrent(persistenceOperation) else { return }
         publishContentChangeIfNeeded(
