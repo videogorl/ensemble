@@ -41,7 +41,10 @@ private struct SharedPlaylistEditing: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Delete Playlist?", isPresented: isPresented($deleting), presenting: deleting) { target in
+            .alert(
+                deleting.map { "Delete “\($0.title)”?" } ?? "Delete Playlist?",
+                isPresented: isPresented($deleting), presenting: deleting
+            ) { target in
                 Button("Cancel", role: .cancel) {}
                 Button("Delete", role: .destructive) { delete(target) }
             } message: { target in
@@ -146,7 +149,7 @@ struct SharedPlaylistEditButtons: View {
                 Button(role: .destructive) {
                     leaving = target
                 } label: {
-                    Label("Leave…", systemImage: "rectangle.portrait.and.arrow.right")
+                    Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
                 }
                 .disabled(leaveReason != nil)
                 .accessibilityIdentifier("\(identifierPrefix).leave")
