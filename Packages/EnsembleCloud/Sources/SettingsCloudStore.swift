@@ -388,29 +388,10 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 await zoneHandlers[deletion.zoneID]?.zoneDeleted(engine: syncEngine)
             }
         case .fetchedRecordZoneChanges(let changes):
-            for (zoneID, handler) in zoneHandlers {
-                await handler.fetched(
-                    modifications: changes.modifications.map(\.record).filter { $0.recordID.zoneID == zoneID },
-                    deletions: changes.deletions.map(\.recordID).filter { $0.zoneID == zoneID }
-                )
-            }
-            var changed = Set<String>()
-            let receivesPersonal = await receivesPersonal()
-            for modification in changes.modifications where modification.record.recordID.zoneID == Self.zoneID {
-                if receive(modification.record, receivesPersonal: receivesPersonal) {
-                    changed.insert(modification.record.recordID.recordName)
-                }
-            }
-            for deletion in changes.deletions where deletion.recordID.zoneID == Self.zoneID {
-                // Never clear local data from a remote deletion.
-                state.forgetServerRecord(deletion.recordID.recordName)
-            }
-            persist()
-            EnsembleCloudLogger.info(
-                "Settings cloud: fetched \(changes.modifications.count) changes, \(changes.deletions.count) deletions, applied \(changed.sorted())"
-            )
-            notify(changed)
+            await receiveFetched(
+                modifications: changes.modifications.map(\.record), deletions: changes.deletions.map(\.recordID))
         case .sentRecordZoneChanges(let sent):
+            let epoch = accountEpoch
             var changed = Set<String>()
             for (zoneID, handler) in zoneHandlers {
                 await handler.sent(
@@ -421,11 +402,12 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                     engine: syncEngine
                 )
             }
+            let receivesPersonal = await receivesPersonal()
+            guard epoch == accountEpoch else { return discardDelivery("a send result") }
             for record in sent.savedRecords where record.recordID.zoneID == Self.zoneID {
                 let name = record.recordID.recordName
                 state.confirmSaved(decode(record).value, systemFields: CloudKitSupport.systemFields(of: record), for: name)
             }
-            let receivesPersonal = await receivesPersonal()
             for failure in sent.failedRecordSaves where failure.record.recordID.zoneID == Self.zoneID {
                 if handleFailedSave(
                     failure.record, error: failure.error, receivesPersonal: receivesPersonal, engine: syncEngine)
@@ -455,6 +437,43 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
             break
         @unknown default:
             break
+        }
+    }
+
+    func receiveFetched(modifications: [CKRecord], deletions: [CKRecord.ID]) async {
+        let epoch = accountEpoch
+        for (zoneID, handler) in zoneHandlers {
+            await handler.fetched(
+                modifications: modifications.filter { $0.recordID.zoneID == zoneID },
+                deletions: deletions.filter { $0.zoneID == zoneID }
+            )
+        }
+        let receivesPersonal = await receivesPersonal()
+        guard epoch == accountEpoch else { return discardDelivery("fetched changes") }
+        var changed = Set<String>()
+        for record in modifications where record.recordID.zoneID == Self.zoneID {
+            if receive(record, receivesPersonal: receivesPersonal) {
+                changed.insert(record.recordID.recordName)
+            }
+        }
+        for deletion in deletions where deletion.zoneID == Self.zoneID {
+            // Never clear local data from a remote deletion.
+            state.forgetServerRecord(deletion.recordName)
+        }
+        persist()
+        EnsembleCloudLogger.info(
+            "Settings cloud: fetched \(modifications.count) changes, \(deletions.count) deletions, applied \(changed.sorted())"
+        )
+        notify(changed)
+    }
+
+    private func discardDelivery(_ kind: String) {
+        EnsembleCloudLogger.info(
+            "Settings cloud: discarded \(kind) that finished after an account change; reading again")
+        Task {
+            do { try await fetchChanges() } catch {
+                EnsembleCloudLogger.debug("Settings cloud: reread returned \(CloudKitSupport.describe(error))")
+            }
         }
     }
 
@@ -632,7 +651,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         return false
     }
 
-    private func accountMayHaveChanged() async {
+    func accountMayHaveChanged() async {
         accountEpoch += 1
         confirmedOwner = nil
         await verifyAccount()

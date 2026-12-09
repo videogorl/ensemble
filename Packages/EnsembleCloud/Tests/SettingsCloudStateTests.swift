@@ -1,3 +1,4 @@
+import CloudKit
 import EnsembleDomain
 import os
 import XCTest
@@ -284,5 +285,32 @@ final class SettingsCloudStoreTests: XCTestCase {
         await relaunched.adoptAccount("A")
         let afterCheck = await relaunched.sharedPlaylistPersonal(for: "A")
         XCTAssertEqual(afterCheck, rating)
+    }
+    func testAnEngineDeliveryThatSpansAnAccountChangeNeverMergesThePreviousAccountsValues() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let account = OSAllocatedUnfairLock<String?>(initialState: "A")
+        let store = SettingsCloudStore(directory: directory, isEnabled: false)
+        await store.setPlaylistAccount { account.withLock { $0 } }
+        await store.adoptAccount("A")
+        await store.setSyncFilter { [store] _ in
+            await store.accountMayHaveChanged()
+            account.withLock { $0 = "B" }
+            await store.adoptAccount("B")
+            return true
+        }
+
+        let record = CKRecord(
+            recordType: SettingsCloudRecord.settingRecordType,
+            recordID: CKRecord.ID(recordName: name, zoneID: SettingsCloudStore.zoneID))
+        record["payload"] = try XCTUnwrap(
+            SharedPlaylistPersonalEntry.payload(
+                ["a": SharedPlaylistPersonalEntry(rating: 10, ratedAt: Date(timeIntervalSince1970: 2_000))]))
+        record["schemaVersion"] = SettingsCloudRecord.schemaVersion
+        await store.receiveFetched(modifications: [record], deletions: [])
+
+        let read = await store.sharedPlaylistPersonal(for: "B")
+        XCTAssertEqual(read, [:], "A's rating must not appear under B")
     }
 }
