@@ -43,29 +43,35 @@ two regions.
 | Group | Members | Home |
 |---|---|---|
 | Transport | repeat · previous · play/pause · next · shuffle | Playback group. Repeat and shuffle align to the column edges. |
-| Navigation | Lyrics (left circle), Queue (right circle) | Bar. The active card's button is white glass with a dark glyph. |
+| Navigation | Queue (left circle), Lyrics (right circle) | Bar. The active card's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
 | Card context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips at the top of that card. Active chips use the accent tint. |
 
-The capsule's pinned slots are the existing `NowPlayingSecondaryLayout` (customizable in Settings, synced).
-`info` joins `NowPlayingSecondaryAction` so Info can be pinned. Slots that don't fit between the two circles
-fold into ⋯ in slot order; ⋯ always shows and is the only ⋯ on screen. Its menu lists the current card's
-actions first (Queue: Save Queue as Playlist, Clear Queue), then the full track overflow.
+The capsule's pinned slots are the existing `NowPlayingSecondaryLayout`: every slot stays customizable in
+Settings and synced, and the slots drive the capsule. `info` joins `NowPlayingSecondaryAction` so Info can be
+pinned. Slots that don't fit between the two circles fold into ⋯ in slot order; ⋯ is fixed, always shows, is the
+only ⋯ on screen and houses everything, including what folds out of the capsule. Its menu lists Save Queue as
+Playlist on every card first, with Clear Queue beside it only while the Queue card is showing, then the full
+track overflow.
 
 Queue rows keep their own row actions. A shared bar can't target one track.
 
 ## Platforms
 
 - **iPhone and narrow iPad.** A paging carousel of Queue, Controls, Lyrics and Info. The bar's Lyrics and Queue
-  buttons jump to those cards and return to Controls when tapped again. Info opens from the title, from ⋯, or
-  from a pinned Info slot. No page dots.
+  buttons jump to those cards and return to Controls when tapped again. Swiping between cards keeps the order
+  Queue · Controls · Lyrics · Info, so the left and right buttons match the swipe directions. A horizontal drag that
+  starts anywhere on the bar, including on the Queue or Lyrics button, and passes about 40 pt pages one card in
+  that direction with the same animation and haptic as a swipe; a shorter drag stays a tap. The playback group
+  does not page: the scrubber's horizontal drag seeks. Info opens from the title, from ⋯, or from a pinned Info
+  slot. No page dots.
 - **Wide (iPad landscape, Mac, external display, Duo inner display).** Wide when two panes of at least 340 pt fit
   and the view is at least 0.8× as wide as it is tall. The Controls pane is exactly `column + 2 × margin` wide;
-  the detail pane is a rounded container taking the rest. The bar's Lyrics, Queue and Info controls choose the
+  the detail pane is a rounded container taking the rest. The bar's Queue, Lyrics and Info controls choose the
   detail card; tapping the active one hides the pane and the Controls pane centers. No segmented picker, no
   top header.
-- **Duo.** On iOS 27.1 and later the two panes use `ArrangementView` with a split arrangement, so the fold is
-  respected. Earlier systems use an `HStack`.
+- **Duo.** The two panes are an `HStack`. `ArrangementView` is not in the iOS 27.1 or macOS 27 SDKs installed
+  here, so the split arrangement is not used yet.
 - **External display.** Lays out at the 1024×768 reference and scales to the screen, as today. It follows the
   phone's detail card and pane visibility.
 
@@ -77,6 +83,9 @@ showing. The external display reads the same values.
 
 ## Materials and type
 
+- The backdrop keeps the Aurora and the visualizer (`NowPlayingBackdrop`), unchanged. Active states (chips,
+  toggles, active icons) use the app's accent color, never a fixed one; the active bar button stays white glass
+  with a dark glyph.
 - Liquid Glass (iOS and macOS 26+) only on the bar: two `Circle` buttons and one `Capsule`, in one
   `GlassEffectContainer`. Older systems use the existing material fallback in `EnsembleDesign`. Content,
   chips and the transport are never glass.
