@@ -69,6 +69,7 @@ struct SettingsCloudState: Codable, Equatable {
         var systemFields: Data?
         /// The server holds a newer schema; this build neither applies nor overwrites it.
         var isNewerSchema = false
+        var isServerUnreadable: Bool?
     }
 
     var entries: [String: Entry] = [:]
@@ -84,7 +85,14 @@ struct SettingsCloudState: Codable, Equatable {
 
     /// True when the server has the record or this device has queued it.
     func hasRecord(_ name: String) -> Bool {
-        entries[name]?.systemFields != nil || entries[name]?.isNewerSchema == true || pending.contains(name)
+        entries[name]?.systemFields != nil || entries[name]?.isNewerSchema == true
+            || entries[name]?.isServerUnreadable == true || pending.contains(name)
+    }
+
+    func valueToSend(_ name: String) -> SettingsCloudValue? {
+        guard pending.contains(name), let entry = entries[name], !entry.isNewerSchema, entry.isServerUnreadable != true
+        else { return nil }
+        return entry.value
     }
 
     /// Records a local edit. Returns false when the server's schema is newer.
@@ -104,17 +112,20 @@ struct SettingsCloudState: Codable, Equatable {
         systemFields: Data,
         for name: String
     ) -> Bool {
+        guard isNewerSchema || server.map({ SettingsCloudRecord.isReadable($0, for: name) }) == true else {
+            entries[name, default: Entry()].isServerUnreadable = true
+            return false
+        }
         var entry = entries[name, default: Entry()]
         entry.systemFields = systemFields
         entry.isNewerSchema = isNewerSchema
+        entry.isServerUnreadable = nil
         defer { entries[name] = entry }
 
-        if isNewerSchema {
+        guard !isNewerSchema, let server else {
             pending.remove(name)
             return false
         }
-        // An unreadable record never replaces a good local value.
-        guard let server, SettingsCloudRecord.isReadable(server, for: name) else { return false }
 
         guard pending.contains(name) || name == SettingsCloudRecord.sharedPlaylistPersonalName, let local = entry.value
         else {
@@ -142,6 +153,7 @@ struct SettingsCloudState: Codable, Equatable {
     mutating func forgetServerRecord(_ name: String) {
         entries[name]?.systemFields = nil
         entries[name]?.isNewerSchema = false
+        entries[name]?.isServerUnreadable = nil
     }
 
     /// The zone is gone or the account changed. Keep every value.
@@ -161,7 +173,7 @@ struct SettingsCloudState: Codable, Equatable {
 
     mutating func adoptPersonalOwner(_ user: String?) -> Bool {
         defer { personalOwner = user }
-        guard let owner = personalOwner, owner != user else { return false }
+        guard personalOwner != user else { return false }
         return forgetAccountValues()
     }
 }

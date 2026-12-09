@@ -793,9 +793,8 @@ extension PlaybackService {
     /// queue, even a paused one, they only edit it.
     func startPlaybackIfNoCurrentItem(_ tracks: [Track], playlistOrigins: PlaylistQueueOrigins) -> Bool {
         guard !queue.indices.contains(currentQueueIndex) else { return false }
-        beginPlaybackRequest()
         var context = PlaybackStartContext(playlistOrigins: playlistOrigins)
-        context.request = .recorded
+        context.request = .recorded(revision: beginPlaybackRequest())
         Task { await play(tracks: tracks, startingAt: 0, context: context) }
         return true
     }

@@ -223,7 +223,7 @@ public final class NowPlayingViewModel {
     @ObservationIgnored private let libraryChanges: LibraryChanges?
     @ObservationIgnored private let cloudPlaylistService: CloudPlaylistService?
     @ObservationIgnored private var startedSharedPlaylist:
-        (target: CloudPlaylistService.PersonalTarget, revision: UInt64)?
+        (target: CloudPlaylistService.PersonalTarget, request: PlaybackStartContext.Request)?
 
     public init(
         playbackService: PlaybackServiceProtocol,
@@ -973,8 +973,7 @@ public final class NowPlayingViewModel {
             let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
             let context = PlaybackStartContext(
                 playlistOrigins: origins,
-                sharedPlaylist: CloudPlaylistService.PersonalTarget(
-                    id: model.playlistID, generation: request.generation))
+                sharedPlaylist: model.service.personalTarget(model.playlistID, generation: request.generation))
             switch action {
             case .playNext, .playLast:
                 let additions = request.recordName == nil ? tracks : [selected]
@@ -1057,8 +1056,8 @@ public final class NowPlayingViewModel {
         if let onConfirmed = pendingQueueReplacement.onConfirmed {
             return onConfirmed()
         }
-        playbackService.beginPlaybackRequest()
-        return Task { await performPlayback(pendingQueueReplacement.action) }
+        let request = PlaybackStartContext.Request.recorded(revision: playbackService.beginPlaybackRequest())
+        return Task { await performPlayback(pendingQueueReplacement.action, request: request) }
     }
 
     /// Discards the replacement request and leaves the current queue intact.
@@ -1109,9 +1108,9 @@ public final class NowPlayingViewModel {
     }
 
     private func requestPlayback(_ action: QueueReplacementAction) {
-        playbackService.beginPlaybackRequest()
+        let request = PlaybackStartContext.Request.recorded(revision: playbackService.beginPlaybackRequest())
         guard !offerQueueReplacement(action) else { return }
-        Task { await performPlayback(action) }
+        Task { await performPlayback(action, request: request) }
     }
 
     private func offerQueueReplacement(_ action: QueueReplacementAction, onConfirmed: (() -> Task<Void, Never>?)? = nil) -> Bool {
@@ -1167,7 +1166,7 @@ public final class NowPlayingViewModel {
 
     private func performPlayback(
         _ action: QueueReplacementAction,
-        request: PlaybackStartContext.Request = .recorded,
+        request: PlaybackStartContext.Request,
         queueItemIDs: [String]? = nil
     ) async {
         func startContext(_ base: PlaybackStartContext) -> PlaybackStartContext {
@@ -1181,7 +1180,6 @@ public final class NowPlayingViewModel {
             request.isCurrent(playbackRevision: playbackService.playbackRequestRevision)
         }
 
-        let revision = playbackService.playbackRequestRevision
         switch action {
         case let .track(track, context):
             await playbackService.play(track: track, context: startContext(context))
@@ -1204,15 +1202,15 @@ public final class NowPlayingViewModel {
                 playbackService.toggleShuffle()
             }
         }
-        if let target = action.sharedPlaylist, revision == playbackService.playbackRequestRevision {
-            startedSharedPlaylist = (target, revision)
+        if let target = action.sharedPlaylist, isCurrentRequest() {
+            startedSharedPlaylist = (target, request)
             recordSharedPlaylistPlayIfStarted(playbackService.playbackState)
         }
     }
 
     private func recordSharedPlaylistPlayIfStarted(_ state: PlaybackState) {
         guard let started = startedSharedPlaylist else { return }
-        guard started.revision == playbackService.playbackRequestRevision else {
+        guard started.request.isCurrent(playbackRevision: playbackService.playbackRequestRevision) else {
             startedSharedPlaylist = nil
             return
         }

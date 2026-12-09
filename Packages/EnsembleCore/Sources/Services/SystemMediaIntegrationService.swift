@@ -63,13 +63,13 @@ public enum PlaybackStartSource: String, Codable, Sendable, Equatable {
 
 public struct PlaybackStartContext: Sendable, Equatable {
     enum Request: Sendable, Equatable {
-        case recorded
+        case recorded(revision: UInt64)
         case sharedPlaylist(revision: UInt64, generation: Int, service: CloudPlaylistService)
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             switch (lhs, rhs) {
-            case (.recorded, .recorded):
-                return true
+            case let (.recorded(leftRevision), .recorded(rightRevision)):
+                return leftRevision == rightRevision
             case let (.sharedPlaylist(leftRevision, leftGeneration, leftService),
                       .sharedPlaylist(rightRevision, rightGeneration, rightService)):
                 return leftRevision == rightRevision && leftGeneration == rightGeneration && leftService === rightService
@@ -80,9 +80,13 @@ public struct PlaybackStartContext: Sendable, Equatable {
 
         @MainActor
         func isCurrent(playbackRevision: UInt64) -> Bool {
-            guard case let .sharedPlaylist(revision, generation, service) = self else { return true }
-            // The service also checks the store's generation before its account event is delivered.
-            return revision == playbackRevision && generation == service.generation
+            switch self {
+            case let .recorded(revision):
+                return revision == playbackRevision
+            case let .sharedPlaylist(revision, generation, service):
+                // The service also checks the store's generation before its account event is delivered.
+                return revision == playbackRevision && generation == service.generation
+            }
         }
     }
 

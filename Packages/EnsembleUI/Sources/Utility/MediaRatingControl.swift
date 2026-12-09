@@ -15,7 +15,7 @@ struct MediaRatingControl {
     /// An item that asks which copy to rate has to close its menu first.
     let keepsMenuOpen: Bool
     private let currentSelection: () -> MediaRating
-    private let change: (_ choice: MediaRating, _ selection: MediaRating) -> Task<Void, Never>?
+    private let change: @MainActor (_ choice: MediaRating, _ selection: MediaRating) -> Task<Void, Never>?
     private let availabilityForChange: (_ choice: MediaRating, _ selection: MediaRating) -> MusicItemActionAvailability
 
     /// Returns `nil` when none of the item's copies can be rated.
@@ -28,7 +28,7 @@ struct MediaRatingControl {
         rating: @escaping (Item) -> MediaRating,
         availability: @escaping (_ copy: Item, _ choice: MediaRating, _ current: MediaRating) -> MusicItemActionAvailability,
         chooseCopy: @escaping (_ title: String, _ copies: [Item], _ action: @escaping (Item) -> Void) -> Void,
-        setRating: @escaping @MainActor (Item, MediaRating) async -> Void
+        setRating: @escaping @MainActor (Item, MediaRating) -> Task<Void, Never>
     ) {
         guard
             copies.contains(where: {
@@ -67,11 +67,11 @@ struct MediaRatingControl {
         }
         change = { choice, selection in
             let copies = changeableCopies(choice, selection)
-            let rate: (Item) -> Task<Void, Never>? = { copy in
+            let rate: @MainActor (Item) -> Task<Void, Never>? = { copy in
                 let newRating = choice.toggled(from: current(copy, selection))
                 // A menu that's out of date must not rewrite a rating such as 9.
                 guard rating(copy) != newRating else { return nil }
-                return Task { await setRating(copy, newRating) }
+                return setRating(copy, newRating)
             }
             guard copies.count > 1 else { return copies.first.flatMap(rate) }
             let newRatings = Set(copies.map { choice.toggled(from: current($0, selection)) })
@@ -80,13 +80,14 @@ struct MediaRatingControl {
             case [.unrated]: "Remove \(choice.title)"
             default: "Change \(choice.title)"
             }
-            chooseCopy(title, copies) { _ = rate($0) }
+            chooseCopy(title, copies) { copy in Task { @MainActor in _ = rate(copy) } }
             return nil
         }
     }
 
     /// Returns the save, or `nil` when nothing changed or the item asks for a copy first.
     @discardableResult
+    @MainActor
     func tap(_ choice: MediaRating) -> Task<Void, Never>? {
         change(choice, selection)
     }
@@ -129,7 +130,7 @@ extension MediaRatingControl {
             rating: { nowPlayingVM.trackRating($0) },
             availability: { $0.ratingAvailability(for: $1, current: $2) },
             chooseCopy: { _, _, _ in },
-            setRating: { await nowPlayingVM.setTrackRating($1, for: $0) }
+            setRating: { track, rating in Task { await nowPlayingVM.setTrackRating(rating, for: track) } }
         )
     }
 
@@ -150,7 +151,7 @@ extension MediaRatingControl {
                     title: title, tracks: copies, presenter: presenter, deps: deps, action: action
                 )?()
             },
-            setRating: { await nowPlayingVM.setTrackRating($1, for: $0) }
+            setRating: { track, rating in Task { await nowPlayingVM.setTrackRating(rating, for: track) } }
         )
     }
 
@@ -173,7 +174,7 @@ extension MediaRatingControl {
                     action: action
                 )?()
             },
-            setRating: { _ = try? await coordinator.setRating($1, for: $0) }
+            setRating: { album, rating in Task { _ = try? await coordinator.setRating(rating, for: album) } }
         )
     }
 
@@ -188,7 +189,7 @@ extension MediaRatingControl {
                 .combined(playlists.map { coordinator.ratingAvailability(for: $0) })
             },
             chooseCopy: { _, _, _ in },
-            setRating: { await coordinator.setRating($1, for: $0) }
+            setRating: { coordinator.setRating($1, for: $0) }
         )
     }
 }

@@ -124,7 +124,7 @@ final class CloudSyncCoordinator {
             await cloudSyncService?.setSettingChangeHandler { [weak self] key, payload in
                 await MainActor.run { self?.applyRemoteSetting(payload, for: key) }
             }
-            await cloudSyncService?.setSendFilter { [weak syncSettings] name in
+            await cloudSyncService?.setSyncFilter { [weak syncSettings] name in
                 await MainActor.run {
                     if name == SettingsCloudRecord.sharedPlaylistPersonalName {
                         return syncSettings?.isMasterSyncEnabled ?? false
