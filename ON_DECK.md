@@ -5,6 +5,19 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: `testCreateAddRenameAndDelete` times out on the Songs list (2026-12-09)
+
+- Evidence: `SharedPlaylistEditingUITests.testCreateAddRenameAndDelete` fails at
+  `EnsembleUITests/SharedPlaylistEditingUITests.swift:65` ("Failed to get matching snapshots: Timed out while
+  evaluating UI query") right after `debug/open?surface=songs`, three runs out of three on the "Ensemble Cleanup
+  Phone" simulator (iPhone 17 Pro, iOS 26.5), both on `develop` at `c5ef79b5` and with the follow-ups on top. The
+  other five tests in the suite pass.
+- Impact: the suite's create, add, rename and delete path isn't covered until it's fixed; app behavior is not known
+  to be wrong.
+- Next step: run it on an iOS 27 simulator to rule out the runtime, then check how large the Songs list's
+  accessibility tree is in the debug seed (a snapshot timeout usually means a very large tree) and query the cell
+  by identifier instead of `cells.element(boundBy: 1)`.
+
 ## Confirmed: a replaced playlist cover can still come off disk as the old photo (2026-12-09)
 
 - Evidence: static read of `ArtworkLoader.swift:853` while fixing the empty-playlist cover. `resolve` tries
