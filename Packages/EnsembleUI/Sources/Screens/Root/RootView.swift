@@ -458,6 +458,10 @@ public struct RootView: View {
         }
         if let page = request.page {
             viewModel.currentPage = page.rawValue
+            if let card = NowPlayingDetailCard(page) {
+                viewModel.detailCard = card
+                viewModel.isDetailVisible = true
+            }
             if !isNowPlayingPresented {
                 presentNowPlayingFromMiniPlayer()
             }

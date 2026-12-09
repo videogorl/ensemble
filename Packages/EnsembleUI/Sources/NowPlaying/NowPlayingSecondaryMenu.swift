@@ -4,7 +4,7 @@ import EnsembleCore
 enum NowPlayingSecondaryMenu {
     static let sections: [[NowPlayingSecondaryAction]] = [
         [.airPlay, .favorite, .addToPlaylist, .addToLibrary],
-        [.goToAlbum, .goToArtist],
+        [.goToAlbum, .goToArtist, .info],
         [.shareEnsembleLink, .shareLink, .shareAudioFile],
         [.addToRecentPlaylist],
         [.visualizer]

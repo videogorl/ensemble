@@ -575,7 +575,7 @@ public struct ControlsCard: View {
         case .shareEnsembleLink: MediaActionLabel(kind: .shareEnsembleLink)
         case .shareLink: MediaActionLabel(kind: .shareLink)
         case .shareAudioFile: MediaActionLabel(kind: .shareAudioFile)
-        case .visualizer: Label(action.title, systemImage: action.systemImage)
+        case .visualizer, .info: Label(action.title, systemImage: action.systemImage)
         }
     }
 
@@ -600,6 +600,7 @@ public struct ControlsCard: View {
         case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
         case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
         case .visualizer: settingsManager.visualizerEnabled.toggle()
+        case .info: currentPage = NowPlayingPanelPage.info.rawValue
         }
     }
 

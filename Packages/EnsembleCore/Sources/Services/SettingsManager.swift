@@ -53,7 +53,7 @@ public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifia
 public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case airPlay, favorite, addToPlaylist, addToRecentPlaylist, addToLibrary
     case goToAlbum, goToArtist, shareEnsembleLink, shareLink, shareAudioFile
-    case visualizer
+    case visualizer, info
 
     public var id: String { rawValue }
 
@@ -70,6 +70,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareLink: return "Share Link…"
         case .shareAudioFile: return "Share Audio File…"
         case .visualizer: return "Visualizer"
+        case .info: return "Info"
         }
     }
 
@@ -84,6 +85,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareEnsembleLink, .shareLink: return "link"
         case .shareAudioFile: return "square.and.arrow.up"
         case .visualizer: return "music.note.tv"
+        case .info: return "info.circle"
         }
     }
 

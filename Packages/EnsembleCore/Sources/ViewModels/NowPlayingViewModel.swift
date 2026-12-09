@@ -5,6 +5,19 @@ import EnsembleSupport
 import Foundation
 import SwiftUI
 
+public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
+    case queue, lyrics, info
+
+    public init?(_ page: NowPlayingAutomationRequest.Page) {
+        switch page {
+        case .queue: self = .queue
+        case .lyrics: self = .lyrics
+        case .info: self = .info
+        case .controls: return nil
+        }
+    }
+}
+
 public struct PlaylistServerOption: Identifiable, Equatable {
     public let id: String // playlist-scope source key, such as plex:account:server or appleMusic:device
     public let name: String
@@ -87,6 +100,8 @@ public final class NowPlayingViewModel {
     }
     /// Persists the selected card page (0: Queue, 1: Controls, 2: Lyrics, 3: Info) across sheet dismiss/reopen
     public var currentPage: Int = 1
+    public var detailCard: NowPlayingDetailCard = .queue
+    public var isDetailVisible = true
     public private(set) var isPlaylistMutationInProgress = false
     public private(set) var isQueueReplacementConfirmationPresented = false
     public var lastPlaylistTarget: LastPlaylistTarget?
