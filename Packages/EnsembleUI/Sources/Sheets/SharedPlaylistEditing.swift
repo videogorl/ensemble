@@ -33,6 +33,43 @@ extension CloudPlaylistSummary {
     }
 }
 
+extension MediaMenuAvailability {
+    static func sharedPlaylist(
+        _ target: SharedPlaylistActionTarget?, canGetInfo: Bool
+    ) -> MediaMenuAvailability {
+        let isOwned = target?.id.isOwned == true
+        let editReason = target?.editBlockedReason
+        #if os(iOS) || os(macOS)
+        let canShare = isOwned
+        let canLeave = target != nil && !isOwned
+        #else
+        let canShare = false
+        let canLeave = false
+        #endif
+        return MediaMenuAvailability(
+            canGetInfo: canGetInfo,
+            canShareEnsembleLink: false,
+            canDelete: isOwned,
+            canRename: target.map { isOwned || $0.summary.access != .view } ?? false,
+            canEditPlaylist: false,
+            canSharePlaylist: canShare,
+            canLeavePlaylist: canLeave,
+            itemActions: [
+                .rename: .reason(editReason),
+                .sharePlaylist: .reason(editReason),
+                .deletePlaylist: .reason(editReason),
+                .leavePlaylist: .reason(target?.leaveBlockedReason),
+            ]
+        )
+    }
+}
+
+extension MusicItemActionAvailability {
+    static func reason(_ reason: String?) -> MusicItemActionAvailability {
+        reason.map { .unavailable(reason: $0) } ?? .available
+    }
+}
+
 /// Confirmation alerts use the target captured when the menu opened.
 private struct SharedPlaylistEditing: ViewModifier {
     @Binding var deleting: SharedPlaylistActionTarget?
@@ -118,10 +155,7 @@ struct SharedPlaylistEditButtons: View {
                 Button {
                     SharedPlaylistShareButton.share(target, deps: deps)
                 } label: {
-                    Label(
-                        target.summary.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
-                        systemImage: "square.and.arrow.up"
-                    )
+                    MediaActionLabel(kind: .sharePlaylist(isActive: target.summary.isSharingActive))
                 }
                 .disabled(target.editBlockedReason != nil)
                 .accessibilityIdentifier("\(identifierPrefix).share")
@@ -149,7 +183,7 @@ struct SharedPlaylistEditButtons: View {
                 Button(role: .destructive) {
                     leaving = target
                 } label: {
-                    Label("Leave", systemImage: "rectangle.portrait.and.arrow.right")
+                    MediaActionLabel(kind: .leavePlaylist)
                 }
                 .disabled(leaveReason != nil)
                 .accessibilityIdentifier("\(identifierPrefix).leave")
@@ -210,7 +244,6 @@ struct SharedPlaylistShareButton: View {
 struct SharedPlaylistActionsMenu: View {
     let playlist: Playlist
     let nowPlayingVM: NowPlayingViewModel
-    var identifierPrefix = "cloudPlaylist.menu"
     @Binding var editingDetails: PlaylistDetailsTarget?
     @Binding var deleting: SharedPlaylistActionTarget?
     @Binding var leaving: SharedPlaylistActionTarget?
@@ -225,16 +258,18 @@ struct SharedPlaylistActionsMenu: View {
             let isPinned = deps.pinManager.isPinned(id: playlist.id, sourceKey: "")
             let hiddenIdentity = HiddenMediaIdentity(playlist)
             let isHidden = hiddenIdentity.map(deps.hiddenMediaStore.snapshot.contains) ?? false
+            let target = SharedPlaylistActionTarget(id: id, service: deps.cloudPlaylistService)
             SwiftUIMediaMenuRenderer(
+                info: target.map { MediaMenuInfoSections.sharedPlaylist($0.summary) },
                 rating: MediaRatingControl(playlists: [playlist], deps: deps),
                 sections: MediaMenuCatalog.sections(
                     for: .playlist(isSmart: false),
                     context: .library,
-                    availability: MediaMenuAvailability(canGetInfo: onGetInfo != nil, canShareEnsembleLink: false)
+                    availability: .sharedPlaylist(target, canGetInfo: onGetInfo != nil)
                 ),
                 state: MediaMenuState(
                     isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled(playlist), isPinned: isPinned,
-                    isHidden: isHidden
+                    isHidden: isHidden, isSharingActive: target?.summary.isSharingActive == true
                 ),
                 handlers: MediaMenuHandlers(
                     play: {
@@ -261,6 +296,7 @@ struct SharedPlaylistActionsMenu: View {
                         }
                     },
                     getInfo: onGetInfo,
+                    rename: target.map { target in { editingDetails = .shared(target) } },
                     download: { Task { await deps.offlineDownloadService.toggleDownloads(for: [playlist]) } },
                     pin: {
                         if let customPinAction {
@@ -271,19 +307,23 @@ struct SharedPlaylistActionsMenu: View {
                             )
                         }
                     },
+                    sharePlaylist: shareAction(target),
+                    deletePlaylist: target.map { target in { deleting = target } },
+                    leavePlaylist: target.map { target in { leaving = target } },
                     toggleHidden: hiddenIdentity.map { identity in
                         { deps.hiddenMediaStore.setHidden(!isHidden, identity: identity) }
                     }
                 )
             )
-            if let target = SharedPlaylistActionTarget(id: id, service: deps.cloudPlaylistService) {
-                SharedPlaylistEditButtons(
-                    target: target, identifierPrefix: identifierPrefix,
-                    editingDetails: $editingDetails, deleting: $deleting, leaving: $leaving
-                )
-                MediaMenuInfoSections.sharedPlaylist(target.summary)
-            }
         }
+    }
+
+    private func shareAction(_ target: SharedPlaylistActionTarget?) -> (() -> Void)? {
+        #if os(iOS) || os(macOS)
+        return target.map { target in { SharedPlaylistShareButton.share(target, deps: deps) } }
+        #else
+        return nil
+        #endif
     }
 
     private func withTracks(of id: CloudPlaylistID, perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {

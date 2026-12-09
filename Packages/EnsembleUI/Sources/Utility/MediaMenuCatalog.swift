@@ -82,11 +82,13 @@ enum MediaMenuActionID: String, Equatable, Hashable {
     case shareEnsembleLink
     case shareLink
     case shareAudioFile
+    case sharePlaylist
     case removeFromPlaylist
     case removeFromQueue
     case deleteTrack
     case deleteAlbum
     case deletePlaylist
+    case leavePlaylist
 }
 
 enum MediaMenuSectionID: String, Equatable, Hashable {
@@ -159,11 +161,13 @@ struct MediaMenuHandlers {
     var shareEnsembleLink: (() -> Void)?
     var shareLink: (() -> Void)?
     var shareAudioFile: (() -> Void)?
+    var sharePlaylist: (() -> Void)?
     var removeFromPlaylist: (() -> Void)?
     var removeFromQueue: (() -> Void)?
     var deleteTrack: (() -> Void)?
     var deleteAlbum: (() -> Void)?
     var deletePlaylist: (() -> Void)?
+    var leavePlaylist: (() -> Void)?
     var toggleHidden: (() -> Void)?
 
     func handler(for actionID: MediaMenuActionID) -> (() -> Void)? {
@@ -195,11 +199,13 @@ struct MediaMenuHandlers {
         case .shareEnsembleLink: return shareEnsembleLink
         case .shareLink: return shareLink
         case .shareAudioFile: return shareAudioFile
+        case .sharePlaylist: return sharePlaylist
         case .removeFromPlaylist: return removeFromPlaylist
         case .removeFromQueue: return removeFromQueue
         case .deleteTrack: return deleteTrack
         case .deleteAlbum: return deleteAlbum
         case .deletePlaylist: return deletePlaylist
+        case .leavePlaylist: return leavePlaylist
         }
     }
 }
@@ -223,6 +229,8 @@ struct MediaMenuAvailability: Equatable {
     var canDelete = true
     var canRename = true
     var canEditPlaylist = true
+    var canSharePlaylist = false
+    var canLeavePlaylist = false
     var canRemoveFromPlaylist = true
     var canRemoveFromQueue = true
     /// The song came from a playlist it can leave, outside a playlist's own track list.
@@ -260,6 +268,7 @@ struct MediaMenuState: Equatable {
     var isDownloaded = false
     var isPinned = false
     var isHidden = false
+    var isSharingActive = false
     var hideRequiresSourceSelection = false
     var isShuffleEnabled = false
     var repeatMode: RepeatMode = .off
@@ -507,9 +516,14 @@ enum MediaMenuCatalog {
         }
         sections.append(section(.offline, offlinePinning))
 
+        var sharing: [MediaMenuActionID] = []
         if availability.canShareEnsembleLink && platformSupportsSharing {
-            sections.append(section(.sharing, [.shareEnsembleLink]))
+            sharing.append(.shareEnsembleLink)
         }
+        if availability.canSharePlaylist && platformSupportsSharing {
+            sharing.append(.sharePlaylist)
+        }
+        sections.append(section(.sharing, sharing))
 
         var management: [MediaMenuActionID] = []
         if availability.canGetInfo {
@@ -525,7 +539,10 @@ enum MediaMenuCatalog {
         if context.allowsPlaylistManagement, availability.canDelete {
             management.append(.deletePlaylist)
         }
-        sections.append(section(.management, management, destructive: [.deletePlaylist]))
+        if context.allowsPlaylistManagement, availability.canLeavePlaylist {
+            management.append(.leavePlaylist)
+        }
+        sections.append(section(.management, management, destructive: [.deletePlaylist, .leavePlaylist]))
         return sections.filter { !$0.actions.isEmpty }
     }
 
@@ -697,6 +714,12 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Share Link…", systemImage: EnsembleDesign.Icon.shareLink)
         case .shareAudioFile:
             return MediaMenuLabel(title: "Share Audio File…", systemImage: EnsembleDesign.Icon.shareAudioFile)
+        case .sharePlaylist:
+            return MediaMenuLabel(
+                title: state.isSharingActive ? "Manage Sharing…" : "Share Playlist…",
+                systemImage: state.isSharingActive
+                    ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus"
+            )
         case .removeFromPlaylist:
             return MediaMenuLabel(
                 title: MediaActionLabel.removeFromPlaylistTitle(named: state.removeFromPlaylistTitle),
@@ -710,6 +733,8 @@ extension MediaMenuActionDescriptor {
             return MediaMenuLabel(title: "Delete Album", systemImage: EnsembleDesign.Icon.delete)
         case .deletePlaylist:
             return MediaMenuLabel(title: "Delete Playlist", systemImage: EnsembleDesign.Icon.delete)
+        case .leavePlaylist:
+            return MediaMenuLabel(title: "Leave", systemImage: "rectangle.portrait.and.arrow.right")
         }
     }
 
@@ -756,11 +781,13 @@ extension MediaMenuActionDescriptor {
         case .shareEnsembleLink: return .shareEnsembleLink
         case .shareLink: return .shareLink
         case .shareAudioFile: return .shareAudioFile
+        case .sharePlaylist: return .sharePlaylist(isActive: state.isSharingActive)
         case .removeFromPlaylist: return .removeFromPlaylist(named: state.removeFromPlaylistTitle)
         case .removeFromQueue: return .removeFromQueue
         case .deleteTrack: return .deleteTrack
         case .deleteAlbum: return .deleteAlbum
         case .deletePlaylist: return .deletePlaylist
+        case .leavePlaylist: return .leavePlaylist
         }
     }
 }
