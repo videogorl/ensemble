@@ -5,14 +5,32 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: Use Generated Cover on an empty Plex playlist keeps the old photo (2026-12-08)
+## Confirmed: a replaced playlist cover can still come off disk as the old photo (2026-12-09)
 
-- Evidence: iPad Pro M1 device round on `a4107f28`: after Use Generated Cover on an empty "ZZ Test…" Plex playlist,
-  the page kept the uploaded photo until a song was added, then showed the album art. Plex has no composite for an
-  empty playlist, so the page likely falls back to the cached artwork for that playlist.
-- Impact: cosmetic, only for empty Plex playlists.
-- Next step: check what `/library/metadata/{id}` returns for `thumb` and `composite` on an empty playlist after the
-  DELETE, and whether the artwork cache key changes with it.
+- Evidence: static read of `ArtworkLoader.swift:853` while fixing the empty-playlist cover. `resolve` tries
+  `locallyCachedImage` before any network read, and `cachedArtworkURL`'s second branch serves
+  `getStaleLocalArtworkPath(ratingKey:type:sourceCompositeKey:)` — keyed on the ratingKey alone, with the
+  artwork path ignored — gated only by `allowStaleIdentity`, which `locallyCachedImage` always passes as true.
+  The `stalePersistentArtworkTracker` mark that `invalidateArtwork` sets gates only the first branch, so marking
+  a file stale does not stop it being served. Not reproduced on a device.
+- Impact: replacing or removing the cover of a *non-empty* Plex playlist can keep showing the previous photo from
+  disk until the replacement download lands, because the old file matches on ratingKey whatever the new path is.
+  The empty-playlist case is now fixed and is not this.
+- Next step: on a device, give a non-empty "ZZ Test…" playlist a photo cover, then Use Generated Cover, and watch
+  whether the page shows the composite or the old photo. If it is the old photo, decide whether the stale branch
+  should honour the stale mark (it exists so offline sessions keep the last artwork, so the fix has to keep that).
+
+## Suspected: playlist reads outside the mutation path still drop their artwork invalidations (2026-12-09)
+
+- Evidence: static read on `fix/plex-generated-cover-empty`. `processArtworkInvalidations()` now runs in
+  `refreshProviderPlaylists` (SyncCoordinator.swift:1374), which covers every in-app playlist mutation, and in
+  the full and incremental library syncs. The other paths that commit playlist header writes do not drain it:
+  `refreshAllServers` (SyncCoordinator.swift:1006), `refreshServer` (`:2543`), `reconcileProviderPlaylist`
+  (`:1454`) and `WebSocketSyncController.swift:41`.
+- Impact: a cover changed on another Plex client, or a periodic or websocket-driven refresh, leaves every cached
+  copy of the old cover live and tells no artwork view to reload until the next full or incremental library sync.
+- Next step: decide whether the drain belongs at each call site or inside the writer's playlist apply, so one
+  place covers every playlist read. Changing the shared sync paths needs its own verification round.
 
 ## Suspected: Playlist parity follow-ups from review 4 (2026-12-08)
 
