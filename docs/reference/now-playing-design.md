@@ -70,6 +70,7 @@ Queue rows keep their own row actions. A shared bar can't target one track.
   the detail pane is a rounded container taking the rest. The bar's Queue, Lyrics and Info controls choose the
   detail card; tapping the active one hides the pane and the Controls pane centers. No segmented picker, no
   top header.
+- **Apple TV.** Save Queue as Playlist and Clear Queue sit in the ⋯ menu on the controls.
 - **Duo.** The two panes are an `HStack`. `ArrangementView` is not in the iOS 27.1 or macOS 27 SDKs installed
   here, so the split arrangement is not used yet.
 - **External display.** Lays out at the 1024×768 reference and scales to the screen, as today. It follows the

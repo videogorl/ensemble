@@ -10,6 +10,7 @@ struct TVNowPlayingControls: View {
     var focus: FocusState<TVNowPlayingFocus?>.Binding
     let startAmbient: () -> Void
     let onInteraction: () -> Void
+    @State private var playlistRequest: PlaylistActionPresentationRequest?
 
     private var playback: NowPlayingPlaybackProjection { viewModel.playbackProjection }
     private var settings: SettingsManager { container.settingsManager }
@@ -65,6 +66,9 @@ struct TVNowPlayingControls: View {
                     .pickerStyle(.menu)
                     .disabled(track.sourceCapabilities.supportsWaveform == false)
                     Button("Start Ambient Mode", systemImage: "sparkles.tv", action: startAmbient)
+                    Section {
+                        NowPlayingQueueMenuItems(viewModel: viewModel, playlistRequest: $playlistRequest)
+                    }
                 } label: {
                     Image(systemName: "ellipsis").font(.title3).frame(width: 64, height: 64)
                 }
@@ -74,6 +78,7 @@ struct TVNowPlayingControls: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .playlistActionPresentation(request: $playlistRequest, nowPlayingVM: viewModel)
     }
 
     private var playPause: some View {

@@ -9,7 +9,6 @@ struct NowPlayingBar: View {
     let onSwipe: ((Int) -> Void)?
     private let playbackProjection: NowPlayingPlaybackProjection
     private let ratingProjection: NowPlayingRatingProjection
-    private let queueProjection: NowPlayingQueueProjection
     private let lyricsProjection: NowPlayingLyricsProjection
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
@@ -28,7 +27,6 @@ struct NowPlayingBar: View {
         self.onSwipe = onSwipe
         self.playbackProjection = viewModel.playbackProjection
         self.ratingProjection = viewModel.ratingProjection
-        self.queueProjection = viewModel.queueProjection
         self.lyricsProjection = viewModel.lyricsProjection
     }
 
@@ -128,8 +126,16 @@ struct NowPlayingBar: View {
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
     }
 
+    private var slotActions: [NowPlayingSecondaryAction] {
+        settingsManager.nowPlayingSecondaryLayout.slots.compactMap { $0 }
+    }
+
     private var pinnedActions: [NowPlayingSecondaryAction] {
-        Array(settingsManager.nowPlayingSecondaryLayout.slots.compactMap { $0 }.prefix(m.capsuleSlotCapacity))
+        Array(slotActions.prefix(m.capsuleSlotCapacity))
+    }
+
+    private var foldedActions: [NowPlayingSecondaryAction] {
+        Array(slotActions.dropFirst(m.capsuleSlotCapacity))
     }
 
     private func isAvailable(_ action: NowPlayingSecondaryAction) -> Bool {
@@ -199,25 +205,14 @@ struct NowPlayingBar: View {
         return isAvailable(action)
     }
 
-    private var hasUpcomingItems: Bool {
-        queueProjection.queue.count > queueProjection.currentQueueIndex + 1
-    }
-
     private var overflowMenu: some View {
         Menu {
             Section {
-                Button(action: saveQueueAsPlaylist) {
-                    Label("Save Queue as Playlist", systemImage: EnsembleDesign.Icon.saveQueue)
-                }
-                if navigation.active == .queue {
-                    Button(role: .destructive) {
-                        viewModel.clearQueue()
-                    } label: {
-                        Label("Clear Queue", systemImage: EnsembleDesign.Icon.clearQueue)
-                    }
-                    .disabled(!hasUpcomingItems)
-                    .accessibilityIdentifier("nowPlaying.queue.clear")
-                }
+                NowPlayingQueueMenuItems(
+                    viewModel: viewModel,
+                    showsClear: navigation.active == .queue,
+                    playlistRequest: $playlistActionRequest
+                )
             }
             #if os(iOS)
             if let track = playbackProjection.currentTrack,
@@ -226,20 +221,13 @@ struct NowPlayingBar: View {
                 MediaRatingMenuRow(control: rating)
             }
             #endif
+            Section {
+                ForEach(foldedActions.filter(isInOverflowMenu)) { overflowRow($0) }
+            }
             ForEach(Array(NowPlayingSecondaryMenu.sections.enumerated()), id: \.offset) { _, actions in
                 Section {
-                    ForEach(actions.filter(isInOverflowMenu)) { action in
-                        if action == .visualizer {
-                            Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
-                                menuLabel(action)
-                            }
-                        } else {
-                            Button {
-                                perform(action)
-                            } label: {
-                                menuLabel(action)
-                            }
-                        }
+                    ForEach(actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }) {
+                        overflowRow($0)
                     }
                 }
             }
@@ -263,6 +251,21 @@ struct NowPlayingBar: View {
         }
         .accessibilityLabel("More Actions")
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
+    }
+
+    @ViewBuilder
+    private func overflowRow(_ action: NowPlayingSecondaryAction) -> some View {
+        if action == .visualizer {
+            Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
+                menuLabel(action)
+            }
+        } else {
+            Button {
+                perform(action)
+            } label: {
+                menuLabel(action)
+            }
+        }
     }
 
     @ViewBuilder
@@ -322,27 +325,6 @@ struct NowPlayingBar: View {
         } else {
             dismiss()
         }
-    }
-
-    private func saveQueueAsPlaylist() {
-        let tracks = viewModel.queueSnapshotForPlaylistSave()
-        guard !tracks.isEmpty else {
-            deps.toastCenter.show(
-                ToastPayload(
-                    style: .warning,
-                    iconSystemName: EnsembleDesign.Icon.error,
-                    title: "No tracks available",
-                    message: "Try again in a moment.",
-                    dedupeKey: "playlist-picker-empty-Save Queue as Playlist"
-                )
-            )
-            return
-        }
-        playlistActionRequest = PlaylistActionPresentationHost.request(
-            for: tracks,
-            title: "Save Queue as Playlist",
-            createsPlaylistAcrossSources: true
-        )
     }
 }
 
