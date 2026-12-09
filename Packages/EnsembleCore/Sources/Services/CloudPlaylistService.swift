@@ -120,6 +120,14 @@ public final class CloudPlaylistService {
         return nil
     }
 
+    public var unreadableReason: String? {
+        switch availability {
+        case .syncOff: return "Turn on iCloud Sync to open Shared Playlists."
+        case .unavailable: return "Shared Playlists need iCloud and a connection."
+        case .available: return isSignedOut ? "Sign in to iCloud to open Shared Playlists." : nil
+        }
+    }
+
     /// The Shared Playlists shown now as display rows. Take them together with `generation`.
     public var playlistRows: [Playlist] {
         let personal = shownPersonal
