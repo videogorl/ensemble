@@ -155,7 +155,7 @@ struct NowPlayingBar: View {
                 .accessibilityLabel("AirPlay")
         } else {
             Button {
-                perform(action, togglesCard: true)
+                perform(action)
             } label: {
                 Image(systemName: icon(for: action))
                     .font(.system(size: m.barGlyph, weight: .semibold))
@@ -235,7 +235,7 @@ struct NowPlayingBar: View {
                             }
                         } else {
                             Button {
-                                perform(action, togglesCard: false)
+                                perform(action)
                             } label: {
                                 menuLabel(action)
                             }
@@ -285,7 +285,7 @@ struct NowPlayingBar: View {
         }
     }
 
-    private func perform(_ action: NowPlayingSecondaryAction, togglesCard: Bool) {
+    private func perform(_ action: NowPlayingSecondaryAction) {
         guard isAvailable(action) else { return }
         if action == .airPlay {
             airPlayPresentation.present()
@@ -311,8 +311,7 @@ struct NowPlayingBar: View {
         case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
         case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
         case .visualizer: settingsManager.visualizerEnabled.toggle()
-        case .info:
-            if togglesCard { navigation.toggle(.info) } else { navigation.show(.info) }
+        case .info: navigation.toggle(.info)
         }
     }
 

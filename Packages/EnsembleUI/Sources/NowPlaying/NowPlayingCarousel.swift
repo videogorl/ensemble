@@ -23,6 +23,10 @@ struct NowPlayingCarousel: View {
             .environment(\.nowPlayingMetrics, m)
         }
         .onChange(of: viewModel.currentPage) {
+            if let card = NowPlayingPanelPage(rawValue: viewModel.currentPage)?.card {
+                viewModel.detailCard = card
+                viewModel.isDetailVisible = true
+            }
             dependencies.foregroundWorkScheduler.recordInteraction()
             playPageChangeHaptic()
         }
