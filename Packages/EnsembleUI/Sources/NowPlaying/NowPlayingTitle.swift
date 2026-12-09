@@ -6,24 +6,21 @@ import SwiftUI
 struct NowPlayingTitleRow: View {
     let track: Track
     let onShowInfo: () -> Void
-    let onShowArtist: () -> Void
+    let onOpen: (NavigationCoordinator.Destination) -> Void
     @Environment(\.nowPlayingMetrics) private var m
     @ScaledMetric(relativeTo: .title2) private var titleBase: CGFloat = 22
     @ScaledMetric(relativeTo: .body) private var subtitleBase: CGFloat = 17
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Button(action: onShowInfo) {
+        Button(action: onShowInfo) {
+            VStack(alignment: .leading, spacing: 2) {
                 MarqueeText(
                     text: track.title,
                     font: .system(size: titleBase * m.scale),
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
                 )
-            }
-            .accessibilityHint("Shows track info")
-            if let artist = track.artistName {
-                Button(action: onShowArtist) {
+                if let artist = track.artistName {
                     MarqueeText(
                         text: artist,
                         font: .system(size: subtitleBase * m.scale),
@@ -32,9 +29,27 @@ struct NowPlayingTitleRow: View {
                     )
                 }
             }
+            .frame(width: m.column, height: m.titleRowHeight, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .frame(width: m.column, height: m.titleRowHeight, alignment: .leading)
+        .accessibilityHint("Shows track info")
+        .contextMenu {
+            if let artistId = track.artistRatingKey {
+                Button {
+                    onOpen(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
+                } label: {
+                    MediaActionLabel(kind: .goToArtist)
+                }
+            }
+            if let album = NavigationCoordinator.Destination.album(for: track) {
+                Button {
+                    onOpen(album)
+                } label: {
+                    MediaActionLabel(kind: .goToAlbum)
+                }
+            }
+        }
     }
 }
 

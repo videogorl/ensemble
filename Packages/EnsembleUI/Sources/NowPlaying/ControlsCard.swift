@@ -67,7 +67,7 @@ struct ControlsCard: View {
             NowPlayingTitleRow(
                 track: track,
                 onShowInfo: { navigation.show(.info) },
-                onShowArtist: { openArtist(of: track) }
+                onOpen: open
             )
         } else {
             VStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsStackSpacing) {
@@ -89,11 +89,8 @@ struct ControlsCard: View {
             || track.actionAvailability(for: .favorite, isFavorited: false).isAvailable
     }
 
-    private func openArtist(of track: Track) {
-        guard let artistId = track.artistRatingKey else { return }
-        navigationCoordinator.navigateFromNowPlaying(
-            to: .artist(id: artistId, sourceKey: track.sourceCompositeKey)
-        )
+    private func open(_ destination: NavigationCoordinator.Destination) {
+        navigationCoordinator.navigateFromNowPlaying(to: destination)
         if let dismissNowPlaying {
             dismissNowPlaying()
         } else {
