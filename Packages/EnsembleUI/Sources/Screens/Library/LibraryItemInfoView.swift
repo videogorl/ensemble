@@ -162,7 +162,7 @@ public struct LibraryItemInfoView: View {
     }
 
     private var itemSection: some View {
-        infoSection(title: "Item") {
+        infoSection(title: "Details") {
             switch viewModel.request {
             case .track(let track):
                 infoRow(label: "Title", value: track.title)
@@ -187,10 +187,8 @@ public struct LibraryItemInfoView: View {
 
             case .playlist(let requested, _):
                 let playlist = sharedPlaylistRow ?? requested
-                infoRow(label: "Title", value: playlist.title)
-                infoRow(label: "Type", value: itemKindTitle)
                 optionalRow(label: "Description", value: playlist.summary)
-                infoRow(label: "Tracks", value: String(playlistTrackCount(for: playlist)))
+                infoRow(label: "Songs", value: String(playlistTrackCount(for: playlist)))
                 optionalRow(label: "Duration", value: formatDuration(viewModel.aggregateDuration ?? playlist.duration))
                 optionalRow(label: "Added", value: formatDate(playlist.dateAdded))
                 optionalRow(
@@ -250,7 +248,9 @@ public struct LibraryItemInfoView: View {
             infoSection(title: "Sharing") {
                 infoRow(
                     label: "Owner", value: sharedPlaylist.id.isOwned ? "You" : sharedPlaylist.ownerName ?? "Unknown")
-                infoRow(label: "Access", value: Self.accessTitle(sharedPlaylist.access))
+                if !sharedPlaylist.id.isOwned {
+                    infoRow(label: "Access", value: Self.accessTitle(sharedPlaylist.access))
+                }
                 optionalRow(label: "Shared", value: sharedPlaylist.id.isOwned ? sharedPlaylist.ownerSharingText : nil)
             }
         } else {

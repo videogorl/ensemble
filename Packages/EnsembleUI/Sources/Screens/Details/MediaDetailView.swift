@@ -16,6 +16,7 @@ public struct MediaHeaderData {
     let title: String
     let subtitle: String?
     let metadataLine: String
+    let description: String?
     let artworkPath: String?
     let sourceKey: String?
     let ratingKey: String?
@@ -28,6 +29,7 @@ public struct MediaHeaderData {
         title: String,
         subtitle: String? = nil,
         metadataLine: String,
+        description: String? = nil,
         artworkPath: String?,
         sourceKey: String?,
         ratingKey: String? = nil,
@@ -38,12 +40,18 @@ public struct MediaHeaderData {
         self.title = title
         self.subtitle = subtitle
         self.metadataLine = metadataLine
+        self.description = description.flatMap { $0.isEmpty ? nil : $0 }
         self.artworkPath = artworkPath
         self.sourceKey = sourceKey
         self.ratingKey = ratingKey
         self.artistRatingKey = artistRatingKey
         self.trackSourceLabels = trackSourceLabels
         self.titleIdentifier = titleIdentifier
+    }
+
+    static func playlistMetadataLine(kind: String?, songCount: Int, duration: String) -> String {
+        let counts = songCount > 0 ? [PlaylistActionService.songCount(songCount), duration] : []
+        return ([kind].compactMap { $0 } + counts).joined(separator: " · ")
     }
 }
 
@@ -90,6 +98,7 @@ public struct PlaylistDetailMenuActions {
     let downloadAvailability: MusicItemActionAvailability
     let isDownloaded: Bool
     let renameAvailability: MusicItemActionAvailability
+    let addItemsAvailability: MusicItemActionAvailability
     let editAvailability: MusicItemActionAvailability
     let deleteAvailability: MusicItemActionAvailability
     let onToggleFavorite: () -> Void
@@ -285,6 +294,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     @State private var trackListSupplementalMetadataWidth: CGFloat = 0
     @State private var trackPendingDeletion: Track?
     @State private var isConfirmingTrackDelete = false
+    @State private var isDescriptionExpanded = false
     @State private var metadataEditorRequest: ContextMenuMetadataEditorRequest?
     // Targeted NVM observation: only re-evaluate on track/playlist target changes
     @State private var currentTrackId: String?
@@ -395,7 +405,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         if showFilter {
             baseContent.detailSearchable(
                 text: $viewModel.filterOptions.searchText,
-                prompt: "Search tracks"
+                prompt: "Search songs"
             )
         } else {
             baseContent
@@ -412,7 +422,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private var shouldShowStandaloneFilterButton: Bool {
-        showFilter && (mediaType == nil || headerData.ratingKey == nil)
+        showFilter && (mediaType == nil || headerData.ratingKey == nil) && cloudMenuActions == nil
     }
 
     private var quickTargetRefreshKey: String {
@@ -476,20 +486,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             }
             #endif
 
-            if showFilter {
-                Button {
-                    showFilterSheet = true
-                } label: {
-                    Label(
-                        "Filters",
-                        systemImage: viewModel.filterOptions.hasActiveFilters
-                            ? EnsembleDesign.Icon.filterCircleFilled
-                            : EnsembleDesign.Icon.filterCircle
-                    )
-                }
-
-                Divider()
-            }
+            filtersMenuItem
 
             if isAlbum {
                 if let albumMenuActions {
@@ -870,6 +867,24 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 
+    @ViewBuilder
+    private var filtersMenuItem: some View {
+        if showFilter {
+            Button {
+                showFilterSheet = true
+            } label: {
+                Label(
+                    "Filters",
+                    systemImage: viewModel.filterOptions.hasActiveFilters
+                        ? EnsembleDesign.Icon.filterCircleFilled
+                        : EnsembleDesign.Icon.filterCircle
+                )
+            }
+
+            Divider()
+        }
+    }
+
     /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
     private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
         Menu {
@@ -878,6 +893,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 MediaRatingMenuRow(control: headerRating)
             }
             #endif
+
+            filtersMenuItem
 
             Button {
                 actions.onPlayNext()
@@ -1452,6 +1469,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 .font(EnsembleDesign.Typography.stateMessage)
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
                 .multilineTextAlignment(textAlignment)
+
+            if let description = headerData.description {
+                MediaHeaderDescription(
+                    text: description, alignment: alignment, isExpanded: $isDescriptionExpanded
+                )
+            }
         }
     }
 
@@ -1543,27 +1566,32 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         if (viewModel.isLoading || !viewModel.hasLoadedTracks) && viewModel.filteredTracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .loading,
-                title: "Loading tracks…",
+                title: "Loading songs…",
                 presentation: .compactFooter
             )
-        } else if let cloudViewModel, cloudViewModel.tracks.isEmpty {
-            // Only an empty playlist; a filter that hides every song falls through to "No tracks".
+        } else if isPlaylistPage, viewModel.tracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,
                 title: "No Songs Yet",
-                message: deps.cloudPlaylistService.isViewOnly(cloudViewModel.playlistID)
-                    ? nil : "Add songs from any song’s menu with Add to Playlist.",
-                iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
+                message: canAddSongsToPlaylist ? "Add songs from any song’s menu with Add to Playlist." : nil,
+                iconSystemName: EnsembleDesign.Icon.playlist,
                 presentation: .compactFooter
             )
-            .accessibilityIdentifier("cloudPlaylist.detail.empty")
+            .accessibilityIdentifier("playlist.detail.empty")
         } else if viewModel.filteredTracks.isEmpty {
             EnsembleStateScaffold(
                 kind: .empty,
-                title: "No tracks",
+                title: viewModel.tracks.isEmpty ? "No Songs" : "No Matching Songs",
                 presentation: .compactFooter
             )
         }
+    }
+
+    private var canAddSongsToPlaylist: Bool {
+        if let cloudViewModel {
+            return !deps.cloudPlaylistService.isViewOnly(cloudViewModel.playlistID)
+        }
+        return playlistMenuActions?.addItemsAvailability.isAvailable == true
     }
 
     /// Keeps track-row actions aligned between UIKit and SwiftUI list paths.
@@ -1769,6 +1797,8 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             headerData.title,
             headerData.subtitle ?? "",
             headerData.metadataLine,
+            headerData.description ?? "",
+            isDescriptionExpanded ? "expanded" : "collapsed",
             headerArtworkLoadKey,
             resolvedHeaderBlurCacheKey ?? "",
             artworkImage == nil ? "placeholder" : "artwork",
@@ -1805,6 +1835,47 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private func updateTrackListSupplementalMetadataWidth(_ newWidth: CGFloat) {
         if abs(trackListSupplementalMetadataWidth - newWidth) > 1 {
             trackListSupplementalMetadataWidth = newWidth
+        }
+    }
+}
+
+private struct MediaHeaderDescription: View {
+    let text: String
+    let alignment: HorizontalAlignment
+    @Binding var isExpanded: Bool
+    @State private var fullHeight: CGFloat = 0
+    @State private var shownHeight: CGFloat = 0
+
+    private static let collapsedLineLimit = 2
+
+    private var isTruncated: Bool { fullHeight > shownHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: EnsembleDesign.Spacing.xxs) {
+            Text(text)
+                .font(EnsembleDesign.Typography.detailDescription)
+                .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                .multilineTextAlignment(alignment == .center ? .center : .leading)
+                .lineLimit(isExpanded ? nil : Self.collapsedLineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { shownHeight = $0 }
+                .background(alignment: .top) {
+                    Text(text)
+                        .font(EnsembleDesign.Typography.detailDescription)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { fullHeight = $0 }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { if isExpanded || isTruncated { isExpanded.toggle() } }
+
+            if !isExpanded && isTruncated {
+                Button("more") { isExpanded = true }
+                    .font(EnsembleDesign.Typography.detailDescription.weight(.semibold))
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

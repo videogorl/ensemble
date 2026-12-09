@@ -154,11 +154,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
         if cloudPlaylistID != nil { return .shared }
         if isSmart { return .smart }
         let types = Set(playlists.compactMap { MediaSourceIdentity.sourceType(from: $0.sourceCompositeKey) })
-        guard types.count == 1, let type = types.first else { return types.isEmpty ? .otherSource : .multipleSources }
-        switch type {
-        case .plex: return .plex
-        case .appleMusic: return .appleMusic
-        }
+        return types == [.appleMusic] ? .appleMusic : .playlists
     }
 
     /// What a playlist opened from outside the app (Spotlight, a link, a pin, a saved shortcut) lands on, as the playlist
@@ -327,7 +323,7 @@ public struct PlaylistSection: Identifiable, Equatable {
     public let rows: [DisplayPlaylist]
 
     enum Bucket: Hashable, Comparable {
-        case shared, smart, plex, appleMusic, multipleSources, otherSource
+        case shared, smart, playlists, appleMusic
         case today, past7Days, past30Days
         case month(year: Int, month: Int)
         case noDate
@@ -350,10 +346,8 @@ public struct PlaylistSection: Identifiable, Equatable {
             switch self {
             case .shared: (0, 0)
             case .smart: (1, 0)
-            case .plex: (2, 0)
+            case .playlists: (2, 0)
             case .appleMusic: (3, 0)
-            case .multipleSources: (4, 0)
-            case .otherSource: (5, 0)
             case .today: (6, 0)
             case .past7Days: (7, 0)
             case .past30Days: (8, 0)
@@ -373,12 +367,10 @@ public struct PlaylistSection: Identifiable, Equatable {
 
         func title(calendar: Calendar) -> String {
             switch self {
-            case .shared: "Shared"
-            case .smart: "Smart"
-            case .plex: "Plex"
+            case .shared: "Shared Playlists"
+            case .smart: "Smart Playlists"
+            case .playlists: "Playlists"
             case .appleMusic: "Apple Music"
-            case .multipleSources: "Multiple Sources"
-            case .otherSource: "Other"
             case .today: "Today"
             case .past7Days: "Past 7 Days"
             case .past30Days: "Past 30 Days"

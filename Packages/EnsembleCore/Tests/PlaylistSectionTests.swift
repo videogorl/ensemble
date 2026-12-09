@@ -49,8 +49,8 @@ final class PlaylistSectionTests: XCTestCase {
         let cases: [(PlaylistGrouping, [String], [[String]])] = [
             (.none, [""], [["Plex Recent", "Road Trip", "Apple", "Smart", "Mix", "Plex Old"]]),
             (
-                .type, ["Shared", "Smart", "Plex", "Apple Music", "Multiple Sources"],
-                [["Road Trip"], ["Smart"], ["Plex Recent", "Plex Old"], ["Apple"], ["Mix"]]
+                .type, ["Shared Playlists", "Smart Playlists", "Playlists", "Apple Music"],
+                [["Road Trip"], ["Smart"], ["Plex Recent", "Mix", "Plex Old"], ["Apple"]]
             ),
             (
                 .dateAdded, ["Today", "Past 7 Days", "Past 30 Days", "October 2026", "November 2025", "No Date"],
