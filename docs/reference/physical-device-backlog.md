@@ -35,7 +35,8 @@ Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the
   offer goes; a view-only participant never sees the offer.
 - Two iCloud accounts (needs a second iCloud client): the participant sees the owner's description, cover and new
   order; an older build editing the title as a participant leaves the description and cover in place. The CloudKit
-  Production schema needs `summary`, `cover` and `position` deployed before a release build can write them.
+  Production schema has `summary`, `cover` and `position` (deployed 2026-12-09; `cktool export-schema` for
+  Production matches `cloudkit-schema.ckdb`).
 
 Device round, 2026-12-08, Debug `202612081702.4107` on `a4107f28` (iPad Pro M1 as owner, iPhone SE as participant; the
 16 Pro was only launched on its old build and got no install). Passed on the iPad: v13 to v14 upgrade (Downloads
@@ -44,10 +45,11 @@ Unhide, Download of a Plex song added later, Now Playing Remove from Playlist, f
 iPad, Plex Edit Details with Use Generated Cover, Group By Type headings, Add to Playlist titles, toolbar and header.
 Participant saw the description, cover and order on the SE. Open:
 
-- The activity share sheet's header shows the Ensemble app icon, not the cover (the manage-sharing window and the
-  Messages attachment do show the cover).
-- The sidebar row menu on the iPad has no Edit Details or Share Playlist for a Shared Playlist; the page menu and the
-  Hidden page menu do.
+- The activity share sheet's header showed the Ensemble app icon, not the cover (the manage-sharing window and the
+  Messages attachment did show the cover). The sharing controller now hands its delegate the share's thumbnail
+  (`itemThumbnailData`); owed: Share Playlist… on a device shows the cover in that header.
+- Not a bug: the sidebar row menu has Edit Details and Share Playlist below the menu's visible area; scrolled into
+  view on an iPadOS 27 simulator, Edit Details opened its sheet.
 - Songs the SE added from Plex libraries the iPad does not have stay dimmed and are never downloaded; an
   owner/participant pair on the same libraries is needed to see a participant's song download.
 - Use Generated Cover on an empty Plex playlist left the old photo on the page until a song was added.

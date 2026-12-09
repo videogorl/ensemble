@@ -126,6 +126,7 @@ extension ShareSheetPresenter {
                 let controller = PlaylistCloudSharingController(share: share, container: .default())
                 controller.availablePermissions = [.allowPrivate, .allowPublic, .allowReadOnly, .allowReadWrite]
                 controller.events.playlistTitle = target.title
+                controller.events.thumbnail = share[CKShare.SystemFieldKey.thumbnailImageData] as? Data
                 controller.events.refresh = refresh
                 controller.events.onFailure = { reportFailure(nil) }
                 controller.delegate = controller.events
@@ -174,10 +175,13 @@ private final class PlaylistCloudSharingController: UICloudSharingController {
 
 private final class PlaylistCloudSharingEvents: NSObject, UICloudSharingControllerDelegate {
     var playlistTitle: String?
+    var thumbnail: Data?
     var refresh: (() -> Void)?
     var onFailure: (() -> Void)?
 
     func itemTitle(for csc: UICloudSharingController) -> String? { playlistTitle }
+
+    func itemThumbnailData(for csc: UICloudSharingController) -> Data? { thumbnail }
 
     func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: Error) {
         onFailure?()

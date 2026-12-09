@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: Use Generated Cover on an empty Plex playlist keeps the old photo (2026-12-08)
+
+- Evidence: iPad Pro M1 device round on `a4107f28`: after Use Generated Cover on an empty "ZZ Test…" Plex playlist,
+  the page kept the uploaded photo until a song was added, then showed the album art. Plex has no composite for an
+  empty playlist, so the page likely falls back to the cached artwork for that playlist.
+- Impact: cosmetic, only for empty Plex playlists.
+- Next step: check what `/library/metadata/{id}` returns for `thumb` and `composite` on an empty playlist after the
+  DELETE, and whether the artwork cache key changes with it.
+
 ## Suspected: Playlist parity follow-ups from review 4 (2026-12-08)
 
 - Evidence: review 4 of `feat/playlist-parity` (static review, timing not reproduced on CloudKit).
