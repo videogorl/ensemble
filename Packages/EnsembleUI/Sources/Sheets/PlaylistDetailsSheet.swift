@@ -151,7 +151,7 @@ struct PlaylistDetailsSheet: View {
         Task {
             let data = try? await load()
             let jpeg = await Task.detached {
-                data.flatMap { PlaylistCoverImage.jpeg(from: $0, maxPixelSize: 1024) }
+                data.flatMap { PlaylistCoverImage.squareJPEG(from: $0, side: 1024) }
             }.value
             if let jpeg { cover = .set(jpeg) }
             isPreparingCover = false

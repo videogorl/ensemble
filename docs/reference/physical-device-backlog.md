@@ -55,6 +55,9 @@ Participant saw the description, cover and order on the SE. Open:
 - Songs the SE added from Plex libraries the iPad does not have stay dimmed and are never downloaded; an
   owner/participant pair on the same libraries is needed to see a participant's song download.
 - Use Generated Cover on an empty Plex playlist left the old photo on the page until a song was added.
+- Owed: covers from Photos and Image Playground are now cropped to a centered 1024 px square (JPEG quality 0.7,
+  about 90 KB for a wallpaper-sized photo in a Mac script run of the same code). Pick a landscape photo in Edit
+  Details for a Shared Playlist and a Plex playlist; the preview, page and share header show it square.
 - Not run: Image Playground (needs Apple Intelligence), Apple Music Edit Details, Airplane Mode playback, view-only
   participant, an older build editing a title, the 16 Pro.
 

@@ -125,17 +125,24 @@ struct PlaylistCoverMosaic: View {
 }
 
 enum PlaylistCoverImage {
-    nonisolated static func jpeg(from data: Data, maxPixelSize: Int) -> Data? {
+    nonisolated static func squareJPEG(from data: Data, side: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            min(width, height) > 0
+        else { return nil }
         let options =
             [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceThumbnailMaxPixelSize: side * max(width, height) / min(width, height)
             ] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-        else { return nil }
-        return jpeg(image)
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        let length = min(image.width, image.height)
+        let square = CGRect(
+            x: (image.width - length) / 2, y: (image.height - length) / 2, width: length, height: length)
+        return image.cropping(to: square).flatMap(jpeg)
     }
 
     nonisolated static func jpeg(_ image: CGImage) -> Data? {
@@ -143,7 +150,7 @@ enum PlaylistCoverImage {
         guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
         else { return nil }
         CGImageDestinationAddImage(
-            destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+            destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
     }
 
@@ -152,7 +159,7 @@ enum PlaylistCoverImage {
         let side = 300
         if let url = deps.cloudPlaylistService.playlists.first(where: { $0.id == id })?.coverURL {
             let data = await Task.detached {
-                (try? Data(contentsOf: url)).flatMap { jpeg(from: $0, maxPixelSize: side) }
+                (try? Data(contentsOf: url)).flatMap { squareJPEG(from: $0, side: side) }
             }
                 .value
             return data.map { .set($0) } ?? .keep
