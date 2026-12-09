@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the hidden fallback AirPlay button is still in the accessibility tree (2026-12-09)
+
+- Evidence: with `showsFallbackButton` false, the Now Playing hierarchy from XCUITest (iPhone 17 Pro simulator,
+  iOS 27.0) and Device MCP both list a Button "AirPlay" (identifier `AirPlay`, 24x24) centered in the bar, besides
+  the pinned AirPlay slot. `AirPlayButton.swift` sets `accessibilityElementsHidden` on the host, and the caller adds
+  `.accessibilityHidden`; `develop` has the same code, so this predates the Now Playing redesign.
+- Impact: if VoiceOver also reaches it, users hear two AirPlay buttons, one invisible. Not yet checked with VoiceOver.
+- Next step: swipe through the Now Playing bar with VoiceOver on a device; if the invisible button is reachable,
+  remove the picker from the hierarchy while the fallback is hidden instead of hiding it.
+
 ## Confirmed: the tvOS build fails on `Image(platformImage:)` in `PlaylistArtwork.swift` (2026-12-09)
 
 - Evidence: `build_serial.py -scheme EnsembleTV -destination 'generic/platform=tvOS Simulator'` stops with "the compiler

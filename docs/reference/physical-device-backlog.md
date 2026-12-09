@@ -1840,3 +1840,24 @@ Messages with edit access. The SE got the Messages card, and Feed > Shared with 
 `SHARED_WITH_YOU: links=4 matched=1 invitations=1` is in the SE session log. Tapping it showed "Joining..." and opened
 the playlist ("Shared by Felicity Reif"); after the next load the card read "Felicity Reif" with no "Invitation". Owed:
 the Mac, Mail and pasted-link variants, and the owner stopping sharing.
+
+## Now Playing redesign: one bar, shared metrics, fixed waveform bars (`refactor/now-playing-design`, 2026-12-09)
+
+Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a device. Spec:
+`docs/reference/now-playing-design.md`. Owed on the SE with a Plex server signed in:
+
+- Controls, Queue, Lyrics and Info share edges, and the bar sits at the same height on every card; swipes between
+  cards and on the bar change cards, and dragging the waveform seeks without changing cards.
+- Bar: Queue (left) and Lyrics (right) toggle their cards; the Lyrics icon is filled only when lyrics exist; the
+  center capsule shows the pinned secondary actions from Settings and folds the rest into More Actions. From any card,
+  More Actions offers Save Queue as Playlist; on the Queue card, it also offers Clear Queue.
+- Waveform bars stay 2 pt wide in portrait and landscape; played bars use the accent color.
+- Title block: one tap opens Info, and its context menu offers Go to Artist and Go to Album.
+- `PlaybackDeviceAcceptanceUITests`: run both on the SE. On the iPhone 17 Pro simulator (iOS 27.0),
+  `testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom` passed. `testClearQueueKeepsCurrentTrackAndHistory`
+  opened the menu and tapped Clear Queue, then failed with "Cleared tracks remain: Lost Her Way Home". Neither the
+  queue logic nor the table's inputs changed on this branch, so Autoplay re-recommending a cleared song is the likely
+  cause (unconfirmed). On the SE, after Clear Queue with Autoplay on, check which section the leftover row is in.
+- External display (needs an AirPlay receiver or a display adapter): the mirrored Now Playing letterboxes at 4:3 and
+  follows the phone's card.
+- Glass fallback below iOS 26 (needs a device on iOS 18 or earlier): the bar and chips draw with materials.
