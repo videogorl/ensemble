@@ -29,7 +29,7 @@ extension CloudPlaylistSummary {
     var joinedStatusText: String? {
         guard !id.isOwned else { return nil }
         let count = PlaylistActionService.songCount(itemCount)
-        return ownerName.map { "From \($0) · \(count)" } ?? count
+        return ownerName.map { "Shared by \($0) · \(count)" } ?? count
     }
 }
 
