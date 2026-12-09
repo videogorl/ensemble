@@ -1,85 +1,80 @@
+#if !os(tvOS)
 import EnsembleCore
+import EnsembleDesignTokens
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
-public enum NowPlayingPanelPage: Int, CaseIterable {
-    case queue = 0
-    case controls = 1
-    case lyrics = 2
-    case info = 3
-
-    func isActive(currentPage: Int) -> Bool {
-        currentPage == rawValue
-    }
-
-    /// Keep the selected and neighboring cards rendered so `.page` swipes reveal
-    /// complete panels before SwiftUI commits the new selection at the midpoint.
-    func shouldRenderContent(currentPage: Int, isAlwaysVisible: Bool = false) -> Bool {
-        isAlwaysVisible || abs(currentPage - rawValue) <= 1
-    }
-
-    static func detailPage(for currentPage: Int) -> NowPlayingPanelPage {
-        if currentPage == NowPlayingPanelPage.info.rawValue {
-            return .info
-        }
-        if currentPage == NowPlayingPanelPage.lyrics.rawValue {
-            return .lyrics
-        }
-        return .queue
-    }
-}
-
-/// Horizontal paging carousel managing four cards: Queue, Controls, Lyrics, Info
-/// Opens to Controls by default
-public struct NowPlayingCarousel: View {
+struct NowPlayingCarousel: View {
+    @Bindable var viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
-    let viewModel: NowPlayingViewModel
-    @Binding var currentPage: Int
-    private let lyricsProjection: NowPlayingLyricsProjection
-    private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
 
-    public init(viewModel: NowPlayingViewModel, currentPage: Binding<Int>) {
-        self.viewModel = viewModel
-        self._currentPage = currentPage
-        self.lyricsProjection = viewModel.lyricsProjection
-    }
-
-    public var body: some View {
-        ZStack(alignment: .bottom) {
-            TabView(selection: $currentPage) {
-                ForEach(NowPlayingPanelPage.allCases, id: \.rawValue) { page in
-                    NowPlayingPanelCard(
-                        page: page,
-                        viewModel: viewModel,
-                        currentPage: $currentPage,
-                        isLowPowerMode: powerStateMonitor.isLowPowerMode
-                    )
-                    .tag(page.rawValue)
-                }
+    var body: some View {
+        GeometryReader { geometry in
+            let m = NowPlayingMetrics(paneWidth: geometry.size.width, height: geometry.size.height)
+            VStack(spacing: 0) {
+                pager(metrics: m)
+                NowPlayingPlaybackGroup(viewModel: viewModel)
+                    .padding(.vertical, m.playbackGroupPadding)
+                NowPlayingBar(viewModel: viewModel, navigation: viewModel.compactNavigation, onSwipe: page(by:))
             }
-            #if os(iOS)
-            .tabViewStyle(.page(indexDisplayMode: .never)) // Hide native page dots
-            #endif
-            .onChange(of: currentPage) { _ in
-                dependencies.foregroundWorkScheduler.recordInteraction()
-                handlePageChange()
-            }
-
-            // Fixed page indicator overlay — lyrics icon reflects availability
-            PageIndicator(
-                currentPage: $currentPage,
-                lyricsAvailable: lyricsProjection.lyricsState.isAvailable
-            )
-            .padding(.vertical, EnsembleScaffold.NowPlaying.PageIndicator.verticalPadding)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .environment(\.nowPlayingMetrics, m)
+        }
+        .onChange(of: viewModel.currentPage) {
+            dependencies.foregroundWorkScheduler.recordInteraction()
+            playPageChangeHaptic()
         }
     }
 
-    // MARK: - Helpers
-
-    private func handlePageChange() {
-        // Fire haptic feedback on page change
+    @ViewBuilder
+    private func pager(metrics m: NowPlayingMetrics) -> some View {
         #if os(iOS)
-        let generator = UIImpactFeedbackGenerator(style: .light)
-        generator.impactOccurred()
+        TabView(selection: $viewModel.currentPage) {
+            ForEach(NowPlayingPanelPage.allCases, id: \.rawValue) { pageContent($0, metrics: m).tag($0.rawValue) }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        #else
+        if let selected = NowPlayingPanelPage(rawValue: viewModel.currentPage) {
+            pageContent(selected, metrics: m)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func pageContent(_ page: NowPlayingPanelPage, metrics m: NowPlayingMetrics) -> some View {
+        if let card = page.card {
+            VStack(spacing: m.gap) {
+                NowPlayingCompactHeader(viewModel: viewModel)
+                NowPlayingDetailPanel(
+                    viewModel: viewModel,
+                    card: card,
+                    isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode
+                )
+                .presence(page.presence(currentPage: viewModel.currentPage))
+            }
+            .padding(.top, m.gap)
+            .frame(width: m.column)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            ControlsCard(viewModel: viewModel, navigation: viewModel.compactNavigation)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func page(by delta: Int) {
+        let target = min(max(viewModel.currentPage + delta, 0), NowPlayingPanelPage.allCases.count - 1)
+        guard target != viewModel.currentPage else { return }
+        withAnimation(.easeInOut(duration: EnsembleDesign.Animation.standardDuration)) {
+            viewModel.currentPage = target
+        }
+    }
+
+    private func playPageChangeHaptic() {
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         #endif
     }
 }
+#endif
