@@ -51,6 +51,9 @@ STAGED_RULES = [
      "Wait through an intent-named helper in EnsembleSupport/Sources/Timing (Debouncer), or add one there. Take "
      "`clock: any Clock<Duration>` with no default value; DependencyContainer passes `dependencies.clock` and tests "
      "pass `ImmediateClock()`. Prefer awaiting the event itself over any wait."),
+    ("three-dot-ellipsis", r'^(?!\s*//)(?!.*Logger\.)(?!.*EnsembleLogger)(?!.*AppLogger).*\.\.\."', PRODUCTION,
+     NOT_PRODUCTION,
+     'Write the ellipsis character in text people read: "Edit Details…", "Saving…". Three dots are not it.'),
 ]
 
 

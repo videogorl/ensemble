@@ -93,7 +93,7 @@ public struct PlaylistPickerSheet: View {
                     ZStack {
                         EnsembleDesign.Color.modalProgressScrim
                             .ignoresSafeArea()
-                        ProgressView("Updating playlist...")
+                        ProgressView("Updating playlist…")
                             .padding(TrackListLayoutMetrics.rowInterItemSpacing)
                             .ensembleMaterial(.sheet, cornerRadius: EnsembleDesign.Radius.control)
                     }
@@ -198,7 +198,7 @@ public struct PlaylistPickerSheet: View {
             if isLoading || noCompatibleSongs || sections.isEmpty {
                 Section {
                     if isLoading {
-                        ProgressView("Loading playlists...")
+                        ProgressView("Loading playlists…")
                     } else if noCompatibleSongs {
                         Text("None of these songs can be added to a playlist here.")
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
@@ -476,7 +476,7 @@ public struct PlaylistPickerSheet: View {
                 ToastPayload(
                     style: .error,
                     iconSystemName: "wifi.exclamationmark",
-                    title: "Unable to load playlists",
+                    title: "Couldn’t load playlists",
                     message: error.localizedDescription,
                     action: ToastAction(title: "Retry") {
                         Task { await loadPlaylists() }
@@ -571,7 +571,7 @@ public struct PlaylistPickerSheet: View {
                     ToastPayload(
                         style: .error,
                         iconSystemName: "xmark.octagon.fill",
-                        title: "Could not add to playlist",
+                        title: "Couldn’t add to playlist",
                         message: error.localizedDescription,
                         action: ToastAction(title: "Retry") {
                             addToPlaylist(playlist)
@@ -705,7 +705,7 @@ public struct PlaylistPickerSheet: View {
                 ToastPayload(
                     style: .error,
                     iconSystemName: "xmark.octagon.fill",
-                    title: "Could not create playlist",
+                    title: "Couldn’t create playlist",
                     message: error.localizedDescription,
                     action: ToastAction(title: "Retry") {
                         Task { await createPlaylist(named: name) }
