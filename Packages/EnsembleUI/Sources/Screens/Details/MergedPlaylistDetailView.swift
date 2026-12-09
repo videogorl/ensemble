@@ -150,7 +150,9 @@ public struct MergedPlaylistDetailView: View {
             Task { await viewModel.updateDisplayPlaylist(updated) }
         }
         .playlistDetailsEditing($detailsTarget, renameSource: renamePlaylist(_:to:))
-        .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
+        .alert(
+            "Delete “\(deleteTarget?.title ?? viewModel.displayPlaylist.title)”?", isPresented: $showDeleteConfirmation
+        ) {
             Button("Cancel", role: .cancel) {
                 deleteTarget = nil
             }
@@ -158,7 +160,9 @@ public struct MergedPlaylistDetailView: View {
                 deleteSelectedPlaylist()
             }
         } message: {
-            Text("This will permanently delete \"\(deleteTarget?.title ?? viewModel.displayPlaylist.title)\" from the selected source.")
+            Text(
+                "This will permanently delete “\(deleteTarget?.title ?? viewModel.displayPlaylist.title)” from the selected source."
+            )
         }
         .sheet(item: $editTarget) { playlist in
             PlaylistDetailView(

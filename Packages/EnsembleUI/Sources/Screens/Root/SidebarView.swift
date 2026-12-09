@@ -360,7 +360,9 @@ public struct SidebarView: View {
         }
             .sharedPlaylistEditing(deleting: $sharedDeleting, leaving: $sharedLeaving)
             .playlistDetailsEditing($playlistDetailsTarget, renameSource: renamePinnedPlaylist(_:to:))
-        .alert("Delete Playlist?", isPresented: Binding(
+            .alert(
+                playlistPendingDelete.map { "Delete “\($0.title)”?" } ?? "Delete Playlist?",
+                isPresented: Binding(
             get: { playlistPendingDelete != nil },
             set: { if !$0 { playlistPendingDelete = nil } }
         )) {

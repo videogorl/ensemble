@@ -231,7 +231,9 @@ public struct PlaylistsView: View {
                 }
             }
         )
-            .alert("Delete Playlist?", isPresented: Binding(
+        .alert(
+            playlistPendingSwipeDelete.map { "Delete “\($0.title)”?" } ?? "Delete Playlist?",
+            isPresented: Binding(
                 get: { playlistPendingSwipeDelete != nil },
                 set: { isPresented in
                     if !isPresented {
@@ -1001,7 +1003,7 @@ public struct PlaylistDetailView: View {
             }
         }
         .playlistDetailsEditing($detailsTarget) { _, title in renamePlaylist(to: title) }
-        .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
+        .alert("Delete “\(viewModel.playlist.title)”?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 guard !isDeletingPlaylist else { return }
