@@ -180,10 +180,7 @@ public struct MergedPlaylistDetailView: View {
     }
 
     private func setFavorite(_ isFavorite: Bool) {
-        let playlists = viewModel.displayPlaylist.playlists
-        Task {
-            await deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: playlists)
-        }
+        deps.mutationCoordinator.setRating(isFavorite ? .favorite : .unrated, for: viewModel.displayPlaylist.playlists)
     }
 
     private func renamePlaylist(_ playlist: Playlist, to newTitle: String) {

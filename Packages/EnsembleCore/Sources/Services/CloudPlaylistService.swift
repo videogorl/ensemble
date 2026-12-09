@@ -128,12 +128,18 @@ public final class CloudPlaylistService {
 
     public struct PersonalTarget: Equatable, Sendable {
         let id: CloudPlaylistID
-        let generation: Int
+        let account: String
     }
 
     public func personalTarget(_ id: CloudPlaylistID) -> PersonalTarget? {
-        guard let generation, editBlockedReason() == nil, playlists.contains(where: { $0.id == id }) else { return nil }
-        return PersonalTarget(id: id, generation: generation)
+        generation.flatMap { personalTarget(id, generation: $0) }
+    }
+
+    func personalTarget(_ id: CloudPlaylistID, generation: Int) -> PersonalTarget? {
+        guard editBlockedReason() == nil, playlists.contains(where: { $0.id == id }),
+            let account = account(generation: generation)
+        else { return nil }
+        return PersonalTarget(id: id, account: account)
     }
 
     private var personal: (generation: Int, entries: [String: SharedPlaylistPersonalEntry])?
@@ -147,24 +153,26 @@ public final class CloudPlaylistService {
         MediaRating(rating: shownPersonal[id.playlistRowID]?.rating ?? 0)
     }
 
-    func setRating(_ rating: MediaRating, for target: PersonalTarget) {
-        updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: target)
+    func setRating(_ rating: MediaRating, for target: PersonalTarget) async -> Bool {
+        await updatePersonal(SharedPlaylistPersonalEntry(rating: rating.storedRating, ratedAt: Date()), for: target)
     }
 
     func recordPlayed(_ target: PersonalTarget) {
-        updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: target)
+        Task { await updatePersonal(SharedPlaylistPersonalEntry(lastPlayed: Date()), for: target) }
     }
 
-    private func updatePersonal(_ entry: SharedPlaylistPersonalEntry, for target: PersonalTarget) {
-        guard editBlockedReason() == nil, let store, let cloudSync, store.isCurrent(generation: target.generation)
-        else { return }
+    private func updatePersonal(_ entry: SharedPlaylistPersonalEntry, for target: PersonalTarget) async -> Bool {
+        guard editBlockedReason() == nil, let cloudSync, let generation,
+            account(generation: generation) == target.account
+        else { return false }
         let change = [target.id.playlistRowID: entry]
-        adoptPersonal(change, generation: target.generation)
-        Task {
-            await cloudSync.settingsStore.mergeSharedPlaylistPersonal(change) {
-                store.isCurrent(generation: target.generation)
-            }
+        adoptPersonal(change, generation: generation)
+        guard await cloudSync.settingsStore.mergeSharedPlaylistPersonal(change, for: target.account) else {
+            if personal?.generation == generation { personal = nil }
+            await reloadPersonal()
+            return false
         }
+        return true
     }
 
     private func adoptPersonal(_ entries: [String: SharedPlaylistPersonalEntry], generation: Int) {
@@ -175,9 +183,15 @@ public final class CloudPlaylistService {
     private func reloadPersonal() async {
         guard let store, let cloudSync else { return }
         let generation = store.accountGeneration
-        guard let entries = await cloudSync.settingsStore.sharedPlaylistPersonal(),
-            store.isCurrent(generation: generation)
-        else { return }
+        var entries: [String: SharedPlaylistPersonalEntry]?
+        if let account = store.account(generation: generation) {
+            entries = await cloudSync.settingsStore.sharedPlaylistPersonal(for: account)
+        }
+        guard store.isCurrent(generation: generation) else { return }
+        guard let entries else {
+            if personal?.generation == generation { personal = nil }
+            return
+        }
         adoptPersonal(entries, generation: generation)
     }
 
@@ -294,6 +308,7 @@ public final class CloudPlaylistService {
         }
         if let cloudSync {
             Task { [weak self] in
+                await cloudSync.settingsStore.setPlaylistAccount { store.account(generation: store.accountGeneration) }
                 await cloudSync.setSharedPlaylistPersonalChangeHandler { await self?.reloadPersonal() }
                 await self?.reloadPersonal()
             }

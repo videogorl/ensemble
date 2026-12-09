@@ -3178,7 +3178,7 @@ extension PlaylistDetailViewModelTests {
         let merged = [favorite, unrated, apple]
 
         XCTAssertEqual(coordinator.rating(for: merged), .unrated, "Copies with different ratings share none")
-        await coordinator.setRating(.favorite, for: merged)
+        await coordinator.setRating(.favorite, for: merged).value
         XCTAssertEqual(coordinator.rating(for: merged), .favorite, "A copy that can't be rated doesn't count")
         var firstEvents = await first.eventsSnapshot()
         var secondEvents = await second.eventsSnapshot()
@@ -3186,7 +3186,7 @@ extension PlaylistDetailViewModelTests {
         XCTAssertEqual(secondEvents, [.rateCollection(ratingKey: "two", rating: 10)])
 
         center.dismissCurrent()
-        await coordinator.setRating(.unrated, for: merged)
+        await coordinator.setRating(.unrated, for: merged).value
         XCTAssertEqual(coordinator.rating(for: merged), .unrated)
         firstEvents = await first.eventsSnapshot()
         secondEvents = await second.eventsSnapshot()
@@ -3198,7 +3198,7 @@ extension PlaylistDetailViewModelTests {
 
         // One copy fails: it goes back, the other keeps its new rating, and the message says so.
         await second.setMutationError(PlexAPIError.httpError(statusCode: 403))
-        await coordinator.setRating(.favorite, for: merged)
+        await coordinator.setRating(.favorite, for: merged).value
         XCTAssertEqual(coordinator.rating(for: favorite), .favorite)
         XCTAssertEqual(coordinator.rating(for: unrated), .unrated)
         XCTAssertEqual(coordinator.rating(for: merged), .unrated)
@@ -3207,7 +3207,7 @@ extension PlaylistDetailViewModelTests {
         // With merging off, only that playlist changes.
         await second.setMutationError(nil)
         let before = await second.eventsSnapshot()
-        await coordinator.setRating(.disliked, for: [favorite])
+        await coordinator.setRating(.disliked, for: [favorite]).value
         XCTAssertEqual(coordinator.rating(for: favorite), .disliked)
         secondEvents = await second.eventsSnapshot()
         XCTAssertEqual(secondEvents, before)

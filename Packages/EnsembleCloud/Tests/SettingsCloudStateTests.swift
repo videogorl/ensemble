@@ -1,4 +1,5 @@
 import EnsembleDomain
+import os
 import XCTest
 @testable import EnsembleCloud
 
@@ -188,7 +189,9 @@ final class SettingsCloudStateTests: XCTestCase {
         var state = SettingsCloudState()
         XCTAssertTrue(state.saveLocal(value, for: name))
 
-        XCTAssertFalse(state.adoptPersonalOwner("A"), "values saved before an owner was known are claimed")
+        XCTAssertTrue(state.adoptPersonalOwner("A"), "values without a known owner are never claimed")
+        XCTAssertNil(state.value(for: name))
+        XCTAssertTrue(state.saveLocal(value, for: name))
         XCTAssertFalse(state.adoptPersonalOwner("A"))
         XCTAssertEqual(state.value(for: name), value)
 
@@ -247,5 +250,39 @@ final class SettingsCloudStoreTests: XCTestCase {
         XCTAssertEqual(reopenedPayload, saved)
         XCTAssertTrue(reopenedHasRecord)
         XCTAssertFalse(reopenedHasServerRecord, "a queued edit is not a migrated record")
+    }
+
+    func testPersonalValuesAreReadAndWrittenOnlyWhenBothStoresConfirmTheSameAccount() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let name = SettingsCloudRecord.sharedPlaylistPersonalName
+        let rating = ["a": SharedPlaylistPersonalEntry(rating: 10, ratedAt: Date(timeIntervalSince1970: 2_000))]
+        let playlistAccount = OSAllocatedUnfairLock<String?>(initialState: "B")
+        let store = SettingsCloudStore(directory: directory, isEnabled: false)
+        await store.setPlaylistAccount { playlistAccount.withLock { $0 } }
+
+        await store.adoptAccount("A")
+        for account in ["A", "B"] {
+            let read = await store.sharedPlaylistPersonal(for: account)
+            let wrote = await store.mergeSharedPlaylistPersonal(rating, for: account)
+            XCTAssertNil(read, account)
+            XCTAssertFalse(wrote, account)
+        }
+        let unwritten = await store.value(for: name)
+        XCTAssertNil(unwritten)
+
+        playlistAccount.withLock { $0 = "A" }
+        let wrote = await store.mergeSharedPlaylistPersonal(rating, for: "A")
+        let read = await store.sharedPlaylistPersonal(for: "A")
+        XCTAssertTrue(wrote)
+        XCTAssertEqual(read, rating)
+
+        let relaunched = SettingsCloudStore(directory: directory, isEnabled: false)
+        await relaunched.setPlaylistAccount { "A" }
+        let beforeCheck = await relaunched.sharedPlaylistPersonal(for: "A")
+        XCTAssertNil(beforeCheck, "an owner read from disk is unconfirmed until this launch's check")
+        await relaunched.adoptAccount("A")
+        let afterCheck = await relaunched.sharedPlaylistPersonal(for: "A")
+        XCTAssertEqual(afterCheck, rating)
     }
 }

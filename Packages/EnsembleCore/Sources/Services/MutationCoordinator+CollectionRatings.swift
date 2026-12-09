@@ -72,13 +72,22 @@ extension MutationCoordinator {
 
     /// Rates every copy of a merged playlist that can be rated, then shows one result.
     /// A copy that fails goes back to its saved rating, and the others keep the new one.
-    public func setRating(_ newRating: MediaRating, for playlists: [Playlist]) async {
+    @discardableResult
+    public func setRating(_ newRating: MediaRating, for playlists: [Playlist]) -> Task<Void, Never> {
         let previous = rating(for: playlists)
         // A copy that already has this rating keeps its exact value, such as 9.
         let changing = playlists.filter { ratingAvailability(for: $0).isAvailable && rating(for: $0) != newRating }
         let saves = changing.map { playlist in
-            Task { try await self.setRating(newRating, for: playlist, showsResult: false) }
+            let target = personalTarget(for: playlist)
+            return Task { try await self.setRating(newRating, for: playlist, target: target, showsResult: false) }
         }
+        return Task { await showResult(of: saves, changing: changing, from: previous, to: newRating) }
+    }
+
+    private func showResult(
+        of saves: [Task<MutationOutcome, Error>], changing: [Playlist], from previous: MediaRating,
+        to newRating: MediaRating
+    ) async {
         var outcomes: [MutationOutcome] = []
         var failure: Error?
         var isSuperseded = false
@@ -118,20 +127,26 @@ extension MutationCoordinator {
 
     @discardableResult
     public func setRating(_ rating: MediaRating, for playlist: Playlist) async throws -> MutationOutcome {
-        try await setRating(rating, for: playlist, showsResult: true)
+        try await setRating(rating, for: playlist, target: personalTarget(for: playlist), showsResult: true)
+    }
+
+    private func personalTarget(for playlist: Playlist) -> CloudPlaylistService.PersonalTarget? {
+        playlist.cloudPlaylistID.flatMap { cloudPlaylistService?.personalTarget($0) }
     }
 
     private func setRating(
         _ rating: MediaRating,
         for playlist: Playlist,
+        target: CloudPlaylistService.PersonalTarget?,
         showsResult: Bool
     ) async throws -> MutationOutcome {
         if let id = playlist.cloudPlaylistID, let cloudPlaylistService {
-            guard let target = cloudPlaylistService.personalTarget(id) else {
-                throw CloudPlaylistServiceError.couldNotConfirm
-            }
             let previous = cloudPlaylistService.rating(id)
-            cloudPlaylistService.setRating(rating, for: target)
+            guard let target, await cloudPlaylistService.setRating(rating, for: target) else {
+                let error = CloudPlaylistServiceError.couldNotConfirm
+                if showsResult { toastCenter.show(ratingFailureToast(itemID: playlist.sourceScopedID, error: error)) }
+                throw error
+            }
             if showsResult {
                 toastCenter.show(
                     ratingResultToast(

@@ -173,7 +173,7 @@ struct SettingsCloudState: Codable, Equatable {
 
     mutating func adoptPersonalOwner(_ user: String?) -> Bool {
         defer { personalOwner = user }
-        guard let owner = personalOwner, owner != user else { return false }
+        guard personalOwner != user else { return false }
         return forgetAccountValues()
     }
 }

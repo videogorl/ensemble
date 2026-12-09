@@ -973,8 +973,7 @@ public final class NowPlayingViewModel {
             let origins = sharedPlaylistOrigins(model.playlistID, rows: zip(tracks, rowIDs).map { ($0, $1) })
             let context = PlaybackStartContext(
                 playlistOrigins: origins,
-                sharedPlaylist: CloudPlaylistService.PersonalTarget(
-                    id: model.playlistID, generation: request.generation))
+                sharedPlaylist: model.service.personalTarget(model.playlistID, generation: request.generation))
             switch action {
             case .playNext, .playLast:
                 let additions = request.recordName == nil ? tracks : [selected]

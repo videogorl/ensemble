@@ -316,7 +316,7 @@ public struct TrackRowInteractionModel {
             rating: rating(of:),
             availability: { $0.ratingAvailability(for: $1, current: $2) },
             chooseCopy: { title, copies, action in onSelectMutationSource?(title, copies, nil, action) },
-            setRating: onSetRating
+            setRating: { track, rating in Task { await onSetRating(track, rating) } }
         )
     }
 
