@@ -104,7 +104,9 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         assertOffersRemoveFromPlaylist(in: "queue row menu")
         dismissMenu()
 
-        app.swipeLeft()
+        let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
+        queueButton.tap()
+        XCTAssertTrue(waitUntil { !queueButton.isSelected }, "Controls were not selected")
         let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
         XCTAssertTrue(overflow.waitForExistence(timeout: 10), "Controls overflow not found")
         overflow.tap()
@@ -216,19 +218,16 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
 
     private func openQueue(currentTrack: String) {
         openNowPlaying(currentTrack: currentTrack)
-        app.swipeRight()
-        XCTAssertTrue(app.cells["Queue"].firstMatch.waitForExistence(timeout: 5)
-            || app.staticTexts["Queue"].firstMatch.waitForExistence(timeout: 5))
+        let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
+        XCTAssertTrue(queueButton.waitForExistence(timeout: 5), "Queue button not found")
+        if !queueButton.isSelected { queueButton.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["nowPlaying.queue.table"].firstMatch.waitForExistence(timeout: 5))
     }
 
     private func openQueueMenu() {
-        // The playlist page's More button stays in the hierarchy behind the sheet.
-        XCTAssertTrue(waitUntil(timeout: 5) { self.visibleMoreButton() != nil })
-        visibleMoreButton()?.tap()
-    }
-
-    private func visibleMoreButton() -> XCUIElement? {
-        app.buttons.matching(NSPredicate(format: "label == 'More'")).allElementsBoundByIndex.last(where: \.isHittable)
+        let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
+        XCTAssertTrue(overflow.waitForExistence(timeout: 5), "Overflow button not found")
+        overflow.tap()
     }
 
     private func closeNowPlaying() {
