@@ -3,6 +3,10 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
+#if canImport(AppKit)
+import AppKit
+#endif
+
 public struct PlaylistPickerSheet: View {
     let nowPlayingVM: NowPlayingViewModel
     let tracks: [Track]
@@ -119,7 +123,7 @@ public struct PlaylistPickerSheet: View {
             minHeight: 520
         ) {
             VStack(spacing: EnsembleDesign.Spacing.none) {
-                macOSSearchField
+                MacSearchField(text: $searchText, prompt: "Find or create playlist")
                     .padding(.horizontal, EnsembleDesign.Spacing.xl)
                     .padding(.vertical, EnsembleDesign.Spacing.md)
 
@@ -135,25 +139,6 @@ public struct PlaylistPickerSheet: View {
         }
     }
 
-    private var macOSSearchField: some View {
-        HStack(spacing: EnsembleDesign.Spacing.sm) {
-            Image(systemName: EnsembleDesign.Icon.search)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-
-            TextField("Find or create playlist", text: $searchText)
-                .textFieldStyle(.plain)
-        }
-        .padding(.horizontal, EnsembleDesign.Spacing.md)
-        .padding(.vertical, EnsembleDesign.Spacing.sm)
-        .background(
-            Capsule()
-                .fill(EnsembleDesign.Material.Role.sheet.fallbackBackgroundColor)
-        )
-        .overlay(
-            Capsule()
-                .stroke(EnsembleDesign.Color.divider.opacity(0.7), lineWidth: 1)
-        )
-    }
     #endif
 
     private var listContent: some View {
@@ -760,3 +745,45 @@ private struct PlaylistPickerRowLabel<Artwork: View>: View {
         }
     }
 }
+
+#if os(macOS)
+private struct MacSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = prompt
+        field.delegate = context.coordinator
+        field.sendsWholeSearchString = false
+        field.sendsSearchStringImmediately = true
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSSearchField, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? field.fittingSize.width, height: field.fittingSize.height)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField else { return }
+            text.wrappedValue = field.stringValue
+        }
+    }
+}
+#endif
