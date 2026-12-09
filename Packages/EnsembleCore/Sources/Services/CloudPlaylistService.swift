@@ -430,6 +430,11 @@ public final class CloudPlaylistService {
         }
         do {
             try await store.checkAccount(generation: generation)
+            if let cloudSync, store.account(generation: generation) != nil,
+                await !cloudSync.settingsStore.isAccountConfirmed
+            {
+                Task { await cloudSync.refresh(force: true) }
+            }
             allowCachePublication()
             await reload()
             guard canRequest, visibleList != nil, !isSignedOut else { return }

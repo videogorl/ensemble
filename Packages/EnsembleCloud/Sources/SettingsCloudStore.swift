@@ -68,6 +68,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         playlistAccount = account
     }
 
+    public var isAccountConfirmed: Bool { confirmedOwner != nil }
+
     private func isPersonalAccount(_ account: String?) -> Bool {
         guard let account, account == confirmedOwner else { return false }
         return account == playlistAccount?()
