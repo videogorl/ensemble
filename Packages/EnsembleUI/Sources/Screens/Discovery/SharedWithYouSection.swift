@@ -81,7 +81,7 @@ private struct SharedPlaylistInvitationCard: View {
             }
             .buttonStyle(.plain)
             .disabled(isJoining)
-            .accessibilityHint(isJoining ? "" : "Joins this Shared Playlist")
+            .accessibilityHint("Joins this Shared Playlist")
         } else {
             content(subtitle: "Open in Messages to join")
         }

@@ -61,20 +61,25 @@ extension MutationCoordinator {
             return true
         } catch {
             let zone = id.scopedZoneName
-            if let renamed = details.title,
+            if let renamed = details.title {
                 let saved = await settledOutcome(
-                    error, service, { service.playlists.first { $0.id == id }?.title == renamed })
-            {
-                if saved {
+                    error, service,
+                    landed: { service.playlists.first { $0.id == id }?.title == renamed }
+                )
+                if saved == true {
                     syncCoordinator.renameLastPlaylistTarget(
-                        id: id.playlistRowID, sourceCompositeKey: nil, title: renamed)
+                        id: id.playlistRowID, sourceCompositeKey: nil, title: renamed
+                    )
                     show(.success, CloudIcon.success, "Saved \(renamed)", key: "cloud-details-\(zone)")
                     return true
                 }
-                show(
-                    .error, CloudIcon.failure, "Couldn’t save \(title)", "Try again.",
-                    key: "cloud-details-error-\(zone)")
-                return false
+                if saved == false {
+                    show(
+                        .error, CloudIcon.failure, "Couldn’t save \(title)", "Try again.",
+                        key: "cloud-details-error-\(zone)"
+                    )
+                    return false
+                }
             }
             showCloudFailure("Couldn’t save playlist details", error, playlist: id, key: "cloud-details-error-\(zone)")
             return false
@@ -116,11 +121,14 @@ extension MutationCoordinator {
             show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
             return true
         } catch {
-            if let gone = await settledOutcome(error, service, { !service.playlists.contains { $0.id == id } }) {
-                if gone {
-                    show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
-                    return true
-                }
+            let deleted = await settledOutcome(
+                error, service, landed: { !service.playlists.contains { $0.id == id } }
+            )
+            if deleted == true {
+                show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
+                return true
+            }
+            if deleted == false {
                 show(
                     .error, CloudIcon.failure, "Couldn’t delete \(title)", "It is still in iCloud. Try again.",
                     key: "cloud-delete-error-\(zone)")
@@ -141,11 +149,14 @@ extension MutationCoordinator {
             show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
             return true
         } catch {
-            if let gone = await settledOutcome(error, service, { !service.playlists.contains { $0.id == id } }) {
-                if gone {
-                    show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
-                    return true
-                }
+            let left = await settledOutcome(
+                error, service, landed: { !service.playlists.contains { $0.id == id } }
+            )
+            if left == true {
+                show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
+                return true
+            }
+            if left == false {
                 show(
                     .error, CloudIcon.failure, "Couldn’t leave \(title)", "You are still in it. Try again.",
                     key: "cloud-leave-error-\(zone)")
@@ -157,7 +168,7 @@ extension MutationCoordinator {
     }
 
     private func settledOutcome(
-        _ error: Error, _ service: CloudPlaylistService, _ landed: () -> Bool
+        _ error: Error, _ service: CloudPlaylistService, landed: () -> Bool
     ) async -> Bool? {
         guard (error as? CloudPlaylistServiceError) == .couldNotConfirm else { return nil }
         await service.refresh(.unconfirmedEdit)
