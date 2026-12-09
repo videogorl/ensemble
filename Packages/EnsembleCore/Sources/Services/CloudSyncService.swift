@@ -272,8 +272,8 @@ public actor CloudSyncService {
     }
 
     /// Records whose sync switch is off must not upload their queued edits.
-    public func setSendFilter(_ filter: @escaping @Sendable (String) async -> Bool) async {
-        await settingsStore.setSendFilter(filter)
+    public func setSyncFilter(_ filter: @escaping @Sendable (String) async -> Bool) async {
+        await settingsStore.setSyncFilter(filter)
     }
 
     // MARK: - Profile Sync

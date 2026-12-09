@@ -23,7 +23,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     private var state = SettingsCloudState()
     private var engine: CKSyncEngine?
     private var changeHandler: (@Sendable (Set<String>) async -> Void)?
-    private var sendFilter: (@Sendable (String) async -> Bool)?
+    private var syncFilter: (@Sendable (String) async -> Bool)?
     private var zoneHandlers: [CKRecordZone.ID: any CloudZoneHandler] = [:]
     private var accountEpoch = 0
     private var confirmedOwner: String?
@@ -60,10 +60,8 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         changeHandler = handler
     }
 
-    /// Decides at send time whether a record may go out. A record it rejects
-    /// loses its unsent edit, so a switched-off feature never uploads.
-    public func setSendFilter(_ filter: @escaping @Sendable (String) async -> Bool) {
-        sendFilter = filter
+    public func setSyncFilter(_ filter: @escaping @Sendable (String) async -> Bool) {
+        syncFilter = filter
     }
 
     public func setPlaylistAccount(_ account: @escaping @Sendable () -> String?) {
@@ -296,12 +294,13 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
         } catch let error as CKError where error.code == .zoneNotFound {
             results = [:] // Nothing migrated yet; the first save creates the zone.
         }
+        let receivesPersonal = await receivesPersonal()
         guard epoch == accountEpoch else {
             EnsembleCloudLogger.info("Settings cloud: discarded a zone read that finished after an account change")
             return
         }
         var changed = Set<String>()
-        for case let (id, .success(record)) in results where receive(record) {
+        for case let (id, .success(record)) in results where receive(record, receivesPersonal: receivesPersonal) {
             changed.insert(id.recordName)
         }
         persist()
@@ -396,8 +395,9 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 )
             }
             var changed = Set<String>()
+            let receivesPersonal = await receivesPersonal()
             for modification in changes.modifications where modification.record.recordID.zoneID == Self.zoneID {
-                if receive(modification.record) {
+                if receive(modification.record, receivesPersonal: receivesPersonal) {
                     changed.insert(modification.record.recordID.recordName)
                 }
             }
@@ -425,8 +425,11 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 let name = record.recordID.recordName
                 state.confirmSaved(decode(record).value, systemFields: CloudKitSupport.systemFields(of: record), for: name)
             }
+            let receivesPersonal = await receivesPersonal()
             for failure in sent.failedRecordSaves where failure.record.recordID.zoneID == Self.zoneID {
-                if handleFailedSave(failure.record, error: failure.error, engine: syncEngine) {
+                if handleFailedSave(
+                    failure.record, error: failure.error, receivesPersonal: receivesPersonal, engine: syncEngine)
+                {
                     changed.insert(failure.record.recordID.recordName)
                 }
             }
@@ -469,7 +472,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
                 continue
             }
             let name = id.recordName
-            if let sendFilter, !(await sendFilter(name)) {
+            if let syncFilter, !(await syncFilter(name)) {
                 EnsembleCloudLogger.info("Settings cloud: dropped the unsent \(name) edit because its sync switch is off")
                 state.pending.remove(name)
                 persist()
@@ -517,9 +520,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     /// Returns true when the local value changed.
-    private func receive(_ record: CKRecord) -> Bool {
+    private func receivesPersonal() async -> Bool {
+        guard confirmedOwner != nil else { return false }
+        return await syncFilter?(SettingsCloudRecord.sharedPlaylistPersonalName) ?? true
+    }
+
+    private func receive(_ record: CKRecord, receivesPersonal: Bool) -> Bool {
         let name = record.recordID.recordName
-        guard confirmedOwner != nil || name != SettingsCloudRecord.sharedPlaylistPersonalName else { return false }
+        guard receivesPersonal || name != SettingsCloudRecord.sharedPlaylistPersonalName else { return false }
         let decoded = decode(record)
         let changed = state.receive(
             decoded.value,
@@ -595,12 +603,14 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     }
 
     /// Returns true when a conflict merge changed the local value.
-    private func handleFailedSave(_ record: CKRecord, error: CKError, engine: CKSyncEngine) -> Bool {
+    private func handleFailedSave(
+        _ record: CKRecord, error: CKError, receivesPersonal: Bool, engine: CKSyncEngine
+    ) -> Bool {
         let name = record.recordID.recordName
         switch error.code {
         case .serverRecordChanged:
             guard let serverRecord = error.serverRecord else { return false }
-            let changed = receive(serverRecord)
+            let changed = receive(serverRecord, receivesPersonal: receivesPersonal)
             EnsembleCloudLogger.info("Settings cloud: merged conflict on \(name), resend=\(state.pending.contains(name))")
             requeuePending(on: engine)
             return changed
