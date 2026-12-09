@@ -206,6 +206,11 @@ public final class CloudPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         await loadTracks()
     }
 
+    public func retry() async {
+        await service.refresh(.pullToRefresh)
+        await loadTracks()
+    }
+
     public func disappeared() {
         pageID = nil
         subscriptions.removeAll()

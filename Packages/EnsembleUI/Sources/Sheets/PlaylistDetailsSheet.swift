@@ -242,12 +242,12 @@ private struct PlaylistDetailsEditing: ViewModifier {
                 updatePinnedTitle(playlist, edit)
                 result = ToastPayload(
                     style: .warning, iconSystemName: "exclamationmark.triangle.fill",
-                    title: "Could not change the cover of \(name)",
+                    title: "Couldn’t change the cover of \(name)",
                     message: "Your other changes were saved. Edit Details again to retry the cover.", dedupeKey: key
                 )
             } catch {
                 result = ToastPayload(
-                    style: .error, iconSystemName: "xmark.octagon.fill", title: "Could not save \(playlist.title)",
+                    style: .error, iconSystemName: "xmark.octagon.fill", title: "Couldn’t save \(playlist.title)",
                     message: error.localizedDescription, dedupeKey: key
                 )
             }

@@ -30,13 +30,13 @@ extension DependencyContainer {
             }
             return
         case .notASharedPlaylist:
-            message = "This link isn't for an Ensemble Shared Playlist."
+            message = "This link isn’t for an Ensemble Shared Playlist."
         case .syncOff, .cloudUnavailable:
             message = "Turn on iCloud Sync to join Shared Playlists."
         case .signedOut:
             message = "Sign in to iCloud to join Shared Playlists."
         case .retryable:
-            message = "Couldn't join \(playlistName)."
+            message = "Couldn’t join \(playlistName)."
             detail = "Check your connection and open the link again."
         case .noLongerShared:
             message = "This playlist is no longer shared."

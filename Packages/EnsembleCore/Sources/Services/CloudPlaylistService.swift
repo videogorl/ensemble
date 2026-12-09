@@ -91,6 +91,7 @@ public final class CloudPlaylistService {
     public func account(generation: Int) -> String? { store?.account(generation: generation) }
 
     public var isRefreshing: Bool { refreshTask != nil }
+    public private(set) var lastRefreshReadCloud = false
     /// Advances each time the saved copy is reread. An open page reloads on it, because another
     /// device can change a playlist's songs without changing its title or count.
     public private(set) var revision = 0
@@ -118,6 +119,14 @@ public final class CloudPlaylistService {
         if playlist?.isNewerSchema == true { return "Update Ensemble to edit this Shared Playlist." }
         if let id, isViewOnly(id) { return Self.viewOnlyMessage }
         return nil
+    }
+
+    public var unreadableReason: String? {
+        switch availability {
+        case .syncOff: return "Turn on iCloud Sync to open Shared Playlists."
+        case .unavailable: return "Shared Playlists need iCloud and a connection."
+        case .available: return isSignedOut ? "Sign in to iCloud to open Shared Playlists." : nil
+        }
     }
 
     /// The Shared Playlists shown now as display rows. Take them together with `generation`.
@@ -423,6 +432,7 @@ public final class CloudPlaylistService {
     private var canRequest: Bool { availability == .available && !isBackingOff }
 
     private func performRefresh(_ reason: RefreshReason, store: CloudPlaylistStore, generation: Int) async {
+        lastRefreshReadCloud = false
         EnsembleLogger.info("Shared playlists: refresh reason=\(reason.rawValue) availability=\(String(describing: availability))")
         guard canRequest else {
             await reload()
@@ -440,6 +450,7 @@ public final class CloudPlaylistService {
             guard canRequest, visibleList != nil, !isSignedOut else { return }
             pass?.fetching = true
             let summary = try await store.fetch()
+            lastRefreshReadCloud = true
             EnsembleLogger.info(
                 "Shared playlists: fetch done reason=\(reason.rawValue) pages=\(summary.databasePages) "
                     + "zonesRead=\(summary.zonesRead) records=\(summary.recordsRead) stuck=\(summary.stuckZones)"

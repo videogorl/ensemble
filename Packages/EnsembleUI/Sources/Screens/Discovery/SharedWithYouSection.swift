@@ -59,25 +59,37 @@ struct SharedWithYouSection: View {
 
 private struct SharedPlaylistInvitationCard: View {
     let invitation: SharedPlaylistInvitation
+    @State private var isJoining = false
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     var body: some View {
         if invitation.isAccepted {
             navigationCoordinator.routeLink(to: .cloudPlaylist(id: invitation.playlistID)) {
-                content(subtitle: invitation.ownerName)
+                content(subtitle: songCount)
             }
             .buttonStyle(.plain)
-        } else {
+        } else if let metadata = invitation.metadata {
             Button {
-                guard let metadata = invitation.metadata else { return }
-                Task { await deps.joinSharedPlaylist(metadata) }
+                isJoining = true
+                Task {
+                    await deps.joinSharedPlaylist(metadata)
+                    isJoining = false
+                }
             } label: {
-                content(subtitle: "Invitation")
+                content(subtitle: isJoining ? "Joining…" : "Join")
             }
             .buttonStyle(.plain)
+            .disabled(isJoining)
             .accessibilityHint("Joins this Shared Playlist")
+        } else {
+            content(subtitle: "Open in Messages to join")
         }
+    }
+
+    private var songCount: String? {
+        deps.cloudPlaylistService.playlists.first { $0.id == invitation.playlistID }
+            .map { PlaylistActionService.songCount($0.itemCount) }
     }
 
     private func content(subtitle: String?) -> some View {

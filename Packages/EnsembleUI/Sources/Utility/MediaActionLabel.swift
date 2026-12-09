@@ -33,11 +33,13 @@ struct MediaActionLabel: View {
         case shareEnsembleLink
         case shareLink
         case shareAudioFile
+        case sharePlaylist(isActive: Bool)
         case removeFromPlaylist(named: String? = nil)
         case removeFromQueue
         case deleteTrack
         case deleteAlbum
         case deletePlaylist
+        case leavePlaylist
     }
 
     let kind: Kind
@@ -106,6 +108,8 @@ struct MediaActionLabel: View {
             return "Share Link…"
         case .shareAudioFile:
             return "Share Audio File…"
+        case .sharePlaylist(let isActive):
+            return isActive ? "Manage Sharing…" : "Share Playlist…"
         case .removeFromPlaylist(let name):
             return Self.removeFromPlaylistTitle(named: name)
         case .removeFromQueue:
@@ -116,6 +120,8 @@ struct MediaActionLabel: View {
             return "Delete Album"
         case .deletePlaylist:
             return "Delete Playlist"
+        case .leavePlaylist:
+            return "Leave"
         }
     }
 
@@ -172,12 +178,16 @@ struct MediaActionLabel: View {
             return EnsembleDesign.Icon.shareLink
         case .shareAudioFile:
             return EnsembleDesign.Icon.shareAudioFile
+        case .sharePlaylist(let isActive):
+            return isActive ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus"
         case .removeFromPlaylist:
             return EnsembleDesign.Icon.removeFromPlaylist
         case .removeFromQueue:
             return EnsembleDesign.Icon.removeCircle
         case .deleteTrack, .deleteAlbum, .deletePlaylist:
             return EnsembleDesign.Icon.delete
+        case .leavePlaylist:
+            return "rectangle.portrait.and.arrow.right"
         }
     }
 }

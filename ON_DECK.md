@@ -167,7 +167,12 @@ Evidence: PlaylistActionSheets.swift:61-74 still offers separate Plex and Shared
 
 ## Confirmed: playlist critique findings left for later (2026-12-04)
 
-Evidence: the iPhone SE/iPad critique left P3 findings F21-F27 and partial F13/F15; see physical-device-backlog.md. Impact: polish only. Next: choose remaining items and rerun the critique.
+Evidence: the iPhone SE/iPad critique left P3 findings F21-F27 and partial F13/F15; see physical-device-backlog.md.
+F13, F21, F22, F23, F25 and F26 are done on `polish/playlist-critique`; F24 (iPad/Mac reorder editor) and F27
+(sort data) are still unchecked, and F15 (Undo for a source playlist's song removal) was assessed and not built:
+the Plex connector's playlist edit has only remove and move operations, so putting a song back needs an add, a
+refetch to learn its new item identifier and a move, and Apple Music can only append. Impact: polish only.
+Next: decide whether F15 earns that work, then check F24 and F27.
 
 ## Suspected: the New Shared Playlist name prompt can lose a typed character (2026-12-04)
 

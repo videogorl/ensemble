@@ -14,6 +14,7 @@ struct CloudPlaylistDetailView: View {
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var itemsEdit: ItemsEdit?
+    @State private var isRetrying = false
     @Environment(DependencyContainer.self) private var deps
 
     private struct ItemsEdit {
@@ -57,9 +58,27 @@ struct CloudPlaylistDetailView: View {
     private var content: some View {
         if viewModel.state == .failed {
             EnsembleStateScaffold(
-                kind: .error, title: "Couldn't Load Playlist",
-                message: "This Shared Playlist isn't available right now."
-            )
+                kind: .error, title: "Couldn’t Load Playlist",
+                message: viewModel.service.unreadableReason
+                    ?? "It isn’t saved on this device yet, or it is no longer shared with you."
+            ) {
+                Button {
+                    isRetrying = true
+                    Task {
+                        await viewModel.retry()
+                        isRetrying = false
+                    }
+                } label: {
+                    if isRetrying {
+                        ProgressView()
+                    } else {
+                        EnsembleStateActionLabel("Retry", systemImage: EnsembleDesign.Icon.retry)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(isRetrying)
+                .accessibilityIdentifier("cloudPlaylist.detail.retry")
+            }
             .accessibilityIdentifier("cloudPlaylist.detail.failed")
         } else if let itemsEdit {
             PlaylistItemsEditor(

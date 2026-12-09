@@ -231,7 +231,9 @@ public struct PlaylistsView: View {
                 }
             }
         )
-            .alert("Delete Playlist?", isPresented: Binding(
+        .alert(
+            playlistPendingSwipeDelete.map { "Delete “\($0.title)”?" } ?? "Delete Playlist?",
+            isPresented: Binding(
                 get: { playlistPendingSwipeDelete != nil },
                 set: { isPresented in
                     if !isPresented {
@@ -420,7 +422,7 @@ public struct PlaylistsView: View {
         let creatingToast = ToastPayload(
             style: .info,
             iconSystemName: EnsembleDesign.Icon.sharedPlaylist,
-            title: "Creating \(title)...",
+            title: "Creating \(title)…",
             isPersistent: true,
             dedupeKey: "cloud-create-pending-\(title.lowercased())",
             showsActivityIndicator: true
@@ -444,7 +446,7 @@ public struct PlaylistsView: View {
         let creatingToast = ToastPayload(
             style: .info,
             iconSystemName: EnsembleDesign.Icon.addCircleOutline,
-            title: "Creating \(title)...",
+            title: "Creating \(title)…",
             isPersistent: true,
             dedupeKey: "playlist-create-pending-\(title.lowercased())",
             showsActivityIndicator: true
@@ -576,7 +578,7 @@ public struct PlaylistsView: View {
             chipStyle: chipStyle(for: dp),
             onTap: isPendingCreation ? nil : onOpen,
             isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText,
+            statusText: isPendingCreation ? "Creating…" : sharedTarget?.summary.joinedStatusText,
             showsKindGlyph: viewModel.filterOptions.groupBy != .type
         )
         .contextMenu {
@@ -1001,7 +1003,7 @@ public struct PlaylistDetailView: View {
             }
         }
         .playlistDetailsEditing($detailsTarget) { _, title in renamePlaylist(to: title) }
-        .alert("Delete Playlist?", isPresented: $showDeleteConfirmation) {
+        .alert("Delete “\(viewModel.playlist.title)”?", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
                 guard !isDeletingPlaylist else { return }
