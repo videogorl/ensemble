@@ -1400,7 +1400,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertTrue(model.hasContextMenu(for: track))
     }
 
-    func testRatingButtonsToggleAndFollowSourceSupport() async throws {
+    @MainActor func testRatingButtonsToggleAndFollowSourceSupport() async throws {
         func plex(_ id: String, rating: Int) -> Track {
             Track(id: id, key: "/tracks/\(id)", title: "Song", rating: rating, sourceCompositeKey: "plex:account:server:lib")
         }
