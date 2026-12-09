@@ -31,12 +31,16 @@ extension MutationCoordinator {
                 }
                 return id
             case .rejected:
-                show(.error, CloudIcon.failure, "Could not create playlist", "iCloud didn’t accept the playlist.", key: "cloud-create-error")
+                show(
+                    .error, CloudIcon.failure, "Couldn’t create playlist", "iCloud didn’t accept the playlist.",
+                    key: "cloud-create-error")
             case .unknown:
-                show(.warning, CloudIcon.warning, "Could not confirm “\(title)”", Self.couldNotConfirmMessage, key: "cloud-create-unconfirmed")
+                show(
+                    .warning, CloudIcon.warning, "Couldn’t confirm “\(title)”", Self.couldNotConfirmMessage,
+                    key: "cloud-create-unconfirmed")
             }
         } catch {
-            showCloudFailure("Could not create playlist", error, key: "cloud-create-error")
+            showCloudFailure("Couldn’t create playlist", error, key: "cloud-create-error")
         }
         return nil
     }
@@ -56,9 +60,23 @@ extension MutationCoordinator {
             )
             return true
         } catch {
-            showCloudFailure(
-                "Could not save playlist details", error, playlist: id, key: "cloud-details-error-\(id.scopedZoneName)"
-            )
+            let zone = id.scopedZoneName
+            if let renamed = details.title,
+                let saved = await settledOutcome(
+                    error, service, { service.playlists.first { $0.id == id }?.title == renamed })
+            {
+                if saved {
+                    syncCoordinator.renameLastPlaylistTarget(
+                        id: id.playlistRowID, sourceCompositeKey: nil, title: renamed)
+                    show(.success, CloudIcon.success, "Saved \(renamed)", key: "cloud-details-\(zone)")
+                    return true
+                }
+                show(
+                    .error, CloudIcon.failure, "Couldn’t save \(title)", "Try again.",
+                    key: "cloud-details-error-\(zone)")
+                return false
+            }
+            showCloudFailure("Couldn’t save playlist details", error, playlist: id, key: "cloud-details-error-\(zone)")
             return false
         }
     }
@@ -74,7 +92,7 @@ extension MutationCoordinator {
                 if result.failed + result.unknown > 0 {
                     let message = result.unknown > 0 ? Self.couldNotConfirmMessage : "iCloud didn’t remove every song."
                     show(
-                        .warning, CloudIcon.warning, "Could not save \(title)", message, key: "cloud-edit-error-\(zone)"
+                        .warning, CloudIcon.warning, "Couldn’t save \(title)", message, key: "cloud-edit-error-\(zone)"
                     )
                     return false
                 }
@@ -83,7 +101,7 @@ extension MutationCoordinator {
             show(.success, CloudIcon.success, "Saved \(title)", key: "cloud-edit-\(zone)")
             return true
         } catch {
-            showCloudFailure("Could not save \(title)", error, playlist: id, key: "cloud-edit-error-\(zone)")
+            showCloudFailure("Couldn’t save \(title)", error, playlist: id, key: "cloud-edit-error-\(zone)")
             return false
         }
     }
@@ -92,12 +110,23 @@ extension MutationCoordinator {
     public func deleteCloudPlaylist(
         id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
+        let zone = id.scopedZoneName
         do {
             try await service.delete(id: id, generation: generation)
-            show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(id.scopedZoneName)")
+            show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
             return true
         } catch {
-            showCloudFailure("Could not delete \(title)", error, playlist: id, key: "cloud-delete-error-\(id.scopedZoneName)")
+            if let gone = await settledOutcome(error, service, { !service.playlists.contains { $0.id == id } }) {
+                if gone {
+                    show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
+                    return true
+                }
+                show(
+                    .error, CloudIcon.failure, "Couldn’t delete \(title)", "It is still in iCloud. Try again.",
+                    key: "cloud-delete-error-\(zone)")
+                return false
+            }
+            showCloudFailure("Couldn’t delete \(title)", error, playlist: id, key: "cloud-delete-error-\(zone)")
             return false
         }
     }
@@ -106,14 +135,34 @@ extension MutationCoordinator {
     public func leaveCloudPlaylist(
         id: CloudPlaylistID, title: String, service: CloudPlaylistService, generation: Int
     ) async -> Bool {
+        let zone = id.scopedZoneName
         do {
             try await service.leave(id, generation: generation)
-            show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(id.scopedZoneName)")
+            show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
             return true
         } catch {
-            showCloudFailure("Could not leave \(title)", error, playlist: id, key: "cloud-leave-error-\(id.scopedZoneName)")
+            if let gone = await settledOutcome(error, service, { !service.playlists.contains { $0.id == id } }) {
+                if gone {
+                    show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
+                    return true
+                }
+                show(
+                    .error, CloudIcon.failure, "Couldn’t leave \(title)", "You are still in it. Try again.",
+                    key: "cloud-leave-error-\(zone)")
+                return false
+            }
+            showCloudFailure("Couldn’t leave \(title)", error, playlist: id, key: "cloud-leave-error-\(zone)")
             return false
         }
+    }
+
+    private func settledOutcome(
+        _ error: Error, _ service: CloudPlaylistService, _ landed: () -> Bool
+    ) async -> Bool? {
+        guard (error as? CloudPlaylistServiceError) == .couldNotConfirm else { return nil }
+        await service.refresh(.unconfirmedEdit)
+        guard service.lastRefreshReadCloud else { return nil }
+        return landed()
     }
 
     /// Adds any song, from any source. False when no add could be confirmed.
@@ -144,14 +193,15 @@ extension MutationCoordinator {
         do {
             let result = try await service.add(items, to: id, generation: generation)
             if Self.isUnconfirmedAdd(result) {
-                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)",
+                show(
+                    .warning, CloudIcon.warning, "Couldn’t confirm add to \(title)",
                      Self.couldNotConfirmMessage, key: "cloud-add-unconfirmed-\(zone)")
                 return false
             }
             let added = result.saved.count
             guard added > 0 else {
                 let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
-                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                show(.error, CloudIcon.failure, "Couldn’t add to \(title)", message, key: "cloud-add-error-\(zone)")
                 return false
             }
             syncCoordinator.rememberLastPlaylistTarget(Playlist(id: id.playlistRowID, key: Playlist.cloudPlaylistKey, title: title))
@@ -166,7 +216,7 @@ extension MutationCoordinator {
             }
             return true
         } catch {
-            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
+            showCloudFailure("Couldn’t add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
             return false
         }
     }
@@ -222,19 +272,20 @@ extension MutationCoordinator {
         do {
             let result = try await service.add([item], to: id, generation: generation, keepsAddedAt: true)
             if Self.isUnconfirmedAdd(result) {
-                show(.warning, CloudIcon.warning, "Could not confirm add to \(title)", Self.couldNotConfirmMessage,
+                show(
+                    .warning, CloudIcon.warning, "Couldn’t confirm add to \(title)", Self.couldNotConfirmMessage,
                      key: "cloud-add-unconfirmed-\(zone)")
                 return false
             }
             guard !result.saved.isEmpty else {
                 let message = result.accessDenied ? CloudPlaylistService.viewOnlyMessage : "iCloud didn’t save any songs."
-                show(.error, CloudIcon.failure, "Could not add to \(title)", message, key: "cloud-add-error-\(zone)")
+                show(.error, CloudIcon.failure, "Couldn’t add to \(title)", message, key: "cloud-add-error-\(zone)")
                 return false
             }
             show(.success, CloudIcon.success, "Put back in \(title)", trackTitle, key: "cloud-add-\(zone)")
             return true
         } catch {
-            showCloudFailure("Could not add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
+            showCloudFailure("Couldn’t add to \(title)", error, playlist: id, key: "cloud-add-error-\(zone)")
             return false
         }
     }
