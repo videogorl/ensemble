@@ -48,7 +48,10 @@ final class OfflineDownloadCleanupCoordinatorTests: XCTestCase {
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
-        func upsertTarget(key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?, displayName: String?) async throws -> CDOfflineDownloadTarget { fatalError() }
+        func upsertTarget(
+            key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
+            displayName: String?, cloudAccount: String?
+        ) async throws -> CDOfflineDownloadTarget { fatalError() }
         func updateTarget(key: String, status: CDOfflineDownloadTarget.Status, totalTrackCount: Int, completedTrackCount: Int, progress: Float, lastError: String?) async throws {}
         func deleteTarget(key: String) async throws {}
         func deleteTargets(forSourceCompositeKey sourceKey: String) async throws {}
@@ -58,7 +61,7 @@ final class OfflineDownloadCleanupCoordinatorTests: XCTestCase {
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
         func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
-        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? { claimant }
+        func cloudAccount(ofTarget key: String) async throws -> String? { nil }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { (membershipCounts[reference] ?? 0) > 0 }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { membershipCounts[reference] ?? 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }

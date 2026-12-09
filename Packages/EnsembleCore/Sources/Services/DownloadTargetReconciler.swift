@@ -136,13 +136,13 @@ final class DownloadTargetReconciler {
         case .unavailable:
             throw ReconcileError.sharedPlaylistUnavailable
         case let .removed(removedFrom):
-            guard try await repository.cloudAccount(ofTarget: target.key, claimingFor: nil) == removedFrom,
+            guard try await repository.cloudAccount(ofTarget: target.key) == removedFrom,
                 case .removed(removedFrom) = await dependencies.committedSharedPlaylist(rowID)
             else { throw ReconcileError.sharedPlaylistUnavailable }
             let previous = try await repository.fetchTrackReferences(targetKey: target.key)
             return try await removeTarget(target, previousReferences: previous, downloadQuality: downloadQuality)
         case let .items(contents, complete, readFrom):
-            guard try await repository.cloudAccount(ofTarget: target.key, claimingFor: readFrom) == readFrom
+            guard try await repository.cloudAccount(ofTarget: target.key) == readFrom
             else { throw ReconcileError.sharedPlaylistUnavailable }
             items = contents
             isComplete = complete

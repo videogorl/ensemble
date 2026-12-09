@@ -24,7 +24,8 @@ public protocol OfflineDownloadTargetRepositoryProtocol: Sendable {
         kind: CDOfflineDownloadTarget.Kind,
         ratingKey: String?,
         sourceCompositeKey: String?,
-        displayName: String?
+        displayName: String?,
+        cloudAccount: String?
     ) async throws -> CDOfflineDownloadTarget
 
     func updateTarget(
@@ -52,7 +53,7 @@ public protocol OfflineDownloadTargetRepositoryProtocol: Sendable {
 
     func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws
 
-    func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String?
+    func cloudAccount(ofTarget key: String) async throws -> String?
 
     func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool
     func membershipCount(for reference: OfflineTrackReference) async throws -> Int
@@ -69,6 +70,18 @@ public protocol OfflineDownloadTargetRepositoryProtocol: Sendable {
 }
 
 public extension OfflineDownloadTargetRepositoryProtocol {
+    func upsertTarget(
+        key: String,
+        kind: CDOfflineDownloadTarget.Kind,
+        ratingKey: String?,
+        sourceCompositeKey: String?,
+        displayName: String?
+    ) async throws -> CDOfflineDownloadTarget {
+        try await upsertTarget(
+            key: key, kind: kind, ratingKey: ratingKey, sourceCompositeKey: sourceCompositeKey,
+            displayName: displayName, cloudAccount: nil)
+    }
+
     func unreferencedTrackReferences(
         from references: [OfflineTrackReference]
     ) async throws -> [OfflineTrackReference] {
@@ -109,7 +122,8 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
         kind: CDOfflineDownloadTarget.Kind,
         ratingKey: String?,
         sourceCompositeKey: String?,
-        displayName: String?
+        displayName: String?,
+        cloudAccount: String?
     ) async throws -> CDOfflineDownloadTarget {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDOfflineDownloadTarget.fetchRequest()
@@ -125,6 +139,7 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
             target.updatedAt = Date()
             if target.createdAt == nil {
                 target.createdAt = Date()
+                target.cloudAccount = cloudAccount
             }
             if target.status == nil {
                 target.targetStatus = .pending
@@ -272,17 +287,12 @@ public final class OfflineDownloadTargetRepository: OfflineDownloadTargetReposit
         )
     }
 
-    public func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
+    public func cloudAccount(ofTarget key: String) async throws -> String? {
         try await coreDataStack.performBackgroundContext { context in
             let request = CDOfflineDownloadTarget.fetchRequest()
             request.predicate = NSPredicate(format: "key == %@", key)
             request.fetchLimit = 1
-            guard let target = try context.fetch(request).first else { return nil }
-            if target.cloudAccount == nil, let claimant {
-                target.cloudAccount = claimant
-                try context.save()
-            }
-            return target.cloudAccount
+            return try context.fetch(request).first?.cloudAccount
         }
     }
 

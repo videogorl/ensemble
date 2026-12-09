@@ -37,7 +37,10 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
     private final class TargetRepositoryMock: OfflineDownloadTargetRepositoryProtocol, @unchecked Sendable {
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
-        func upsertTarget(key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?, displayName: String?) async throws -> CDOfflineDownloadTarget { throw MockError.unimplemented }
+        func upsertTarget(
+            key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
+            displayName: String?, cloudAccount: String?
+        ) async throws -> CDOfflineDownloadTarget { throw MockError.unimplemented }
         func updateTarget(key: String, status: CDOfflineDownloadTarget.Status, totalTrackCount: Int, completedTrackCount: Int, progress: Float, lastError: String?) async throws {}
         func deleteTarget(key: String) async throws {}
         func deleteTargets(forSourceCompositeKey sourceKey: String) async throws {}
@@ -47,7 +50,7 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         func replaceMemberships(targetKey: String, trackReferences: [OfflineTrackReference]) async throws {}
         func fetchKeyedTrackReferences(targetKey: String) async throws -> [String: OfflineTrackReference] { [:] }
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {}
-        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? { claimant }
+        func cloudAccount(ofTarget key: String) async throws -> String? { nil }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { false }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }
@@ -63,8 +66,13 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { try await base.fetchTargets() }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { try await base.fetchTarget(key: key) }
-        func upsertTarget(key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?, displayName: String?) async throws -> CDOfflineDownloadTarget {
-            try await base.upsertTarget(key: key, kind: kind, ratingKey: ratingKey, sourceCompositeKey: sourceCompositeKey, displayName: displayName)
+        func upsertTarget(
+            key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
+            displayName: String?, cloudAccount: String?
+        ) async throws -> CDOfflineDownloadTarget {
+            try await base.upsertTarget(
+                key: key, kind: kind, ratingKey: ratingKey, sourceCompositeKey: sourceCompositeKey,
+                displayName: displayName, cloudAccount: cloudAccount)
         }
         func updateTarget(key: String, status: CDOfflineDownloadTarget.Status, totalTrackCount: Int, completedTrackCount: Int, progress: Float, lastError: String?) async throws {
             try await base.updateTarget(key: key, status: status, totalTrackCount: totalTrackCount, completedTrackCount: completedTrackCount, progress: progress, lastError: lastError)
@@ -87,8 +95,8 @@ final class OfflineDownloadTargetProgressControllerTests: XCTestCase {
         func replaceMemberships(targetKey: String, keyedReferences: [String: OfflineTrackReference]) async throws {
             try await base.replaceMemberships(targetKey: targetKey, keyedReferences: keyedReferences)
         }
-        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
-            try await base.cloudAccount(ofTarget: key, claimingFor: claimant)
+        func cloudAccount(ofTarget key: String) async throws -> String? {
+            try await base.cloudAccount(ofTarget: key)
         }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { try await base.hasAnyMembership(for: reference) }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { try await base.membershipCount(for: reference) }
