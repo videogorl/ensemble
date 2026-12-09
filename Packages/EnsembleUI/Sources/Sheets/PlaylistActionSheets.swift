@@ -754,7 +754,8 @@ private struct MacSearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = prompt
-        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.searchChanged(_:))
         field.sendsWholeSearchString = false
         field.sendsSearchStringImmediately = true
         return field
@@ -773,15 +774,14 @@ private struct MacSearchField: NSViewRepresentable {
         Coordinator(text: $text)
     }
 
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
+    final class Coordinator: NSObject {
         var text: Binding<String>
 
         init(text: Binding<String>) {
             self.text = text
         }
 
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSSearchField else { return }
+        @objc func searchChanged(_ field: NSSearchField) {
             text.wrappedValue = field.stringValue
         }
     }

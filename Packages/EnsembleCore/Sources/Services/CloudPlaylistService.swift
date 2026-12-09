@@ -450,7 +450,7 @@ public final class CloudPlaylistService {
             guard canRequest, visibleList != nil, !isSignedOut else { return }
             pass?.fetching = true
             let summary = try await store.fetch()
-            lastRefreshReadCloud = true
+            lastRefreshReadCloud = summary.stuckZones == 0
             EnsembleLogger.info(
                 "Shared playlists: fetch done reason=\(reason.rawValue) pages=\(summary.databasePages) "
                     + "zonesRead=\(summary.zonesRead) records=\(summary.recordsRead) stuck=\(summary.stuckZones)"

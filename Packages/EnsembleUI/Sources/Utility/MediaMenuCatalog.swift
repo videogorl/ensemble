@@ -813,7 +813,7 @@ struct SwiftUIMediaMenuRenderer: View {
                         Button(role: descriptor.role == .destructive ? .destructive : nil) {
                             handler()
                         } label: {
-                            MediaActionLabel(kind: labelKind)
+                            MediaActionLabel(kind: labelKind, subtitle: descriptor.availability.reason)
                         }
                         .disabled(!descriptor.availability.isAvailable)
                         .accessibilityHint(descriptor.availability.reason ?? "")

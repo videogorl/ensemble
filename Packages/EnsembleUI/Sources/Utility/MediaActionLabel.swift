@@ -44,8 +44,19 @@ struct MediaActionLabel: View {
 
     let kind: Kind
 
+    var subtitle: String?
+
     var body: some View {
-        Label(title, systemImage: systemImage)
+        if let subtitle {
+            Label {
+                Text(title)
+                Text(subtitle)
+            } icon: {
+                Image(systemName: systemImage)
+            }
+        } else {
+            Label(title, systemImage: systemImage)
+        }
     }
 
     static func removeFromPlaylistTitle(named name: String?) -> String {

@@ -63,7 +63,7 @@ extension MutationCoordinator {
             let zone = id.scopedZoneName
             if let renamed = details.title {
                 let saved = await settledOutcome(
-                    error, service,
+                    error, service, generation: generation,
                     landed: { service.playlists.first { $0.id == id }?.title == renamed }
                 )
                 if saved == true {
@@ -122,7 +122,7 @@ extension MutationCoordinator {
             return true
         } catch {
             let deleted = await settledOutcome(
-                error, service, landed: { !service.playlists.contains { $0.id == id } }
+                error, service, generation: generation, landed: { !service.playlists.contains { $0.id == id } }
             )
             if deleted == true {
                 show(.success, CloudIcon.success, "Deleted \(title)", key: "cloud-delete-\(zone)")
@@ -150,7 +150,7 @@ extension MutationCoordinator {
             return true
         } catch {
             let left = await settledOutcome(
-                error, service, landed: { !service.playlists.contains { $0.id == id } }
+                error, service, generation: generation, landed: { !service.playlists.contains { $0.id == id } }
             )
             if left == true {
                 show(.success, CloudIcon.success, "Left \(title)", key: "cloud-leave-\(zone)")
@@ -168,11 +168,12 @@ extension MutationCoordinator {
     }
 
     private func settledOutcome(
-        _ error: Error, _ service: CloudPlaylistService, landed: () -> Bool
+        _ error: Error, _ service: CloudPlaylistService, generation: Int, landed: () -> Bool
     ) async -> Bool? {
         guard (error as? CloudPlaylistServiceError) == .couldNotConfirm else { return nil }
         await service.refresh(.unconfirmedEdit)
-        guard service.lastRefreshReadCloud else { return nil }
+        guard service.lastRefreshReadCloud, service.generation == generation, service.isCurrent(generation: generation)
+        else { return nil }
         return landed()
     }
 

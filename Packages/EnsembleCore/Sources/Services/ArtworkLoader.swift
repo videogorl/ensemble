@@ -528,7 +528,9 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         }
 
         if trackedURLs.isEmpty {
-            ImagePipeline.shared.cache.removeAll()
+            if invalidations.contains(where: { $0.reason != .pathChanged }) {
+                ImagePipeline.shared.cache.removeAll()
+            }
         } else {
             for url in trackedURLs {
                 ImagePipeline.shared.cache.removeCachedImage(for: ImageRequest(url: url))
