@@ -57,6 +57,7 @@ public final class SharedWithYouStore {
     @ObservationIgnored private var center: SWHighlightCenter?
     @ObservationIgnored private var centerDelegate: CenterDelegate?
     @ObservationIgnored private var isObservingCloudGeneration = false
+    @ObservationIgnored private var lookupGeneration: Int?
 
     public init(resolver: EnsemblePermalinkResolver, cloudPlaylists: CloudPlaylistService) {
         self.resolver = resolver
@@ -105,6 +106,7 @@ public final class SharedWithYouStore {
             links.map(\.url).filter { Self.isShareURL($0) && uniqueShareURLs.insert($0).inserted }
                 .prefix(Self.maximumEntries))
         let generation = cloudPlaylists.generation
+        lookupGeneration = generation
         resolveTask = Task { [resolver, cloudPlaylists] in
             async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
             var found: [Int: Entry] = [:]
@@ -137,8 +139,10 @@ public final class SharedWithYouStore {
                 .prefix(Self.maximumEntries)
             EnsembleLogger.info(
                 "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
+            if generation != invitationGeneration || Array(resolved) != resolvedEntries {
+                resolvedEntries = Array(resolved)
+            }
             invitationGeneration = generation
-            if Array(resolved) != resolvedEntries { resolvedEntries = Array(resolved) }
         }
     }
 
@@ -151,7 +155,11 @@ public final class SharedWithYouStore {
             Task { @MainActor in
                 guard let self else { return }
                 self.isObservingCloudGeneration = false
-                self.refresh()
+                if self.cloudPlaylists.generation == self.lookupGeneration {
+                    self.observeCloudGeneration()
+                } else {
+                    self.refresh()
+                }
             }
         }
     }

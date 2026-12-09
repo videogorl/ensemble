@@ -250,6 +250,7 @@ public final class OfflineDownloadService {
     )
     var sharedPlaylistContents: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
     var committedSharedPlaylist: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
+    var sharedPlaylistAccount: (@MainActor () -> String?)?
     @ObservationIgnored private var sharedPlaylistReconcile: Task<Void, Never>?
     @ObservationIgnored private var isSharedPlaylistReconcileDue = false
     @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
@@ -693,12 +694,18 @@ public final class OfflineDownloadService {
         guard let sourceCompositeKey = playlist.itemSourceKey else { return }
         let key = Self.targetKey(kind: .playlist, ratingKey: playlist.id, sourceCompositeKey: sourceCompositeKey)
         if isEnabled {
+            var cloudAccount: String?
+            if sourceCompositeKey == Playlist.cloudPlaylistKey {
+                guard let account = sharedPlaylistAccount?() else { return }
+                cloudAccount = account
+            }
             await enableTarget(
                 key: key,
                 kind: .playlist,
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey,
-                displayName: playlist.title
+                displayName: playlist.title,
+                cloudAccount: cloudAccount
             )
             // Cache playlist composite artwork for offline use
             await cacheArtworkForTarget(
@@ -978,7 +985,8 @@ public final class OfflineDownloadService {
         kind: CDOfflineDownloadTarget.Kind,
         ratingKey: String?,
         sourceCompositeKey: String?,
-        displayName: String
+        displayName: String,
+        cloudAccount: String? = nil
     ) async {
         do {
             _ = try await targetRepository.upsertTarget(
@@ -986,7 +994,8 @@ public final class OfflineDownloadService {
                 kind: kind,
                 ratingKey: ratingKey,
                 sourceCompositeKey: sourceCompositeKey,
-                displayName: displayName
+                displayName: displayName,
+                cloudAccount: cloudAccount
             )
             try await reconcileTarget(key: key)
             await refreshTargetSnapshots()

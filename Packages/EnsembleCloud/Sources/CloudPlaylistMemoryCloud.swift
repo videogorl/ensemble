@@ -192,17 +192,19 @@ public actor CloudPlaylistMemoryCloud {
     private func store(_ record: CKRecord, owner: String) {
         let at = tick()
         let name = record.recordID.zoneID.zoneName
-        let replaced = users[owner]?.zones[name]?.records[record.recordID]?.record
         users[owner]?.zones[name]?.records[record.recordID] = (record.copy() as! CKRecord, at)
         users[owner]?.zones[name]?.changed = at
-        let kept = ownedAssets(of: record)
-        for url in ownedAssets(of: replaced) where !kept.contains(url) { try? FileManager.default.removeItem(at: url) }
     }
 
-    private func ownedAssets(of record: CKRecord?) -> Set<URL> {
-        guard let record else { return [] }
-        let urls = record.allKeys().compactMap { (record[$0] as? CKAsset)?.fileURL }
-        return Set(urls.filter { $0.path.hasPrefix(assets.path + "/") })
+    private func removeUnreferencedAssets() {
+        let referenced = Set(
+            users.values.flatMap(\.zones.values).flatMap(\.records.values).flatMap { entry in
+                entry.record.allKeys().compactMap { (entry.record[$0] as? CKAsset)?.fileURL?.lastPathComponent }
+            })
+        let files = (try? FileManager.default.contentsOfDirectory(at: assets, includingPropertiesForKeys: nil)) ?? []
+        for file in files where !referenced.contains(file.lastPathComponent) {
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// The owner and zone name a request names, whichever database it came through.
@@ -330,6 +332,7 @@ public actor CloudPlaylistMemoryCloud {
         for member in Array(users[current]?.zones[id.zoneName]?.members.keys ?? [:].keys) { users[member]?.sharedGone[key] = at }
         users[current, default: User()].deletedZones[id.zoneName] = at
         users[current]?.zones[id.zoneName] = nil
+        removeUnreferencedAssets()
     }
 
     /// Saves and deletes as `viewer`: a view-only participant's writes fail with `permissionFailure`,
@@ -433,6 +436,7 @@ public actor CloudPlaylistMemoryCloud {
             saved = saved.mapValues { $0.flatMap { _ in .failure(CKError(.batchRequestFailed)) } }
             deleted = deleted.mapValues { $0.flatMap { _ in .failure(CKError(.batchRequestFailed)) } }
         }
+        removeUnreferencedAssets()
         return (saved, deleted)
     }
 

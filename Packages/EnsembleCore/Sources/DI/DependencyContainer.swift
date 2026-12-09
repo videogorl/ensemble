@@ -1004,6 +1004,10 @@ public final class DependencyContainer: @unchecked Sendable {
             guard let cloudPlaylistService, let id = CloudPlaylistID(playlistRowID: rowID) else { return .unavailable }
             return await cloudPlaylistResolverContext.committedContents(of: id, service: cloudPlaylistService)
         }
+        offlineDownloadService?.sharedPlaylistAccount = { [weak cloudPlaylistService] in
+            guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return nil }
+            return cloudPlaylistService.account(generation: generation)
+        }
         cloudPlaylistService.onSavedCopyChanged = { [weak offlineDownloadService] in
             offlineDownloadService?.scheduleSharedPlaylistReconcile()
         }

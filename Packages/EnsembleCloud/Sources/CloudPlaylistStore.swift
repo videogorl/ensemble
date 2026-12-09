@@ -739,6 +739,15 @@ public actor CloudPlaylistStore {
                 saved, name: CloudPlaylistRecord.rootName, to: &file, folder: folder,
                 uploadedCover: upload.asset?.fileURL
             )
+            if details.cover == .remove, id.isOwned, let share = saved.share, let title = file.root?.value?.title {
+                do {
+                    _ = try await store.updateShare(share, of: id, title: title, thumbnail: .clear, ticket: ticket)
+                    file.coverRemovedSinceShare = nil
+                } catch {
+                    EnsembleCloudLogger.error(
+                        "Shared playlists: share photo not cleared; the next Share clears it: \(Self.describe(error))")
+                }
+            }
             store.cacheEdit(file, folder: folder, ticket: ticket)
         }
     }
@@ -1080,29 +1089,7 @@ public actor CloudPlaylistStore {
         }
         for attempt in 0...1 {
             if let reference = root.share {
-                let record = try await cloud(ticket.generation) {
-                    try await privateTransport.record(reference.recordID)
-                }
-                guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
-                let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
-                let thumbnailChanged =
-                    switch thumbnail {
-                    case .keep: false
-                    case let .set(data): current != data
-                    case .clear: current != nil
-                    }
-                if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
-                    return existing
-                }
-                existing[CKShare.SystemFieldKey.title] = title
-                switch thumbnail {
-                case .keep: break
-                case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
-                case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
-                }
-                guard let saved = try await saveRecord(existing, in: id, ticket: ticket) as? CKShare
-                else { throw CloudPlaylistStoreError.unexpectedResponse }
-                return saved
+                return try await updateShare(reference, of: id, title: title, thumbnail: thumbnail, ticket: ticket)
             }
             let share = CKShare(rootRecord: root)
             share.publicPermission = .none
@@ -1132,6 +1119,35 @@ public actor CloudPlaylistStore {
             }
         }
         throw CloudPlaylistStoreError.unexpectedResponse
+    }
+
+    private func updateShare(
+        _ reference: CKRecord.Reference, of id: CloudPlaylistID, title: String, thumbnail: CloudPlaylistShareThumbnail,
+        ticket: Ticket
+    ) async throws -> CKShare {
+        let record = try await cloud(ticket.generation) {
+            try await privateTransport.record(reference.recordID)
+        }
+        guard let existing = record as? CKShare else { throw CloudPlaylistStoreError.unexpectedResponse }
+        let current = existing[CKShare.SystemFieldKey.thumbnailImageData] as? Data
+        let thumbnailChanged =
+            switch thumbnail {
+            case .keep: false
+            case let .set(data): current != data
+            case .clear: current != nil
+            }
+        if existing[CKShare.SystemFieldKey.title] as? String == title, !thumbnailChanged {
+            return existing
+        }
+        existing[CKShare.SystemFieldKey.title] = title
+        switch thumbnail {
+        case .keep: break
+        case let .set(data): existing[CKShare.SystemFieldKey.thumbnailImageData] = data as NSData
+        case .clear: existing[CKShare.SystemFieldKey.thumbnailImageData] = nil
+        }
+        guard let saved = try await saveRecord(existing, in: id, ticket: ticket) as? CKShare
+        else { throw CloudPlaylistStoreError.unexpectedResponse }
+        return saved
     }
 
     private func forgetCoverRemoval(_ id: CloudPlaylistID, folder: String, ticket: Ticket) {

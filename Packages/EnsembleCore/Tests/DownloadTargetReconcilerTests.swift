@@ -120,7 +120,10 @@ final class DownloadTargetReconcilerTests: XCTestCase {
 
         func fetchTargets() async throws -> [CDOfflineDownloadTarget] { [] }
         func fetchTarget(key: String) async throws -> CDOfflineDownloadTarget? { nil }
-        func upsertTarget(key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?, displayName: String?) async throws -> CDOfflineDownloadTarget { fatalError() }
+        func upsertTarget(
+            key: String, kind: CDOfflineDownloadTarget.Kind, ratingKey: String?, sourceCompositeKey: String?,
+            displayName: String?, cloudAccount: String?
+        ) async throws -> CDOfflineDownloadTarget { fatalError() }
         func updateTarget(key: String, status: CDOfflineDownloadTarget.Status, totalTrackCount: Int, completedTrackCount: Int, progress: Float, lastError: String?) async throws {}
         func deleteTarget(key: String) async throws { deletedTargetKeys.append(key) }
         func deleteTargets(forSourceCompositeKey sourceKey: String) async throws {}
@@ -139,10 +142,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
             keyedReferencesByTarget[targetKey] = keyedReferences
             replacedMemberships[targetKey] = Set(keyedReferences.values).sorted { $0.membershipID < $1.membershipID }
         }
-        func cloudAccount(ofTarget key: String, claimingFor claimant: String?) async throws -> String? {
-            if cloudAccounts[key] == nil { cloudAccounts[key] = claimant }
-            return cloudAccounts[key]
-        }
+        func cloudAccount(ofTarget key: String) async throws -> String? { cloudAccounts[key] }
         func hasAnyMembership(for reference: OfflineTrackReference) async throws -> Bool { (membershipCounts[reference] ?? 0) > 0 }
         func membershipCount(for reference: OfflineTrackReference) async throws -> Int { membershipCounts[reference] ?? 0 }
         func fetchTargetKeys(containing reference: OfflineTrackReference) async throws -> [String] { [] }
@@ -449,6 +449,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         let left = OfflineTrackReference(trackRatingKey: "left", trackSourceCompositeKey: plex)
         let staying = UUID().uuidString, leaving = UUID().uuidString, added = UUID().uuidString
         targetRepository.keyedReferencesByTarget["shared"] = [staying: kept, leaving: left]
+        targetRepository.cloudAccounts["shared"] = "A"
         var contents = DownloadTargetReconciler.SharedPlaylistContents.unavailable
         let reconciler = DownloadTargetReconciler(
             dependencies: .init(
@@ -509,6 +510,46 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertEqual(targetRepository.deletedTargetKeys, ["shared"])
     }
 
+    func testASharedPlaylistDownloadWithoutAnOwnerIsNeverClaimedOrRemovedAutomatically() async throws {
+        let downloadManager = DownloadManagerMock()
+        let targetRepository = TargetRepositoryMock()
+        let plex = "plex:account:server:library"
+        let kept = OfflineTrackReference(trackRatingKey: "kept", trackSourceCompositeKey: plex)
+        let song = UUID().uuidString
+        targetRepository.keyedReferencesByTarget["shared"] = [song: kept]
+        targetRepository.previousReferencesByTarget["shared"] = [kept]
+        var contents = DownloadTargetReconciler.SharedPlaylistContents.items(
+            [], isComplete: true, account: "B")
+        let reconciler = DownloadTargetReconciler(
+            dependencies: .init(
+                targetRepository: targetRepository,
+                libraryRepository: LibraryRepositoryMock(),
+                playlistRepository: PlaylistRepositoryMock(),
+                downloadManager: downloadManager,
+                currentDownloadQuality: { "original" },
+                didRemoveDownloads: { _ in },
+                sharedPlaylistContents: { _ in contents },
+                committedSharedPlaylist: { _ in contents }
+            )
+        )
+        let target = DownloadTargetReconciler.TargetDescriptor(
+            key: "shared", kind: .playlist, ratingKey: UUID().uuidString, sourceCompositeKey: Playlist.cloudPlaylistKey
+        )
+
+        for read in [contents, .removed(account: "B")] {
+            contents = read
+            do {
+                _ = try await reconciler.reconcileTarget(target)
+                XCTFail("An ownerless download was reconciled")
+            } catch {}
+        }
+
+        XCTAssertNil(targetRepository.cloudAccounts["shared"])
+        XCTAssertEqual(targetRepository.keyedReferencesByTarget["shared"], [song: kept])
+        XCTAssertTrue(targetRepository.deletedTargetKeys.isEmpty)
+        XCTAssertTrue(downloadManager.deletedReferences.isEmpty)
+    }
+
     func testAnOlderSharedPlaylistPassKeepsASongAddedDuringIt() async throws {
         let downloadManager = DownloadManagerMock()
         let targetRepository = TargetRepositoryMock()
@@ -517,6 +558,7 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         let b = OfflineTrackReference(trackRatingKey: "b", trackSourceCompositeKey: plex)
         let songA = UUID().uuidString, songB = UUID().uuidString
         targetRepository.keyedReferencesByTarget["shared"] = [songA: a]
+        targetRepository.cloudAccounts["shared"] = "A"
         let trackA = Track(id: "a", key: "a", title: "A", sourceCompositeKey: plex)
         let trackB = Track(id: "b", key: "b", title: "B", sourceCompositeKey: plex)
         let older = DownloadTargetReconciler.SharedPlaylistContents.items(
