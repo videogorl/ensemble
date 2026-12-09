@@ -47,7 +47,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         attach("queue-before-clear")
 
         openQueueMenu()
-        let clear = app.buttons["nowPlaying.queue.clear"].firstMatch
+        let clear = app.buttons["Clear Queue"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         XCTAssertTrue(clear.isEnabled, "Clear Queue disabled with upcoming tracks")
         attach("queue-menu")
@@ -70,7 +70,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
             XCTAssertTrue(clear.waitForExistence(timeout: 5))
             XCTAssertFalse(clear.isEnabled, "Clear Queue must be disabled with nothing upcoming")
             attach("queue-menu-disabled")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+            dismissMenu(showing: clear)
         }
 
         closeNowPlaying()
@@ -101,8 +101,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         let rowActions = app.buttons.matching(NSPredicate(format: "label == 'Track Actions'"))
             .allElementsBoundByIndex.first(where: \.isHittable)
         try XCTUnwrap(rowActions, "No queue row menu").tap()
-        assertOffersRemoveFromPlaylist(in: "queue row menu")
-        dismissMenu()
+        dismissMenu(showing: assertOffersRemoveFromPlaylist(in: "queue row menu"))
 
         let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
         queueButton.tap()
@@ -110,19 +109,19 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
         XCTAssertTrue(overflow.waitForExistence(timeout: 10), "Controls overflow not found")
         overflow.tap()
-        assertOffersRemoveFromPlaylist(in: "controls overflow menu")
-        dismissMenu()
+        dismissMenu(showing: assertOffersRemoveFromPlaylist(in: "controls overflow menu"))
     }
 
-    private func assertOffersRemoveFromPlaylist(in surface: String) {
-        let removal = app.descendants(matching: .any)["menu.removeFromPlaylist"].firstMatch
+    private func assertOffersRemoveFromPlaylist(in surface: String) -> XCUIElement {
+        let removal = app.buttons["Remove from \u{201C}Ambient Electric\u{201D}"].firstMatch
         XCTAssertTrue(removal.waitForExistence(timeout: 5), "\(surface) lacks Remove from playlist")
-        XCTAssertEqual(removal.label, "Remove from \u{201C}Ambient Electric\u{201D}", surface)
         attach(surface)
+        return removal
     }
 
-    private func dismissMenu() {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+    private func dismissMenu(showing item: XCUIElement) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.1)).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { !item.exists }, "The menu did not close")
     }
 
     /// Step 1f: Apple Music items start one at a time. Start a finite Apple
