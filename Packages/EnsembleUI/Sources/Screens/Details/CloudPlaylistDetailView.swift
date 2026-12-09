@@ -9,7 +9,7 @@ struct CloudPlaylistDetailView: View {
     @State private var viewModel: CloudPlaylistDetailViewModel
     let nowPlayingVM: NowPlayingViewModel
     @Environment(\.scenePhase) private var scenePhase
-    @State private var renaming: SharedPlaylistActionTarget?
+    @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -46,7 +46,8 @@ struct CloudPlaylistDetailView: View {
                 if phase == .active { viewModel.savedCopyChanged() }
             }
             .onDisappear { viewModel.disappeared() }
-            .sharedPlaylistEditing(renaming: $renaming, deleting: $deleting, leaving: $leaving)
+            .sharedPlaylistEditing(deleting: $deleting, leaving: $leaving)
+            .playlistDetailsEditing($detailsTarget)
             .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .onChange(of: nowPlayingVM.queueProjection.queue, initial: true) { _, _ in updatePlayingRow() }
             .onChange(of: nowPlayingVM.queueProjection.currentQueueIndex) { _, _ in updatePlayingRow() }
@@ -117,7 +118,7 @@ struct CloudPlaylistDetailView: View {
                         editing: target.map {
                             SharedPlaylistEditButtons(
                                 target: $0, identifierPrefix: "cloudPlaylist.detail.menu",
-                                renaming: $renaming, deleting: $deleting, leaving: $leaving
+                                    editingDetails: $detailsTarget, deleting: $deleting, leaving: $leaving
                             )
                         }
                     )),

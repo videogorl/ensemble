@@ -58,7 +58,6 @@ public struct SidebarView: View {
     @State private var playlistForEditSheet: Playlist?
     @State private var playlistDetailsTarget: PlaylistDetailsTarget?
     @State private var playlistPendingDelete: Playlist?
-    @State private var sharedRenaming: SharedPlaylistActionTarget?
     @State private var sharedDeleting: SharedPlaylistActionTarget?
     @State private var sharedLeaving: SharedPlaylistActionTarget?
     #if os(macOS)
@@ -359,7 +358,7 @@ public struct SidebarView: View {
             )
             .nativeSheetNavigationContainer()
         }
-        .sharedPlaylistEditing(renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving)
+            .sharedPlaylistEditing(deleting: $sharedDeleting, leaving: $sharedLeaving)
             .playlistDetailsEditing($playlistDetailsTarget, renameSource: renamePinnedPlaylist(_:to:))
         .alert("Delete Playlist?", isPresented: Binding(
             get: { playlistPendingDelete != nil },
@@ -1354,7 +1353,7 @@ public struct SidebarView: View {
             if playlist.cloudPlaylistID != nil {
                 SharedPlaylistActionsMenu(
                     playlist: playlist, nowPlayingVM: nowPlayingVM,
-                    renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+                    editingDetails: $playlistDetailsTarget, deleting: $sharedDeleting, leaving: $sharedLeaving,
                     customPinAction: { isPinned in
                         if isPinned {
                             handlePinnedSelectionRemoval(identities: [pinnedItem.sourceScopedID], fallback: .library(.playlists))
@@ -1488,7 +1487,7 @@ public struct SidebarView: View {
                 if let row = sharedTarget.flatMap({ Playlist(cloudPlaylist: $0.summary) }) {
                     SharedPlaylistActionsMenu(
                         playlist: row, nowPlayingVM: nowPlayingVM,
-                        renaming: $sharedRenaming, deleting: $sharedDeleting, leaving: $sharedLeaving,
+                        editingDetails: $playlistDetailsTarget, deleting: $sharedDeleting, leaving: $sharedLeaving,
                         presentPlaylistPicker: { playlistActionRequest = $0 },
                         onGetInfo: { libraryItemInfoRequest = .playlist(row) }
                     )
