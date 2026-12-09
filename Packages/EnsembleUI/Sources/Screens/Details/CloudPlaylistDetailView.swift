@@ -77,9 +77,12 @@ struct CloudPlaylistDetailView: View {
                 nowPlayingVM: nowPlayingVM,
                 headerData: MediaHeaderData(
                     title: viewModel.title,
-                    subtitle: target?.summary.summary ?? target?.summary.sharingLine,
-                    metadataLine: metadataLine(
-                        sharing: target?.summary.summary == nil ? nil : target?.summary.sharingLine),
+                    metadataLine: MediaHeaderData.playlistMetadataLine(
+                        kind: target?.summary.sharingLine ?? "Shared Playlist",
+                        songCount: viewModel.tracks.count,
+                        duration: viewModel.totalDuration
+                    ),
+                    description: target?.summary.summary,
                     artworkPath: nil,
                     sourceKey: nil,
                     titleIdentifier: "cloudPlaylist.detail.title"
@@ -148,12 +151,6 @@ struct CloudPlaylistDetailView: View {
     private func updatePlayingRow() {
         let queue = nowPlayingVM.queueProjection
         viewModel.playingRow.queueChanged(queue.queue, currentIndex: queue.currentQueueIndex)
-    }
-
-    private func metadataLine(sharing: String?) -> String {
-        let count = PlaylistActionService.songCount(viewModel.tracks.count)
-        return (["Shared Playlist", sharing, count, viewModel.totalDuration] as [String?]).compactMap { $0 }
-            .joined(separator: " · ")
     }
 }
 

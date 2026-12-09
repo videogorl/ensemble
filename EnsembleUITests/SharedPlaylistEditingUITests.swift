@@ -255,7 +255,7 @@ final class SharedPlaylistEditingUITests: XCTestCase {
 
         link("debug/cloud-playlists?action=memoryadd&title=\(sharedTitle)&user=user-a&songs=Remote")
         // The new song joins the three already there. Its row can sit below the fold, so count it in the header.
-        let fourSongs = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Shared Playlist · 4 songs'")).firstMatch
+        let fourSongs = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' · 4 songs · '")).firstMatch
         XCTAssertTrue(fourSongs.waitForExistence(timeout: 20),
                       "The owner's new song didn't appear: \(app.staticTexts.allElementsBoundByIndex.map(\.label).prefix(24))")
 

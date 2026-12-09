@@ -21,6 +21,7 @@ public extension EnsembleDesign {
         public static let screenTitle: Font = .largeTitle.weight(.bold)
         public static let sectionTitle: Font = .title2.weight(.bold)
         public static let detailSubtitle: Font = .title3
+        public static let detailDescription: Font = .subheadline
         public static let cardTitle: Font = .subheadline.weight(.medium)
         public static let cardSubtitle: Font = .caption
         public static let cardMetadata: Font = .caption2

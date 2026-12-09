@@ -56,6 +56,9 @@ public struct MergedPlaylistDetailView: View {
                         renameAvailability: .combined(
                             playlists.map { $0.actionAvailability(for: .rename) }
                         ),
+                        addItemsAvailability: .combined(
+                            playlists.map { $0.actionAvailability(for: .addItems) }
+                        ),
                         editAvailability: .combined(
                             playlists.map { viewModel.editAvailability(for: $0) }
                         ),
@@ -237,21 +240,15 @@ public struct MergedPlaylistDetailView: View {
     }
 
     private var headerData: MediaHeaderData {
-        var metadataParts: [String] = []
         let dp = viewModel.displayPlaylist
-
-        if dp.isSmart {
-            metadataParts.append("Smart Playlist")
-        }
-
-        if !viewModel.tracks.isEmpty {
-            metadataParts.append("\(PlaylistActionService.songCount(viewModel.tracks.count)), \(viewModel.totalDuration)")
-        }
-
         return MediaHeaderData(
             title: dp.title,
-            subtitle: dp.primaryPlaylist.summary,
-            metadataLine: metadataParts.joined(separator: " \u{00B7} "),
+            metadataLine: MediaHeaderData.playlistMetadataLine(
+                kind: dp.isSmart ? "Smart Playlist" : nil,
+                songCount: viewModel.tracks.count,
+                duration: viewModel.totalDuration
+            ),
+            description: dp.primaryPlaylist.summary,
             artworkPath: dp.compositePath,
             sourceKey: dp.sourceCompositeKey,
             ratingKey: dp.primaryPlaylist.id,

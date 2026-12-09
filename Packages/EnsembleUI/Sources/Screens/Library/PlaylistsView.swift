@@ -486,7 +486,7 @@ public struct PlaylistsView: View {
                 ForEach(playlistSections(effectivePlaylists)) { section in
                     Section {
                         ForEach(section.rows) { playlist in
-                            playlistSelectionRow(playlist)
+                            playlistRow(playlist) { setSelectedPlaylist(playlist) }
                                 .padding(.horizontal, EnsembleScaffold.BrowseSelection.horizontalPadding)
                                 .padding(.vertical, EnsembleScaffold.BrowseSelection.verticalPadding)
                                 .browseSelectionBackground(isSelected: selectedPlaylist?.id == playlist.id)
@@ -525,21 +525,6 @@ public struct PlaylistsView: View {
         }
     }
 
-    private func playlistSelectionRow(_ playlist: DisplayPlaylist) -> some View {
-        let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(playlist)
-        let sharedTarget = sharedActionTarget(for: playlist)
-        return PlaylistRow(
-            displayPlaylist: playlist,
-            chipStyle: chipStyle(for: playlist),
-            onTap: isPendingCreation ? nil : { setSelectedPlaylist(playlist) },
-            isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
-        )
-        .if(sharedTarget != nil) { row in
-            row.contextMenu { sharedActionsMenu(for: playlist) }
-        }
-    }
-
     private func sharedActionTarget(for playlist: DisplayPlaylist) -> SharedPlaylistActionTarget? {
         playlist.cloudPlaylistID.flatMap { SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService) }
     }
@@ -560,7 +545,7 @@ public struct PlaylistsView: View {
             ForEach(playlistSections(displayedPlaylists)) { section in
                 Section {
                     ForEach(section.rows) { dp in
-                        playlistListRow(dp)
+                        playlistRow(dp) { openPlaylist(dp) }
                     }
                 } header: {
                     if let title = section.title { Text(title) }
@@ -583,13 +568,13 @@ public struct PlaylistsView: View {
     }
 
     @ViewBuilder
-    private func playlistListRow(_ dp: DisplayPlaylist) -> some View {
+    private func playlistRow(_ dp: DisplayPlaylist, onOpen: @escaping () -> Void) -> some View {
         let isPendingCreation = viewModel.isDisplayPlaylistPendingCreation(dp)
         let sharedTarget = sharedActionTarget(for: dp)
         PlaylistRow(
             displayPlaylist: dp,
             chipStyle: chipStyle(for: dp),
-            onTap: isPendingCreation ? nil : { openPlaylist(dp) },
+            onTap: isPendingCreation ? nil : onOpen,
             isDisabled: isPendingCreation,
             statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
         )
@@ -960,6 +945,7 @@ public struct PlaylistDetailView: View {
                                 ),
                                 isDownloaded: isDownloaded,
                                 renameAvailability: viewModel.playlist.actionAvailability(for: .rename),
+                                addItemsAvailability: viewModel.playlist.actionAvailability(for: .addItems),
                                 editAvailability: resolvedPlaylistDetailEditAvailability(
                                     actionAvailability: viewModel.playlist.actionAvailability(for: .reorder),
                                     canEditContents: viewModel.canEditPlaylistItems,
@@ -1146,23 +1132,16 @@ public struct PlaylistDetailView: View {
     }
 
     private var headerData: MediaHeaderData {
-        var metadataParts: [String] = []
         let playlist = viewModel.playlist
-        
-        if playlist.isSmart {
-            metadataParts.append("Smart Playlist")
-        }
-        
-        let displayedTrackCount = viewModel.tracks.isEmpty ? playlist.trackCount : viewModel.tracks.count
-        if displayedTrackCount > 0 {
-            let duration = viewModel.tracks.isEmpty ? playlist.formattedDuration : viewModel.totalDuration
-            metadataParts.append("\(displayedTrackCount) songs, \(duration)")
-        }
-        
+        let hasTracks = !viewModel.tracks.isEmpty
         return MediaHeaderData(
             title: playlist.title,
-            subtitle: playlist.summary,
-            metadataLine: metadataParts.joined(separator: " · "),
+            metadataLine: MediaHeaderData.playlistMetadataLine(
+                kind: playlist.isSmart ? "Smart Playlist" : nil,
+                songCount: hasTracks ? viewModel.tracks.count : playlist.trackCount,
+                duration: hasTracks ? viewModel.totalDuration : playlist.formattedDuration
+            ),
+            description: playlist.summary,
             artworkPath: playlist.compositePath,
             sourceKey: playlist.sourceCompositeKey,
             ratingKey: playlist.id
