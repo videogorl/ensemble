@@ -576,7 +576,8 @@ public struct PlaylistsView: View {
             chipStyle: chipStyle(for: dp),
             onTap: isPendingCreation ? nil : onOpen,
             isDisabled: isPendingCreation,
-            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText
+            statusText: isPendingCreation ? "Creating..." : sharedTarget?.summary.joinedStatusText,
+            showsKindGlyph: viewModel.filterOptions.groupBy != .type
         )
         .contextMenu {
             if dp.cloudPlaylistID != nil {

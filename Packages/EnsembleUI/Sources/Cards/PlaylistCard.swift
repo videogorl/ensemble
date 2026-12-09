@@ -87,19 +87,22 @@ public struct PlaylistRow: View {
     let onTap: (() -> Void)?
     let isDisabled: Bool
     let statusText: String?
+    let showsKindGlyph: Bool
 
     public init(
         displayPlaylist: DisplayPlaylist,
         chipStyle: PlaylistRowChip.Style? = nil,
         onTap: (() -> Void)? = nil,
         isDisabled: Bool = false,
-        statusText: String? = nil
+        statusText: String? = nil,
+        showsKindGlyph: Bool = true
     ) {
         self.displayPlaylist = displayPlaylist
         self.chipStyle = chipStyle
         self.onTap = onTap
         self.isDisabled = isDisabled
         self.statusText = statusText
+        self.showsKindGlyph = showsKindGlyph
     }
 
     public var body: some View {
@@ -141,12 +144,12 @@ public struct PlaylistRow: View {
                     .foregroundColor(EnsembleDesign.Color.primaryText)
 
                 HStack(spacing: EnsembleDesign.Spacing.xs) {
-                    // Smart playlist icon always shows when applicable
-                    if displayPlaylist.isSmart {
+                    if showsKindGlyph && displayPlaylist.isSmart {
                         Image(systemName: EnsembleDesign.Icon.smartPlaylist)
                             .font(EnsembleDesign.Typography.cardMetadata)
+                            .accessibilityLabel("Smart Playlist")
                     }
-                    if displayPlaylist.primaryPlaylist.cloudPlaylistID != nil {
+                    if showsKindGlyph && displayPlaylist.primaryPlaylist.cloudPlaylistID != nil {
                         Image(systemName: EnsembleDesign.Icon.sharedPlaylist)
                             .font(EnsembleDesign.Typography.cardMetadata)
                             .accessibilityLabel("Shared Playlist")
@@ -214,6 +217,7 @@ public struct PlaylistRowChip: View {
                     )
             case .merged:
                 Image(systemName: EnsembleDesign.Icon.merge)
+                    .accessibilityLabel("Merged")
                     .font(EnsembleDesign.Typography.cardMetadata)
                     .foregroundColor(EnsembleDesign.Color.accent)
                     .padding(.horizontal, EnsembleScaffold.Chip.iconBadgeHorizontalPadding)

@@ -269,16 +269,13 @@ public struct PlaylistPickerSheet: View {
         return Button {
             addToSharedPlaylist(playlist.primaryPlaylist, id: id)
         } label: {
-            HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            PlaylistPickerRowLabel(
+                title: playlist.title,
+                detail: reason
+                    ?? (alreadyAdded ? "Already added" : PlaylistActionService.songCount(playlist.trackCount))
+            ) {
                 SharedPlaylistArtwork(id: id, size: .tiny)
                     .accessibilityLabel("Shared Playlist")
-                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
-                    Text(playlist.title)
-                    Text(reason ?? (alreadyAdded ? "Already added" : PlaylistActionService.songCount(playlist.trackCount)))
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                Spacer()
             }
         }
         .disabled(reason != nil || alreadyAdded || sharedGeneration == nil)
@@ -299,18 +296,17 @@ public struct PlaylistPickerSheet: View {
                 submit(playlist)
             }
         } label: {
-            HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            PlaylistPickerRowLabel(
+                title: playlist.title,
+                detail: availability?.reason
+                    ?? (alreadyAdded
+                        ? "Already added"
+                        : requiresCreation
+                            ? "Create on \(missingSourceNames(for: playlist))…"
+                            : PlaylistActionService.songCount(playlist.trackCount))
+            ) {
                 ArtworkView(playlist: playlist.primaryPlaylist, size: .tiny,
                             cornerRadius: ArtworkCornerRadius.square(for: .tiny))
-                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
-                    Text(playlist.title)
-                    Text(availability?.reason ?? (alreadyAdded ? "Already added" :
-                        requiresCreation ? "Create on \(missingSourceNames(for: playlist))…" :
-                        PlaylistActionService.songCount(playlist.trackCount)))
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                Spacer()
             }
         }
         .disabled(isSubmitting || alreadyAdded || playlistCreationSourceKeys.isEmpty ||
@@ -740,6 +736,27 @@ struct CreateRowLabel: View {
             }
         } icon: {
             Image(systemName: systemImage)
+        }
+    }
+}
+
+private struct PlaylistPickerRowLabel<Artwork: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder let artwork: Artwork
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            artwork
+            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
+                Text(title)
+                    .foregroundStyle(isEnabled ? EnsembleDesign.Color.primaryText : EnsembleDesign.Color.secondaryText)
+                Text(detail)
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundStyle(EnsembleDesign.Color.secondaryText)
+            }
+            Spacer()
         }
     }
 }
