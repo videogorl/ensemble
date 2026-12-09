@@ -47,7 +47,9 @@ Participant saw the description, cover and order on the SE. Open:
 
 - The activity share sheet's header showed the Ensemble app icon, not the cover (the manage-sharing window and the
   Messages attachment did show the cover). The sharing controller now hands its delegate the share's thumbnail
-  (`itemThumbnailData`); owed: Share Playlist… on a device shows the cover in that header.
+  (`itemThumbnailData`). Passed on the SE, Debug `202612081754.5645` on `e5b64582`: the header showed the custom
+  cover, and the album art once the cover was removed and a song added. An empty playlist without a cover shows
+  the system's document icon.
 - Not a bug: the sidebar row menu has Edit Details and Share Playlist below the menu's visible area; scrolled into
   view on an iPadOS 27 simulator, Edit Details opened its sheet.
 - Songs the SE added from Plex libraries the iPad does not have stay dimmed and are never downloaded; an
