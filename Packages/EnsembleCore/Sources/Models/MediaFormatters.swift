@@ -3,7 +3,7 @@ import Foundation
 /// Shared media display formatters used by domain models, ViewModels, and UI.
 public enum MediaFormatters {
     public static func trackClock(_ seconds: TimeInterval) -> String {
-        let totalSeconds = max(0, Int(seconds))
+        let totalSeconds = seconds.isFinite ? max(0, Int(seconds)) : 0
         let minutes = totalSeconds / 60
         let remainingSeconds = totalSeconds % 60
         return String(format: "%d:%02d", minutes, remainingSeconds)

@@ -78,7 +78,7 @@ public struct WaveformView: View {
                 return source[lower] + (source[upper] - source[lower]) * (start - Double(lower))
             }
             let lower = Int(start)
-            let upper = max(lower + 1, min(Int((start + ratio).rounded(.up)), source.count))
+            let upper = min(max(lower + 1, Int(Double(index + 1) * ratio)), source.count)
             return source[lower..<upper].max() ?? 0
         }
     }
