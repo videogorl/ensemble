@@ -85,6 +85,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
     /// True only when the server has confirmed the record; a queued edit does not count.
     public func hasServerRecord(_ name: String) -> Bool {
         state.entries[name]?.systemFields != nil || state.entries[name]?.isNewerSchema == true
+            || state.entries[name]?.isServerUnreadable == true
     }
 
     public func profileImageData() -> Data? {
@@ -558,8 +559,7 @@ public actor SettingsCloudStore: CKSyncEngineDelegate {
 
     private func makeRecord(_ name: String) -> CKRecord? {
         guard isPersonalVerified || name != SettingsCloudRecord.sharedPlaylistPersonalName,
-            state.pending.contains(name), let entry = state.entries[name], !entry.isNewerSchema,
-              let value = entry.value,
+            let value = state.valueToSend(name), let entry = state.entries[name],
               let recordType = SettingsCloudRecord.recordType(for: name) else { return nil }
         let record = entry.systemFields.flatMap(CloudKitSupport.record(fromSystemFields:))
             ?? CKRecord(recordType: recordType, recordID: Self.recordID(name))

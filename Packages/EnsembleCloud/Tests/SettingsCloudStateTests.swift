@@ -152,10 +152,11 @@ final class SettingsCloudStateTests: XCTestCase {
             .setting(payload: #"{"a":{"rating":"#, modifiedAt: new),
             .profile(displayName: nil, lastModified: new, hasImage: false),
         ]
+        let rejectedFields = Data("rejected".utf8)
         for value in unreadable {
             var state = SettingsCloudState()
             _ = state.receive(good, isNewerSchema: false, systemFields: fields, for: name)
-            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: rejectedFields, for: name))
             XCTAssertEqual(state.value(for: name), good)
 
             let edit = SettingsCloudValue.setting(
@@ -165,9 +166,19 @@ final class SettingsCloudStateTests: XCTestCase {
                     ])),
                 modifiedAt: old)
             XCTAssertTrue(state.saveLocal(edit, for: name))
-            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: fields, for: name))
+            XCTAssertFalse(state.receive(value, isNewerSchema: false, systemFields: rejectedFields, for: name))
             XCTAssertEqual(state.value(for: name), edit)
             XCTAssertTrue(state.pending.contains(name))
+            XCTAssertEqual(state.entries[name]?.systemFields, fields, "a rejected record's change tag is never adopted")
+            XCTAssertNil(state.valueToSend(name), "nothing overwrites a record this device could not read")
+
+            let readable = SettingsCloudValue.setting(
+                payload: try XCTUnwrap(SharedPlaylistPersonalEntry.payload(["c": .init(rating: 2, ratedAt: new)])),
+                modifiedAt: new)
+            _ = state.receive(readable, isNewerSchema: false, systemFields: rejectedFields, for: name)
+            XCTAssertEqual(state.entries[name]?.systemFields, rejectedFields)
+            guard case let .setting(payload, _)? = state.valueToSend(name) else { return XCTFail("edit was dropped") }
+            XCTAssertEqual(SharedPlaylistPersonalEntry.decoded(from: payload)?.keys.sorted(), ["a", "b", "c"])
         }
     }
 
