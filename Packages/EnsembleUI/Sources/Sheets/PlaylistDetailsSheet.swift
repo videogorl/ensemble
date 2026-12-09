@@ -126,7 +126,7 @@ struct PlaylistDetailsSheet: View {
                 }
             }
             if hasCustomCover || cover != nil {
-                Button("Use Generated Cover", role: .destructive) {
+                Button("Use Default Cover", role: .destructive) {
                     cover = hasCustomCover ? .remove : nil
                 }
                 .disabled(cover == .remove)

@@ -16,7 +16,7 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: replacing or removing the cover of a *non-empty* Plex playlist can keep showing the previous photo from
   disk until the replacement download lands, because the old file matches on ratingKey whatever the new path is.
   The empty-playlist case is now fixed and is not this.
-- Next step: on a device, give a non-empty "ZZ Test…" playlist a photo cover, then Use Generated Cover, and watch
+- Next step: on a device, give a non-empty "ZZ Test…" playlist a photo cover, then Use Default Cover, and watch
   whether the page shows the composite or the old photo. If it is the old photo, decide whether the stale branch
   should honour the stale mark (it exists so offline sessions keep the last artwork, so the fix has to keep that).
 
