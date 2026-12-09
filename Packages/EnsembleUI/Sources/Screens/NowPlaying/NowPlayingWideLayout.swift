@@ -9,16 +9,12 @@ struct NowPlayingWideLayout: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let outer = min(max(geometry.size.width * 0.03, 20), 40)
-            let availableWidth = geometry.size.width - outer * 2
-            let m = NowPlayingMetrics(
-                paneWidth: viewModel.isDetailVisible ? availableWidth * 0.46 : availableWidth,
-                height: geometry.size.height - outer * 2
-            )
+            let outer = NowPlayingMetrics.outerPadding(forWidth: geometry.size.width)
+            let m = NowPlayingMetrics.wide(in: geometry.size, showsDetail: viewModel.isDetailVisible)
             HStack(spacing: 0) {
                 if !viewModel.isDetailVisible { Spacer(minLength: 0) }
                 controlsPane
-                    .frame(width: m.column + m.margin * 2)
+                    .frame(width: m.controlsWidth)
                 if viewModel.isDetailVisible {
                     detailPane
                 } else {

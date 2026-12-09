@@ -6,6 +6,7 @@ struct NowPlayingMetrics: Equatable {
     static let minColumn: CGFloat = 240
     static let minimumPaneWidth: CGFloat = 340
     static let wideAspectRatio: CGFloat = 0.8
+    static let controlsPaneFraction: CGFloat = 0.46
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
     let margin: CGFloat
@@ -13,6 +14,8 @@ struct NowPlayingMetrics: Equatable {
     let artwork: CGFloat
     let gap: CGFloat
     let scale: CGFloat
+
+    var controlsWidth: CGFloat { column + margin * 2 }
 
     var titleSize: CGFloat { 22 * scale }
     var subtitleSize: CGFloat { 17 * scale }
@@ -43,8 +46,24 @@ struct NowPlayingMetrics: Equatable {
             + barButton
     }
 
+    static func outerPadding(forWidth width: CGFloat) -> CGFloat {
+        min(max(width * 0.03, 20), 40)
+    }
+
+    static func wide(in size: CGSize, showsDetail: Bool) -> NowPlayingMetrics {
+        let outer = outerPadding(forWidth: size.width)
+        let available = size.width - outer * 2
+        return NowPlayingMetrics(
+            paneWidth: showsDetail ? available * controlsPaneFraction : available,
+            height: size.height - outer * 2
+        )
+    }
+
     static func isWide(_ size: CGSize) -> Bool {
-        size.width >= minimumPaneWidth * 2 && size.width >= size.height * wideAspectRatio
+        guard size.width >= size.height * wideAspectRatio else { return false }
+        let controls = wide(in: size, showsDetail: true).controlsWidth
+        let detail = size.width - outerPadding(forWidth: size.width) * 2 - controls
+        return min(controls, detail) >= minimumPaneWidth
     }
 
     private static func scale(forColumn column: CGFloat) -> CGFloat {

@@ -16,8 +16,8 @@ public struct ExternalDisplayNowPlayingView: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            let scale = max(
-                1, min(geometry.size.width / Self.reference.width, geometry.size.height / Self.reference.height))
+            let scale = min(
+                geometry.size.width / Self.reference.width, geometry.size.height / Self.reference.height)
 
             ZStack {
                 NowPlayingBackdrop(
@@ -28,7 +28,7 @@ public struct ExternalDisplayNowPlayingView: View {
                 )
 
                 NowPlayingWideLayout(viewModel: viewModel)
-                    .frame(width: geometry.size.width / scale, height: geometry.size.height / scale)
+                    .frame(width: Self.reference.width, height: Self.reference.height)
                     .scaleEffect(scale)
                     .frame(width: geometry.size.width, height: geometry.size.height)
             }
