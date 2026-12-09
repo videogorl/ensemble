@@ -31,24 +31,27 @@ public struct WaveformView: View {
     /// Draw bars in one render pass so progress ticks don't rebuild a SwiftUI
     /// shape tree for every waveform sample.
     private func drawWaveform(context: GraphicsContext, size: CGSize) {
-        let count = heights.count
-        guard count > 0, size.width > 0, size.height > 0 else { return }
+        guard !heights.isEmpty, size.width > 0, size.height > 0 else { return }
 
+        let barWidth = EnsembleScaffold.Waveform.barWidth
         let spacing = EnsembleScaffold.Waveform.barSpacing
-        let totalSpacing = CGFloat(max(0, count - 1)) * spacing
-        let barWidth = max(1, (size.width - totalSpacing) / CGFloat(count))
+        let count = Int((size.width + spacing) / (barWidth + spacing))
+        guard count > 0 else { return }
+
+        let samples = Self.peakPreservingResample(heights, to: count)
+        let drawnWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * spacing
+        let originX = ((size.width - drawnWidth) / 2).rounded()
         let maxHeight = size.height
 
-        for index in 0..<count {
-            let barProgress = Double(index) / Double(count)
+        for (index, height) in samples.enumerated() {
+            let barProgress = (Double(index) + 0.5) / Double(count)
             let isPlayed = barProgress <= progress
             let isBuffered = barProgress <= bufferedProgress
-            let height = heights[index]
             let barHeight = max(
                 EnsembleScaffold.Waveform.minimumBarHeight,
                 CGFloat(height) * maxHeight
             )
-            let x = CGFloat(index) * (barWidth + spacing)
+            let x = originX + CGFloat(index) * (barWidth + spacing)
             let y = (maxHeight - barHeight) / 2
             let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
             let cornerRadius = min(
@@ -61,6 +64,22 @@ public struct WaveformView: View {
                 Path(roundedRect: rect, cornerRadius: cornerRadius),
                 with: .color(barColor(isPlayed: isPlayed, isBuffered: isBuffered))
             )
+        }
+    }
+
+    static func peakPreservingResample(_ source: [Double], to count: Int) -> [Double] {
+        guard !source.isEmpty, count > 0 else { return [] }
+        let ratio = Double(source.count) / Double(count)
+        return (0..<count).map { index in
+            let start = Double(index) * ratio
+            if ratio <= 1 {
+                let lower = min(Int(start), source.count - 1)
+                let upper = min(lower + 1, source.count - 1)
+                return source[lower] + (source[upper] - source[lower]) * (start - Double(lower))
+            }
+            let lower = Int(start)
+            let upper = max(lower + 1, min(Int((start + ratio).rounded(.up)), source.count))
+            return source[lower..<upper].max() ?? 0
         }
     }
 

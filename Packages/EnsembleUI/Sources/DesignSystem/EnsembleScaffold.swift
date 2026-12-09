@@ -77,6 +77,7 @@ public enum EnsembleScaffold {
 
     public enum Waveform {
         public static let emptyBarHeightRatio = 0.2
+        public static let barWidth: CGFloat = 2
         public static let barSpacing: CGFloat = 1
         public static let barCornerRadius: CGFloat = 1
         public static let minimumBarHeight = EnsembleDesign.Spacing.xxs
