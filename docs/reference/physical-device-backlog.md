@@ -37,6 +37,23 @@ Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the
   order; an older build editing the title as a participant leaves the description and cover in place. The CloudKit
   Production schema needs `summary`, `cover` and `position` deployed before a release build can write them.
 
+Device round, 2026-12-08, Debug `202612081702.4107` on `a4107f28` (iPad Pro M1 as owner, iPhone SE as participant; the
+16 Pro was only launched on its old build and got no install). Passed on the iPad: v13 to v14 upgrade (Downloads
+unchanged at 286 tracks, no crash), create, description, Photos cover, drag reorder, Get Info Sharing section, Hide and
+Unhide, Download of a Plex song added later, Now Playing Remove from Playlist, favorite and Last Played staying on the
+iPad, Plex Edit Details with Use Generated Cover, Group By Type headings, Add to Playlist titles, toolbar and header.
+Participant saw the description, cover and order on the SE. Open:
+
+- The activity share sheet's header shows the Ensemble app icon, not the cover (the manage-sharing window and the
+  Messages attachment do show the cover).
+- The sidebar row menu on the iPad has no Edit Details or Share Playlist for a Shared Playlist; the page menu and the
+  Hidden page menu do.
+- Songs the SE added from Plex libraries the iPad does not have stay dimmed and are never downloaded; an
+  owner/participant pair on the same libraries is needed to see a participant's song download.
+- Use Generated Cover on an empty Plex playlist left the old photo on the page until a song was added.
+- Not run: Image Playground (needs Apple Intelligence), Apple Music Edit Details, Airplane Mode playback, view-only
+  participant, an older build editing a title, the 16 Pro.
+
 ### Mini-player swipe gestures after removing Now Playing timers
 
 On 2026-12-08, iPhone SE Debug build `202612080748.0275` passed tapping the
@@ -1807,3 +1824,11 @@ has the second one) and Ensemble turned on in Settings › Apps › Messages ›
 - Send the same link by Mail and as a pasted plain link in Messages; record whether either produces a card.
 - Owner stops sharing: the card disappears on the SE once Shared with You drops the highlight, or the metadata fetch
   fails; nothing local is removed.
+
+Device round, 2026-12-08, Debug `202612081702.4107` (iPad owner, SE participant; Ensemble was off in Settings > Apps >
+Messages > Shared with You and was switched on for the test, then back off). Shared from the iPad share sheet >
+Messages with edit access. The SE got the Messages card, and Feed > Shared with You showed "ZZ Test Parity",
+"Invitation" and a "With Felicity &..." pill about a minute after launch (below the fold; the card needs a swipe up).
+`SHARED_WITH_YOU: links=4 matched=1 invitations=1` is in the SE session log. Tapping it showed "Joining..." and opened
+the playlist ("Shared by Felicity Reif"); after the next load the card read "Felicity Reif" with no "Invitation". Owed:
+the Mac, Mail and pasted-link variants, and the owner stopping sharing.
