@@ -137,8 +137,10 @@ public final class SharedWithYouStore {
                 .prefix(Self.maximumEntries)
             EnsembleLogger.info(
                 "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
+            if generation != invitationGeneration || Array(resolved) != resolvedEntries {
+                resolvedEntries = Array(resolved)
+            }
             invitationGeneration = generation
-            if Array(resolved) != resolvedEntries { resolvedEntries = Array(resolved) }
         }
     }
 
