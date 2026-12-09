@@ -7,7 +7,7 @@ import UIKit
 enum TVNowPlayingFocus: Hashable {
     case scrubber, shuffle, previous, playPause, next, repeatMode
     case favorite, more
-    case panel(NowPlayingPanelPage)
+    case panel(NowPlayingDetailCard)
     case browse
     case wake
 }
@@ -30,7 +30,7 @@ struct TVNowPlayingView: View {
 
     @FocusState private var focus: TVNowPlayingFocus?
     @State private var lastFocus: TVNowPlayingFocus?
-    @State private var page = NowPlayingPanelPage.queue
+    @State private var page = NowPlayingDetailCard.queue
     @State private var isAmbient = false
     @State private var lastInteraction = Date()
     @State private var idleTimerDisabled = false
@@ -178,24 +178,24 @@ private struct TVWakeButtonStyle: ButtonStyle {
 /// Queue, Lyrics and Info selector over the shared panels. Focus selects, as in tvOS Settings.
 private struct TVNowPlayingPanels: View {
     let viewModel: NowPlayingViewModel
-    @Binding var page: NowPlayingPanelPage
+    @Binding var page: NowPlayingDetailCard
     var focus: FocusState<TVNowPlayingFocus?>.Binding
     @Environment(DependencyContainer.self) private var container
 
-    private static let tabs: [NowPlayingPanelPage] = [.queue, .lyrics, .info]
+    private static let tabs = NowPlayingDetailCard.allCases
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
             HStack(spacing: 16) {
                 ForEach(Self.tabs, id: \.self) { tab in
                     Button { page = tab } label: {
-                        Text(tab.title())
+                        Text(tab.title)
                             .font(.callout.weight(page == tab ? .semibold : .regular))
                             .padding(.horizontal, 16)
                     }
                     .focused(focus, equals: .panel(tab))
                     .foregroundStyle(page == tab ? .primary : .secondary)
-                    .accessibilityIdentifier("nowPlaying.panel.\(tab.title())")
+                    .accessibilityIdentifier("nowPlaying.panel.\(tab.title)")
                 }
             }
             // Full width, so Up from anywhere in the panel finds the selector.
@@ -212,10 +212,8 @@ private struct TVNowPlayingPanels: View {
 
             NowPlayingDetailPanel(
                 viewModel: viewModel,
-                currentPage: Binding(get: { page.rawValue }, set: { page = NowPlayingPanelPage(rawValue: $0) ?? .queue }),
-                isLowPowerMode: container.powerStateMonitor.isLowPowerMode,
-                showsLyricsTransportControls: false,
-                keepsQueueAlwaysVisible: true
+                card: page,
+                isLowPowerMode: container.powerStateMonitor.isLowPowerMode
             )
         }
     }

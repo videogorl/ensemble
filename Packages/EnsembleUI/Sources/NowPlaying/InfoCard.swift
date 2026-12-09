@@ -2,14 +2,12 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Right-most card displaying track metadata and streaming/connection details
-/// Positioned after Lyrics card in the NowPlaying carousel
-public struct InfoCard: View {
+struct InfoCard: View {
     private let viewModel: NowPlayingViewModel
     private let playbackProjection: NowPlayingPlaybackProjection
     private let lyricsProjection: NowPlayingLyricsProjection
     private var settingsManager: SettingsManager { deps.settingsManager }
-    @Binding var currentPage: Int
+    private let presence: NowPlayingCardPresence
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
@@ -19,19 +17,19 @@ public struct InfoCard: View {
     @State private var audioFileInfo: AudioFileInfo?
     @State private var isLoadingMetadata = false
 
-    public init(viewModel: NowPlayingViewModel, currentPage: Binding<Int>) {
+    init(viewModel: NowPlayingViewModel, presence: NowPlayingCardPresence = .active) {
         self.viewModel = viewModel
         self.playbackProjection = viewModel.playbackProjection
         self.lyricsProjection = viewModel.lyricsProjection
-        _currentPage = currentPage
+        self.presence = presence
     }
 
     private var shouldRenderContent: Bool {
-        NowPlayingPanelPage.info.shouldRenderContent(currentPage: currentPage)
+        presence.rendersContent
     }
 
     private var shouldLoadMetadata: Bool {
-        NowPlayingPanelPage.info.isActive(currentPage: currentPage)
+        presence.isActive
             || (!EnsembleDesign.Performance.prefersReducedVisualEffects && shouldRenderContent)
     }
 
@@ -43,17 +41,10 @@ public struct InfoCard: View {
         deps.accountManager.sourcePresentation(for: currentTrack?.sourceCompositeKey)
     }
 
-    public var body: some View {
+    var body: some View {
         VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Pinned header
-            headerView
-                .padding(.top, EnsembleScaffold.NowPlaying.headerTopPadding)
-                .padding(.bottom, EnsembleScaffold.NowPlaying.headerBottomPadding)
-
             if shouldRenderContent {
-                // Scrollable content area with fade masks
                 contentView
-                    .padding(.bottom, EnsembleScaffold.NowPlaying.pageIndicatorReservedHeight + EnsembleDesign.Spacing.xxl)
             } else {
                 // Lightweight placeholder for pages more than one swipe away.
                 Color.clear
@@ -72,7 +63,7 @@ public struct InfoCard: View {
                 await loadMetadataForCurrentTrack()
             }
         }
-        .onChange(of: currentPage) { _ in
+        .onChange(of: presence) {
             // Preload metadata when adjacent on capable devices; constrained devices
             // wait until Info is selected so swipes don't compete with file/library IO.
             if shouldLoadMetadata, fetchedAlbum == nil {
@@ -81,20 +72,6 @@ public struct InfoCard: View {
                 }
             }
         }
-    }
-
-    // MARK: - Header
-
-    private var headerView: some View {
-        HStack {
-            Text("Info")
-                .font(EnsembleDesign.Typography.sectionTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-
-            Spacer()
-        }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
-        .frame(minHeight: EnsembleScaffold.NowPlaying.headerMinHeight)
     }
 
     // MARK: - Content
@@ -108,7 +85,6 @@ public struct InfoCard: View {
                 // Divider
                 Divider()
                     .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
-                    .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
 
                 // File info section (codec, bitrate, sample rate, etc.)
                 fileInfoSection
@@ -116,7 +92,6 @@ public struct InfoCard: View {
                 // Divider
                 Divider()
                     .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
-                    .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
 
                 // Server info section
                 serverInfoSection
@@ -189,7 +164,6 @@ public struct InfoCard: View {
                 infoRow(label: "Added", value: formatDate(dateAdded))
             }
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
     }
 
     // MARK: - File Info Section
@@ -255,7 +229,6 @@ public struct InfoCard: View {
                 }
             }
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
     }
 
     // MARK: - Server Info Section
@@ -310,7 +283,6 @@ public struct InfoCard: View {
             // Network type
             infoRow(label: "Network", value: formatNetworkState(deps.networkMonitor.networkState))
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
     }
 
     /// Lyrics source/status indicator with format info when available

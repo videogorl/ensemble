@@ -8,6 +8,14 @@ import SwiftUI
 public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
     case queue, lyrics, info
 
+    public var title: String {
+        switch self {
+        case .queue: return "Queue"
+        case .lyrics: return "Lyrics"
+        case .info: return "Info"
+        }
+    }
+
     public init?(_ page: NowPlayingAutomationRequest.Page) {
         switch page {
         case .queue: self = .queue

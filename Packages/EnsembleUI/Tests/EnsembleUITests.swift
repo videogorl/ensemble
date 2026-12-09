@@ -91,29 +91,35 @@ final class EnsembleUITests: XCTestCase {
         )
     }
 
-    func testControlsCardLayoutShrinksArtworkBeforeControlRows() {
-        let layout = ControlsCardLayoutMetrics.resolve(for: CGSize(width: 320, height: 520))
+    func testNowPlayingMetricsDeriveEverySizeFromTheColumn() {
+        let roomy = NowPlayingMetrics(paneWidth: 1000, height: 1400)
 
-        XCTAssertLessThan(layout.artworkSize, 160)
-        XCTAssertEqual(layout.progressRowMinHeight, EnsembleScaffold.NowPlaying.controlsProgressRowMinHeight)
-        XCTAssertEqual(layout.metadataRowMinHeight, EnsembleScaffold.NowPlaying.controlsMetadataRowMinHeight)
-        XCTAssertEqual(layout.primaryControlsRowMinHeight, EnsembleScaffold.NowPlaying.controlsPrimaryRowMinHeight)
-        XCTAssertEqual(layout.secondaryControlsRowMinHeight, EnsembleScaffold.NowPlaying.controlsSecondaryRowMinHeight)
-        XCTAssertEqual(layout.secondaryControlsTopPadding, EnsembleScaffold.NowPlaying.secondaryControlsTopPadding)
-        XCTAssertEqual(layout.secondaryControlsBottomPadding, EnsembleScaffold.NowPlaying.secondaryControlsBottomPadding)
+        XCTAssertEqual(roomy.column, NowPlayingMetrics.maxColumn)
+        XCTAssertEqual(roomy.artwork, roomy.column)
+        XCTAssertEqual(roomy.margin, 72)
+        XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
     }
 
-    func testControlsCardLayoutCapsArtworkAtContainerWidthWhenHeightAllows() {
-        let layout = ControlsCardLayoutMetrics.resolve(for: CGSize(width: 360, height: 900))
+    func testNowPlayingMetricsNarrowTheColumnToTheArtworkWhenHeightLimitsIt() {
+        let short = NowPlayingMetrics(paneWidth: 390, height: 520)
 
-        XCTAssertEqual(layout.artworkSize, 360)
+        XCTAssertLessThan(short.artwork, 390 - short.margin * 2)
+        XCTAssertGreaterThanOrEqual(short.column, NowPlayingMetrics.minColumn)
+        XCTAssertEqual(short.column, max(short.artwork, NowPlayingMetrics.minColumn))
     }
 
-    func testNowPlayingWidePanelQueueTitleReflectsHistoryMode() {
-        XCTAssertEqual(NowPlayingPanelPage.queue.title(showsHistory: false), "Queue")
-        XCTAssertEqual(NowPlayingPanelPage.queue.title(showsHistory: true), "History")
-        XCTAssertEqual(NowPlayingPanelPage.lyrics.title(showsHistory: true), "Lyrics")
-        XCTAssertEqual(NowPlayingPanelPage.info.title(showsHistory: true), "Info")
+    func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
+        let wide = NowPlayingMetrics(paneWidth: 520, height: 900)
+        let narrow = NowPlayingMetrics(paneWidth: 300, height: 900)
+
+        XCTAssertGreaterThan(wide.capsuleSlotCapacity, narrow.capsuleSlotCapacity)
+        XCTAssertGreaterThanOrEqual(narrow.capsuleSlotCapacity, 0)
+    }
+
+    func testNowPlayingLayoutIsWideOnlyWhenTwoPanesFitAndTheViewIsNotTall() {
+        XCTAssertTrue(NowPlayingMetrics.isWide(CGSize(width: 1100, height: 700)))
+        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 820, height: 1180)))
+        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 600, height: 400)))
     }
 
     func testSmartMixIconFallsBackForOlderSymbolSets() {

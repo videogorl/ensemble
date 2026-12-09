@@ -2,15 +2,12 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Left card displaying lyrics with time-synced highlighting (karaoke style)
-/// Supports timed LRC lyrics with auto-scroll, plain text lyrics, and empty/loading states
-public struct LyricsCard: View {
+struct LyricsCard: View {
     let viewModel: NowPlayingViewModel
-    @Binding var currentPage: Int
+    let presence: NowPlayingCardPresence
 
     /// When true, disables progressive blur on lyrics lines to reduce GPU work
     let isLowPowerMode: Bool
-    private let showsTransportControls: Bool
 
     // Track last scroll target to detect large jumps (seeks) vs natural progression
     @State private var lastScrollIndex: Int?
@@ -23,51 +20,23 @@ public struct LyricsCard: View {
     @State private var isUserDrivenLyricsScrollActive = false
     @State private var lyricsScrollPhaseResetToken = 0
     @State private var lyricsRecenterRequestToken = 0
-    @State private var showLoadingIndicator = false
 
-    public init(
-        viewModel: NowPlayingViewModel,
-        currentPage: Binding<Int>,
-        isLowPowerMode: Bool = false,
-        showsTransportControls: Bool = true
-    ) {
+    init(viewModel: NowPlayingViewModel, presence: NowPlayingCardPresence = .active, isLowPowerMode: Bool = false) {
         self.viewModel = viewModel
-        self._currentPage = currentPage
+        self.presence = presence
         self.isLowPowerMode = isLowPowerMode
-        self.showsTransportControls = showsTransportControls
     }
 
-    public var body: some View {
+    var body: some View {
         VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Pinned header
-            headerView
-                .padding(.top, EnsembleScaffold.NowPlaying.headerTopPadding)
-                .padding(.bottom, EnsembleScaffold.NowPlaying.headerBottomPadding)
-
-            // Scrollable content area with fade masks
+            chips
             contentView
-
-            Spacer(minLength: 0) // Push transport controls to bottom
-
-            if showsTransportControls {
-                // Secondary transport controls + page indicator spacing
-                VStack(spacing: EnsembleScaffold.NowPlaying.secondaryControlsStackSpacing) {
-                    transportControlsView
-                        .frame(
-                            minHeight: EnsembleScaffold.NowPlaying.controlsSecondaryRowMinHeight,
-                            alignment: .bottom
-                        )
-                        .padding(.top, EnsembleScaffold.NowPlaying.secondaryControlsTopPadding)
-                    Spacer().frame(height: EnsembleScaffold.NowPlaying.pageIndicatorReservedHeight)
-                }
-                .padding(.bottom, EnsembleScaffold.NowPlaying.secondaryControlsBottomPadding)
-            }
         }
         .onAppear {
             syncLyricsSnapshot()
         }
-        .onChange(of: currentPage) { newPage in
-            guard NowPlayingPanelPage.lyrics.shouldRenderContent(currentPage: newPage) else {
+        .onChange(of: presence) { _, newPresence in
+            guard newPresence.rendersContent else {
                 isUserDrivenLyricsScrollActive = false
                 return
             }
@@ -81,77 +50,47 @@ public struct LyricsCard: View {
             lyricsRecenterRequestToken &+= 1
         }
         .onReceive(viewModel.currentLyricsLineIndexPublisher) { index in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
+            guard presence.isActive else { return }
             if index != currentLyricsLineIndex { currentLyricsLineIndex = index }
         }
         .onReceive(viewModel.lyricsScrollTargetIndexPublisher) { index in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
+            guard presence.isActive else { return }
             if index != lyricsScrollTargetIndex { lyricsScrollTargetIndex = index }
         }
         .onReceive(viewModel.instrumentalProgressPublisher) { progress in
-            guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
+            guard presence.isActive else { return }
             if progress != instrumentalProgress { instrumentalProgress = progress }
-        }
-        .task(id: viewModel.playbackState) {
-            await updateLoadingIndicator(for: viewModel.playbackState)
         }
     }
 
-    // MARK: - Header
-
-    private var headerView: some View {
-        HStack {
-            Text("Lyrics")
-                .font(EnsembleDesign.Typography.sectionTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-
-            Spacer()
-
+    private var chips: some View {
+        NowPlayingChipRow {
             if viewModel.hasChordLyrics {
-                Button {
-                    viewModel.toggleChordMode()
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.chords)
-                        .font(EnsembleDesign.Typography.detailSubtitle)
-                        .foregroundColor(viewModel.isChordModeEnabled
-                            ? EnsembleDesign.Color.accent
-                            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-                }
-                .accessibilityLabel(viewModel.isChordModeEnabled
-                    ? "Disable chord mode"
-                    : "Enable chord mode")
+                NowPlayingChip(
+                    title: "Chords",
+                    symbol: EnsembleDesign.Icon.chords,
+                    isOn: viewModel.isChordModeEnabled,
+                    action: viewModel.toggleChordMode
+                )
             }
-
-            // Instrumental mode toggle (A13+ / iOS 16+ only)
             if viewModel.isInstrumentalModeSupported {
-                Button {
-                    viewModel.toggleInstrumentalMode()
-                } label: {
-                    Image(systemName: viewModel.isInstrumentalModeActive
+                NowPlayingChip(
+                    title: "Instrumental",
+                    symbol: viewModel.isInstrumentalModeActive
                         ? EnsembleDesign.Icon.instrumentalOn
-                        : EnsembleDesign.Icon.instrumentalOff)
-                        .font(EnsembleDesign.Typography.detailSubtitle)
-                        .foregroundColor(viewModel.isInstrumentalModeActive
-                            ? EnsembleDesign.Color.accent
-                            : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-                }
-                .accessibilityLabel(viewModel.isInstrumentalModeActive
-                    ? "Disable instrumental mode"
-                    : "Enable instrumental mode")
-                .disabled(viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode == false)
-                .opacity(viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode == false
-                    ? EnsembleScaffold.NowPlaying.unavailableControlOpacity
-                    : 1)
+                        : EnsembleDesign.Icon.instrumentalOff,
+                    isOn: viewModel.isInstrumentalModeActive,
+                    isEnabled: viewModel.currentTrack?.sourceCapabilities.supportsInstrumentalMode != false,
+                    action: viewModel.toggleInstrumentalMode
+                )
             }
         }
-        .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
-        .frame(minHeight: EnsembleScaffold.NowPlaying.headerMinHeight)
     }
 
     // MARK: - Content
 
     private var shouldRenderContent: Bool {
-        NowPlayingPanelPage.lyrics.shouldRenderContent(currentPage: currentPage)
+        presence.rendersContent
     }
 
     private var usesReducedVisualEffects: Bool {
@@ -327,7 +266,6 @@ public struct LyricsCard: View {
                     Spacer()
                         .frame(height: EnsembleScaffold.NowPlaying.lyricBottomSpacerHeight)
                 }
-                .padding(.horizontal, TrackListLayoutMetrics.detailHorizontalPadding)
             }
             // Restore scroll position when the scroll view is recreated after
             // moving more than one page away from Lyrics.
@@ -426,7 +364,7 @@ public struct LyricsCard: View {
     }
 
     private func handleLyricsScrollPhaseChange(isUserDrivenScroll: Bool) {
-        guard NowPlayingPanelPage.lyrics.isActive(currentPage: currentPage) else { return }
+        guard presence.isActive else { return }
 
         if isUserDrivenScroll {
             isUserDrivenLyricsScrollActive = true
@@ -491,54 +429,7 @@ public struct LyricsCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Transport Controls
-
-    /// Secondary transport controls: previous, play/pause, next
-    private var transportControlsView: some View {
-        HStack(spacing: EnsembleScaffold.NowPlaying.transportControlsSpacing) {
-            Button(action: viewModel.previous) {
-                Image(systemName: EnsembleDesign.Icon.previous)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-
-            Button(action: viewModel.togglePlayPause) {
-                ZStack {
-                    if showLoadingIndicator {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: EnsembleDesign.Color.primaryText))
-                            .scaleEffect(EnsembleScaffold.NowPlaying.loadingIndicatorScale)
-                    } else {
-                        Image(systemName: viewModel.playbackState == .playing ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)
-                            .font(EnsembleDesign.Typography.utilityIcon)
-                    }
-                }
-                .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.activeControlOpacity))
-            }
-
-            Button(action: viewModel.next) {
-                Image(systemName: EnsembleDesign.Icon.forward)
-                    .font(EnsembleDesign.Typography.detailSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity))
-            }
-        }
-        .chromelessMediaControlButton()
-        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-            view.ensembleStandardShadow()
-        }
-    }
-
     // MARK: - Helpers
-
-    @MainActor
-    private func updateLoadingIndicator(for state: PlaybackState) async {
-        let isLoading = state == .loading || state == .buffering
-        if isLoading {
-            try? await Task.sleep(nanoseconds: EnsembleScaffold.NowPlaying.loadingIndicatorDelayNanoseconds)
-            guard !Task.isCancelled else { return }
-        }
-        showLoadingIndicator = isLoading
-    }
 
     /// Intro dot progress: time-synced if there's a real intro gap, otherwise just past/future
     private var introProgress: Double {
