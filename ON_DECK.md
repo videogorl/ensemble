@@ -5,6 +5,24 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: Playlist parity follow-ups from review 4 (2026-12-08)
+
+- Evidence: review 4 of `feat/playlist-parity` (static review, timing not reproduced on CloudKit).
+  - R2 tap timing: the Shared Playlist Download menu (`SharedPlaylistEditing.swift:261`) starts a task before reading
+    the account. If the account changes in between, the tap silently does nothing or is attributed to the new
+    account once it settles.
+  - R7 in-flight boundary: the personal-record filter is async (`CloudSyncCoordinator.swift:127`), so a record can
+    pass or be skipped across a switch flip, and turning sync back on can reuse a settings fetch that skipped the
+    personal record (`CloudSyncService.swift:155` reuse interval).
+  - R8 failure path: when clearing a removed custom share photo fails, the fallback is a device-local marker that
+    needs a previously cached cover (`CloudPlaylistStore.swift:1142`, `:1487`), so a second device can keep the
+    old photo.
+- Impact: rare wrong or missing personal values or a stale share photo after an account switch, a sync toggle, or a
+  failed share update. No data loss; a later fetch or another tap usually recovers.
+- Next step: R2, capture the account and generation synchronously in the menu action; R7, force a settings refetch
+  when the personal switch turns on; R8, retry the share-photo clear on the next owner fetch instead of relying on
+  the local marker.
+
 ## Confirmed: the Debug memory cloud refuses every root save of a playlist seeded with no songs (2026-12-08)
 
 - Evidence: `CloudPlaylistMemoryCloud.seed(user:title:items: [])` stores the root without `memoryTag`, so `apply`
