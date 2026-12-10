@@ -18,9 +18,6 @@ struct NowPlayingContent: View {
                 } else {
                     VStack(spacing: 0) {
                         dismissPill
-                            #if os(iOS)
-                        .modifier(NowPlayingDismissDrag(enabled: viewModel.drawer == nil, dismiss: close))
-                            #endif
                         NowPlayingCompactLayout(viewModel: viewModel, dismissNowPlaying: close)
                     }
                 }
@@ -49,18 +46,17 @@ struct NowPlayingContent: View {
     @ViewBuilder
     private var dismissPill: some View {
         #if os(iOS)
-        Button(action: close) {
-            Capsule()
-                .fill(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity))
-                .frame(
-                    width: EnsembleScaffold.NowPlaying.dismissPillWidth,
-                    height: EnsembleScaffold.NowPlaying.dismissPillHeight
-                )
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Close Now Playing")
-        .nowPlayingPresentationControls()
+        Capsule()
+            .fill(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity))
+            .frame(
+                width: EnsembleScaffold.NowPlaying.dismissPillWidth,
+                height: EnsembleScaffold.NowPlaying.dismissPillHeight
+            )
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+            .modifier(NowPlayingDismissDrag(enabled: viewModel.drawer == nil, includesTap: true, dismiss: close))
+            .accessibilityLabel("Close Now Playing")
+            .nowPlayingPresentationControls()
         #endif
     }
 

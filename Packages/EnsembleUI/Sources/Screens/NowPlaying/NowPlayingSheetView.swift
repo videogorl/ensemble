@@ -154,28 +154,42 @@ struct NowPlayingCover: View {
 
 struct NowPlayingDismissDrag: ViewModifier {
     let enabled: Bool
+    var includesTap = false
     let dismiss: () -> Void
     @Environment(\.nowPlayingCoverDrag) private var offset
     @GestureState private var isDragging = false
     @State private var isDismissing = false
 
     func body(content: Content) -> some View {
-        content
-            .simultaneousGesture(drag, including: enabled ? .all : .subviews)
+        gestureTarget(content)
             .onChange(of: isDragging) {
                 guard !isDragging, !isDismissing, let offset, offset.wrappedValue > 0 else { return }
                 withAnimation(.spring(duration: 0.3, bounce: 0.1)) { offset.wrappedValue = 0 }
             }
     }
 
+    @ViewBuilder
+    private func gestureTarget(_ content: Content) -> some View {
+        if includesTap {
+            content
+                .gesture(drag.exclusively(before: TapGesture().onEnded { dismiss() }))
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { dismiss() }
+        } else {
+            content.simultaneousGesture(drag, including: enabled ? .all : .subviews)
+        }
+    }
+
     private var drag: some Gesture {
         DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
-                guard !isDismissing else { return }
+                guard enabled, !isDismissing else { return }
                 offset?.wrappedValue = max(0, value.translation.height - abs(value.translation.width))
             }
             .onEnded { value in
+                guard enabled else { return }
                 let downward = value.translation.height - abs(value.translation.width)
                 guard downward >= 72 || (downward >= 24 && value.predictedEndTranslation.height >= 140) else { return }
                 isDismissing = true
