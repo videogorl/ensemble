@@ -65,6 +65,7 @@ public struct NowPlayingBackdrop: View {
             preBlurredImage: artworkProjection.blurredArtworkImage,
             overlayColor: overlayColor
         )
+        .saturation(usesDarkPresentation ? 1.0 : 1.35)
 
         readabilityOverlay
             .allowsHitTesting(false)

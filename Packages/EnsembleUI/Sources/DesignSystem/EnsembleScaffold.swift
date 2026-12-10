@@ -350,7 +350,7 @@ public enum EnsembleScaffold {
         public static let inactiveControlOpacity = 0.7
         public static let unavailableControlOpacity = 0.4
         public static let backgroundDarkOverlayOpacity = 0.45
-        public static let backgroundLightOverlayOpacity = 0.7
+        public static let backgroundLightOverlayOpacity = 0.38
         /// Light dim over the visualizer so controls stay legible.
         public static let visualizerDimOpacity = 0.3
         public static let smallIconSize: CGFloat = 14
