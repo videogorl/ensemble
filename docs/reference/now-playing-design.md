@@ -44,7 +44,7 @@ never move.
 | Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges. |
 | Navigation | Queue (left circle), Lyrics (right circle) | Bar. The open drawer's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
-| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use the accent tint. |
+| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. |
 
 The capsule's pinned slots are the existing `NowPlayingSecondaryLayout`: every slot stays customizable in
 Settings and synced, and the slots drive the capsule. `info` and `customize` are `NowPlayingSecondaryAction`s, so
@@ -148,13 +148,13 @@ A gradient mask fades the drawer’s bottom edge. A gradient-masked material sit
 The backdrop (`NowPlayingBackdrop`) offers three modes in the Now Playing settings, plus the visualizer layered
 over any of them:
 
-- **Color.** A `MeshGradient` built from four to six colors sampled from the artwork, drifting slowly.
-  Following Zune's Now Playing lighting, each control point follows its own looping path (about 90 s per loop)
+- **Color.** A `MeshGradient` built from five colors sampled from the artwork, favoring saturated colors and distinct hues, drifting slowly.
+  Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
   and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio. Light mode keeps the
   colors saturated under a 35–40% system-background layer instead of today's 70%.
-- **Artwork** (default). Today's blurred artwork with its readability layers, the light layer lowered as above.
-- **Artist.** The Plex artist's background art (`art`) panning and zooming slowly, with the artist name set
-  large behind the content. Offered only while the playing artist has background art; otherwise the Artwork mode
+- **Artwork** (default). Blurred artwork with a single readability layer.
+- **Artist.** The Plex artist's background art (`art`) panning and zooming slowly through a light blur and vignette, with the artist name set
+  large above the readability layer. Offered only while the playing artist has background art; otherwise the Artwork mode
   shows.
 
 The Aurora visualization stays as it is.

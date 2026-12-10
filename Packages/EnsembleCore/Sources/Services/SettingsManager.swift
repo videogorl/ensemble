@@ -90,7 +90,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .airPlay: return "airplay.audio"
         case .favorite: return "heart"
         case .addToPlaylist, .addToLibrary: return "text.badge.plus"
-        case .addToRecentPlaylist: return "clock.arrow.circlepath"
+        case .addToRecentPlaylist: return "music.note.list"
         case .goToAlbum: return "square.stack"
         case .goToArtist: return "music.mic"
         case .shareEnsembleLink, .shareLink: return "link"

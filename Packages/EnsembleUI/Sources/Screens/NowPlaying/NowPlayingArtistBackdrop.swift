@@ -2,13 +2,14 @@
 import EnsembleCore
 import SwiftUI
 
-struct NowPlayingArtistBackdrop<Fallback: View>: View {
+struct NowPlayingArtistBackdrop<Fallback: View, Readability: View>: View {
     let viewModel: NowPlayingViewModel
     let animates: Bool
     let reduceMotion: Bool
     let usesDarkPresentation: Bool
     let wash: Color
     @ViewBuilder let fallback: Fallback
+    @ViewBuilder let readability: Readability
     @Environment(DependencyContainer.self) private var dependencies
     @State private var artwork: Artwork?
     @State private var clock = NowPlayingBackdropClock()
@@ -71,15 +72,22 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 .clipped()
                 .scaleEffect(1.08 + 0.12 * progress)
                 .offset(x: size.width * (progress - 0.5) * 0.06, y: size.height * (0.5 - progress) * 0.04)
+                .blur(radius: 5)
 
-            wash.opacity(0.24)
+            RadialGradient(
+                colors: [wash.opacity(0.08), wash.opacity(0.45)],
+                center: .center,
+                startRadius: 0,
+                endRadius: max(size.width, size.height) * 0.72
+            )
+            readability
 
             Text(verbatim: artwork.name)
                 .font(.system(size: min(size.width * 0.26, size.height * 0.27), weight: .black))
                 .lineLimit(2)
                 .minimumScaleFactor(0.3)
                 .multilineTextAlignment(.center)
-                .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.18))
+                .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.32))
                 .padding(.horizontal, 16)
         }
     }

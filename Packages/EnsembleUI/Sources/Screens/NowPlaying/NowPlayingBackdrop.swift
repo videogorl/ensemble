@@ -49,7 +49,6 @@ public struct NowPlayingBackdrop: View {
             } else {
                 baseBackgroundColor
                 selectedBackdrop
-                readabilityOverlay
                 auroraOverlay
             }
         }
@@ -68,10 +67,12 @@ public struct NowPlayingBackdrop: View {
     private var selectedBackdrop: some View {
         #if os(tvOS)
         artworkBackdrop
+        readabilityOverlay
         #else
         switch settingsManager.nowPlayingBackdropMode {
         case .artwork:
             artworkBackdrop
+            readabilityOverlay
         case .color:
             if #available(iOS 18, macOS 15, *) {
                 NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop, reduceMotion: reduceMotion) {
@@ -80,6 +81,7 @@ public struct NowPlayingBackdrop: View {
             } else {
                 artworkBackdrop
             }
+            readabilityOverlay
         case .artist:
             NowPlayingArtistBackdrop(
                 viewModel: viewModel,
@@ -89,6 +91,9 @@ public struct NowPlayingBackdrop: View {
                 wash: baseBackgroundColor
             ) {
                 artworkBackdrop
+                readabilityOverlay
+            } readability: {
+                readabilityOverlay
             }
         }
         #endif
@@ -111,6 +116,8 @@ public struct NowPlayingBackdrop: View {
         BlurredArtworkBackground(
             image: artworkProjection.artworkImage,
             preBlurredImage: artworkProjection.blurredArtworkImage,
+            topDimming: 0,
+            bottomDimming: 0,
             overlayColor: baseBackgroundColor
         )
         .saturation(usesDarkPresentation ? 1.0 : 1.35)

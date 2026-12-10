@@ -71,7 +71,7 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
     private static var colorIndices: [Int] { [0, 1, 1, 0, 2, 1, 3, 3, 2, 4, 0, 3, 0, 4, 4, 0] }
 
     private static func points(at time: TimeInterval) -> [SIMD2<Float>] {
-        let elapsed = time.truncatingRemainder(dividingBy: 90)
+        let elapsed = time.truncatingRemainder(dividingBy: 50)
         return (0..<16).map { index in
             let row = index / 4
             let column = index % 4
@@ -81,12 +81,12 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
             guard canMoveHorizontally || canMoveVertically else { return position }
 
             let path = Double(index)
-            let quarter = elapsed / 22.5 + path * 0.79
+            let quarter = elapsed / 12.5 + path * 0.79
             let waypoint = floor(quarter)
             let eased = smoothstep(quarter - waypoint)
             let angle = (waypoint + eased) * .pi / 2
-            let x = canMoveHorizontally ? Float(cos(angle)) * (0.065 + Float(path) * 0.002) : 0
-            let y = canMoveVertically ? Float(sin(angle)) * (0.102 - Float(path) * 0.002) : 0
+            let x = canMoveHorizontally ? Float(cos(angle)) * (0.10 + Float(path) * 0.002) : 0
+            let y = canMoveVertically ? Float(sin(angle)) * (0.13 - Float(path) * 0.002) : 0
             return position + SIMD2(x, y)
         }
     }

@@ -17,6 +17,24 @@ public struct ArtworkPalette: Equatable, Sendable {
             self.blue = blue
         }
 
+        fileprivate var chroma: Double {
+            max(red, green, blue) - min(red, green, blue)
+        }
+
+        fileprivate var hue: Double? {
+            guard chroma >= 0.15 else { return nil }
+            let peak = max(red, green, blue)
+            let sector: Double
+            if peak == red {
+                sector = (green - blue) / chroma
+            } else if peak == green {
+                sector = (blue - red) / chroma + 2
+            } else {
+                sector = (red - green) / chroma + 4
+            }
+            return (sector + 6).truncatingRemainder(dividingBy: 6) / 6
+        }
+
         fileprivate func distanceSquared(to other: Self) -> Double {
             let redDelta = red - other.red
             let greenDelta = green - other.green
@@ -111,11 +129,26 @@ public struct ArtworkPalette: Equatable, Sendable {
             buckets[key, default: Bucket()].add(red: red, green: green, blue: blue)
         }
 
-        let ranked = buckets.sorted { lhs, rhs in
-            lhs.value.count == rhs.value.count ? lhs.key < rhs.key : lhs.value.count > rhs.value.count
-        }.map { $0.value.average }
+        let scored: [(key: Int, color: RGB, score: Double)] = buckets.map { key, bucket in
+            let color = bucket.average
+            let score = Double(bucket.count) * (0.15 + color.chroma)
+            return (key: key, color: color, score: score)
+        }
+        let ranked = scored.sorted { lhs, rhs in
+            lhs.score == rhs.score ? lhs.key < rhs.key : lhs.score > rhs.score
+        }.map { $0.color }
         guard let dominant = ranked.first else { return [] }
         var colors = [dominant]
+        if let firstChromatic = ranked.first(where: { $0.hue != nil }), let hue = firstChromatic.hue {
+            if firstChromatic != dominant { colors.append(firstChromatic) }
+            if let secondHue = ranked.first(where: { color in
+                guard let candidateHue = color.hue else { return false }
+                let distance = abs(candidateHue - hue)
+                return min(distance, 1 - distance) >= 1.0 / 12
+            }) {
+                colors.append(secondHue)
+            }
+        }
         for color in ranked.dropFirst() where colors.allSatisfy({ $0.distanceSquared(to: color) >= 0.035 }) {
             colors.append(color)
             if colors.count == 5 { return colors }
