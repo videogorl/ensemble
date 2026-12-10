@@ -100,7 +100,7 @@ public struct BlurredArtworkBackground: View {
                         .clipped()
                         .opacity(opacity * renderedArtworkOpacity)
                         .optionalArtworkTransition(
-                            id: image.map(ObjectIdentifier.init),
+                            id: ObjectIdentifier(displayImage),
                             isEnabled: animatesImageChanges
                         )
                     #else
@@ -111,7 +111,7 @@ public struct BlurredArtworkBackground: View {
                         .clipped()
                         .opacity(opacity * renderedArtworkOpacity)
                         .optionalArtworkTransition(
-                            id: image.map(ObjectIdentifier.init),
+                            id: ObjectIdentifier(displayImage),
                             isEnabled: animatesImageChanges
                         )
                     #endif
@@ -131,6 +131,10 @@ public struct BlurredArtworkBackground: View {
                     overlayColor
                 }
             }
+            .animation(
+                animatesImageChanges ? Self.imageChangeAnimation : nil,
+                value: currentDisplayImage.map(ObjectIdentifier.init)
+            )
             .clipped()
         }
     }
@@ -147,6 +151,8 @@ public struct BlurredArtworkBackground: View {
         guard let preBlurredCacheKey else { return nil }
         return ArtworkBlurRenderer.cachedBlurredImage(forStableKey: preBlurredCacheKey)
     }
+
+    private static let imageChangeAnimation = Animation.easeInOut(duration: 1.2)
 
     private var currentDisplayImage: PlatformImage? {
         if let preBlurredImage {
