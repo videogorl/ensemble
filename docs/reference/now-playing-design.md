@@ -46,19 +46,17 @@ never move.
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
 | Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. |
 
-The capsule's pinned slots are the existing `NowPlayingSecondaryLayout`: every slot stays customizable in
-Settings and synced, and the slots drive the capsule. `info` and `customize` are `NowPlayingSecondaryAction`s, so
-both can be pinned. Slots that don't fit between the two circles fold into ⋯ in slot order; ⋯ is fixed, always
-shows, is the only ⋯ on screen and houses everything, including what folds out of the capsule.
+The capsule uses the existing `NowPlayingSecondaryLayout`. The default slots are AirPlay, Favorite and Info,
+with slot 4 empty. Saved layouts keep their selections. Slots are customizable in Settings and synced.
+Slots that don’t fit between the two circles fold into ⋯.
 
-The ⋯ menu:
-
-- Save Queue as Playlist and Clear Queue sit in the same section as the playlist actions (Add to Playlist, Remove
-  from the current playlist). Clear Queue shows only while the Queue drawer is open.
-- Then the rest of the track overflow.
-- **Customize…** last. It opens the Now Playing section of Settings in a sheet over Now Playing, so changes show
-  as soon as the sheet closes.
-- No stats or play-count sections anywhere in Now Playing. They stay in library views.
+- **Customize…** appears near the top of ⋯ unless it is already on the bar. It opens the Now Playing settings in
+  a sheet over the player.
+- ⋯ omits actions visible on the bar. On iOS, Dislike remains available when Favorite is pinned.
+- Playlist actions sit with Save Queue as Playlist and Clear Queue. Clear Queue appears only in the Queue drawer.
+- **Share** offers Link for Ensemble, Apple Music Link or Plex Link, and Audio File as available. If the provider
+  has no shareable URL, Streaming Link uses the universal link lookup.
+- Play counts and other stats stay in library views.
 
 ### Title block
 
@@ -82,8 +80,10 @@ If scanning cannot start, releasing the button skips as usual. Plex scans forwar
 `AVAudioUnitTimePitch` at 2×, then 4× after 2 s, with pitch preserved. Backward scan seeks back 1.25 s
 every 250 ms. Apple Music steps the player's `playbackTime` forward or backward because MusicKit's native
 seeking has no effect on streamed tracks. Forward steps stop two seconds before the end when the duration
-is known. All steps stop when the queue entry changes. With VoiceOver, activate Previous or Next to skip
-and use the scrubber to seek.
+is known. All steps stop when the queue entry changes. The center of the time row shows 2×, 4× or Rewinding
+while scanning, and VoiceOver announces status changes. Activate Previous or Next with VoiceOver to skip and
+use the scrubber to seek. The time row also shows why an unavailable track can’t play, and the Queue labels
+Autoplay as offline when there’s no connection.
 
 ## Platforms
 

@@ -6,6 +6,7 @@ struct NowPlayingChip: View {
     let symbol: String
     var isOn = false
     var isEnabled = true
+    var disabledHint = ""
     let action: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.self) private var environment
@@ -33,6 +34,7 @@ struct NowPlayingChip: View {
         .opacity(isEnabled || isOn ? 1 : EnsembleScaffold.NowPlaying.unavailableControlOpacity)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityHint(isEnabled ? "" : disabledHint)
     }
 
     private func labelColor(on color: Color) -> Color {

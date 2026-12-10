@@ -134,7 +134,7 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     }
 
     public static var `default`: Self {
-        Self(slots: [.airPlay, .favorite, .addToPlaylist, nil])
+        Self(slots: [.airPlay, .favorite, .info, nil])
     }
 
     private enum CodingKeys: String, CodingKey { case slots }

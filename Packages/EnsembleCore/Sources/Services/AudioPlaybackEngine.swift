@@ -184,6 +184,14 @@ public final class AudioPlaybackEngine {
         }
     }
 
+    var scanStatus: PlaybackScanStatus? {
+        switch scanDirection {
+        case .forward: timePitchNode(for: activePlaybackDeck).rate >= 4 ? .forward4x : .forward2x
+        case .backward: .rewinding
+        case nil: nil
+        }
+    }
+
     // MARK: - Time Tracking
 
     struct Progress: Equatable {

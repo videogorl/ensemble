@@ -263,17 +263,40 @@ struct NowPlayingBar: View {
     private var overflowMenu: some View {
         Menu {
             ForEach(NowPlayingSecondaryMenuSection.allCases) { section in
+                let actions = section.actions(folded: foldedActions, pinned: pinnedActions).filter(isInOverflowMenu)
                 Section {
                     #if os(iOS)
                     if section == .primary,
                         let track = playbackProjection.currentTrack,
                         let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
                     {
-                        MediaRatingMenuRow(control: rating)
+                        if pinnedActions.contains(.favorite) {
+                            let availability = rating.availability(for: .disliked)
+                            Toggle(
+                                isOn: Binding(
+                                    get: { rating.selection == .disliked },
+                                    set: { _ in rating.tap(.disliked) }
+                                )
+                            ) {
+                                Label("Dislike", systemImage: "hand.thumbsdown")
+                            }
+                            .disabled(!availability.isAvailable)
+                            .accessibilityHint(availability.reason ?? "")
+                        } else {
+                            MediaRatingMenuRow(control: rating)
+                        }
                     }
                     #endif
-                    ForEach(section.actions(folded: foldedActions).filter(isInOverflowMenu)) {
-                        overflowRow($0)
+                    if section == .share {
+                        if !actions.isEmpty {
+                            Menu {
+                                ForEach(actions) { overflowRow($0) }
+                            } label: {
+                                Label("Share", systemImage: "square.and.arrow.up")
+                            }
+                        }
+                    } else {
+                        ForEach(actions) { overflowRow($0) }
                     }
                     if section == .playlistsAndQueue {
                         if let (origin, remove) = viewModel.currentPlaylistRemoval {
@@ -327,13 +350,20 @@ struct NowPlayingBar: View {
                 kind: .favorite(isFavorited: ratingProjection.currentRating != .unrated, usesFilledIcon: false))
         case .addToPlaylist: MediaActionLabel(kind: .addToPlaylist)
         case .addToRecentPlaylist:
-            MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle ?? "Recent Playlist"))
+            Label(
+                "Add to \(recentPlaylistTitle ?? String(localized: "Recent Playlist"))", systemImage: action.systemImage
+            )
         case .addToLibrary: MediaActionLabel(kind: .addToLibrary)
         case .goToAlbum: MediaActionLabel(kind: .goToAlbum)
         case .goToArtist: MediaActionLabel(kind: .goToArtist)
-        case .shareEnsembleLink: MediaActionLabel(kind: .shareEnsembleLink)
-        case .shareLink: MediaActionLabel(kind: .shareLink)
-        case .shareAudioFile: MediaActionLabel(kind: .shareAudioFile)
+        case .shareEnsembleLink: Label("Link for Ensemble", systemImage: action.systemImage)
+        case .shareLink:
+            if let track = playbackProjection.currentTrack, providerLink(for: track) != nil {
+                Label(track.isAppleMusic ? "Apple Music Link" : "Plex Link", systemImage: action.systemImage)
+            } else {
+                Label("Streaming Link", systemImage: action.systemImage)
+            }
+        case .shareAudioFile: Label("Audio File", systemImage: action.systemImage)
         case .visualizer, .info, .customize: Label(action.title, systemImage: action.systemImage)
         }
     }
@@ -365,11 +395,32 @@ struct NowPlayingBar: View {
                 open(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
             }
         case .shareEnsembleLink: ShareActions.shareEnsembleLink(track, deps: deps)
-        case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
+        case .shareLink:
+            if let url = providerLink(for: track) {
+                ShareSheetPresenter.present(items: [url])
+            } else {
+                ShareActions.shareTrackLink(track, deps: deps)
+            }
         case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
         case .visualizer: settingsManager.visualizerEnabled.toggle()
         case .info: viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
         }
+    }
+
+    private func providerLink(for track: Track) -> URL? {
+        if track.isAppleMusic {
+            guard let link = track.streamKey.flatMap(URL.init(string:)),
+                link.scheme == "https", link.host == "music.apple.com"
+            else { return nil }
+            return link
+        }
+
+        guard let source = MediaSourceIdentity.parse(track.sourceCompositeKey), source.sourceType == .plex,
+            let server = source.serverId.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+            !track.id.isEmpty, track.id.utf8.allSatisfy({ (48...57).contains($0) })
+        else { return nil }
+        return URL(
+            string: "https://app.plex.tv/desktop/#!/server/\(server)/details?key=%2Flibrary%2Fmetadata%2F\(track.id)")
     }
 
     private func open(_ destination: NavigationCoordinator.Destination) {

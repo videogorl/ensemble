@@ -163,8 +163,23 @@ extension PlaybackService {
         )
     }
 
+    func refreshScanStatus() {
+        let status: PlaybackScanStatus?
+        #if os(iOS) || os(tvOS)
+        if currentTrack?.isAppleMusic == true {
+            status = appleMusicPlaybackController?.scanStatus
+        } else {
+            status = audioEngine?.scanStatus
+        }
+        #else
+        status = audioEngine?.scanStatus
+        #endif
+        if snapshot.scanStatus != status { snapshot.scanStatus = status }
+    }
+
     func updatePlaybackTimes(rawTime: TimeInterval) {
         guard rawTime.isFinite else { return }
+        refreshScanStatus()
         if rawTime < currentTime { playbackTimelineRevision &+= 1 }
         let clampedRawTime = max(0, rawTime)
         currentTime = clampedRawTime

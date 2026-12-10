@@ -125,6 +125,7 @@ struct NowPlayingPlaybackGroup: View {
         }
         .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel(shouldShowPauseIcon ? "Pause" : "Play")
+        .accessibilityHint(canStart ? "" : playbackProjection.playbackUnavailableReason ?? "")
         .disabled(!canStart)
         .opacity(canStart ? 1 : 0.4)
         .onChange(of: playbackProjection.playbackState, initial: true) { _, state in

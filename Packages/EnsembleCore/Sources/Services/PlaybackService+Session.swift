@@ -1675,7 +1675,9 @@ extension PlaybackService {
         guard playbackState == .playing, let currentTrack else { return false }
         #if os(iOS) || os(tvOS)
         if currentTrack.isAppleMusic {
-            return appleMusicPlaybackController?.beginScanning(direction) ?? false
+            let started = appleMusicPlaybackController?.beginScanning(direction) ?? false
+            refreshScanStatus()
+            return started
         }
         #endif
         guard let audioEngine, audioEngine.currentTrackId == currentTrack.playbackIdentity,
@@ -1690,7 +1692,9 @@ extension PlaybackService {
         #if os(iOS) || os(tvOS)
         appleMusicPlaybackController?.endScanning()
         #endif
-        guard let audioEngine, audioEngine.endScanning() else { return }
+        let engineEnded = audioEngine?.endScanning() ?? false
+        refreshScanStatus()
+        guard engineEnded, let audioEngine else { return }
         if audioEngine.currentTrackId == currentTrack?.playbackIdentity {
             updatePlaybackTimes(rawTime: audioEngine.currentTimeSubject.value.time)
             updateNowPlayingInfo()

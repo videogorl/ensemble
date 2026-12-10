@@ -43,7 +43,8 @@ struct QueueCard: View {
     }
 
     private var chips: some View {
-        NowPlayingChipRow {
+        let isOnline = deps.networkMonitor.isConnected
+        return NowPlayingChipRow {
             NowPlayingChip(
                 title: "Smart Mix",
                 symbol: EnsembleDesign.Icon.smartMix,
@@ -51,10 +52,11 @@ struct QueueCard: View {
                 action: viewModel.toggleSmartMix
             )
             NowPlayingChip(
-                title: "Autoplay",
+                title: isOnline ? "Autoplay" : "Autoplay (offline)",
                 symbol: EnsembleDesign.Icon.infinity,
                 isOn: queueProjection.isAutoplayEnabled,
-                isEnabled: deps.networkMonitor.isConnected,
+                isEnabled: isOnline,
+                disabledHint: String(localized: "Autoplay needs an internet connection"),
                 action: viewModel.toggleAutoplay
             )
             NowPlayingChip(

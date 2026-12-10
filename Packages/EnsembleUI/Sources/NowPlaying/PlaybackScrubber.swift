@@ -45,19 +45,25 @@ struct PlaybackScrubber: View {
                 )
                 .font(captionFont)
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
-
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if isDragging {
                     scrubIndicator
+                } else if let scanLabel {
+                    Text(scanLabel)
+                        .font(captionFont.weight(.semibold))
+                        .foregroundStyle(EnsembleDesign.Color.primaryText)
+                } else if !playbackProjection.isPlaying, let reason = playbackProjection.playbackUnavailableReason {
+                    Text(reason)
+                        .font(captionFont)
+                        .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                        .lineLimit(1)
                 } else if playbackProjection.isSmartMixTransitionActive {
                     Text("Mixing")
                         .font(EnsembleDesign.Typography.statusBadgeIcon)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
                         .transition(.opacity)
                 }
-
-                Spacer()
 
                 Text(
                     isDragging
@@ -66,6 +72,7 @@ struct PlaybackScrubber: View {
                 )
                 .font(captionFont)
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .frame(minHeight: 44)
@@ -73,9 +80,12 @@ struct PlaybackScrubber: View {
         .gesture(scrubberGesture(width: m.column))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
-        .accessibilityValue(MediaFormatters.trackClock(accessibilityProgress * displayDuration))
+        .accessibilityValue(accessibilityValue)
         .accessibilityHint("Swipe up or down to seek")
         .accessibilityAdjustableAction(adjustScrubber)
+        .onChange(of: scanLabel) { _, label in
+            if let label { AccessibilityNotification.Announcement(label).post() }
+        }
         .onAppear(perform: syncPlaybackSnapshot)
         .onChange(of: isLive) { _, isLive in
             guard isLive else { return }
@@ -101,6 +111,21 @@ struct PlaybackScrubber: View {
             guard isLive, abs(playbackDuration - duration) > 0.001 else { return }
             playbackDuration = duration
         }
+    }
+
+    private var scanLabel: String? {
+        switch playbackProjection.scanStatus {
+        case .forward2x: String(localized: "2×")
+        case .forward4x: String(localized: "4×")
+        case .rewinding: String(localized: "Rewinding")
+        case nil: nil
+        }
+    }
+
+    private var accessibilityValue: String {
+        let time = MediaFormatters.trackClock(accessibilityProgress * displayDuration)
+        guard let scanLabel else { return time }
+        return String(localized: "\(time), \(scanLabel)")
     }
 
     private var displayDuration: TimeInterval {

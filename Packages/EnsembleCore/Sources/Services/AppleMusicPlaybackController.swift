@@ -330,6 +330,7 @@ protocol AppleMusicPlaybackControlling: AnyObject {
     var isStationActive: Bool { get }
     var isRepeatOneEnabled: Bool { get }
     var isSeeking: Bool { get }
+    var scanStatus: PlaybackScanStatus? { get }
     var hasQueuedSuccessor: Bool { get }
     var activeQueueGeneration: UInt64? { get }
     var onTrackChanged: ((String, UInt64) -> Void)? { get set }
@@ -400,6 +401,13 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private(set) var isStationActive = false
     private(set) var isRepeatOneEnabled = false
     var isSeeking: Bool { scan != nil }
+    var scanStatus: PlaybackScanStatus? {
+        switch scan?.direction {
+        case .forward: .forward4x
+        case .backward: .rewinding
+        case nil: nil
+        }
+    }
     var hasQueuedSuccessor: Bool {
         guard let currentEntry else { return false }
         let entries = player.queue.entries
@@ -756,10 +764,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         lastPlayingEndSnapshot = nil
         endStallTracker.reset()
         if destination != position { player.playbackTime = destination }
-        onTimeChanged?(destination, queueGeneration)
         if scan.direction == .forward, let duration, destination >= duration - 2 {
             endScanning()
         }
+        onTimeChanged?(destination, queueGeneration)
         return true
     }
 

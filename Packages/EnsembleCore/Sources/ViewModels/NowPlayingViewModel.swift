@@ -330,6 +330,7 @@ public final class NowPlayingViewModel {
                 model.setIfChanged(\.isAutoplayEnabled, snapshot.isAutoplayEnabled)
                 model.setIfChanged(\.isSmartMixEnabled, snapshot.isSmartMixEnabled)
                 model.playbackProjection.updateSmartMixTransitionActive(snapshot.isSmartMixTransitionActive)
+                model.playbackProjection.updateScanStatus(snapshot.scanStatus)
                 model.setIfChanged(\.autoplayTracks, snapshot.autoplayTracks)
                 model.setIfChanged(\.radioMode, snapshot.radioMode)
                 model.setIfChanged(\.recommendationsExhausted, snapshot.recommendationsExhausted)
@@ -555,7 +556,7 @@ public final class NowPlayingViewModel {
     }
 
     private func publishCurrentTrackAvailability() {
-        playbackProjection.updatePlaybackAvailability(isCurrentTrackPlayable)
+        playbackProjection.updatePlaybackAvailability(currentTrackAvailability)
     }
 
     // MARK: - Lyrics Helpers
@@ -925,9 +926,11 @@ public final class NowPlayingViewModel {
     /// Downloaded tracks are always playable; server tracks require the server to be reachable.
     /// Used to gate the play button after queue restoration before health checks complete.
     public var isCurrentTrackPlayable: Bool {
-        guard let track = currentTrack else { return false }
-        let availability = trackAvailabilityResolver.availability(for: track)
-        return availability == .available || availability == .availableDownloadedOnly
+        currentTrackAvailability?.canPlay ?? false
+    }
+
+    private var currentTrackAvailability: TrackAvailability? {
+        currentTrack.map { trackAvailabilityResolver.availability(for: $0) }
     }
 
     // MARK: - Album Metadata

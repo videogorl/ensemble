@@ -19,19 +19,22 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(WaveformView.peakPreservingResample([0, 0, 1, 0, 0], to: 2), [0, 1])
     }
 
-    func testNowPlayingOverflowContainsEveryActionRegardlessOfPinnedSlots() {
+    func testNowPlayingOverflowOmitsPinnedActionsAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
-        let folded: [NowPlayingSecondaryAction] = [.info, .customize, .addToPlaylist, .airPlay]
-        for foldedActions in [[], folded] {
-            let actionsBySection = sections.map { $0.actions(folded: foldedActions) }
-            let actions = actionsBySection.flatMap { $0 }
-            XCTAssertEqual(actionsBySection.last, [.customize])
-            XCTAssertEqual(Set(actions), Set(NowPlayingSecondaryAction.allCases))
-            XCTAssertEqual(actions.count, NowPlayingSecondaryAction.allCases.count)
-        }
-        XCTAssertEqual(sections.first, .playlistsAndQueue)
-        XCTAssertEqual(sections.first?.actions(folded: folded), [.addToPlaylist])
-        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded), [.info, .airPlay])
+        let pinned: [NowPlayingSecondaryAction] = [.favorite, .airPlay, .shareAudioFile]
+        let folded: [NowPlayingSecondaryAction] = [.info, .shareLink, .addToPlaylist]
+        let actions = sections.flatMap { $0.actions(folded: folded, pinned: pinned) }
+        let unpinned = Set(NowPlayingSecondaryAction.allCases).subtracting(pinned)
+
+        XCTAssertEqual(actions.first, .customize)
+        XCTAssertEqual(Set(actions), unpinned)
+        XCTAssertEqual(actions.count, unpinned.count)
+        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded, pinned: pinned), [.info])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.share.actions(folded: folded, pinned: pinned),
+            [.shareEnsembleLink, .shareLink])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.playlistsAndQueue.actions(folded: folded, pinned: pinned), [.addToPlaylist])
     }
 
     func testMediaDetailSourceLabelsUseProviderOrLibraryAndServer() {
@@ -113,19 +116,23 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.stackHeight, roomy.column * 1.95)
         XCTAssertEqual(
             roomy.artwork + roomy.titleRowHeight + roomy.transportHeight + roomy.scrubberHeight + roomy.barButton
-                + 4 * roomy.gap,
+                + roomy.identitySpacing + roomy.playbackSpacing + 2 * roomy.gap,
             roomy.stackHeight,
             accuracy: 0.001
         )
     }
 
-    func testNowPlayingMetricsNarrowTheColumnToTheArtworkWhenHeightLimitsIt() {
-        let short = NowPlayingMetrics(paneWidth: 390, height: 520)
+    func testNowPlayingMetricsShrinkArtworkBeforeControlsWhenTheTitleNeedsMoreSpace() {
+        let tall = NowPlayingMetrics(paneWidth: 390, height: 900, titleHeight: 132)
+        let short = NowPlayingMetrics(paneWidth: 390, height: 520, titleHeight: 132)
+        let largeText = NowPlayingMetrics(paneWidth: 390, height: 520, titleHeight: 180)
 
-        XCTAssertLessThan(short.artwork, 390 - short.margin * 2)
-        XCTAssertGreaterThanOrEqual(short.column, NowPlayingMetrics.minColumn)
-        XCTAssertEqual(short.column, max(short.artwork, NowPlayingMetrics.minColumn))
-        XCTAssertEqual(short.gap, 12)
+        XCTAssertEqual(tall.artwork, tall.column)
+        XCTAssertLessThan(short.artwork, tall.artwork)
+        XCTAssertLessThan(largeText.artwork, short.artwork)
+        XCTAssertEqual(largeText.column, tall.column)
+        XCTAssertEqual(short.gap, short.minimumGap)
+        XCTAssertGreaterThan(tall.minimumGap, short.minimumGap)
     }
 
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
@@ -136,10 +143,14 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(narrow.capsuleSlotCapacity, 0)
     }
 
-    func testNowPlayingLayoutIsWideOnlyWhenTwoPanesFitAndTheViewIsNotTall() {
-        XCTAssertTrue(NowPlayingMetrics.isWide(CGSize(width: 1100, height: 700)))
-        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 820, height: 1180)))
-        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 600, height: 400)))
+    func testNowPlayingLayoutIsWideWheneverTwoPanesFitAcrossTheWindow() {
+        let window = CGSize(width: 1100, height: 612)
+        XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: window.width))
+        XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: 820))
+        XCTAssertFalse(NowPlayingMetrics.isWide(paneWidth: 600))
+        let mac = NowPlayingMetrics.wide(in: window, titleHeight: 132, scrubberHeight: 50)
+        XCTAssertLessThan(mac.artwork, mac.column)
+        XCTAssertGreaterThanOrEqual(mac.controlsWidth, NowPlayingMetrics.minimumPaneWidth)
     }
 
     func testSmartMixIconFallsBackForOlderSymbolSets() {

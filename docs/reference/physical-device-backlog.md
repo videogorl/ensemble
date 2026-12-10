@@ -20,6 +20,17 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Now Playing layout and controls, `feature/now-playing-motion` at `afe2ddd3` or later
+
+- iPhone: Open a track with album metadata and synced lyrics in both appearances. Check the album, title and
+  artist targets, VoiceOver order, lyric wrapping, and scrubber above transport. At an accessibility text size,
+  verify that artwork shrinks and the bar stays within the safe area.
+- With the final critique-fix build, hold Previous and Next on a playing Plex track. Verify that scan status stays
+  in the time row, changes to 4× after a sustained hold, and clears on release. Repeat on an Apple Music track
+  when a signed-in test account is available.
+- iPad: Open the Queue in portrait and landscape. Check that the drawer fits beside the controls when there is
+  room for both panes, and that the bottom bar stays visible when the window height is reduced.
+
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 
 Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the SE, with a Plex server signed in:

@@ -2,6 +2,10 @@ import AsyncAlgorithms
 import Combine
 import Foundation
 
+public enum PlaybackScanStatus: Equatable, Sendable {
+    case forward2x, forward4x, rewinding
+}
+
 /// The one published playback value: queue, session, and mode state that views
 /// and view models render from.
 ///
@@ -9,6 +13,7 @@ import Foundation
 /// bands) is published beside the snapshot, so a 10 Hz position tick does not
 /// re-render everything that reads the queue or the current track.
 public struct PlaybackSnapshot: Equatable, Sendable {
+    public var scanStatus: PlaybackScanStatus?
     public var currentTrack: Track?
     public var playbackState: PlaybackState
     public var queue: [QueueItem]

@@ -12,6 +12,8 @@ public final class NowPlayingPlaybackProjection {
         didSet { durationSubject.send(duration) }
     }
     public private(set) var isCurrentTrackPlayable = false
+    public private(set) var playbackUnavailableReason: String?
+    public private(set) var scanStatus: PlaybackScanStatus?
     public private(set) var isShuffleEnabled = false
     public private(set) var repeatMode: RepeatMode = .off
     public private(set) var isSmartMixTransitionActive = false
@@ -90,9 +92,15 @@ public final class NowPlayingPlaybackProjection {
         duration = sanitized
     }
 
-    func updatePlaybackAvailability(_ isPlayable: Bool) {
-        guard isCurrentTrackPlayable != isPlayable else { return }
-        isCurrentTrackPlayable = isPlayable
+    func updatePlaybackAvailability(_ availability: TrackAvailability?) {
+        let isPlayable = availability?.canPlay ?? false
+        if isCurrentTrackPlayable != isPlayable { isCurrentTrackPlayable = isPlayable }
+        let reason = availability?.userMessage
+        if playbackUnavailableReason != reason { playbackUnavailableReason = reason }
+    }
+
+    func updateScanStatus(_ status: PlaybackScanStatus?) {
+        if scanStatus != status { scanStatus = status }
     }
 
     func updateShuffle(_ isEnabled: Bool) {

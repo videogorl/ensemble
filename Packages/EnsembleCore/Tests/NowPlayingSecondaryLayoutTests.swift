@@ -3,7 +3,7 @@ import XCTest
 
 final class NowPlayingSecondaryLayoutTests: XCTestCase {
     func testDefaultsAndSanitizationPreserveSlotPositions() {
-        XCTAssertEqual(NowPlayingSecondaryLayout.default.slots, [.airPlay, .favorite, .addToPlaylist, nil])
+        XCTAssertEqual(NowPlayingSecondaryLayout.default.slots, [.airPlay, .favorite, .info, nil])
         let cases: [([NowPlayingSecondaryAction?], [NowPlayingSecondaryAction?])] = [
             ([], [nil, nil, nil, nil]),
             ([.favorite], [.favorite, nil, nil, nil]),
@@ -72,8 +72,9 @@ final class NowPlayingSecondaryLayoutTests: XCTestCase {
         XCTAssertEqual(settings.nowPlayingSecondaryLayout, .default)
         settings.resetNowPlayingSecondaryLayoutToDefaults()
         XCTAssertNoThrow(try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: XCTUnwrap(UserDefaults.standard.data(forKey: key))))
-        settings.nowPlayingSecondaryLayout = NowPlayingSecondaryLayout(slots: [nil, .shareLink])
-        XCTAssertEqual(SettingsManager().nowPlayingSecondaryLayout.slots, [nil, .shareLink, nil, nil])
+        let explicitLayout = NowPlayingSecondaryLayout(slots: [.airPlay, .favorite, .addToPlaylist, nil])
+        settings.nowPlayingSecondaryLayout = explicitLayout
+        XCTAssertEqual(SettingsManager().nowPlayingSecondaryLayout, explicitLayout)
         settings.resetNowPlayingSecondaryLayoutToDefaults()
         XCTAssertEqual(settings.nowPlayingSecondaryLayout, .default)
     }
