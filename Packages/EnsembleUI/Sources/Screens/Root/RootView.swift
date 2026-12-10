@@ -446,11 +446,7 @@ public struct RootView: View {
             viewModel.toggleAutoplay()
         }
         if let page = request.page {
-            viewModel.currentPage = page.rawValue
-            if let card = NowPlayingDetailCard(page) {
-                viewModel.detailCard = card
-                viewModel.isDetailVisible = true
-            }
+            viewModel.setDrawer(NowPlayingDrawer(page))
             if !isNowPlayingPresented {
                 presentNowPlayingFromMiniPlayer()
             }

@@ -185,7 +185,9 @@ public struct QueueTableView: UIViewRepresentable {
     let onItemTap: (QueueItem, Int) -> Void
     let onHistoryTap: (QueueItem, Int) -> Void  // Called when tapping a history item (item, historyIndex)
     let interactionModel: TrackRowInteractionModel
-    let onRemoveFromQueue: (Int) -> Void
+    let onRemoveFromQueue: (String) -> Bool
+    let swipeLayout: TrackSwipeLayout
+    let onDrawerDismiss: (() -> Void)?
     let playlistRemoval: (PlaylistQueueOrigin, Track) -> (() -> Void)?
     let onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
 
@@ -199,7 +201,10 @@ public struct QueueTableView: UIViewRepresentable {
         onItemTap: @escaping (QueueItem, Int) -> Void,
         onHistoryTap: @escaping (QueueItem, Int) -> Void,
         interactionModel: TrackRowInteractionModel,
-        onRemoveFromQueue: @escaping (Int) -> Void,
+        onRemoveFromQueue: @escaping (String) -> Bool,
+        swipeLayout: TrackSwipeLayout,
+        onDrawerDismiss: (() -> Void)?,
+
         playlistRemoval: @escaping (PlaylistQueueOrigin, Track) -> (() -> Void)?,
         onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void
     ) {
@@ -211,6 +216,8 @@ public struct QueueTableView: UIViewRepresentable {
         self.onHistoryTap = onHistoryTap
         self.interactionModel = interactionModel
         self.onRemoveFromQueue = onRemoveFromQueue
+        self.swipeLayout = swipeLayout
+        self.onDrawerDismiss = onDrawerDismiss
         self.playlistRemoval = playlistRemoval
         self.onMoveItem = onMoveItem
     }
@@ -235,8 +242,9 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.backgroundColor = .clear
         tableView.isScrollEnabled = true // Table manages its own scrolling
         tableView.dragInteractionEnabled = true
-        tableView.setEditing(true, animated: false)
-        tableView.allowsSelectionDuringEditing = true
+        tableView.panGestureRecognizer.addTarget(
+            context.coordinator, action: #selector(Coordinator.handleDrawerPan(_:))
+        )
         tableView.contentInsetAdjustmentBehavior = .never
         if #available(iOS 26.0, *) {
             tableView.topEdgeEffect.style = .soft
@@ -270,12 +278,11 @@ public struct QueueTableView: UIViewRepresentable {
         context.coordinator.onHistoryTap = onHistoryTap
         context.coordinator.interactionModel = interactionModel
         context.coordinator.onRemoveFromQueue = onRemoveFromQueue
+        context.coordinator.swipeLayout = swipeLayout
+        context.coordinator.onDrawerDismiss = onDrawerDismiss
         context.coordinator.playlistRemoval = playlistRemoval
         context.coordinator.onMoveItem = onMoveItem
         context.coordinator.artworkLoader = dependencies.artworkLoader
-        if tableView.isEditing == showHistory {
-            tableView.setEditing(!showHistory, animated: false)
-        }
 
         if dataChanged {
             let shownSections = context.coordinator.sections
@@ -302,6 +309,9 @@ public struct QueueTableView: UIViewRepresentable {
             onHistoryTap: onHistoryTap,
             interactionModel: interactionModel,
             onRemoveFromQueue: onRemoveFromQueue,
+            swipeLayout: swipeLayout,
+            onDrawerDismiss: onDrawerDismiss,
+            toastCenter: dependencies.toastCenter,
             playlistRemoval: playlistRemoval,
             onMoveItem: onMoveItem,
             artworkLoader: dependencies.artworkLoader,
@@ -321,7 +331,11 @@ public struct QueueTableView: UIViewRepresentable {
         var onItemTap: (QueueItem, Int) -> Void
         var onHistoryTap: (QueueItem, Int) -> Void
         var interactionModel: TrackRowInteractionModel
-        var onRemoveFromQueue: (Int) -> Void
+        var onRemoveFromQueue: (String) -> Bool
+        var swipeLayout: TrackSwipeLayout
+        var onDrawerDismiss: (() -> Void)?
+        let toastCenter: ToastCenter
+        private var drawerPanStartedAtTop = false
         var playlistRemoval: (PlaylistQueueOrigin, Track) -> (() -> Void)?
         var onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
         var artworkLoader: ArtworkLoaderProtocol
@@ -364,7 +378,10 @@ public struct QueueTableView: UIViewRepresentable {
             onItemTap: @escaping (QueueItem, Int) -> Void,
             onHistoryTap: @escaping (QueueItem, Int) -> Void,
             interactionModel: TrackRowInteractionModel,
-            onRemoveFromQueue: @escaping (Int) -> Void,
+            onRemoveFromQueue: @escaping (String) -> Bool,
+            swipeLayout: TrackSwipeLayout,
+            onDrawerDismiss: (() -> Void)?,
+            toastCenter: ToastCenter,
             playlistRemoval: @escaping (PlaylistQueueOrigin, Track) -> (() -> Void)?,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
@@ -378,6 +395,9 @@ public struct QueueTableView: UIViewRepresentable {
             self.onHistoryTap = onHistoryTap
             self.interactionModel = interactionModel
             self.onRemoveFromQueue = onRemoveFromQueue
+            self.swipeLayout = swipeLayout
+            self.onDrawerDismiss = onDrawerDismiss
+            self.toastCenter = toastCenter
             self.playlistRemoval = playlistRemoval
             self.onMoveItem = onMoveItem
             self.artworkLoader = artworkLoader
@@ -574,14 +594,59 @@ public struct QueueTableView: UIViewRepresentable {
             }
         }
         
-        public func tableView(_ tableView: UITableView, editingStyleForRowAt indexPath: IndexPath) -> UITableViewCell.EditingStyle {
-            .none // We use drag handles, not delete buttons
+        @objc func handleDrawerPan(_ pan: UIPanGestureRecognizer) {
+            guard let tableView, let onDrawerDismiss else { return }
+            switch pan.state {
+            case .began:
+                drawerPanStartedAtTop = tableView.contentOffset.y + tableView.adjustedContentInset.top <= 1
+            case .ended:
+                let translation = pan.translation(in: tableView)
+                if drawerPanStartedAtTop, translation.y >= 56, translation.y > abs(translation.x) {
+                    onDrawerDismiss()
+                }
+                drawerPanStartedAtTop = false
+            case .cancelled, .failed:
+                drawerPanStartedAtTop = false
+            default:
+                break
+            }
         }
-        
-        public func tableView(_ tableView: UITableView, shouldIndentWhileEditingRowAt indexPath: IndexPath) -> Bool {
-            false
+
+        public func tableView(
+            _ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+        ) -> UISwipeActionsConfiguration? {
+            guard let track = item(at: indexPath)?.track else { return nil }
+            let actions = configuredSwipeActions(swipeLayout.leading, track: track)
+            if actions.isEmpty { return nil }
+            return UISwipeActionsConfiguration(actions: actions)
         }
-        
+
+        public func tableView(
+            _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+        ) -> UISwipeActionsConfiguration? {
+            guard let item = item(at: indexPath) else { return nil }
+            var actions = configuredSwipeActions(swipeLayout.trailing, track: item.track)
+            if !showHistory {
+                let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove from Queue")) {
+                    [weak self] _, _, completion in
+                    completion(self?.onRemoveFromQueue(item.id) ?? false)
+                }
+                remove.image = UIImage(systemName: "minus.circle")
+                actions.insert(remove, at: 0)
+            }
+            guard !actions.isEmpty else { return nil }
+            let configuration = UISwipeActionsConfiguration(actions: actions)
+            configuration.performsFirstActionWithFullSwipe = true
+            return configuration
+        }
+
+        private func configuredSwipeActions(_ actions: [TrackSwipeAction?], track: Track) -> [UIContextualAction] {
+            NativeTrackSwipeActions.make(
+                from: actions, track: track, model: { [weak self] in self?.interactionModel },
+                toastCenter: toastCenter, dedupeNamespace: "queue-table"
+            )
+        }
+
         // MARK: - Context Menu
         
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
@@ -618,10 +683,8 @@ public struct QueueTableView: UIViewRepresentable {
                 interaction: interaction,
                 onRemoveFromPlaylist: removal,
                 removeFromPlaylistTitle: removal == nil ? nil : queueItem.playlistOrigin?.title,
-                onRemoveFromQueue: queueIndex.map { index in
-                    { [weak self] in
-                        self?.onRemoveFromQueue(index)
-                    }
+                onRemoveFromQueue: queueIndex.map { _ in
+                    { [weak self] in _ = self?.onRemoveFromQueue(itemId) }
                 }
             )
         }

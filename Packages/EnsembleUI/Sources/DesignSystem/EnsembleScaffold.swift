@@ -392,17 +392,6 @@ public enum EnsembleScaffold {
         public static let lyricBlurStartDistance = 2
         public static let lyricBlurStep: CGFloat = 1.5
         public static let lyricMaxBlur: CGFloat = 5
-
-        public enum FadeMask {
-            public static let topHeight: CGFloat = 50
-            public static let bottomHeight: CGFloat = 80
-            public static let topOpaqueLocation = 0.1
-            public static let bottomOpaqueLocation = 0.7
-            public static let infoTopHeight: CGFloat = 30
-            public static let infoBottomHeight: CGFloat = 50
-            public static let infoTopOpaqueLocation = 0.05
-            public static let infoBottomOpaqueLocation = 0.85
-        }
     }
 
     public enum ScrollIndex {

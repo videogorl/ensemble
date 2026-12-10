@@ -154,6 +154,7 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var playbackState: PlaybackState { get }
     var duration: TimeInterval { get }
     var queue: [QueueItem] { get }
+    @MainActor var currentQueueIndex: Int { get }
     var isShuffleEnabled: Bool { get }
     var repeatMode: RepeatMode { get }
     var isAutoplayEnabled: Bool { get }

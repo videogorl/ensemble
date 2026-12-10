@@ -1,36 +1,22 @@
 import EnsembleCore
 import SwiftUI
 
-enum NowPlayingCardPresence: Equatable {
-    case active, adjacent, distant
-
-    var isActive: Bool { self == .active }
-    var rendersContent: Bool { self != .distant }
-}
-
 public struct NowPlayingDetailPanel: View {
     private let viewModel: NowPlayingViewModel
-    private let card: NowPlayingDetailCard
+    private let drawer: NowPlayingDrawer
     private let isLowPowerMode: Bool
-    private var presence = NowPlayingCardPresence.active
 
-    public init(viewModel: NowPlayingViewModel, card: NowPlayingDetailCard, isLowPowerMode: Bool) {
+    public init(viewModel: NowPlayingViewModel, drawer: NowPlayingDrawer, isLowPowerMode: Bool) {
         self.viewModel = viewModel
-        self.card = card
+        self.drawer = drawer
         self.isLowPowerMode = isLowPowerMode
     }
 
-    func presence(_ presence: NowPlayingCardPresence) -> Self {
-        var copy = self
-        copy.presence = presence
-        return copy
-    }
-
     public var body: some View {
-        switch card {
-        case .queue: QueueCard(viewModel: viewModel, presence: presence)
-        case .lyrics: LyricsCard(viewModel: viewModel, presence: presence, isLowPowerMode: isLowPowerMode)
-        case .info: InfoCard(viewModel: viewModel, presence: presence)
+        switch drawer {
+        case .queue: QueueCard(viewModel: viewModel)
+        case .lyrics: LyricsCard(viewModel: viewModel, isLowPowerMode: isLowPowerMode)
+        case .info: InfoCard(viewModel: viewModel)
         }
     }
 }

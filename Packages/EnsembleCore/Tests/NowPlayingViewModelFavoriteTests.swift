@@ -201,7 +201,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
                 currentTrack: currentTrack,
                 playbackState: playbackState,
                 queue: queue,
-                currentQueueIndex: currentQueueIndex,
+                currentQueueIndex: queueIndexSubject.value,
                 history: playbackHistory,
                 isShuffleEnabled: isShuffleEnabled,
                 repeatMode: repeatMode,
@@ -1320,6 +1320,29 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         XCTAssertEqual(bufferedValues.last ?? -1, 0.6, accuracy: 0.001)
 
         cancellable.cancel()
+    }
+
+    func testDrawerPullCommitsOrRestoresSelection() {
+        let viewModel = makeViewModel().viewModel
+        XCTAssertNil(viewModel.drawer)
+        viewModel.updateDrawerPull(for: .queue, progress: 0.25)
+        XCTAssertEqual(viewModel.drawerPull?.progress, 0.25)
+        XCTAssertNil(viewModel.drawer)
+
+        viewModel.finishDrawerPull(open: false)
+        XCTAssertNil(viewModel.drawer)
+        XCTAssertNil(viewModel.drawerPull)
+
+        viewModel.updateDrawerPull(for: .lyrics, progress: 1.5)
+        XCTAssertEqual(viewModel.drawerPull?.progress, 1)
+        viewModel.finishDrawerPull(open: true)
+        XCTAssertEqual(viewModel.drawer, .lyrics)
+        XCTAssertNil(viewModel.drawerPull)
+
+        viewModel.updateDrawerPull(for: .queue, progress: 0.2)
+        viewModel.setDrawer(nil)
+        XCTAssertNil(viewModel.drawer)
+        XCTAssertNil(viewModel.drawerPull)
     }
 
     func testQueueProjectionTracksQueueAndHistory() async {

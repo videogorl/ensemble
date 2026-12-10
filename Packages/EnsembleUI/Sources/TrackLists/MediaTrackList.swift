@@ -1060,56 +1060,10 @@ struct MediaTrackList: UIViewRepresentable {
         }
 
         private func swipeActions(from configured: [TrackSwipeAction?], track: Track) -> [UIContextualAction] {
-            guard track.isLibraryAvailable else { return [] }
-            let isFavorited = configuration.interactionModel.isFavorited(track)
-            return configured.compactMap { candidate -> UIContextualAction? in
-                guard let action = candidate, configuration.interactionModel.hasHandler(for: action) else { return nil }
-                let contextual = UIContextualAction(
-                    style: .normal,
-                    title: TrackActionPresentation.title(for: action, isFavorited: isFavorited)
-                ) { [weak self] _, _, completion in
-                    guard let self else {
-                        completion(false)
-                        return
-                    }
-                    let resolvedActions = self.configuration.interactionModel.resolve(for: track)
-                    guard TrackActionPresentation.isSupported(action, resolvedActions: resolvedActions) else {
-                        completion(false)
-                        return
-                    }
-                    if action == .favoriteToggle {
-                        self.showFavoriteLoadingToast(for: track, willFavorite: !resolvedActions.isFavorited)
-                    }
-                    TrackActionPresentation.execute(action, resolvedActions: resolvedActions)
-                    self.showSwipeConfirmation(for: action, track: track)
-                    completion(true)
-                }
-                contextual.backgroundColor = UIColor(TrackActionPresentation.tint(for: action, isFavorited: isFavorited))
-                contextual.image = UIImage(systemName: TrackActionPresentation.systemImage(for: action, isFavorited: isFavorited))
-                return contextual
-            }
-        }
-
-        private func showSwipeConfirmation(for action: TrackSwipeAction, track: Track) {
-            guard let toast = TrackActionPresentation.confirmationToast(
-                for: action,
-                track: track,
-                dedupeNamespace: "media-table"
-            ) else { return }
-            Task { @MainActor in
-                toastCenter.show(toast)
-            }
-        }
-
-        private func showFavoriteLoadingToast(for track: Track, willFavorite: Bool) {
-            let toast = TrackActionPresentation.favoriteLoadingToast(
-                for: track,
-                willFavorite: willFavorite,
-                dedupeNamespace: "media-table"
+            NativeTrackSwipeActions.make(
+                from: configured, track: track, model: { [weak self] in self?.configuration.interactionModel },
+                toastCenter: toastCenter, dedupeNamespace: "media-table"
             )
-            Task { @MainActor in
-                toastCenter.show(toast)
-            }
         }
 
         // MARK: - Navigation Content Scroll View

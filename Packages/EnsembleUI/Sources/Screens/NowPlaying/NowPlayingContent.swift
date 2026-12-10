@@ -7,6 +7,7 @@ struct NowPlayingContent: View {
     let viewModel: NowPlayingViewModel
     let dismissAction: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(DependencyContainer.self) private var dependencies
 
     var body: some View {
         GeometryReader { geometry in
@@ -17,13 +18,19 @@ struct NowPlayingContent: View {
                 } else {
                     VStack(spacing: 0) {
                         dismissPill
-                        NowPlayingCarousel(viewModel: viewModel)
+                        NowPlayingCompactLayout(viewModel: viewModel)
                     }
                 }
                 if showsCloseButton(isWide: isWide) {
                     closeButton
                 }
             }
+            #if os(iOS)
+            .interactiveDismissDisabled(!isWide && viewModel.drawer != nil)
+            #endif
+        }
+        .onChange(of: viewModel.drawer) {
+            dependencies.foregroundWorkScheduler.recordInteraction()
         }
     }
 

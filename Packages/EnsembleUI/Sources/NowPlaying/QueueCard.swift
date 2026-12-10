@@ -10,11 +10,11 @@ struct QueueCard: View {
     private let viewModel: NowPlayingViewModel
     private let playbackProjection: NowPlayingPlaybackProjection
     private let queueProjection: NowPlayingQueueProjection
-    private let presence: NowPlayingCardPresence
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
 
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
@@ -24,59 +24,17 @@ struct QueueCard: View {
     #endif
     private let queueDisplayLimit = 50
 
-    init(viewModel: NowPlayingViewModel, presence: NowPlayingCardPresence = .active) {
+    init(viewModel: NowPlayingViewModel) {
         self.viewModel = viewModel
         self.playbackProjection = viewModel.playbackProjection
         self.queueProjection = viewModel.queueProjection
-        self.presence = presence
-    }
-
-    private var usesReducedVisualEffects: Bool {
-        EnsembleDesign.Performance.prefersReducedVisualEffects
     }
 
     var body: some View {
         VStack(spacing: EnsembleDesign.Spacing.none) {
-            chips
+            chips.nowPlayingDrawerHeaderDismiss()
 
-            if presence.rendersContent {
-                // QueueTableView manages its own scrolling so cell recycling remains native.
-                queueListView
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(
-                        VStack(spacing: EnsembleDesign.Spacing.none) {
-                            // Top fade
-                            LinearGradient(
-                                gradient: Gradient(stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.topOpaqueLocation),
-                                ]),
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.topHeight)
-
-                            // Middle: full opacity
-                            Rectangle().fill(Color.black)
-
-                            // Bottom fade
-                            LinearGradient(
-                                gradient: Gradient(stops: [
-                                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.bottomOpaqueLocation),
-                                    .init(color: .clear, location: 1),
-                                ]),
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.bottomHeight)
-                        }
-                        )
-                    }
-            } else {
-                // Lightweight placeholder for far-off pages only.
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            queueListView
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: viewModel)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
@@ -135,9 +93,10 @@ struct QueueCard: View {
                             viewModel.playFromHistory(at: historyIndex)
                         },
                         interactionModel: trackInteractionModel,
-                        onRemoveFromQueue: { absoluteIndex in
-                            viewModel.removeFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
-                        },
+                    onRemoveFromQueue: viewModel.removeUpcomingQueueItem,
+                    swipeLayout: deps.settingsManager.trackSwipeLayout,
+                    onDrawerDismiss: dismissDrawer,
+
                     playlistRemoval: { viewModel.playlistRemoval(for: $0, track: $1) },
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1

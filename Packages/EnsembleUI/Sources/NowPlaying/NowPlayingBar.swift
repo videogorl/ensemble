@@ -5,8 +5,7 @@ import SwiftUI
 
 struct NowPlayingBar: View {
     let viewModel: NowPlayingViewModel
-    let navigation: NowPlayingCardNavigation
-    let onSwipe: ((Int) -> Void)?
+    let supportsDrawerPull: Bool
     private let playbackProjection: NowPlayingPlaybackProjection
     private let ratingProjection: NowPlayingRatingProjection
     private let lyricsProjection: NowPlayingLyricsProjection
@@ -15,17 +14,17 @@ struct NowPlayingBar: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+    @GestureState private var isPullingDrawer = false
     @State private var airPlayPresentation = AirPlayPresentationController()
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var lastPlaylistQuickTarget: Playlist?
     @State private var showingCustomizeSheet = false
 
-    private static let swipeDistance: CGFloat = 40
-
-    init(viewModel: NowPlayingViewModel, navigation: NowPlayingCardNavigation, onSwipe: ((Int) -> Void)? = nil) {
+    init(viewModel: NowPlayingViewModel, supportsDrawerPull: Bool = false) {
         self.viewModel = viewModel
-        self.navigation = navigation
-        self.onSwipe = onSwipe
+        self.supportsDrawerPull = supportsDrawerPull
         self.playbackProjection = viewModel.playbackProjection
         self.ratingProjection = viewModel.ratingProjection
         self.lyricsProjection = viewModel.lyricsProjection
@@ -49,7 +48,15 @@ struct NowPlayingBar: View {
         }
         .frame(width: m.column, height: m.barButton)
         .contentShape(Rectangle())
-        .simultaneousGesture(swipeGesture)
+        .onChange(of: isPullingDrawer) { _, isPulling in
+            guard !isPulling else { return }
+            Task { @MainActor in
+                guard !isPullingDrawer, viewModel.drawerPull != nil else { return }
+                withAnimation(.nowPlayingDrawer(reduceMotion: reduceMotion)) {
+                    viewModel.finishDrawerPull(open: false)
+                }
+            }
+        }
         .foregroundStyle(EnsembleDesign.Color.primaryText)
         .background {
             AirPlayButton(presentation: airPlayPresentation)
@@ -103,14 +110,27 @@ struct NowPlayingBar: View {
         }
     }
 
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 10)
+    private func drawerPullGesture(for drawer: NowPlayingDrawer) -> some Gesture {
+        let travelsRight = (drawer == .queue) == (layoutDirection == .leftToRight)
+        let direction: CGFloat = travelsRight ? 1 : -1
+        let distance = max((m.column - m.barButton) / 2, 1)
+
+        return DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($isPullingDrawer) { _, isPulling, _ in isPulling = true }
+            .onChanged { value in
+                let inward = direction * value.translation.width
+                guard viewModel.drawerPull?.drawer == drawer || inward > abs(value.translation.height) else { return }
+                viewModel.updateDrawerPull(for: drawer, progress: inward / distance)
+            }
             .onEnded { value in
-                guard let onSwipe,
-                    abs(value.translation.width) >= Self.swipeDistance,
-                    abs(value.translation.width) > abs(value.translation.height)
-                else { return }
-                onSwipe(value.translation.width < 0 ? 1 : -1)
+                guard let pull = viewModel.drawerPull, pull.drawer == drawer else { return }
+                let opens = pull.progress >= 1.0 / 3.0
+                let remaining = (opens ? 1 : 0) - pull.progress
+                let speed = direction * value.velocity.width / distance
+                let velocity = abs(remaining) > 0.01 ? min(max(speed / remaining, -8), 8) : 0
+                withAnimation(.nowPlayingDrawer(reduceMotion: reduceMotion, velocity: velocity)) {
+                    viewModel.finishDrawerPull(open: opens)
+                }
             }
     }
 
@@ -123,10 +143,10 @@ struct NowPlayingBar: View {
         }
     }
 
-    private func navigationButton(_ card: NowPlayingDetailCard, symbol: String, label: String) -> some View {
-        let isActive = navigation.active == card
+    private func navigationButton(_ card: NowPlayingDrawer, symbol: String, label: String) -> some View {
+        let isActive = viewModel.drawer == card
         return Button {
-            navigation.toggle(card)
+            viewModel.toggleDrawer(card, reduceMotion: reduceMotion)
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: m.barGlyph, weight: .semibold))
@@ -138,6 +158,9 @@ struct NowPlayingBar: View {
         .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel(label)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .highPriorityGesture(
+            drawerPullGesture(for: card), including: supportsDrawerPull && !isActive ? .all : .none
+        )
         .accessibilityIdentifier("nowPlaying.bar.\(card.rawValue)")
     }
 
@@ -216,7 +239,7 @@ struct NowPlayingBar: View {
         switch action {
         case .favorite: return ratingProjection.currentRating.nowPlayingIcon
         case .visualizer where settingsManager.visualizerEnabled: return action.systemImage + ".fill"
-        case .info where navigation.active == .info: return action.systemImage + ".fill"
+        case .info where viewModel.drawer == .info: return action.systemImage + ".fill"
         default: return action.systemImage
         }
     }
@@ -225,7 +248,7 @@ struct NowPlayingBar: View {
         switch action {
         case .favorite: return ratingProjection.currentRating != .unrated
         case .visualizer: return settingsManager.visualizerEnabled
-        case .info: return navigation.active == .info
+        case .info: return viewModel.drawer == .info
         default: return false
         }
     }
@@ -261,7 +284,7 @@ struct NowPlayingBar: View {
                         }
                         NowPlayingQueueMenuItems(
                             viewModel: viewModel,
-                            showsClear: navigation.active == .queue,
+                            showsClear: viewModel.drawer == .queue,
                             playlistRequest: $playlistActionRequest
                         )
                     }
@@ -345,7 +368,7 @@ struct NowPlayingBar: View {
         case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
         case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
         case .visualizer: settingsManager.visualizerEnabled.toggle()
-        case .info: navigation.toggle(.info)
+        case .info: viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
         }
     }
 

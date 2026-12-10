@@ -5,7 +5,7 @@ import EnsembleSupport
 import Foundation
 import SwiftUI
 
-public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
+public enum NowPlayingDrawer: String, CaseIterable, Sendable {
     case queue, lyrics, info
 
     public var title: String {
@@ -24,6 +24,11 @@ public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
         case .controls: return nil
         }
     }
+}
+
+public struct NowPlayingDrawerPull: Equatable, Sendable {
+    public let drawer: NowPlayingDrawer
+    public let progress: Double
 }
 
 public struct PlaylistServerOption: Identifiable, Equatable {
@@ -106,10 +111,24 @@ public final class NowPlayingViewModel {
     public var showHistory: Bool = false {
         didSet { queueProjection.updateShowHistory(showHistory) }
     }
-    /// Persists the selected card page (0: Queue, 1: Controls, 2: Lyrics, 3: Info) across sheet dismiss/reopen
-    public var currentPage: Int = 1
-    public var detailCard: NowPlayingDetailCard = .queue
-    public var isDetailVisible = true
+    public private(set) var drawer: NowPlayingDrawer?
+    public private(set) var drawerPull: NowPlayingDrawerPull?
+
+    public func setDrawer(_ drawer: NowPlayingDrawer?) {
+        drawerPull = nil
+        self.drawer = drawer
+    }
+
+    public func updateDrawerPull(for drawer: NowPlayingDrawer, progress: Double) {
+        guard drawer != self.drawer, progress.isFinite else { return }
+        drawerPull = NowPlayingDrawerPull(drawer: drawer, progress: min(max(progress, 0), 1))
+    }
+
+    public func finishDrawerPull(open: Bool) {
+        if open, let drawerPull { drawer = drawerPull.drawer }
+        drawerPull = nil
+    }
+
     public private(set) var isPlaylistMutationInProgress = false
     public private(set) var isQueueReplacementConfirmationPresented = false
     public var lastPlaylistTarget: LastPlaylistTarget?
@@ -1346,6 +1365,15 @@ public final class NowPlayingViewModel {
 
     public func removeFromQueue(at index: Int) {
         playbackService.removeFromQueue(at: index)
+    }
+
+    @discardableResult
+    public func removeUpcomingQueueItem(id: String) -> Bool {
+        guard let index = playbackService.queue.firstIndex(where: { $0.id == id }),
+            index > playbackService.currentQueueIndex
+        else { return false }
+        removeFromQueue(at: index)
+        return !playbackService.queue.contains { $0.id == id }
     }
 
     public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> (() -> Void)? {

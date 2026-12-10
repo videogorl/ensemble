@@ -80,39 +80,44 @@ struct NowPlayingTitleRow: View {
 }
 
 struct NowPlayingCompactHeader: View {
-    let viewModel: NowPlayingViewModel
-    private let artworkProjection: NowPlayingArtworkProjection
+    let onShowInfo: () -> Void
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(\.nowPlayingMetrics) private var m
 
-    init(viewModel: NowPlayingViewModel) {
-        self.viewModel = viewModel
-        self.artworkProjection = viewModel.artworkProjection
+    init(viewModel: NowPlayingViewModel, onShowInfo: @escaping () -> Void) {
+        self.onShowInfo = onShowInfo
         self.playbackProjection = viewModel.playbackProjection
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: 56), style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playbackProjection.currentTrack?.title ?? "Nothing Playing")
-                    .font(.headline)
-                    .foregroundStyle(EnsembleDesign.Color.primaryText)
-                    .lineLimit(1)
-                if let artist = playbackProjection.currentTrack?.artistName {
-                    Text(artist)
-                        .font(.subheadline)
-                        .foregroundStyle(
-                            EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-                        )
+            Color.clear
+                .frame(width: NowPlayingMetrics.compactArtwork)
+                .accessibilityHidden(true)
+            Button(action: onShowInfo) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playbackProjection.currentTrack?.title ?? "Nothing Playing")
+                        .font(.headline)
+                        .foregroundStyle(EnsembleDesign.Color.primaryText)
                         .lineLimit(1)
+                    if let artist = playbackProjection.currentTrack?.artistName {
+                        Text(artist)
+                            .font(.subheadline)
+                            .foregroundStyle(
+                                EnsembleDesign.Color.primaryText.opacity(
+                                    EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+                            )
+                            .lineLimit(1)
+                    }
                 }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows track info")
+            .disabled(playbackProjection.currentTrack == nil)
         }
-        .frame(width: m.column)
+        .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
     }
 }
 #endif

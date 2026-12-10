@@ -7,6 +7,7 @@ struct NowPlayingMetrics: Equatable {
     static let minimumPaneWidth: CGFloat = 340
     static let wideAspectRatio: CGFloat = 0.8
     static let controlsPaneFraction: CGFloat = 0.46
+    static let compactArtwork: CGFloat = 56
     static let titleLineSpacing: CGFloat = 2
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
@@ -65,18 +66,21 @@ struct NowPlayingMetrics: Equatable {
         min(max(width * 0.03, 20), 40)
     }
 
-    static func wide(in size: CGSize, showsDetail: Bool) -> NowPlayingMetrics {
+    static func wide(in size: CGSize) -> NowPlayingMetrics {
         let outer = outerPadding(forWidth: size.width)
         let available = size.width - outer * 2
         return NowPlayingMetrics(
-            paneWidth: showsDetail ? available * controlsPaneFraction : available,
+            paneWidth: min(
+                max(Self.minimumPaneWidth, available * controlsPaneFraction),
+                available - Self.minimumPaneWidth
+            ),
             height: size.height - outer * 2
         )
     }
 
     static func isWide(_ size: CGSize) -> Bool {
         guard size.width >= size.height * wideAspectRatio else { return false }
-        let controls = wide(in: size, showsDetail: true).controlsWidth
+        let controls = wide(in: size).controlsWidth
         let detail = size.width - outerPadding(forWidth: size.width) * 2 - controls
         return min(controls, detail) >= minimumPaneWidth
     }
