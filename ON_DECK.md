@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Now Playing scrubber can report “nan” while paused (2026-12-10)
+
+- Evidence: Device MCP on the iPhone 17 Pro simulator (iOS 27.0, Now Playing review build
+  `202612101152.6280`) listed the Playback position adjustable control with value `nan` after
+  restoring the paused Adele queue. The value persisted through three skips and a scrub.
+- Impact: VoiceOver may read an invalid elapsed time for a restored track.
+- Next step: reopen a paused queue on a signed-in test device and trace the initial progress and
+  duration through the playback projection before checking the displayed clock and spoken value.
+
 ## Suspected: the hidden fallback AirPlay button is still in the accessibility tree (2026-12-09)
 
 - Evidence: with `showsFallbackButton` false, the Now Playing hierarchy from XCUITest (iPhone 17 Pro simulator,
