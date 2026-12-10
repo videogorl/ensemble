@@ -12,43 +12,67 @@ struct NowPlayingTitleRow: View {
     @ScaledMetric(relativeTo: .body) private var subtitleBase: CGFloat = 17
 
     var body: some View {
-        Button(action: onShowInfo) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            Button(action: onShowInfo) {
                 MarqueeText(
                     text: track.title,
                     font: .system(size: titleBase * m.scale),
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
                 )
-                if let artist = track.artistName {
-                    MarqueeText(
-                        text: artist,
-                        font: .system(size: subtitleBase * m.scale),
-                        color: EnsembleDesign.Color.primaryText.opacity(
-                            EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-                    )
-                }
+                .contentShape(Rectangle())
             }
-            .frame(width: m.column, height: m.titleRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(track.title)
+            .accessibilityHint("Shows track info")
+
+            if let artist = track.artistName, !artist.isEmpty {
+                subtitleLine(
+                    text: artist,
+                    destination: track.artistRatingKey.map {
+                        .artist(id: $0, sourceKey: track.sourceCompositeKey)
+                    },
+                    hint: "Opens artist"
+                )
+            }
+
+            if let album = track.albumName, !album.isEmpty {
+                subtitleLine(
+                    text: album,
+                    destination: NavigationCoordinator.Destination.album(for: track),
+                    hint: "Opens album"
+                )
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Shows track info")
-        .contextMenu {
-            if let artistId = track.artistRatingKey {
-                Button {
-                    onOpen(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
-                } label: {
-                    MediaActionLabel(kind: .goToArtist)
-                }
+        .frame(width: m.column, height: m.titleRowHeight, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func subtitleLine(
+        text: String,
+        destination: NavigationCoordinator.Destination?,
+        hint: String
+    ) -> some View {
+        let marquee = MarqueeText(
+            text: text,
+            font: .system(size: subtitleBase * m.scale),
+            color: EnsembleDesign.Color.primaryText.opacity(
+                EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+        )
+        if let destination {
+            Button {
+                onOpen(destination)
+            } label: {
+                marquee
+                    .contentShape(Rectangle())
             }
-            if let album = NavigationCoordinator.Destination.album(for: track) {
-                Button {
-                    onOpen(album)
-                } label: {
-                    MediaActionLabel(kind: .goToAlbum)
-                }
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(text)
+            .accessibilityHint(hint)
+        } else {
+            marquee
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
         }
     }
 }

@@ -29,7 +29,7 @@ struct NowPlayingMetrics: Equatable {
     var barGlyph: CGFloat { 18 * min(scale, 1.15) }
     var waveformHeight: CGFloat { 28 * scale }
 
-    var titleRowHeight: CGFloat { 58 * scale }
+    var titleRowHeight: CGFloat { 82 * scale }
     var scrubberHeight: CGFloat { waveformHeight + 22 * scale }
     var transportHeight: CGFloat { max(64, playGlyph + 24) }
     var playbackGroupSpacing: CGFloat { 4 * scale }
