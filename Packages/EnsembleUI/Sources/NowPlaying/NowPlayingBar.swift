@@ -239,9 +239,6 @@ struct NowPlayingBar: View {
                     .accessibilityIdentifier("menu.removeFromPlaylist")
                 }
             }
-            if let track = playbackProjection.currentTrack {
-                MediaMenuInfoSections(sourceKeys: [track.sourceCompositeKey], stats: .song(copies: [track]))
-            }
         } label: {
             Image(systemName: EnsembleDesign.Icon.more)
                 .font(.system(size: m.barGlyph, weight: .semibold))

@@ -476,6 +476,7 @@ struct QueueCard: View {
         .nowPlayingActions(
             nowPlayingVM: viewModel,
             deps: deps,
+            includeMenuInfo: false,
             onNavigate: navigateFromNowPlaying(to:),
             recentPlaylistTitle: lastPlaylistQuickTarget?.title
         ) { tracks in
