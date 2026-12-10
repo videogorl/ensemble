@@ -207,13 +207,6 @@ struct NowPlayingBar: View {
 
     private var overflowMenu: some View {
         Menu {
-            Section {
-                NowPlayingQueueMenuItems(
-                    viewModel: viewModel,
-                    showsClear: navigation.active == .queue,
-                    playlistRequest: $playlistActionRequest
-                )
-            }
             #if os(iOS)
             if let track = playbackProjection.currentTrack,
                 let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
@@ -224,19 +217,24 @@ struct NowPlayingBar: View {
             Section {
                 ForEach(foldedActions.filter(isInOverflowMenu)) { overflowRow($0) }
             }
-            ForEach(Array(NowPlayingSecondaryMenu.sections.enumerated()), id: \.offset) { _, actions in
+            ForEach(Array(NowPlayingSecondaryMenu.menuSections.enumerated()), id: \.offset) { _, section in
                 Section {
-                    ForEach(actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }) {
+                    ForEach(section.actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }) {
                         overflowRow($0)
                     }
-                }
-            }
-            if let (origin, remove) = viewModel.currentPlaylistRemoval {
-                Section {
-                    Button(role: .destructive, action: remove) {
-                        MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
+                    if section.kind == .playlistsAndQueue {
+                        if let (origin, remove) = viewModel.currentPlaylistRemoval {
+                            Button(role: .destructive, action: remove) {
+                                MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
+                            }
+                            .accessibilityIdentifier("menu.removeFromPlaylist")
+                        }
+                        NowPlayingQueueMenuItems(
+                            viewModel: viewModel,
+                            showsClear: navigation.active == .queue,
+                            playlistRequest: $playlistActionRequest
+                        )
                     }
-                    .accessibilityIdentifier("menu.removeFromPlaylist")
                 }
             }
         } label: {
