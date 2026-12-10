@@ -24,6 +24,7 @@ struct QueueCard: View {
     @State private var macOSDraggingQueueItemID: String?
     #endif
     private let queueDisplayLimit = 50
+    private static let historyIcon = "list.bullet.rectangle"
 
     init(viewModel: NowPlayingViewModel) {
         self.viewModel = viewModel
@@ -62,7 +63,7 @@ struct QueueCard: View {
             )
             NowPlayingChip(
                 title: "History",
-                symbol: "list.bullet.rectangle",
+                symbol: Self.historyIcon,
                 isOn: queueProjection.showHistory
             ) {
                 withAnimation(.spring()) { viewModel.toggleHistory() }
@@ -73,8 +74,10 @@ struct QueueCard: View {
     // MARK: - Queue List
 
     private var queueListView: some View {
-        ZStack {
-            if !queueProjection.queue.isEmpty || !queueProjection.playbackHistory.isEmpty {
+        let showsHistory = queueProjection.showHistory
+        let hasHistory = !queueProjection.playbackHistory.isEmpty
+        return ZStack {
+            if hasHistory || (!showsHistory && !queueProjection.queue.isEmpty) {
                 let upcomingQueue = queueProjection.queue.dropFirst(queueProjection.currentQueueIndex + 1)
                 let queueItemsToShow = Array(upcomingQueue.prefix(queueDisplayLimit))
                 let hiddenQueueItemCount = max(0, upcomingQueue.count - queueItemsToShow.count)
@@ -141,11 +144,11 @@ struct QueueCard: View {
             } else {
                 // Empty state
                 VStack(spacing: TrackListLayoutMetrics.rowHorizontalPadding) {
-                    Image(systemName: EnsembleDesign.Icon.playlist)
+                    Image(systemName: showsHistory ? Self.historyIcon : EnsembleDesign.Icon.playlist)
                         .font(.system(size: EnsembleScaffold.NowPlaying.emptyIconSize))
                         .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricFutureOpacity))
 
-                    Text("Queue is empty")
+                    Text(showsHistory ? "History is empty" : "Queue is empty")
                         .font(EnsembleDesign.Typography.actionLabel)
                         .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricIndicatorFilledOpacity))
                 }

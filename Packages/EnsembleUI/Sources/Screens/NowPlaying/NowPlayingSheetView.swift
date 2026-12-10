@@ -370,17 +370,25 @@ struct NowPlayingDismissDrag: ViewModifier {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
-                guard canDrag else { return }
-                coverDrag?.offset.wrappedValue = max(0, value.translation.height - abs(value.translation.width) - 10)
+                guard canDrag, let coverDrag else { return }
+                let downward = value.translation.height - abs(value.translation.width)
+                coverDrag.offset.wrappedValue = max(0, downward - 10)
+                if downward >= coverDrag.height * 0.35 {
+                    commitDismissal(coverDrag, velocity: value.velocity.height)
+                }
             }
             .onEnded { value in
                 guard canDrag, let coverDrag else { return }
                 let downward = value.translation.height - abs(value.translation.width)
                 guard downward >= coverDrag.height * 0.35 || (downward >= 24 && value.velocity.height >= 1_000)
                 else { return }
-                coverDrag.releaseVelocity.wrappedValue = max(0, value.velocity.height)
-                coverDrag.dismiss()
+                commitDismissal(coverDrag, velocity: value.velocity.height)
             }
+    }
+
+    private func commitDismissal(_ coverDrag: NowPlayingCoverDrag, velocity: CGFloat) {
+        coverDrag.releaseVelocity.wrappedValue = max(0, velocity)
+        coverDrag.dismiss()
     }
 }
 #endif

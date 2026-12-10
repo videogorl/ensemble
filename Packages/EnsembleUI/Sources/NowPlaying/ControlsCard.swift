@@ -9,6 +9,7 @@ struct ControlsCard: View {
     var onDismissDrawer: (() -> Void)?
     private let playbackProjection: NowPlayingPlaybackProjection
     private let artworkProjection: NowPlayingArtworkProjection
+    @Environment(DependencyContainer.self) private var dependencies
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
@@ -35,10 +36,11 @@ struct ControlsCard: View {
         ZStack(alignment: .topLeading) {
             if reduceMotion {
                 heroArtwork(size: m.artwork, compactness: 0, x: direction * (m.column - m.artwork) / 2)
+                    .offset(y: m.artworkTop)
                     .opacity(1 - drawerProgress)
                 heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
                     .opacity(drawerProgress)
-                heroTitle.offset(y: m.artwork + m.gap)
+                heroTitle.offset(y: m.artworkAreaHeight)
                 compactHeader
             } else {
                 let compactSize = NowPlayingMetrics.compactArtwork
@@ -46,10 +48,11 @@ struct ControlsCard: View {
                 let artworkX = direction * (m.column - m.artwork) / 2 * (1 - drawerProgress)
 
                 heroArtwork(size: size, compactness: drawerProgress, x: artworkX)
+                    .offset(y: m.artworkTop * (1 - drawerProgress))
                 heroTitle
                     .offset(
                         x: direction * (compactSize + 12) * drawerProgress,
-                        y: (m.artwork + m.gap) * (1 - drawerProgress)
+                        y: m.artworkAreaHeight * (1 - drawerProgress)
                     )
                 compactHeader
                     .offset(x: -direction * (compactSize + 12) * (1 - drawerProgress))
@@ -77,6 +80,7 @@ struct ControlsCard: View {
 
     private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
         let scale = artworkScale + (1 - artworkScale) * compactness
+        let usesArtistBackdrop = dependencies.settingsManager.nowPlayingBackdropMode == .artist
         return Color.clear
             .frame(width: size, height: size)
             .overlay {
@@ -84,6 +88,7 @@ struct ControlsCard: View {
                     let source = presentationMotion?.source
                     let target = geometry.frame(in: .named(NowPlayingCoverSpace.presentation))
                     let closed = 1 - (presentationMotion?.progress ?? 1)
+                    let opacity = usesArtistBackdrop ? max(compactness, 1 - (1 - closed) / 0.7) : 1
                     let travel = presentationMotion?.surfaceTravel ?? 0
                     let appearanceScale = source.map { scale + ($0.width / max(1, size) - scale) * closed } ?? scale
                     let radius = ArtworkCornerRadius.square(for: size)
@@ -107,11 +112,15 @@ struct ControlsCard: View {
                             x: source.map { x + ($0.midX - target.midX - x) * closed } ?? x,
                             y: source.map { ($0.midY - target.midY - travel) * closed } ?? 0
                         )
-                        .opacity(source == nil ? Double(1 - closed) : 1)
+                        .opacity(Double(opacity * (source == nil ? 1 - closed : 1)))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: usesArtistBackdrop)
                 }
             }
-            .allowsHitTesting(compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false)
-            .accessibilityHidden(compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
+            .allowsHitTesting(
+                !usesArtistBackdrop && compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false
+            )
+            .accessibilityHidden(
+                usesArtistBackdrop || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
     }
 
     private var artworkScale: CGFloat {
@@ -177,14 +186,14 @@ struct NowPlayingControlsStack<Hero: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             hero()
-                .frame(height: m.heroHeight + m.gap, alignment: .top)
+                .frame(height: m.heroHeight + m.groupGap, alignment: .top)
             NowPlayingPlaybackGroup(viewModel: viewModel)
                 .nowPlayingPresentationControls()
             bar()
                 .nowPlayingPresentationControls()
-                .padding(.top, m.barGap)
+                .padding(.top, m.groupGap)
         }
-        .frame(width: m.column, height: m.stackHeight, alignment: .top)
+        .frame(width: m.column, height: m.stackHeight, alignment: .bottom)
     }
 }
 #endif

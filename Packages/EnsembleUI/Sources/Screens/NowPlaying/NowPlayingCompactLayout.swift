@@ -14,7 +14,8 @@ struct NowPlayingCompactLayout: View {
             let m = NowPlayingMetrics(
                 paneWidth: geometry.size.width,
                 height: geometry.size.height - NowPlayingMetrics.topInset,
-                fontSizes: dynamicType.fontSizes
+                fontSizes: dynamicType.fontSizes,
+                artworkTopExtension: artworkTopExtension
             )
             NowPlayingControlsStack(viewModel: viewModel) {
                 hero(metrics: m)
@@ -28,13 +29,24 @@ struct NowPlayingCompactLayout: View {
         .onDisappear { viewModel.finishDrawerPull(open: false) }
     }
 
+    private var artworkTopExtension: CGFloat {
+        #if os(iOS)
+        NowPlayingMetrics.topInset
+            + (NowPlayingMetrics.grabberHitHeight - EnsembleScaffold.NowPlaying.dismissPillHeight) / 2
+        #else
+        0
+        #endif
+    }
+
     private func hero(metrics: NowPlayingMetrics) -> some View {
         let drawer = viewModel.displayedDrawer
         let progress = viewModel.drawerProgress
         let detailProgress = viewModel.drawerPull.map { CGFloat($0.progress) } ?? progress
         let drawerIsOpen = viewModel.drawer != nil && viewModel.drawerPull == nil
         let headerHeight = NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
-        let drawerHeight = max(0, metrics.heroHeight + metrics.gap - headerHeight - NowPlayingMetrics.drawerSpacing)
+        let drawerHeight = max(
+            0, metrics.heroHeight + metrics.groupGap - headerHeight - NowPlayingMetrics.drawerSpacing
+        )
 
         return ZStack(alignment: .top) {
             if let drawer {
@@ -65,7 +77,6 @@ struct NowPlayingCompactLayout: View {
             .modifier(NowPlayingDismissDrag())
             #endif
         }
-        .frame(width: metrics.column, height: metrics.heroHeight + metrics.gap, alignment: .top)
     }
 
     private func dismissDrawer() {

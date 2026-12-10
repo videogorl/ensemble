@@ -19,24 +19,26 @@ it; none compute their own sizes.
 | `margin` | 8.5% of the pane width, clamped to 28–72 pt. |
 | `column` | Pane width minus both margins, at most 520 pt. The column stays the same when height limits the artwork. |
 | `stackHeight` | The usable pane height. The compact stack starts 6 pt below the close control’s touch area and the bar ends at the bottom safe area. |
-| `artwork` | Starts from a preferred 90% of the column width. It shrinks as needed to fit the reserved controls and grows up to the full column width once the group gaps reach their cap. |
+| `artwork` | Centered horizontally and vertically between the grabber and title on iPhone, or in the space above the title on wide layouts. It grows up to the column width and shrinks to leave at least 12 pt of margin on each side vertically when there is room. |
 | `scale` | `column / 340`, clamped to 1–1.3. Multiplies type, transport glyphs and the waveform height, so large panes grow their controls instead of shrinking them in a sea of space. |
-| `gap` | Divides the available height evenly between groups, between a 12–24 pt minimum and a 76 pt cap scaled with the column. Spare height once the artwork and gaps both reach their caps goes above the pinned bar. |
+| Group gaps | Title to scrubber and transport to bar use the same gap, between 12 and 28 pt scaled with the column. Scrubber to transport is 2 pt scaled with the column. |
 
 The title block, scrubber, transport and bar span `column`. Artwork can be narrower to fit the available height.
 
 ## Regions
 
-Top to bottom, with `gap` between each group:
+Top to bottom:
 
 1. **Artwork.**
 2. **Title block.** Album, title and artist, with tight internal spacing.
 3. **Playback.** Scrubber above transport.
 4. **Bar.**
 
-When a drawer is open on iPhone, the artwork and title block collapse into the compact header (56 pt artwork,
-title, artist) at the same top inset as the normal artwork. The chips follow after 8 pt and the drawer
-extends to 8 pt above the scrubber. The scrubber, transport and bar keep their positions.
+The title block, playback controls and bar form the bottom stack. As height decreases, the artwork margins
+shrink first, then the two group gaps, then the artwork. On iPhone, opening a drawer moves the
+artwork, title and artist into a 56 pt compact header 6 pt below the grabber's touch area. The chips follow
+after 8 pt and the drawer fills the former title space, ending 8 pt above the scrubber. The scrubber,
+transport and bar keep their positions.
 
 ## Groups
 
@@ -45,7 +47,7 @@ extends to 8 pt above the scrubber. The scrubber, transport and bar keep their p
 | Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges. |
 | Navigation | Queue (left circle), Lyrics (right circle) | Bar. The open drawer's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
-| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. |
+| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. History rows start directly below the chips. The empty history state uses the History chip’s glyph. |
 
 The center capsule holds three customizable buttons and ⋯. AirPlay, Favorite and Info are the defaults.
 Settings shows the first three choices from saved or synced layouts. The fourth entry in older layouts is
@@ -93,14 +95,17 @@ Autoplay as offline when there’s no connection.
 
 - **iPhone and narrow iPad.** A transparent full-screen cover presents without a system animation. The artwork
   moves from its frame in the mini player to its frame in Now Playing as the backdrop and controls appear.
-  The mini player stays mounted for the return flight. Drag down from the close pill or the artwork to move
-  and scale the cover under the finger. Release to close or spring back. Reduce Motion uses a cross-fade.
+  The mini player stays mounted for the return flight and its chrome is hidden while the cover owns the pill.
+  The cover docks in the reported mini-player frame using its glass or material and artwork geometry. Drag
+  down from the close pill, artwork, compact header or drawer chips to move the cover under the finger.
+  Crossing the dismissal threshold closes it while dragging. A quick downward flick closes on release and a
+  shorter, slower pull springs back. Reduce Motion uses a cross-fade.
   Queue, Lyrics and Info are drawers, not pages: there is no carousel and no horizontal swipe on the content.
   Tapping a circle opens its drawer and tapping it again closes it. A horizontal drag that starts on the Queue or
   Lyrics circle and moves toward the center pulls that drawer open under the finger; past about a third it
   completes on release, otherwise it springs back. A drag elsewhere on the bar does nothing, so it can't collide
-  with the scrubber. A vertical drag down on an open drawer's chips or header, or on its list while scrolled to
-  the top, closes it. Tapping the compact artwork, title or artist also closes the drawer. Info opens from
+  with the scrubber. A drawer list scrolls normally and pulling down from its scroll top closes the drawer.
+  Tapping the compact artwork, title or artist closes the drawer. Info opens from
   ⋯ or a pinned Info slot.
 - **Wide (iPad landscape, Mac, external display, Duo inner display).** Wide when two panes of at least 340 pt fit across the available width. The Controls pane is exactly `column + 2 × margin` wide;
   the detail drawer is a rounded container taking the rest and slides in from the trailing edge while the
@@ -125,7 +130,7 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 
 | Moment | Motion |
 |---|---|
-| Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and controls fade inside one continuous rounded clip. The surface fades to reveal the live mini player at both ends of the handoff. |
+| Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and controls fade inside one continuous rounded clip. The matching mini-player surfaces exchange visibility at the handoff. Artist mode fades the cover during the flight. |
 | Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
 | Track artwork | The last resolved image stays in place while the next loads, then the artwork cuts as the backdrop cross-fades. |
 | Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
@@ -159,13 +164,14 @@ over any of them:
   Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
   and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio.
 - **Artwork** (default). Blurred artwork.
-- **Artist.** The Plex artist's background art (`art`) panning and zooming slowly through a light blur and vignette, with the artist name set
-  large over the image. Offered only while the playing artist has background art; otherwise the Artwork mode
-  shows.
+- **Artist.** The Plex artist's background art (`art`) pans and zooms slowly with a light vignette and the artist
+  name set large over the image. A gradient-masked material softens the lower photo behind the track details
+  and controls. The album cover is visible in the compact drawer header. The setting is offered when the
+  playing artist has background art. Blurred artwork fills the backdrop while the photo is unavailable.
 
 The Aurora visualization stays as it is.
 
-The three modes share a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
+Artwork and Color use a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
 Active chips, transport toggles and bar actions use the same accent. Solid active chips and bar buttons pick a
 black or white label with at least 4.5:1 contrast. The accent holds while the next palette loads and follows
 the backdrop's cross-fade, with a neutral fallback for muted artwork. Liquid Glass (iOS and macOS 26+) appears on

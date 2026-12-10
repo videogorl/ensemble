@@ -47,6 +47,20 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 }
             }
         }
+        .overlay {
+            Rectangle()
+                .fill(.regularMaterial)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.42),
+                            .init(color: .black, location: 0.72),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+        }
         .onChange(of: isRunning, initial: true) { _, isRunning in
             clock.setRunning(isRunning)
         }
@@ -73,7 +87,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 .offset(x: size.width * (progress - 0.5) * 0.06, y: size.height * (0.5 - progress) * 0.04)
 
             RadialGradient(
-                colors: [wash.opacity(0.08), wash.opacity(0.45)],
+                colors: [wash.opacity(0.08), wash.opacity(0.30)],
                 center: .center,
                 startRadius: 0,
                 endRadius: max(size.width, size.height) * 0.72

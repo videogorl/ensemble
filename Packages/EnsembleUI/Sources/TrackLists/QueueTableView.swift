@@ -364,13 +364,12 @@ public struct QueueTableView: UIViewRepresentable {
                 case autoplay
                 case more(Int)
 
-                var title: String {
+                var headerTitle: String? {
                     switch self {
-                    case .history: return "History"
                     case .upNext: return "Up Next"
                     case .continuePlaying: return "Continue Playing"
                     case .autoplay: return "Autoplay"
-                    case .more: return ""
+                    case .history, .more: return nil
                     }
                 }
             }
@@ -524,52 +523,35 @@ public struct QueueTableView: UIViewRepresentable {
         }
         
         public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-            guard let sectionData = self.section(at: section) else { return nil }
-            if sectionData.items.isEmpty {
-                return nil
-            }
+            guard let sectionData = self.section(at: section), !sectionData.items.isEmpty,
+                let title = sectionData.type.headerTitle
+            else { return nil }
             
             let headerView = UIView()
             headerView.backgroundColor = .clear // Transparent to show blurred background
             
             let label = UILabel()
-            label.text = sectionData.type.title
+            label.text = title
             label.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .bold)
             label.textColor = .secondaryLabel
             label.translatesAutoresizingMaskIntoConstraints = false
             
             headerView.addSubview(label)
             
-            if case .history = sectionData.type {
-                let clockIcon = UIImageView(image: UIImage(systemName: EnsembleDesign.Icon.clock))
-                clockIcon.tintColor = .secondaryLabel
-                clockIcon.contentMode = .scaleAspectFit
-                clockIcon.translatesAutoresizingMaskIntoConstraints = false
-                headerView.addSubview(clockIcon)
-                
-                NSLayoutConstraint.activate([
-                    clockIcon.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-                    clockIcon.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    clockIcon.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.nativeSectionIconDimension),
-                    clockIcon.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.nativeSectionIconDimension),
-                    
-                    label.leadingAnchor.constraint(equalTo: clockIcon.trailingAnchor, constant: TrackListLayoutMetrics.rowTightAccessoryGap),
-                    label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    label.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding)
-                ])
-            } else {
-                NSLayoutConstraint.activate([
-                    label.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-                    label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                    label.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding)
-                ])
-            }
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(
+                    equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
+                label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+                label.trailingAnchor.constraint(
+                    equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding),
+            ])
             
             return headerView
         }
         
         public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-            guard let section = self.section(at: section), !section.items.isEmpty else {
+            guard let section = self.section(at: section), !section.items.isEmpty, section.type.headerTitle != nil
+            else {
                 return CGFloat.leastNormalMagnitude
             }
             return 40

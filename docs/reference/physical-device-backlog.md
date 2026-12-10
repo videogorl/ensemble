@@ -37,9 +37,10 @@ verified until they run there.
   should keep moving down from the release point as the artwork returns to the mini player. Repeat with a
   short pull and check that the sheet springs back. On a Plex track playing from a playlist, open More
   Actions and check that Share and Add to Recent Playlist are visible alongside Remove from Playlist.
-- On the follow-up build, check the mini-player artwork through both handoffs and the rounded top edge during
-  a slow drag and its release. Compare Now Playing's active colors in light and dark with colorful and
-  monochrome covers. Switch between Artwork, Color and Artist backdrops while checking the active controls.
+- On the round 4 build, starting with `d2ac5df1`, check the iPhone 16 Pro for a single pill and matching artwork
+  during both handoffs. Check the lower Artist backdrop while paused, the photo above it, and the active
+  controls in light and dark. Pull slowly from the grabber, compact header and chips, and check dismissal
+  before release after a long pull. Confirm compact header taps and drawer scrolling still work.
 
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 

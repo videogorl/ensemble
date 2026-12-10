@@ -35,31 +35,28 @@ struct NowPlayingMetrics: Equatable {
     static let controlsPaneFraction: CGFloat = 0.46
     static let compactArtwork: CGFloat = 56
     static let topInset: CGFloat = 6
+    static let grabberHitHeight: CGFloat = 44
     static let drawerSpacing: CGFloat = 8
+    static let minimumArtworkMargin: CGFloat = 12
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
     let margin: CGFloat
     let column: CGFloat
-    var artwork: CGFloat {
-        let preferred = min(column * 0.9, roomForArtworkAndGaps - 3 * minimumGap)
-        return max(0, min(column, max(preferred, roomForArtworkAndGaps - 3 * maximumGap)))
-    }
     let stackHeight: CGFloat
     let fontSizes: NowPlayingFontSizes
     let albumLineHeight: CGFloat
     let titleLineHeight: CGFloat
     let artistLineHeight: CGFloat
     let captionLineHeight: CGFloat
+    private let artworkTopExtension: CGFloat
     var titleLineSpacing: CGFloat { 2 * scale }
     var titleRowHeight: CGFloat { albumLineHeight + titleLineHeight + artistLineHeight + 2 * titleLineSpacing }
     var scrubberLineSpacing: CGFloat { 6 * scale }
     var scrubberHeight: CGFloat { max(44, waveformHeight + scrubberLineSpacing + captionLineHeight) }
-    let minimumGap: CGFloat
-    var maximumGap: CGFloat { 76 * scale }
-    var gap: CGFloat {
-        min(maximumGap, max(0, (roomForArtworkAndGaps - artwork) / 3))
+    var groupGap: CGFloat {
+        let room = stackHeight - titleRowHeight - playbackHeight - barButton - column - 2 * Self.minimumArtworkMargin
+        return min(28 * scale, max(12 * scale, room / 2))
     }
-    var barGap: CGFloat { max(gap, roomForArtworkAndGaps - artwork - 2 * gap) }
     let scale: CGFloat
 
     var controlsWidth: CGFloat { column + margin * 2 }
@@ -76,7 +73,13 @@ struct NowPlayingMetrics: Equatable {
 
     var transportHeight: CGFloat { max(64, playGlyph) }
     var playbackSpacing: CGFloat { 2 * scale }
-    var heroHeight: CGFloat { artwork + gap + titleRowHeight }
+    private var playbackHeight: CGFloat { scrubberHeight + playbackSpacing + transportHeight }
+    var heroHeight: CGFloat {
+        max(0, stackHeight - playbackHeight - 2 * groupGap - barButton)
+    }
+    var artworkAreaHeight: CGFloat { max(0, heroHeight - titleRowHeight) }
+    var artwork: CGFloat { min(column, max(0, artworkAreaHeight - 2 * Self.minimumArtworkMargin)) }
+    var artworkTop: CGFloat { (artworkAreaHeight - artwork - artworkTopExtension) / 2 }
     private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
     var capsuleItemWidth: CGFloat {
         let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)
@@ -87,12 +90,6 @@ struct NowPlayingMetrics: Equatable {
             NowPlayingSecondaryLayout.slotCount,
             max(0, Int(capsuleAvailableWidth / capsuleItemWidth) - 1)
         )
-    }
-
-    private var roomForArtworkAndGaps: CGFloat { stackHeight - controlsHeight }
-
-    private var controlsHeight: CGFloat {
-        titleRowHeight + scrubberHeight + playbackSpacing + transportHeight + barButton
     }
 
     static func outerPadding(forWidth width: CGFloat) -> CGFloat {
@@ -116,11 +113,17 @@ struct NowPlayingMetrics: Equatable {
         paneWidth - outerPadding(forWidth: paneWidth) * 2 >= minimumPaneWidth * 2
     }
 
-    init(paneWidth: CGFloat, height: CGFloat, fontSizes: NowPlayingFontSizes = .init()) {
+    init(
+        paneWidth: CGFloat,
+        height: CGFloat,
+        fontSizes: NowPlayingFontSizes = .init(),
+        artworkTopExtension: CGFloat = 0
+    ) {
         let margin = min(max(paneWidth * 0.085, 28), 72)
         let column = max(0, min(paneWidth - margin * 2, Self.maxColumn))
         self.margin = margin
         self.column = column
+        self.artworkTopExtension = artworkTopExtension
         let scale = min(max(column / Self.referenceColumn, 1), 1.3)
         self.scale = scale
         stackHeight = max(0, height)
@@ -130,7 +133,6 @@ struct NowPlayingMetrics: Equatable {
         titleLineHeight = Self.lineHeight(sizes.title)
         artistLineHeight = Self.lineHeight(sizes.artist)
         captionLineHeight = Self.lineHeight(sizes.caption)
-        minimumGap = min(24, max(12, height * 0.02))
     }
 
     private static func lineHeight(_ size: CGFloat) -> CGFloat {

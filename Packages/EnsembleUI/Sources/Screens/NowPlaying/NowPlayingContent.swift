@@ -49,7 +49,7 @@ struct NowPlayingContent: View {
                 width: EnsembleScaffold.NowPlaying.dismissPillWidth,
                 height: EnsembleScaffold.NowPlaying.dismissPillHeight
             )
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: NowPlayingMetrics.grabberHitHeight)
             .contentShape(Rectangle())
             .modifier(NowPlayingDismissDrag(tap: close))
             .accessibilityLabel("Close Now Playing")

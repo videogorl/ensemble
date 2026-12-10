@@ -114,10 +114,10 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.margin, 72)
         XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
         XCTAssertEqual(roomy.stackHeight, 1400)
-        XCTAssertEqual(roomy.gap, roomy.maximumGap)
+        XCTAssertGreaterThan(roomy.artworkTop, NowPlayingMetrics.minimumArtworkMargin)
         XCTAssertEqual(
-            roomy.artwork + roomy.titleRowHeight + roomy.transportHeight + roomy.scrubberHeight + roomy.barButton
-                + roomy.playbackSpacing + 2 * roomy.gap + roomy.barGap,
+            roomy.artwork + 2 * roomy.artworkTop + roomy.titleRowHeight + 2 * roomy.groupGap
+                + roomy.scrubberHeight + roomy.playbackSpacing + roomy.transportHeight + roomy.barButton,
             roomy.stackHeight,
             accuracy: 0.001
         )
@@ -136,8 +136,37 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertGreaterThan(largeText.titleRowHeight, short.titleRowHeight)
         XCTAssertGreaterThan(largeText.scrubberHeight, short.scrubberHeight)
         XCTAssertEqual(largeText.column, tall.column)
-        XCTAssertEqual(short.gap, short.minimumGap)
-        XCTAssertGreaterThan(tall.minimumGap, short.minimumGap)
+        XCTAssertEqual(short.artworkTop, NowPlayingMetrics.minimumArtworkMargin, accuracy: 0.001)
+        XCTAssertGreaterThan(tall.artworkTop, short.artworkTop)
+        XCTAssertEqual(tall.groupGap, 28)
+        XCTAssertEqual(short.groupGap, 12)
+    }
+
+    func testNowPlayingCompressesMarginsThenGroupGapsThenArtwork() {
+        let roomy = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let heightAtMinimumMargins = roomy.stackHeight - 2 * (roomy.artworkTop - NowPlayingMetrics.minimumArtworkMargin)
+        let minimumMargins = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins)
+        let tighterGaps = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins - 16)
+        let smallerCover = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins - 48)
+
+        XCTAssertEqual(minimumMargins.artworkTop, NowPlayingMetrics.minimumArtworkMargin, accuracy: 0.001)
+        XCTAssertEqual(minimumMargins.groupGap, roomy.groupGap, accuracy: 0.001)
+        XCTAssertEqual(tighterGaps.groupGap, roomy.groupGap - 8, accuracy: 0.001)
+        XCTAssertEqual(tighterGaps.artwork, roomy.artwork, accuracy: 0.001)
+        XCTAssertEqual(smallerCover.groupGap, 12)
+        XCTAssertLessThan(smallerCover.artwork, roomy.artwork)
+    }
+
+    func testNowPlayingArtworkCentersBetweenTheVisibleGrabberAndTitle() {
+        let grabberClearance: CGFloat = 25
+        let heights: [CGFloat] = [500, 740]
+        for height in heights {
+            let metrics = NowPlayingMetrics(paneWidth: 390, height: height, artworkTopExtension: grabberClearance)
+            let topMargin = metrics.artworkTop + grabberClearance
+            let bottomMargin = metrics.artworkAreaHeight - metrics.artworkTop - metrics.artwork
+            XCTAssertEqual(topMargin, bottomMargin, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(topMargin, NowPlayingMetrics.minimumArtworkMargin)
+        }
     }
 
     func testNowPlayingAccentKeepsContrastAndFallsBackForGreyOrBlackArtwork() {
