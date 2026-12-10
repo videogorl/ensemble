@@ -117,7 +117,7 @@ struct NowPlayingBar: View {
                 .contentShape(Circle())
                 .barGlass(Circle(), isActive: isActive)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel(label)
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityIdentifier("nowPlaying.bar.\(card.rawValue)")
@@ -185,7 +185,7 @@ struct NowPlayingBar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NowPlayingPressStyle())
             .accessibilityLabel(
                 action == .favorite && ratingProjection.currentRating != .unrated ? "Unfavorite" : action.title
             )

@@ -83,7 +83,7 @@ struct NowPlayingPlaybackGroup: View {
                 .frame(minWidth: 44, minHeight: 44, alignment: alignment)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel(label)
         .accessibilityValue(value)
     }
@@ -106,7 +106,7 @@ struct NowPlayingPlaybackGroup: View {
             .frame(minWidth: 64, minHeight: 64)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel(shouldShowPauseIcon ? "Pause" : "Play")
         .disabled(!canStart)
         .opacity(canStart ? 1 : 0.4)
