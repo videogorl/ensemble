@@ -118,6 +118,7 @@ struct ControlsCard: View {
                 value: playbackProjection.playbackState
             )
             .scaleEffect(!reduceMotion && entrance == .waiting ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.62), value: entrance)
             .allowsHitTesting(compactness == 0 && drawerProgress == 0)
             .accessibilityHidden(compactness > 0 || drawerProgress > 0)
     }
@@ -133,14 +134,21 @@ struct ControlsCard: View {
     @ViewBuilder
     private var artwork: some View {
         if playbackProjection.currentTrack != nil {
-            ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                .contrast(1.1)
-                .favoriteArtworkFeedback(isEnabled: canFavoriteArtwork) {
-                    guard let track = playbackProjection.currentTrack,
-                        !viewModel.isTrackFavorited(track)
-                    else { return }
-                    Task { await viewModel.setTrackFavorite(true, for: track) }
-                }
+            let image = artworkProjection.artworkImage
+            let imageID = image.map(ObjectIdentifier.init)
+            ZStack {
+                ResolvedArtworkImageView(image: image)
+                    .contrast(1.1)
+                    .id(imageID)
+                    .transition(.opacity)
+            }
+            .animation(.easeInOut(duration: reduceMotion ? 0.18 : 1.2), value: imageID)
+            .favoriteArtworkFeedback(isEnabled: canFavoriteArtwork) {
+                guard let track = playbackProjection.currentTrack,
+                    !viewModel.isTrackFavorited(track)
+                else { return }
+                Task { await viewModel.setTrackFavorite(true, for: track) }
+            }
         } else {
             Rectangle()
                 .fill(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.emptyArtworkFillOpacity))

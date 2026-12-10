@@ -122,7 +122,8 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 | Moment | Motion |
 |---|---|
 | Open | The zoom transition carries the artwork from the mini player. As it lands the artwork settles from 0.96 with a light overshoot (spring response 0.5, damping 0.62, *tune*); the title, transport, scrubber and bar rise 12 pt and fade in 60 ms behind it. |
-| Press | Transport buttons and bar buttons compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. One shared `ButtonStyle`. |
+| Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
+| Track artwork | Artwork changes cross-fade over 1.2 s, or 0.18 s with Reduce Motion. |
 | Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
 | Drawer | Artwork and title move between hero and compact header with `matchedGeometryEffect`, interpolated by the drawer's progress. On release the spring takes the finger's velocity. |
 | Play/pause glyph | `.contentTransition(.symbolEffect(.replace))`, unchanged. |

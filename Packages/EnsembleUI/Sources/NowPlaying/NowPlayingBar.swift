@@ -155,7 +155,7 @@ struct NowPlayingBar: View {
                 .contentShape(Circle())
                 .barGlass(Circle(), isActive: isActive)
         }
-        .buttonStyle(NowPlayingPressStyle())
+        .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .highPriorityGesture(
@@ -224,7 +224,7 @@ struct NowPlayingBar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(NowPlayingPressStyle())
+            .nowPlayingBarButtonStyle()
             .accessibilityLabel(
                 action == .favorite && ratingProjection.currentRating != .unrated ? "Unfavorite" : action.title
             )
@@ -298,7 +298,7 @@ struct NowPlayingBar: View {
                 .contentShape(Rectangle())
         }
         .menuOrder(.fixed)
-        .buttonStyle(NowPlayingPressStyle())
+        .nowPlayingBarButtonStyle()
         .accessibilityLabel("More Actions")
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
     }
@@ -383,6 +383,15 @@ struct NowPlayingBar: View {
 }
 
 extension View {
+    @ViewBuilder
+    fileprivate func nowPlayingBarButtonStyle() -> some View {
+        if #available(iOS 26, macOS 26, *) {
+            buttonStyle(.plain)
+        } else {
+            buttonStyle(NowPlayingPressStyle())
+        }
+    }
+
     @ViewBuilder
     fileprivate func barGlass<S: Shape>(_ shape: S, isActive: Bool = false) -> some View {
         if #available(iOS 26, macOS 26, *) {
