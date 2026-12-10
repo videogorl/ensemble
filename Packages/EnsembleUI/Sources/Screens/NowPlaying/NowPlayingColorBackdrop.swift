@@ -12,20 +12,33 @@ enum NowPlayingColorSource: Equatable {
 struct NowPlayingColorBackdrop<Fallback: View>: View {
     let source: NowPlayingColorSource
     let animates: Bool
+    let reduceMotion: Bool
     @ViewBuilder let fallback: Fallback
     @State private var transition: PaletteTransition?
+    @State private var clock = NowPlayingBackdropClock()
 
     var body: some View {
         Group {
             if let transition {
-                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !animates)) { context in
-                    let colors = (animates ? transition.colors(at: context.date) : transition.target).map { $0.color() }
+                let blendsColors = !reduceMotion && transition.isBlending
+                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !animates && !blendsColors)) { context in
+                    let time = clock.time(at: context.date, isRunning: animates)
+                    let colors = (blendsColors ? transition.colors(at: context.date) : transition.target).map {
+                        $0.color()
+                    }
                     MeshGradient(
                         width: 4,
                         height: 4,
-                        points: Self.points(at: animates ? context.date : nil),
+                        points: Self.points(at: reduceMotion ? 0 : time),
                         colors: Self.colorIndices.map { colors[$0] }
                     )
+                    .onChange(of: time, initial: true) { _, time in
+                        clock.recordFrame(at: time)
+                    }
+                    .onChange(of: blendsColors && context.date >= transition.end, initial: true) { _, finished in
+                        guard finished, let current = self.transition, context.date >= current.end else { return }
+                        self.transition?.origin = current.target
+                    }
                 }
             } else {
                 fallback
@@ -40,22 +53,25 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
             case .palette(let palette):
                 let now = Date.now
                 transition = PaletteTransition(
-                    origin: animates ? transition?.colors(at: now) ?? palette.colors : palette.colors,
+                    origin: reduceMotion ? palette.colors : transition?.colors(at: now) ?? palette.colors,
                     target: palette.colors,
                     start: now
                 )
             }
         }
-        .onChange(of: animates) { _, animates in
-            guard !animates, let current = transition else { return }
-            transition = PaletteTransition(origin: current.target, target: current.target, start: .now)
+        .onChange(of: animates && transition != nil, initial: true) { _, running in
+            clock.setRunning(running)
+        }
+        .onChange(of: reduceMotion) { _, reduceMotion in
+            guard reduceMotion, let target = transition?.target else { return }
+            transition?.origin = target
         }
     }
 
     private static var colorIndices: [Int] { [0, 1, 1, 0, 2, 1, 3, 3, 2, 4, 0, 3, 0, 4, 4, 0] }
 
-    private static func points(at date: Date?) -> [SIMD2<Float>] {
-        let elapsed = date?.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 90) ?? 0
+    private static func points(at time: TimeInterval) -> [SIMD2<Float>] {
+        let elapsed = time.truncatingRemainder(dividingBy: 90)
         return (0..<16).map { index in
             let row = index / 4
             let column = index % 4
@@ -80,13 +96,17 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
     }
 
     private struct PaletteTransition {
-        let origin: [ArtworkPalette.RGB]
+        var origin: [ArtworkPalette.RGB]
         let target: [ArtworkPalette.RGB]
         let start: Date
 
+        private static var duration: TimeInterval { 4 }
+        var end: Date { start.addingTimeInterval(Self.duration) }
+        var isBlending: Bool { origin != target }
+
         func colors(at date: Date) -> [ArtworkPalette.RGB] {
-            let progress = min(1, max(0, date.timeIntervalSince(start) / 4))
-            guard progress < 1, origin != target else { return target }
+            let progress = min(1, max(0, date.timeIntervalSince(start) / Self.duration))
+            guard progress < 1, isBlending else { return target }
             let blend = NowPlayingColorBackdrop.smoothstep(progress)
             return zip(origin, target).map { from, to in
                 ArtworkPalette.RGB(

@@ -274,7 +274,7 @@ public final class NowPlayingArtworkProjection {
             currentTrack: state.currentTrack,
             artworkIdentityKey: state.artworkIdentityKey,
             artworkImage: state.artworkImage,
-            blurredArtworkImage: image,
+            blurredArtworkImage: image ?? state.blurredArtworkImage,
             artworkPalette: palette,
             isLoading: false
         )

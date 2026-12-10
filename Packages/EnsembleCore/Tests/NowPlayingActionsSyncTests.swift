@@ -64,7 +64,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         fixture.store.onSynchronize = nil
     }
 
-    func testBackdropModePersistsAndFallsBackForUnknownSyncedValues() async {
+    func testBackdropModePersistsAndIgnoresUnknownSyncedValues() async {
         let fixture = makeFixture()
         defer { fixture.cleanup() }
         let key = KVSSyncService.KVSKey.nowPlayingBackdrop
@@ -79,7 +79,11 @@ final class NowPlayingActionsSyncTests: XCTestCase {
 
         fixture.store.values[key] = "futureBackdrop"
         _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artwork)
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artist)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artist)
+        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingBackdrop), .idle)
+        fixture.kvs.onRemoteNowPlayingBackdropChanged?("anotherFutureBackdrop")
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artist)
         UserDefaults.standard.set("futureBackdrop", forKey: "nowPlayingBackdropMode")
         XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artwork)
     }

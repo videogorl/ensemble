@@ -2021,6 +2021,12 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtist(artistKey: artistId, name: name)
     }
 
+    func getArtistBackdrop(artistId: String, sourceKey: String) async throws -> (name: String, path: String)? {
+        let connector =
+            providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider as? PlexConnector
+        return try await connector?.getArtistBackdrop(artistKey: artistId)
+    }
+
     /// Get albums for an artist from the music source
     public func getArtistAlbums(artistId: String, sourceKey: String) async throws -> [Album] {
         let detailProvider = try providerResolver.requireCapability(

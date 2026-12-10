@@ -286,7 +286,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             else {
                 return .unavailable(.noArtworkURL)
             }
-            guard let resolved = await image(at: url, for: request, fitsPixelBounds: true) else {
+            guard let resolved = await image(at: url, for: request, policy: policy) else {
                 return .unavailable(.imageLoadFailed(url))
             }
             return .resolved(resolved)
@@ -392,16 +392,20 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
     private func image(
         at url: URL,
         for request: ArtworkRequest,
-        fitsPixelBounds: Bool = false
+        policy: ArtworkResolutionPolicy = .allowRemote
     ) async -> ArtworkResolvedImage? {
         let dimension = request.tier.rawValue
-        let imageRequest = ArtworkImageRequest.resized(
+        let isTransient = policy == .transient
+        var imageRequest = ArtworkImageRequest.resized(
             url: url,
             size: CGSize(width: dimension, height: dimension),
-            unit: fitsPixelBounds ? .pixels : .points,
-            contentMode: fitsPixelBounds ? .aspectFit : .aspectFill,
+            unit: isTransient ? .pixels : .points,
+            contentMode: isTransient ? .aspectFit : .aspectFill,
             priority: request.priority.nukePriority
         )
+        if isTransient {
+            imageRequest.options.formUnion([.disableMemoryCacheWrites, .disableDiskCacheWrites])
+        }
         let image: PlatformImage?
         if let cached = ImagePipeline.shared.cache.cachedImage(for: imageRequest)?.image {
             image = cached

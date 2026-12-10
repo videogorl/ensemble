@@ -74,7 +74,7 @@ public struct NowPlayingBackdrop: View {
             artworkBackdrop
         case .color:
             if #available(iOS 18, macOS 15, *) {
-                NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop) {
+                NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop, reduceMotion: reduceMotion) {
                     artworkBackdrop
                 }
             } else {
@@ -84,6 +84,7 @@ public struct NowPlayingBackdrop: View {
             NowPlayingArtistBackdrop(
                 viewModel: viewModel,
                 animates: animatesBackdrop,
+                reduceMotion: reduceMotion,
                 usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
             ) {

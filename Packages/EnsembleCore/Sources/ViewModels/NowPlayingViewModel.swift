@@ -251,6 +251,11 @@ public final class NowPlayingViewModel {
     // Artwork loading state
     private var artworkLoadTask: Task<Void, Never>?
     private var backdropPreparationTask: Task<Void, Never>?
+    @ObservationIgnored private let artistBackdrops: NSCache<NSArray, ArtistBackdrop> = {
+        let cache = NSCache<NSArray, ArtistBackdrop>()
+        cache.countLimit = 128
+        return cache
+    }()
     private var currentTrackMetadataRefreshTask: Task<Void, Never>?
     private var currentLoadTrackIdentity: String?
 
@@ -801,18 +806,24 @@ public final class NowPlayingViewModel {
         backdropPreparationTask?.cancel()
 
         backdropPreparationTask = Task { [weak self, foregroundWorkScheduler] in
+            guard !Task.isCancelled else { return }
+            let palette = await Task.detached(priority: .utility) {
+                ArtworkPalette.resolve(from: resolved.image, key: resolved.blurCacheKey)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(nil, palette: palette, artwork: resolved)
+
             guard await foregroundWorkScheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate),
                 !Task.isCancelled
             else { return }
-            let (blurred, palette) = await Task.detached(priority: .utility) {
-                let palette = ArtworkPalette.resolve(from: resolved.image, key: resolved.blurCacheKey)
+            let blurred = await Task.detached(priority: .utility) {
                 let image =
                     ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
                     ?? ArtworkBlurRenderer.blurredImage(from: resolved.image, stableKey: resolved.blurCacheKey)
-                return (image.map(SendableArtworkPlatformImage.init), palette)
+                return image.map(SendableArtworkPlatformImage.init)
             }.value
-            guard !Task.isCancelled else { return }
-            self?.artworkProjection.resolveBackdrop(blurred?.value, palette: palette, artwork: resolved)
+            guard !Task.isCancelled, let blurred else { return }
+            self?.artworkProjection.resolveBackdrop(blurred.value, palette: palette, artwork: resolved)
         }
     }
 
@@ -821,7 +832,7 @@ public final class NowPlayingViewModel {
         let sourceKey: String
     }
 
-    public struct ArtistBackdrop: Sendable {
+    public final class ArtistBackdrop: Sendable {
         public let name: String
         let request: ArtworkRequest
 
@@ -852,17 +863,26 @@ public final class NowPlayingViewModel {
     }
 
     public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
+        let cacheKey: NSArray = [reference.sourceKey, reference.artistID, libraryChanges?.artworkCacheRevision ?? 0]
+        if let cached = artistBackdrops.object(forKey: cacheKey) { return cached }
+
+        let backdrop: ArtistBackdrop?
         if let stored = try? await libraryRepository.fetchArtist(
             ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
         ) {
-            return ArtistBackdrop(name: stored.name, path: stored.artPath, reference: reference)
-        }
-        guard !Task.isCancelled,
-            let artist = try? await syncCoordinator.getArtist(
-                artistId: reference.artistID, name: nil, sourceKey: reference.sourceKey
+            backdrop = ArtistBackdrop(name: stored.name, path: stored.artPath, reference: reference)
+        } else if !Task.isCancelled,
+            let remote = try? await syncCoordinator.getArtistBackdrop(
+                artistId: reference.artistID, sourceKey: reference.sourceKey
             )
-        else { return nil }
-        return ArtistBackdrop(name: artist.name, path: artist.artPath, reference: reference)
+        {
+            backdrop = ArtistBackdrop(name: remote.name, path: remote.path, reference: reference)
+        } else {
+            backdrop = nil
+        }
+        guard !Task.isCancelled, let backdrop else { return nil }
+        artistBackdrops.setObject(backdrop, forKey: cacheKey)
+        return backdrop
     }
 
     public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {

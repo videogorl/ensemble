@@ -19,6 +19,14 @@ extension PlexAPIClient {
         try await getMetadata(PlexArtist.self, ratingKey: artistKey)
     }
 
+    public func getArtistBackdrop(artistKey: String) async throws -> (name: String, path: String)? {
+        guard let metadata = try await getMetadata(PlexHubMetadata.self, ratingKey: artistKey),
+            metadata.type == "artist", metadata.ratingKey == artistKey,
+            let path = metadata.art, !path.isEmpty
+        else { return nil }
+        return (metadata.title, path)
+    }
+
     /// Get one album using the authoritative single-item metadata endpoint.
     public func getAlbum(albumKey: String) async throws -> PlexAlbum? {
         try await getMetadata(PlexAlbum.self, ratingKey: albumKey)

@@ -281,7 +281,7 @@ final class CloudSyncCoordinator {
 
         kvsSyncService.onRemoteNowPlayingBackdropChanged = { [weak self] value in
             guard let self, syncToggles.isFeatureEnabled(.nowPlayingBackdrop) else { return }
-            let mode = NowPlayingBackdropMode.storedValue(value)
+            guard let mode = NowPlayingBackdropMode(rawValue: value) else { return }
             self.lastSyncedNowPlayingBackdrop = mode
             syncToggles.recordFeatureActivity(
                 for: .nowPlayingBackdrop,
@@ -994,6 +994,9 @@ final class CloudSyncCoordinator {
     }
 
     private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
+        guard key != EnsembleKVSKey.nowPlayingBackdrop || NowPlayingBackdropMode(rawValue: payload) != nil else {
+            return true
+        }
         EnsembleLogger.info("Sync bootstrap: copying the key-value \(label) into CloudKit after \(reason)")
         // If another device's record arrived meanwhile, the zone keeps it and that is what applies.
         applyRemoteSetting(await cloudSyncService.seedSetting(payload, for: key), for: key)
@@ -1083,7 +1086,12 @@ final class CloudSyncCoordinator {
     }
 
     func bootstrapNowPlayingBackdrop(reason: String) async -> Bool {
-        await bootstrapSetting(
+        defer {
+            if syncSettingsManager.featureState(for: .nowPlayingBackdrop) == .bootstrapping {
+                syncSettingsManager.setFeatureState(.idle, for: .nowPlayingBackdrop)
+            }
+        }
+        return await bootstrapSetting(
             .nowPlayingBackdrop,
             key: EnsembleKVSKey.nowPlayingBackdrop,
             reason: reason,

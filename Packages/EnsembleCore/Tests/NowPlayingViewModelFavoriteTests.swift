@@ -664,6 +664,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
     private func makeViewModel(
         initialTrack: Track? = nil,
         artworkLoader: ArtworkLoaderProtocol = TestArtworkLoader(),
+        isForegroundActive: Bool = true,
         configureLibraryRepository: ((MockLibraryRepository) -> Void)? = nil
     ) -> (
         viewModel: NowPlayingViewModel,
@@ -701,6 +702,8 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
         let lyricsService = LyricsService(
             syncCoordinator: syncCoordinator
         )
+        let foregroundWorkScheduler = ForegroundWorkScheduler()
+        foregroundWorkScheduler.setForegroundActive(isForegroundActive)
 
         let viewModel = NowPlayingViewModel(
             playbackService: playbackService,
@@ -712,7 +715,7 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             trackAvailabilityResolver: trackAvailabilityResolver,
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
-            foregroundWorkScheduler: ForegroundWorkScheduler()
+            foregroundWorkScheduler: foregroundWorkScheduler
         )
 
         viewModel.start()
@@ -766,6 +769,28 @@ final class NowPlayingViewModelFavoriteTests: XCTestCase {
             XCTAssertTrue(harness.viewModel.artworkProjection.artworkImage === loader.image)
             XCTAssertEqual(loader.resolvedRequests, usesCache ? 0 : 1)
         }
+    }
+
+    func testArtworkPaletteFinishesWhenForegroundWorkIsUnavailable() async {
+        let loader = TestArtworkLoader()
+        loader.image = PlatformImage()
+        let harness = makeViewModel(artworkLoader: loader, isForegroundActive: false)
+        harness.viewModel.isArtworkLoadingEnabledForTesting = true
+        let track = Track(
+            id: "background-artwork",
+            key: "/library/metadata/background-artwork",
+            title: "Background Artwork",
+            thumbPath: "/library/metadata/background-artwork/thumb",
+            sourceCompositeKey: "plex:account:server:1"
+        )
+
+        harness.playbackService.setCurrentTrack(track)
+        let projection = harness.viewModel.artworkProjection
+        await waitUntil(timeout: 2) { projection.artworkPalette != nil }
+
+        XCTAssertTrue(projection.artworkImage === loader.image)
+        XCTAssertNotNil(projection.artworkPalette)
+        XCTAssertFalse(projection.isPreparingBackdrop)
     }
 
     func testCurrentTrackMissingArtworkRefreshesFromLibraryCache() async {
