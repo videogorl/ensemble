@@ -205,6 +205,7 @@ public final class NowPlayingArtworkProjection {
         public let artworkIdentityKey: String?
         public let artworkImage: PlatformImage?
         public let blurredArtworkImage: PlatformImage?
+        public let artworkPalette: ArtworkPalette?
         public let isLoading: Bool
     }
 
@@ -213,12 +214,18 @@ public final class NowPlayingArtworkProjection {
         artworkIdentityKey: nil,
         artworkImage: nil,
         blurredArtworkImage: nil,
+        artworkPalette: nil,
         isLoading: false
     )
 
     public var currentTrack: Track? { state.currentTrack }
     public var artworkImage: PlatformImage? { state.artworkImage }
     public var blurredArtworkImage: PlatformImage? { state.blurredArtworkImage }
+    public var artworkPalette: ArtworkPalette? { state.artworkPalette }
+
+    public var isPreparingBackdrop: Bool {
+        state.isLoading || (state.artworkImage != nil && state.artworkPalette == nil)
+    }
 
     @discardableResult
     func beginLoading(
@@ -238,6 +245,8 @@ public final class NowPlayingArtworkProjection {
             artworkIdentityKey: cached?.identityKey ?? (keepsResolvedArtwork ? state.artworkIdentityKey : nil),
             artworkImage: cached?.image ?? (keepsResolvedArtwork ? state.artworkImage : nil),
             blurredArtworkImage: cachedBlurredArtwork ?? (keepsResolvedArtwork ? state.blurredArtworkImage : nil),
+            artworkPalette: cached.flatMap { ArtworkPalette.cached(for: $0.blurCacheKey) }
+                ?? (keepsResolvedArtwork ? state.artworkPalette : nil),
             isLoading: needsLoad
         )
         return needsLoad
@@ -250,22 +259,23 @@ public final class NowPlayingArtworkProjection {
             artworkIdentityKey: resolved.identityKey,
             artworkImage: resolved.image,
             blurredArtworkImage: nil,
+            artworkPalette: ArtworkPalette.cached(for: resolved.blurCacheKey),
             isLoading: false
         )
     }
 
-    func resolveBlurredArtwork(
+    func resolveBackdrop(
         _ image: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
+        palette: ArtworkPalette,
+        artwork: ArtworkResolvedImage
     ) {
-        guard state.currentTrack?.sourceScopedID == trackIdentity,
-              state.artworkIdentityKey == identityKey else { return }
+        guard state.artworkIdentityKey == artwork.identityKey, state.artworkImage === artwork.image else { return }
         state = State(
             currentTrack: state.currentTrack,
             artworkIdentityKey: state.artworkIdentityKey,
             artworkImage: state.artworkImage,
             blurredArtworkImage: image,
+            artworkPalette: palette,
             isLoading: false
         )
     }
@@ -276,7 +286,8 @@ public final class NowPlayingArtworkProjection {
             artworkIdentityKey: nil,
             artworkImage: nil,
             blurredArtworkImage: nil,
-            isLoading: track != nil
+            artworkPalette: nil,
+            isLoading: false
         )
     }
 }

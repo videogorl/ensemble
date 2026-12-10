@@ -16,6 +16,7 @@ struct ControlsCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingEntrance) private var entrance
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.colorScheme) private var colorScheme
     @Namespace private var heroNamespace
 
     private enum Piece { case artwork, title }
@@ -95,7 +96,7 @@ struct ControlsCard: View {
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: size), style: .continuous))
             .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-                view.elevation(playbackProjection.isPlaying ? .lifted(tint: .black) : .resting)
+                view.elevation(playbackProjection.isPlaying ? .lifted(tint: artworkShadowColor) : .resting)
             }
             .scaleEffect(artworkScale + (1 - artworkScale) * compactness)
             .animation(
@@ -109,6 +110,10 @@ struct ControlsCard: View {
 
     private var artworkScale: CGFloat {
         !reduceMotion && playbackProjection.playbackState == .paused ? 0.86 : 1
+    }
+
+    private var artworkShadowColor: Color {
+        artworkProjection.artworkPalette?.dominant?.color(brightness: colorScheme == .light ? 0.55 : 1) ?? .black
     }
 
     @ViewBuilder

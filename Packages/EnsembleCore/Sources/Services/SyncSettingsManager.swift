@@ -71,6 +71,7 @@ public final class SyncSettingsManager {
         case hiddenItems = "hiddenItems"
         case accentColor = "accentColor"
         case nowPlayingActions = "nowPlayingActions"
+        case nowPlayingBackdrop = "nowPlayingBackdrop"
         case swipeActions = "swipeActions"
         case merging = "merging"
 
@@ -85,6 +86,7 @@ public final class SyncSettingsManager {
             case .hiddenItems: return "Hidden Items"
             case .accentColor: return "Accent Color"
             case .nowPlayingActions: return "Now Playing Actions"
+            case .nowPlayingBackdrop: return "Now Playing Backdrop"
             case .swipeActions: return "Swipe Actions"
             case .merging: return "Merging"
             }
@@ -99,6 +101,7 @@ public final class SyncSettingsManager {
             case .hiddenItems: return "Hidden playlists, artists, albums, and tracks"
             case .accentColor: return "App accent color preference"
             case .nowPlayingActions: return "Now Playing secondary action layout"
+            case .nowPlayingBackdrop: return "Now Playing background style"
             case .swipeActions: return "Track swipe action layout"
             case .merging: return "Preferred library order and merge choices"
             }

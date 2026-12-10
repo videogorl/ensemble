@@ -74,13 +74,14 @@ public enum ArtworkBlurRenderer {
     }
 
     public static func clearCache() {
-        cache.removeAllObjects()
+        clearMemoryCache()
         guard let directoryURL = diskCacheDirectoryURL() else { return }
         try? FileManager.default.removeItem(at: directoryURL)
     }
 
     public static func clearMemoryCache() {
         cache.removeAllObjects()
+        ArtworkPalette.clearCache()
     }
 
     private static func memoryCost(of image: PlatformImage) -> Int {

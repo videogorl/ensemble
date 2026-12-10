@@ -4,11 +4,19 @@ import SwiftUI
 public struct NowPlayingActionsSettingsView: View {
     @Environment(DependencyContainer.self) private var dependencies
     private var settingsManager: SettingsManager { dependencies.settingsManager }
+    #if !os(tvOS)
+    @State private var nowPlaying: NowPlayingViewModel?
+    @State private var artistWithBackdrop: NowPlayingViewModel.ArtistBackdropReference?
+    #endif
 
     public init() {}
 
     public var body: some View {
-        SettingsScreen(title: "Now Playing Actions") {
+        SettingsScreen(title: "Now Playing") {
+            #if !os(tvOS)
+            backdropSettings
+            #endif
+
             SettingsSection(
                 "Secondary Actions",
                 footer: "Empty slots are hidden. Every action is still under More."
@@ -34,7 +42,58 @@ public struct NowPlayingActionsSettingsView: View {
                 }
             }
         }
+        #if !os(tvOS)
+        .onReceive(dependencies.$activeNowPlayingViewModel) { nowPlaying = $0 }
+        .task(id: nowPlaying?.artistBackdropReference) {
+            artistWithBackdrop = nil
+            guard let nowPlaying, let reference = nowPlaying.artistBackdropReference,
+                await nowPlaying.artistBackdrop(for: reference) != nil,
+                !Task.isCancelled
+            else { return }
+            artistWithBackdrop = reference
+        }
+        #endif
     }
+
+    #if !os(tvOS)
+    private var isArtistBackdropAvailable: Bool {
+        artistWithBackdrop != nil && artistWithBackdrop == nowPlaying?.artistBackdropReference
+    }
+
+    private var backdropSettings: some View {
+        @Bindable var settings = settingsManager
+        return SettingsSection("Appearance", footer: backdropDescription) {
+            SettingsRow {
+                Picker("Backdrop", selection: $settings.nowPlayingBackdropMode) {
+                    Text("Artwork").tag(NowPlayingBackdropMode.artwork)
+                    Text("Color").tag(NowPlayingBackdropMode.color)
+                    if isArtistBackdropAvailable {
+                        Text("Artist").tag(NowPlayingBackdropMode.artist)
+                    } else if settings.nowPlayingBackdropMode == .artist {
+                        Text("Artist (Unavailable)").tag(NowPlayingBackdropMode.artist).disabled(true)
+                    }
+                }
+                .accessibilityIdentifier("settings.nowPlaying.backdrop")
+            }
+        }
+    }
+
+    private var backdropDescription: String {
+        switch settingsManager.nowPlayingBackdropMode {
+        case .artwork:
+            return "Blurs the current cover art."
+        case .color:
+            if #available(iOS 18, macOS 15, *) {
+                return "Gently moves colors sampled from the current cover art."
+            }
+            return "Uses Artwork on this device."
+        case .artist:
+            return isArtistBackdropAvailable
+                ? "Gently pans across the artist’s background image."
+                : "Uses Artwork until the playing artist has a background image."
+        }
+    }
+    #endif
 
     private func slotBinding(_ index: Int) -> Binding<NowPlayingSecondaryAction?> {
         Binding(

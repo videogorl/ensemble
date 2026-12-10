@@ -265,7 +265,7 @@ public extension Album {
 }
 
 public extension Artist {
-    init(from plex: PlexArtist) {
+    init(from plex: PlexArtist, sourceKey: String? = nil) {
         self.init(
             id: plex.ratingKey,
             key: plex.key,
@@ -274,7 +274,8 @@ public extension Artist {
             thumbPath: plex.thumb,
             artPath: plex.art,
             dateAdded: plex.addedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
-            dateModified: plex.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            dateModified: plex.updatedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) },
+            sourceCompositeKey: sourceKey
         )
     }
 

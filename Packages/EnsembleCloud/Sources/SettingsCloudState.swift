@@ -19,6 +19,7 @@ public enum SettingsCloudRecord {
     public static let settingNames: Set<String> = [
         EnsembleKVSKey.accentColor,
         EnsembleKVSKey.nowPlayingActions,
+        EnsembleKVSKey.nowPlayingBackdrop,
         EnsembleKVSKey.swipeLayout,
         EnsembleKVSKey.pins,
         EnsembleKVSKey.libraryFlags,

@@ -2,6 +2,16 @@ import EnsembleDomain
 import EnsembleSupport
 import SwiftUI
 
+public enum NowPlayingBackdropMode: String, CaseIterable, Sendable {
+    case artwork
+    case color
+    case artist
+
+    static func storedValue(_ value: String?) -> Self {
+        value.flatMap(Self.init(rawValue:)) ?? .artwork
+    }
+}
+
 public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case playNext
     case playLast
@@ -411,6 +421,7 @@ public final class SettingsManager {
     private static let accentColorKey = "accentColor"
     private static let enabledTabsKey = "enabledTabs"
     private static let nowPlayingSecondaryLayoutKey = "nowPlayingSecondaryLayout"
+    private static let nowPlayingBackdropModeKey = "nowPlayingBackdropMode"
     private static let trackSwipeLayoutKey = "trackSwipeLayout"
     private static let songsTableColumnsKey = "songsTableColumns"
     private static let demoModeKey = "demoModeEnabled"
@@ -455,6 +466,11 @@ public final class SettingsManager {
     public var auroraVisualizationEnabled: Bool {
         get { settings.auroraVisualizationEnabled }
         set { settings.auroraVisualizationEnabled = newValue }
+    }
+
+    public var nowPlayingBackdropMode: NowPlayingBackdropMode {
+        get { settings.nowPlayingBackdropMode }
+        set { settings.nowPlayingBackdropMode = newValue }
     }
 
     public var visualizerEnabled: Bool {
@@ -700,6 +716,7 @@ public struct AppSettings: Equatable, Sendable {
     public var accentColorName: String
     public var enabledTabs: [TabItem]
     public var nowPlayingSecondaryLayout: NowPlayingSecondaryLayout
+    public var nowPlayingBackdropMode: NowPlayingBackdropMode
     public var trackSwipeLayout: TrackSwipeLayout
     public var songsTableColumns: [SongsTableColumn]
     public var allowInsecureConnectionsPolicy: AllowInsecureConnectionsPolicy
@@ -740,6 +757,7 @@ extension SettingsManager {
             accentColorName: defaults.string(forKey: accentColorKey) ?? "blue",
             enabledTabs: decoded(enabledTabsKey, fallback: [TabItem.home, .songs, .artists, .playlists]),
             nowPlayingSecondaryLayout: decoded(nowPlayingSecondaryLayoutKey, fallback: NowPlayingSecondaryLayout.default),
+            nowPlayingBackdropMode: .storedValue(defaults.string(forKey: nowPlayingBackdropModeKey)),
             trackSwipeLayout: trackSwipeLayout,
             songsTableColumns: columns.isEmpty ? SongsTableColumn.defaultVisibleColumns : columns,
             allowInsecureConnectionsPolicy: defaults.string(forKey: AllowInsecureConnectionsPolicy.defaultsKey)
@@ -771,6 +789,7 @@ extension SettingsManager {
         set(\.accentColorName, accentColorKey) { $0 }
         store(\.enabledTabs, enabledTabsKey)
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
+        set(\.nowPlayingBackdropMode, nowPlayingBackdropModeKey) { $0.rawValue }
         store(\.trackSwipeLayout, trackSwipeLayoutKey)
         store(\.songsTableColumns, songsTableColumnsKey)
         store(\.insightsLayout, insightsLayoutKey)
