@@ -6,7 +6,6 @@ struct NowPlayingMetrics: Equatable {
     static let minimumPaneWidth: CGFloat = 340
     static let controlsPaneFraction: CGFloat = 0.46
     static let compactArtwork: CGFloat = 56
-    static let titleLineSpacing: CGFloat = 2
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
     let margin: CGFloat
@@ -14,7 +13,10 @@ struct NowPlayingMetrics: Equatable {
     var artwork: CGFloat {
         max(0, min(column, stackHeight - controlsHeight - Self.gapCount * minimumGap))
     }
-    let stackHeight: CGFloat
+    private let availableHeight: CGFloat
+    var stackHeight: CGFloat {
+        min(availableHeight, max(column * Self.stackHeightRatio, column + controlsHeight + minimumGap * Self.gapCount))
+    }
     let titleRowHeight: CGFloat
     let scrubberHeight: CGFloat
     let minimumGap: CGFloat
@@ -35,13 +37,6 @@ struct NowPlayingMetrics: Equatable {
     var barGlyph: CGFloat { 18 * min(scale, 1.15) }
     var waveformHeight: CGFloat { 28 * scale }
 
-    var titleHitSlop: CGFloat {
-        #if os(iOS)
-        10
-        #else
-        0
-        #endif
-    }
     var transportHeight: CGFloat { max(64, playGlyph) }
     var identitySpacing: CGFloat { 10 * scale }
     var playbackSpacing: CGFloat { 2 * scale }
@@ -87,7 +82,7 @@ struct NowPlayingMetrics: Equatable {
         self.column = column
         let scale = min(max(column / Self.referenceColumn, 1), 1.3)
         self.scale = scale
-        stackHeight = min(max(0, height), column * Self.stackHeightRatio)
+        availableHeight = max(0, height)
         titleRowHeight = titleHeight > 0 ? titleHeight : 66 * scale
         self.scrubberHeight = scrubberHeight > 0 ? scrubberHeight : 50 * scale
         minimumGap = min(24, max(12, height * 0.02))

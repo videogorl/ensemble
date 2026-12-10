@@ -31,11 +31,8 @@ struct QueueCard: View {
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            chips.nowPlayingDrawerHeaderDismiss()
-
-            queueListView
-        }
+        queueListView
+            .nowPlayingDrawerChips { chips.nowPlayingDrawerHeaderDismiss() }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: viewModel)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .recentPlaylistTargetObservation(
@@ -108,7 +105,7 @@ struct QueueCard: View {
                             )
                         }
                     )
-                .padding(.horizontal, -TrackListLayoutMetrics.queueHorizontalGutter)
+                .padding(.leading, -TrackListLayoutMetrics.queueHorizontalGutter)
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator

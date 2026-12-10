@@ -32,22 +32,10 @@ struct PlaybackScrubber: View {
     var body: some View {
         VStack(spacing: 6 * m.scale) {
             GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    waveformContent(width: geometry.size.width)
-
-                    Color.clear
-                        .contentShape(Rectangle())
-                }
-                .frame(height: m.waveformHeight)
-                .clipped()
-                .gesture(scrubberGesture(width: geometry.size.width))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Playback position")
-                .accessibilityValue(MediaFormatters.trackClock(accessibilityProgress * displayDuration))
-                .accessibilityHint("Swipe up or down to seek")
-                .accessibilityAdjustableAction(adjustScrubber)
+                waveformContent(width: geometry.size.width)
             }
             .frame(height: m.waveformHeight)
+            .clipped()
 
             HStack {
                 Text(
@@ -80,6 +68,14 @@ struct PlaybackScrubber: View {
                 .foregroundColor(EnsembleDesign.Color.secondaryText)
             }
         }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .gesture(scrubberGesture(width: m.column))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue(MediaFormatters.trackClock(accessibilityProgress * displayDuration))
+        .accessibilityHint("Swipe up or down to seek")
+        .accessibilityAdjustableAction(adjustScrubber)
         .onAppear(perform: syncPlaybackSnapshot)
         .onChange(of: isLive) { _, isLive in
             guard isLive else { return }

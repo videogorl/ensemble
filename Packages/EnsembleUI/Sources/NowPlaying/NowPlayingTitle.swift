@@ -13,17 +13,18 @@ struct NowPlayingTitleRow: View {
     @ScaledMetric(relativeTo: .footnote) private var albumBase: CGFloat = 13
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NowPlayingMetrics.titleLineSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
             if let album = track.albumName, !album.isEmpty {
                 line(
                     MarqueeText(
                         text: album,
                         font: .system(size: albumBase * m.scale),
-                        color: EnsembleDesign.Color.primaryText.opacity(
-                            EnsembleScaffold.NowPlaying.supportingTextOpacity),
+                        color: .secondary,
                         fontWeight: .medium
                     ),
-                    text: album,
+                    label: Text("Album, \(album)"),
+                    alignment: .bottomLeading,
+                    sortPriority: 1,
                     hint: "Opens album",
                     action: NavigationCoordinator.Destination.album(for: track).map { album in { onOpen(album) } }
                 )
@@ -36,7 +37,9 @@ struct NowPlayingTitleRow: View {
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
                 ),
-                text: track.title,
+                label: Text(verbatim: track.title),
+                alignment: .leading,
+                sortPriority: 3,
                 hint: "Shows track info",
                 action: onShowInfo
             )
@@ -49,7 +52,9 @@ struct NowPlayingTitleRow: View {
                         color: EnsembleDesign.Color.primaryText.opacity(
                             EnsembleScaffold.NowPlaying.inactiveControlOpacity)
                     ),
-                    text: artist,
+                    label: Text(verbatim: artist),
+                    alignment: .topLeading,
+                    sortPriority: 2,
                     hint: "Opens artist",
                     action: track.artistRatingKey.map { id in
                         { onOpen(.artist(id: id, sourceKey: track.sourceCompositeKey)) }
@@ -58,29 +63,34 @@ struct NowPlayingTitleRow: View {
             }
         }
         .frame(width: m.column, alignment: .leading)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
     private func line(
         _ marquee: MarqueeText,
-        text: String,
+        label: Text,
+        alignment: Alignment,
+        sortPriority: Double,
         hint: LocalizedStringKey,
         action: (() -> Void)?
     ) -> some View {
         if let action {
             Button(action: action) {
                 marquee
-                    .padding(.vertical, m.titleHitSlop)
+                    .frame(minHeight: 44, alignment: alignment)
                     .contentShape(Rectangle())
-                    .padding(.vertical, -m.titleHitSlop)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(text)
+            .accessibilityLabel(label)
+            .accessibilitySortPriority(sortPriority)
             .accessibilityHint(hint)
         } else {
             marquee
+                .padding(.vertical, 2)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(text)
+                .accessibilityLabel(label)
+                .accessibilitySortPriority(sortPriority)
         }
     }
 }

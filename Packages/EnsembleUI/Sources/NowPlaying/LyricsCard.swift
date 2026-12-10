@@ -26,10 +26,12 @@ struct LyricsCard: View {
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            chips.nowPlayingDrawerHeaderDismiss()
-            contentView
-        }
+        contentView
+            .nowPlayingDrawerChips {
+                if viewModel.hasChordLyrics || viewModel.isInstrumentalModeSupported {
+                    chips.nowPlayingDrawerHeaderDismiss()
+                }
+            }
         .onAppear {
             syncLyricsSnapshot()
         }
@@ -360,7 +362,6 @@ struct LyricsCard: View {
             EquatableView(content: LyricsLineView(
                 text: line.text,
                 isActive: isActive,
-                isTimed: isTimed,
                 opacity: opacity,
                 blur: blur
             ))
@@ -731,7 +732,6 @@ private extension String {
 private struct LyricsLineView: View, Equatable {
     let text: String
     let isActive: Bool
-    let isTimed: Bool
     let opacity: Double
     let blur: CGFloat
 
@@ -741,7 +741,6 @@ private struct LyricsLineView: View, Equatable {
             .fontWeight(.medium)
             .foregroundColor(EnsembleDesign.Color.primaryText)
             .opacity(opacity)
-            .scaleEffect(isActive && isTimed ? EnsembleScaffold.NowPlaying.lyricActiveScale : 1.0, anchor: .leading)
             .blur(radius: blur)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -348,7 +348,6 @@ public enum EnsembleScaffold {
         public static let secondaryControlsStackSpacing = EnsembleDesign.Spacing.sm
         public static let scrubIndicatorSpacing = EnsembleDesign.Spacing.xs
         public static let inactiveControlOpacity = 0.7
-        public static let supportingTextOpacity = 0.5
         public static let unavailableControlOpacity = 0.4
         public static let backgroundDarkOverlayOpacity = 0.45
         public static let backgroundLightOverlayOpacity = 0.38
@@ -386,7 +385,6 @@ public enum EnsembleScaffold {
         public static let lyricIndicatorDotSize = EnsembleDesign.Spacing.sm
         public static let lyricIndicatorFilledOpacity = 0.6
         public static let lyricIndicatorEmptyOpacity = 0.15
-        public static let lyricActiveScale = 1.05
         public static let lyricPastOpacity = 0.5
         public static let lyricFutureOpacity = 0.3
         public static let lyricPlainOpacity = 0.9

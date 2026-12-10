@@ -18,7 +18,7 @@ it; none compute their own sizes.
 |---|---|
 | `margin` | 8.5% of the pane width, clamped to 28–72 pt. |
 | `column` | Pane width minus both margins, at most 520 pt. The column stays the same when height limits the artwork. |
-| `stackHeight` | The pane height, capped at `column × 1.95` (*tune*). The stack aligns to the bottom, leaving spare room above it. |
+| `stackHeight` | The pane height, capped at `column × 1.95` (*tune*) or the height needed for full artwork and controls, whichever is larger. The stack aligns to the bottom, leaving spare room above it. |
 | `artwork` | The smaller of `column` and `stackHeight` minus the measured title block and scrubber, transport, bar and spacing. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
 | `scale` | `column / 340`, clamped to 1–1.3. Multiplies type, transport glyphs and the waveform height, so large panes grow their controls instead of shrinking them in a sea of space. |
 | `gap` | The space left in `stackHeight` after every element, split evenly between the groups ("space-between"), with a minimum of 2% of the available height clamped to 12–24 pt. |
@@ -44,7 +44,7 @@ never move.
 | Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges. |
 | Navigation | Queue (left circle), Lyrics (right circle) | Bar. The open drawer's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
-| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips at the top of that drawer. Active chips use the accent tint. |
+| Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use the accent tint. |
 
 The capsule's pinned slots are the existing `NowPlayingSecondaryLayout`: every slot stays customizable in
 Settings and synced, and the slots drive the capsule. `info` and `customize` are `NowPlayingSecondaryAction`s, so
@@ -62,7 +62,9 @@ The ⋯ menu:
 
 ### Title block
 
-Title, artist and album each on their own line. The title opens Info. Artist and album are separate targets that
+The album (13 pt at the default phone size), bold title and artist sit on separate lines in a tight block. Each
+button has a 44 pt minimum height. VoiceOver reads title, artist, then “Album, [name].” The title opens Info.
+Artist and album are separate targets that
 dismiss Now Playing and open that artist or album in the library through `NavigationCoordinator.Destination`
 (`.artist`, `Destination.album(for:)`), the same plumbing as in-app links. A line with nothing to open is plain
 text.
@@ -139,7 +141,7 @@ sites), not only in Now Playing. Each level is a wide soft ambient shadow plus a
 Values are *tune*. The artwork color is the artwork projection's dominant color, darkened for light mode.
 
 Drawers, the queue and lyrics fade their scroll edges with `scrollEdgeEffectStyle(.soft)` on iOS and macOS 26+.
-A gradient-masked material sits behind the bar. No full-screen variable blur.
+A gradient mask fades the drawer’s bottom edge. A gradient-masked material sits behind the bar. No full-screen variable blur.
 
 ## Backdrop
 
@@ -168,7 +170,7 @@ long titles keep the existing marquee.
 
 Bars are 2 pt wide with 1 pt gaps at every width. The bar count is `floor((width + gap) / (bar + gap))`, the
 samples are resampled to that count (the peak of each group when shrinking, interpolation when growing), and the
-leftover width is split evenly on both sides. The mini player uses the same renderer.
+leftover width is split evenly on both sides. The mini player uses the same renderer. The scrubber’s seek target includes the time row.
 
 ## Animated covers: not available
 
