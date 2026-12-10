@@ -308,6 +308,7 @@ public enum ArtworkImageResolutionUnavailableReason: Sendable, Equatable {
 public enum ArtworkResolutionPolicy: Sendable, Equatable {
     case cachedOnly
     case allowRemote
+    case transient
 }
 
 struct SendableArtworkPlatformImage: @unchecked Sendable {
@@ -334,6 +335,8 @@ enum ArtworkImageRequest {
     static func resized(
         url: URL,
         size: CGSize,
+        unit: ImageProcessingOptions.Unit = .points,
+        contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
         ImageRequest(
@@ -341,7 +344,8 @@ enum ArtworkImageRequest {
             processors: [
                 ImageProcessors.Resize(
                     size: size,
-                    contentMode: .aspectFill,
+                    unit: unit,
+                    contentMode: contentMode,
                     upscale: false
                 )
             ],

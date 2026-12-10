@@ -30,6 +30,7 @@ public final class KVSSyncService {
     /// Callbacks for when remote changes arrive for each key
     public var onRemoteAccentColorChanged: ((String) -> Void)?
     public var onRemoteNowPlayingActionsChanged: ((Data) -> Void)?
+    var onRemoteNowPlayingBackdropChanged: ((String) -> Void)?
     public var onRemoteSwipeLayoutChanged: ((Data) -> Void)?
     public var onRemotePinsChanged: ((Data) -> Void)?
     public var onRemoteLibraryFlagsChanged: ((Data) -> Void)?
@@ -193,6 +194,13 @@ public final class KVSSyncService {
                     lastDeliveredStringValues[key] = value
                     EnsembleLogger.info("KVS: remote accent color change → \(value)")
                     onRemoteAccentColorChanged?(value)
+                }
+
+            case KVSKey.nowPlayingBackdrop:
+                if let value = store.string(forKey: key) {
+                    guard lastDeliveredStringValues[key] != value else { continue }
+                    lastDeliveredStringValues[key] = value
+                    onRemoteNowPlayingBackdropChanged?(value)
                 }
 
             case KVSKey.swipeLayout:

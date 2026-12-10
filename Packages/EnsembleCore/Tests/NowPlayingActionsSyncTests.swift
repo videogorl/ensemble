@@ -64,6 +64,26 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         fixture.store.onSynchronize = nil
     }
 
+    func testBackdropModePersistsAndFallsBackForUnknownSyncedValues() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.nowPlayingBackdrop
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artwork)
+
+        for mode in NowPlayingBackdropMode.allCases {
+            fixture.store.values[key] = mode.rawValue
+            _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
+            XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, mode)
+            XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, mode)
+        }
+
+        fixture.store.values[key] = "futureBackdrop"
+        _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artwork)
+        UserDefaults.standard.set("futureBackdrop", forKey: "nowPlayingBackdropMode")
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artwork)
+    }
+
     private struct Fixture {
         let store: MemoryKVS
         let kvs: KVSSyncService
@@ -74,7 +94,10 @@ final class NowPlayingActionsSyncTests: XCTestCase {
     }
 
     private func makeFixture() -> Fixture {
-        let keys = ["nowPlayingSecondaryLayout", "sync.masterEnabled", "sync.feature.nowPlayingActions", "plex_auth_migration_version"]
+        let keys = [
+            "nowPlayingSecondaryLayout", "nowPlayingBackdropMode", "sync.masterEnabled",
+            "sync.feature.nowPlayingActions", "sync.feature.nowPlayingBackdrop", "plex_auth_migration_version",
+        ]
         let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
         UserDefaults.standard.set(2, forKey: "plex_auth_migration_version")

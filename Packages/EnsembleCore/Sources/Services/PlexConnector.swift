@@ -12,6 +12,7 @@ public final class PlexConnector:
     MusicSourcePlaylistMutating,
     MusicSourcePlaybackReporting,
     MusicSourceDetailProviding,
+    MusicSourceArtistResolving,
     MusicSourceFileInfoProviding,
     MusicSourceLyricsProviding,
     MusicSourceRadioProviding,
@@ -1167,6 +1168,13 @@ public func getStreamURL(
         }
 
         return formatsByRatingKey
+    }
+
+    public func getArtist(artistKey: String?, name _: String?) async throws -> Artist? {
+        guard let artistKey, !artistKey.isEmpty,
+            let artist = try await apiClient.getArtist(artistKey: artistKey)
+        else { return nil }
+        return Artist(from: artist, sourceKey: sourceIdentifier.compositeKey)
     }
 
     public func getArtistTracks(artistKey: String) async throws -> [Track] {

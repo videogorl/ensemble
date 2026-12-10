@@ -16,6 +16,10 @@ public struct NowPlayingBackdrop: View {
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
     @Environment(\.colorScheme) private var colorScheme
+    #if !os(tvOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     public init(
         viewModel: NowPlayingViewModel,
@@ -43,10 +47,15 @@ public struct NowPlayingBackdrop: View {
                     dimOpacity: isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity
                 )
             } else {
-                artworkBackdrop
+                baseBackgroundColor
+                selectedBackdrop
+                readabilityOverlay
+                auroraOverlay
             }
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var showsVisualizer: Bool {
@@ -56,20 +65,58 @@ public struct NowPlayingBackdrop: View {
     private static let ambientDimOpacity = 0.05
 
     @ViewBuilder
-    private var artworkBackdrop: some View {
-        baseBackgroundColor
-            .ignoresSafeArea()
+    private var selectedBackdrop: some View {
+        #if os(tvOS)
+        artworkBackdrop
+        #else
+        switch settingsManager.nowPlayingBackdropMode {
+        case .artwork:
+            artworkBackdrop
+        case .color:
+            if #available(iOS 18, macOS 15, *) {
+                NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop) {
+                    artworkBackdrop
+                }
+            } else {
+                artworkBackdrop
+            }
+        case .artist:
+            NowPlayingArtistBackdrop(
+                viewModel: viewModel,
+                animates: animatesBackdrop,
+                usesDarkPresentation: usesDarkPresentation,
+                wash: baseBackgroundColor
+            ) {
+                artworkBackdrop
+            }
+        }
+        #endif
+    }
 
+    #if !os(tvOS)
+    private var colorSource: NowPlayingColorSource {
+        if let palette = artworkProjection.artworkPalette, !palette.colors.isEmpty {
+            return .palette(palette)
+        }
+        return artworkProjection.isPreparingBackdrop ? .loading : .unavailable
+    }
+
+    private var animatesBackdrop: Bool {
+        isLive && scenePhase == .active && !reduceMotion && !powerStateMonitor.isLowPowerMode
+    }
+    #endif
+
+    private var artworkBackdrop: some View {
         BlurredArtworkBackground(
             image: artworkProjection.artworkImage,
             preBlurredImage: artworkProjection.blurredArtworkImage,
-            overlayColor: overlayColor
+            overlayColor: baseBackgroundColor
         )
         .saturation(usesDarkPresentation ? 1.0 : 1.35)
+    }
 
-        readabilityOverlay
-            .allowsHitTesting(false)
-
+    @ViewBuilder
+    private var auroraOverlay: some View {
         if isLive && settingsManager.auroraVisualizationEnabled
             && playbackProjection.currentTrack?.sourceCapabilities.supportsWaveform != false
         {
@@ -89,10 +136,6 @@ public struct NowPlayingBackdrop: View {
     }
 
     private var baseBackgroundColor: Color {
-        usesDarkPresentation ? .black : platformBackgroundColor
-    }
-
-    private var overlayColor: Color {
         usesDarkPresentation ? .black : platformBackgroundColor
     }
 

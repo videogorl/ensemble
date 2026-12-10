@@ -250,7 +250,7 @@ public final class NowPlayingViewModel {
 
     // Artwork loading state
     private var artworkLoadTask: Task<Void, Never>?
-    private var blurGenerationTask: Task<Void, Never>?
+    private var backdropPreparationTask: Task<Void, Never>?
     private var currentTrackMetadataRefreshTask: Task<Void, Never>?
     private var currentLoadTrackIdentity: String?
 
@@ -349,7 +349,7 @@ public final class NowPlayingViewModel {
         if let libraryChanges {
             subscriptions.append(libraryChanges.events([.artworkCachesCleared]).observe(self) { model, _ in
                 model.artworkLoadTask?.cancel()
-                model.blurGenerationTask?.cancel()
+                    model.backdropPreparationTask?.cancel()
                 model.artworkProjection.clear(track: model.currentTrack)
                 if let currentTrack = model.currentTrack, model.isArtworkLoadingEnabledForTesting {
                     model.loadArtworkImage(for: currentTrack)
@@ -474,7 +474,7 @@ public final class NowPlayingViewModel {
             loadArtworkImage(for: track)
         } else {
             artworkLoadTask?.cancel()
-            blurGenerationTask?.cancel()
+            backdropPreparationTask?.cancel()
             currentLoadTrackIdentity = nil
             artworkProjection.clear()
         }
@@ -767,13 +767,13 @@ public final class NowPlayingViewModel {
             if let cachedArtwork {
                 artworkLoadTask?.cancel()
                 currentLoadTrackIdentity = trackIdentity
-                dispatchBlurGeneration(for: cachedArtwork, trackIdentity: trackIdentity)
+                prepareBackdrop(for: cachedArtwork)
             }
             return
         }
 
         artworkLoadTask?.cancel()
-        blurGenerationTask?.cancel()
+        backdropPreparationTask?.cancel()
         currentLoadTrackIdentity = trackIdentity
 
         artworkLoadTask = Task { @MainActor in
@@ -785,11 +785,9 @@ public final class NowPlayingViewModel {
 
                 if self.currentLoadTrackIdentity == trackIdentity {
                     self.artworkProjection.resolveArtwork(resolved, for: track)
-                    self.dispatchBlurGeneration(for: resolved, trackIdentity: trackIdentity)
+                    self.prepareBackdrop(for: resolved)
                 }
-            case .unavailable(.imageLoadFailed):
-                return
-            case .unavailable(.noArtworkURL):
+            case .unavailable:
                 guard !Task.isCancelled else { return }
 
                 if self.currentLoadTrackIdentity == trackIdentity {
@@ -799,40 +797,79 @@ public final class NowPlayingViewModel {
         }
     }
 
-    /// Dispatch background pre-rendering of blurred artwork for NP background.
-    /// Avoids live .contrast(2.0) + .saturation(1.9) + .brightness(-0.05) + .blur(80)
-    /// on every SwiftUI body evaluation — saves 4 GPU render passes per body eval.
-    private func dispatchBlurGeneration(for resolved: ArtworkResolvedImage, trackIdentity: String) {
-        blurGenerationTask?.cancel()
+    private func prepareBackdrop(for resolved: ArtworkResolvedImage) {
+        backdropPreparationTask?.cancel()
 
-        blurGenerationTask = Task { [weak self, artworkLoader, foregroundWorkScheduler] in
-            let blurred = await artworkLoader.blurredImage(
-                for: resolved.image,
-                cacheKey: resolved.blurCacheKey,
-                scheduler: foregroundWorkScheduler
-            )
+        backdropPreparationTask = Task { [weak self, foregroundWorkScheduler] in
+            guard await foregroundWorkScheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate),
+                !Task.isCancelled
+            else { return }
+            let (blurred, palette) = await Task.detached(priority: .utility) {
+                let palette = ArtworkPalette.resolve(from: resolved.image, key: resolved.blurCacheKey)
+                let image =
+                    ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
+                    ?? ArtworkBlurRenderer.blurredImage(from: resolved.image, stableKey: resolved.blurCacheKey)
+                return (image.map(SendableArtworkPlatformImage.init), palette)
+            }.value
             guard !Task.isCancelled else { return }
-            self?.applyGeneratedBlurredArtwork(
-                blurred,
-                identityKey: resolved.identityKey,
-                trackIdentity: trackIdentity
+            self?.artworkProjection.resolveBackdrop(blurred?.value, palette: palette, artwork: resolved)
+        }
+    }
+
+    public struct ArtistBackdropReference: Hashable, Sendable {
+        let artistID: String
+        let sourceKey: String
+    }
+
+    public struct ArtistBackdrop: Sendable {
+        public let name: String
+        let request: ArtworkRequest
+
+        fileprivate init?(name: String, path: String?, reference: ArtistBackdropReference) {
+            guard let path, !path.isEmpty else { return nil }
+            self.name = name
+            request = ArtworkRequest(
+                path: path,
+                sourceKey: reference.sourceKey,
+                ratingKey: reference.artistID,
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: nil,
+                fallbackIdentity: nil,
+                tier: .hero,
+                priority: .normal
             )
         }
     }
 
-    /// Apply a completed blur render only if it still matches the currently-loaded track.
-    @MainActor
-    private func applyGeneratedBlurredArtwork(
-        _ blurred: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
-    ) {
-        guard currentLoadTrackIdentity == trackIdentity else { return }
-        artworkProjection.resolveBlurredArtwork(
-            blurred,
-            identityKey: identityKey,
-            trackIdentity: trackIdentity
-        )
+    public var artistBackdropReference: ArtistBackdropReference? {
+        guard let track = playbackProjection.currentTrack,
+            let artistID = track.artistRatingKey, !artistID.isEmpty,
+            let sourceKey = track.sourceCompositeKey,
+            MediaSourceIdentity.parse(sourceKey)?.sourceType == .plex
+        else { return nil }
+        return ArtistBackdropReference(artistID: artistID, sourceKey: sourceKey)
+    }
+
+    public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
+        if let stored = try? await libraryRepository.fetchArtist(
+            ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
+        ) {
+            return ArtistBackdrop(name: stored.name, path: stored.artPath, reference: reference)
+        }
+        guard !Task.isCancelled,
+            let artist = try? await syncCoordinator.getArtist(
+                artistId: reference.artistID, name: nil, sourceKey: reference.sourceKey
+            )
+        else { return nil }
+        return ArtistBackdrop(name: artist.name, path: artist.artPath, reference: reference)
+    }
+
+    public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {
+        guard case let .resolved(result) = await artworkLoader.resolve(backdrop.request, policy: .transient) else {
+            return nil
+        }
+        return result.image
     }
 
     // MARK: - Computed Properties

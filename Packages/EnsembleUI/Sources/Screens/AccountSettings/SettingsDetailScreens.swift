@@ -105,7 +105,7 @@ struct PlaybackSettingsView: View {
                 } label: {
                     EnsembleUtilityRowLabel(
                         iconSystemName: EnsembleDesign.Icon.trackActionsCircle,
-                        title: "Now Playing Actions",
+                        title: "Now Playing",
                         iconColor: EnsembleDesign.Color.primaryText
                     )
                 }
