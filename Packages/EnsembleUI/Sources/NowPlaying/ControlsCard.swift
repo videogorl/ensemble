@@ -27,11 +27,11 @@ struct ControlsCard: View {
                 .frame(width: m.artwork, height: m.artwork)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-                    view.ensembleStandardShadow()
+                    view.elevation(playbackProjection.isPlaying ? .lifted(tint: .black) : .resting)
                 }
                 .scaleEffect(reduceMotion || playbackProjection.isPlaying ? 1 : 0.86)
                 .animation(
-                    reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.7),
+                    reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7),
                     value: playbackProjection.isPlaying
                 )
             titleBlock

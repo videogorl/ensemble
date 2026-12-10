@@ -32,7 +32,6 @@ public struct MiniPlayer: View {
 
     private let namespace: Namespace.ID?
     private let animationID: String?
-    private let materialRole = EnsembleScaffold.MiniPlayer.materialRole
 
     public init(
         viewModel: NowPlayingViewModel,
@@ -157,11 +156,7 @@ public struct MiniPlayer: View {
             .frame(maxWidth: .infinity)
             .background(MiniPlayerBackground(pillCornerRadius: pillCornerRadius))
             .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .shadow(
-                color: materialRole.shadowColor,
-                radius: materialRole.shadowRadius,
-                y: materialRole.shadowY
-            )
+            .elevation(.raised)
     }
 
     /// Composed of scoped sub-views so observation stays local.

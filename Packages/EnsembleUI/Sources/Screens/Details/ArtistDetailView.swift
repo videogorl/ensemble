@@ -684,7 +684,7 @@ public struct ArtistDetailView: View {
             height: EnsembleScaffold.ArtistDetail.wideArtworkDimension
         )
         .clipShape(Circle())
-        .ensembleArtworkShadow()
+        .elevation(.resting)
     }
 
     private var artistStatsLine: some View {

@@ -30,7 +30,7 @@ public struct GenreCard: View {
             }
             .frame(width: ArtworkSize.thumbnail.cgSize.width, height: ArtworkSize.thumbnail.cgSize.width)
             .cornerRadius(ArtworkCornerRadius.square(for: ArtworkSize.thumbnail))
-            .ensembleCardShadow()
+            .elevation(.resting)
             
             // Genre name
             Text(genre.title)

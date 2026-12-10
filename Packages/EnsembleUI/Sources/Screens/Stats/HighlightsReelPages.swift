@@ -245,7 +245,7 @@ private struct ReelOrbit: View {
             let isCentre = placement.index == 0
             ReelCover(entry: entry, image: covers.image(entry, isCentre ? .lead : .small), dimension: placement.diameter)
                 .overlay(Circle().stroke(.white.opacity(isCentre ? 0.9 : 0.45), lineWidth: isCentre ? 2 : 1))
-                .shadow(color: .black.opacity(isCentre ? 0.35 : 0.2), radius: isCentre ? 12 : 4, y: isCentre ? 6 : 2)
+            .elevation(isCentre ? .raised : .resting)
         }
         .onAppear {
             guard !still, !reduceMotion else { return }
@@ -537,7 +537,7 @@ struct HighlightsPageView: View {
             }
             .frame(width: size.width * fit, height: size.height * fit)
             .clipShape(shape)
-            .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
+            .elevation(.raised)
             .modifier(piece(0, scales: true))
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
@@ -607,7 +607,7 @@ struct HighlightsPageView: View {
 
     private func artwork(_ entry: StatsEntry, dimension: CGFloat) -> some View {
         ReelCover(entry: entry, image: covers.image(entry, .lead), dimension: dimension)
-            .shadow(color: .black.opacity(0.4), radius: dimension > 120 ? 24 : 10, y: dimension > 120 ? 12 : 5)
+            .elevation(dimension > 120 ? .raised : .resting)
     }
 
     /// The next entries as a list: rank, a small cover, the name (two lines before it truncates) and, for a song or
@@ -686,7 +686,7 @@ struct HighlightsPageView: View {
                         .minimumScaleFactor(0.7)
                     if let entry = tile.entry {
                         ReelCover(entry: entry, image: covers.image(entry, .small), dimension: cover)
-                            .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                            .elevation(.resting)
                     } else {
                         // Quiet: an outline in the leaders' own shape.
                         RoundedRectangle(cornerRadius: kind == .artist ? cover / 2 : ArtworkCornerRadius.square(for: cover), style: .continuous)

@@ -92,7 +92,7 @@ public struct DownloadTargetDetailView: View {
                     size: .medium,
                     cornerRadius: ArtworkCornerRadius.square(for: ArtworkSize.medium)
                 )
-                .mediaDetailArtworkShadow()
+                .elevation(.resting)
             },
             metadata: { alignment in
                 headerMetadata(alignment: alignment)

@@ -699,7 +699,7 @@ extension MediaDetailSurface {
                     .foregroundColor(foregroundColor)
             }
             .frame(width: dimension, height: dimension)
-            .mediaDetailArtworkShadow()
+            .elevation(.resting)
         }
     }
 
@@ -861,10 +861,6 @@ extension MediaDetailSurface {
 }
 
 extension View {
-    func mediaDetailArtworkShadow() -> some View {
-        ensembleArtworkShadow()
-    }
-
     @ViewBuilder
     func mediaDetailActionButtonStyle(role: MediaDetailSurface<EmptyView>.ActionRole) -> some View {
         if #available(iOS 26, macOS 26, *) {

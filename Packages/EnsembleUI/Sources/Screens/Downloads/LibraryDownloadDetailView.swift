@@ -94,7 +94,7 @@ struct LibraryDownloadDetailView: View {
                 )
                 .background(EnsembleDesign.Color.groupedSurface)
                 .clipShape(RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous))
-                .ensembleCardShadow()
+                .elevation(.resting)
 
             VStack(spacing: EnsembleScaffold.DownloadDetail.metadataSpacing) {
                 Text(viewModel.title)

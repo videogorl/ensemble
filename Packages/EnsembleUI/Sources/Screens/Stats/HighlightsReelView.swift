@@ -712,7 +712,7 @@ struct HighlightsReelView: View {
         }
         .font(.title.weight(.semibold))
         .foregroundStyle(.white.opacity(0.85))
-        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        .elevation(.resting)
         .padding(.horizontal, EnsembleDesign.Spacing.md)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

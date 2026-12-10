@@ -56,15 +56,61 @@ public extension EnsembleDesign {
         public static let auxiliaryWindowMaxWidth: CGFloat = 420
     }
 
-    enum Effect {
-        public static let shadowColor = SwiftUI.Color.black.opacity(0.15)
-        public static let shadowRadius: CGFloat = 6
-        public static let shadowX: CGFloat = 0
-        public static let shadowY: CGFloat = 2
+    enum Elevation: Equatable, Sendable {
+        case resting
+        case raised
+        case lifted(tint: SwiftUI.Color)
 
-        public static let cardShadowColor = shadowColor
-        public static let cardShadowRadius = shadowRadius
-        public static let cardShadowY = shadowY
+        var ambientColor: SwiftUI.Color {
+            switch self {
+            case .resting:
+                return SwiftUI.Color.black.opacity(0.10)
+            case .raised:
+                return SwiftUI.Color.black.opacity(0.18)
+            case .lifted(let tint):
+                return tint.opacity(0.35)
+            }
+        }
+
+        var ambientRadius: CGFloat {
+            switch self {
+            case .resting: return 12
+            case .raised: return 24
+            case .lifted: return 40
+            }
+        }
+
+        var ambientY: CGFloat {
+            switch self {
+            case .resting: return 4
+            case .raised: return 10
+            case .lifted: return 18
+            }
+        }
+
+        var keyColor: SwiftUI.Color {
+            switch self {
+            case .resting: return SwiftUI.Color.black.opacity(0.12)
+            case .raised: return SwiftUI.Color.black.opacity(0.14)
+            case .lifted: return SwiftUI.Color.black.opacity(0.20)
+            }
+        }
+
+        var keyRadius: CGFloat {
+            switch self {
+            case .resting: return 2
+            case .raised: return 4
+            case .lifted: return 6
+            }
+        }
+
+        var keyY: CGFloat {
+            switch self {
+            case .resting: return 1
+            case .raised: return 2
+            case .lifted: return 3
+            }
+        }
     }
 
     enum Animation {
@@ -77,9 +123,6 @@ public extension EnsembleDesign {
             public static let fallbackMaterial = SwiftUI.Material.ultraThinMaterial
             public static let tintOpacity: Double = 0
             public static let strokeOpacity: Double = 0.10
-            public static let shadowRadius = EnsembleDesign.Effect.shadowRadius
-            public static let shadowY = EnsembleDesign.Effect.shadowY
-            public static let shadowColor = EnsembleDesign.Effect.shadowColor
 
             #if canImport(UIKit) && !os(tvOS)
             public static let chromeBlurStyle = UIBlurEffect.Style.systemUltraThinMaterial
@@ -130,28 +173,13 @@ public extension EnsembleDesign {
                 }
             }
 
-            var shadowRadius: CGFloat {
-                switch self {
-                case .toolbarPill, .floatingControl, .popover:
-                    return EnsembleDesign.Material.FloatingGlass.shadowRadius
-                case .miniPlayer:
-                    return EnsembleDesign.Material.FloatingGlass.shadowRadius
-                case .sheet, .detailSurface, .sidebar, .selection:
-                    return 0
-                }
-            }
-
-            var shadowY: CGFloat {
+            var elevation: EnsembleDesign.Elevation? {
                 switch self {
                 case .miniPlayer, .toolbarPill, .floatingControl, .popover:
-                    return EnsembleDesign.Material.FloatingGlass.shadowY
+                    return .raised
                 case .sheet, .detailSurface, .sidebar, .selection:
-                    return 0
+                    return nil
                 }
-            }
-
-            var shadowColor: SwiftUI.Color {
-                EnsembleDesign.Material.FloatingGlass.shadowColor
             }
 
             var fallbackBackgroundColor: SwiftUI.Color {
@@ -322,7 +350,8 @@ private struct EnsembleMaterialModifier: ViewModifier {
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .glassEffect(in: .rect(cornerRadius: cornerRadius))
         } else {
-            content
+            let surface =
+                content
                 .background(
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(role.fallbackMaterial)
@@ -336,11 +365,11 @@ private struct EnsembleMaterialModifier: ViewModifier {
                         )
                 )
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .shadow(
-                    color: role.shadowColor,
-                    radius: role.shadowRadius,
-                    y: role.shadowY
-                )
+            if let elevation = role.elevation {
+                surface.elevation(elevation)
+            } else {
+                surface
+            }
         }
     }
 }
@@ -355,7 +384,8 @@ private struct EnsembleCapsuleMaterialModifier: ViewModifier {
                 .clipShape(Capsule())
                 .glassEffect(in: .capsule)
         } else {
-            content
+            let surface =
+                content
                 .background(
                     Capsule()
                         .fill(role.fallbackMaterial)
@@ -369,11 +399,11 @@ private struct EnsembleCapsuleMaterialModifier: ViewModifier {
                         )
                 )
                 .clipShape(Capsule())
-                .shadow(
-                    color: role.shadowColor,
-                    radius: role.shadowRadius,
-                    y: role.shadowY
-                )
+            if let elevation = role.elevation {
+                surface.elevation(elevation)
+            } else {
+                surface
+            }
         }
     }
 }

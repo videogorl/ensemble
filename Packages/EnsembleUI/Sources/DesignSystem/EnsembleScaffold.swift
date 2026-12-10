@@ -327,13 +327,6 @@ public enum EnsembleScaffold {
         public static let darkLegibilityOverlayOpacity = 0.45
         public static let lightLegibilityOverlayOpacity = 0.7
 
-        public enum ArtworkShadow {
-            public static let color = EnsembleDesign.Effect.shadowColor
-            public static let radius = EnsembleDesign.Effect.shadowRadius
-            public static let x = EnsembleDesign.Effect.shadowX
-            public static let y = EnsembleDesign.Effect.shadowY
-        }
-
         public static var listCardBackground: Color {
             EnsembleDesign.Color.groupedSurface
         }

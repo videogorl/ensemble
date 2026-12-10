@@ -453,7 +453,7 @@ struct HubItemCard: View {
                 isResponsive: true
             )
             .frame(width: artworkDimension, height: artworkDimension)
-            .ensembleCardShadow()
+            .elevation(.resting)
             .mediaNavigationTransitionSource(id: mediaNavigationTransitionID)
 
             // Text content
