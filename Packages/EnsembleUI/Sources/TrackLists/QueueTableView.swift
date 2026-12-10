@@ -238,6 +238,10 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.setEditing(true, animated: false)
         tableView.allowsSelectionDuringEditing = true
         tableView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            tableView.topEdgeEffect.style = .soft
+            tableView.bottomEdgeEffect.style = .soft
+        }
         tableView.accessibilityIdentifier = "nowPlaying.queue.table"
         context.coordinator.tableView = tableView
         return tableView

@@ -99,6 +99,7 @@ struct InfoCard: View {
             .padding(.top, EnsembleDesign.Spacing.sm)
             .padding(.bottom, EnsembleDesign.Spacing.xxxl)
         }
+        .nowPlayingSoftScrollEdges()
         .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
             view.mask(fadeMask)
         }

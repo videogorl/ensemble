@@ -150,6 +150,7 @@ struct QueueCard: View {
                         }
                     )
                 .padding(.horizontal, -TrackListLayoutMetrics.queueHorizontalGutter)
+                .nowPlayingSoftScrollEdges()
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator
@@ -215,6 +216,7 @@ struct QueueCard: View {
                 }
                 .listStyle(.plain)
                 .modifier(ClearScrollContentBackgroundModifier())
+            .nowPlayingSoftScrollEdges()
             } else {
                 // Queue list with drag-to-reorder
                 List {
@@ -261,6 +263,7 @@ struct QueueCard: View {
                 }
                 .listStyle(.plain)
                 .modifier(ClearScrollContentBackgroundModifier())
+            .nowPlayingSoftScrollEdges()
 
                 if queueProjection.isSmartShuffleRefining {
                     generatingMixIndicator

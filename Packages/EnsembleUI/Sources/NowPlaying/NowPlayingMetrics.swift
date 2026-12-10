@@ -105,3 +105,18 @@ extension EnvironmentValues {
         set { self[NowPlayingMetricsKey.self] = newValue }
     }
 }
+
+extension View {
+    @ViewBuilder
+    func nowPlayingSoftScrollEdges() -> some View {
+        #if os(iOS) || os(macOS)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}

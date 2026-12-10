@@ -344,6 +344,7 @@ struct LyricsCard: View {
         let scrollView = ScrollView(showsIndicators: false) {
             content()
         }
+        .nowPlayingSoftScrollEdges()
 
         if #available(iOS 18.0, macOS 15.0, *) {
             scrollView
