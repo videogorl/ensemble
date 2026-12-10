@@ -173,6 +173,16 @@ public final class AudioPlaybackEngine {
     private var smartMixTransition: SmartMixEngineTransition?
     private var activePlaybackDeck: PlaybackDeck = .primary
     private var smartMixFadeTimer: DispatchSourceTimer?
+    private var scanDirection: PlaybackScanDirection?
+    private var scanTimer: DispatchSourceTimer?
+
+    var scanPlaybackRate: Double? {
+        switch scanDirection {
+        case .forward: Double(timePitchNode(for: activePlaybackDeck).rate)
+        case .backward: currentFile == nil ? nil : -4
+        case nil: nil
+        }
+    }
 
     // MARK: - Time Tracking
 
@@ -534,6 +544,7 @@ public final class AudioPlaybackEngine {
     /// Capture the last stable playhead before AVAudioEngineConfigurationChange
     /// invalidates render timing during a route transition.
     func prepareForRouteChange() {
+        endScanning()
         guard let currentTrackId else { return }
 
         let renderClockPosition = currentRenderClockPosition()
@@ -567,6 +578,7 @@ public final class AudioPlaybackEngine {
     /// The engine stops itself on route change. The fixed processing graph stays connected;
     /// file sources are rescheduled and streaming sources resume their existing pipeline.
     private func handleConfigurationChange() {
+        endScanning()
         // The route's format and latency may have changed under the capture.
         setLiveAudioFeed(liveAudioFeed)
         if smartMixTransition != nil {
@@ -1080,14 +1092,24 @@ public final class AudioPlaybackEngine {
         trackId: String,
         playbackGeneration: UInt64 = 0
     ) throws {
+        let file = try AVAudioFile(forReading: fileURL)
+        endScanning()
+        load(file: file, trackId: trackId, playbackGeneration: playbackGeneration)
+    }
+
+    private func load(
+        file: AVAudioFile,
+        trackId: String,
+        playbackGeneration: UInt64,
+        preservingScan: Bool = false
+    ) {
         engine.stop()
         clearStreamingPipeline()
-        cancelSmartMixTransition()
+        if !preservingScan { cancelSmartMixTransition() }
         activePlaybackDeck = .primary
         smartMixPlayerNode.stop()
         setVolume(1, for: .primary)
         setVolume(0, for: .smartMix)
-        let file = try AVAudioFile(forReading: fileURL)
         playerNode.stop()
         engine.disconnectNodeOutput(playerNode)
         engine.connect(playerNode, to: primarySourceMixer, format: file.processingFormat)
@@ -1101,7 +1123,7 @@ public final class AudioPlaybackEngine {
         // MP3 files have priming frames (encoder delay, ~576 for LAME) at the start
         // and padding at the end. Without trimming, gapless transitions have an
         // audible silence gap of ~50ms at each boundary.
-        let (contentStart, contentFrames) = Self.readContentBounds(for: fileURL, fileLength: file.length)
+        let (contentStart, contentFrames) = Self.readContentBounds(for: file.url, fileLength: file.length)
         currentContentStartFrame = contentStart
         currentContentFrameCount = contentFrames
         fileDuration = Double(contentFrames) / sampleRate
@@ -1547,6 +1569,10 @@ public final class AudioPlaybackEngine {
             return
         }
 
+        if scanDirection != nil {
+            guard SmartMixPlanner.shouldStartTransition(currentTime: currentTime(), plan: plan) else { return }
+            endScanning()
+        }
         smartMixFadeTimer?.cancel()
         smartMixFadeTimer = nil
         scheduledFiles.removeAll()
@@ -1616,6 +1642,7 @@ public final class AudioPlaybackEngine {
     }
 
     func cancelSmartMixTransition(continueIncoming: Bool = false) {
+        endScanning()
         guard smartMixTransition != nil else {
             stopInactiveDeck()
             setVolume(1, for: activePlaybackDeck)
@@ -1858,6 +1885,7 @@ public final class AudioPlaybackEngine {
     }
 
     func adoptPlaybackGeneration(_ playbackGeneration: UInt64) {
+        if playbackRequestGeneration != playbackGeneration { endScanning() }
         progressRevision &+= 1
         playbackRequestGeneration = playbackGeneration
     }
@@ -2026,6 +2054,11 @@ public final class AudioPlaybackEngine {
     /// Seek to a new position within the current file (in user-visible seconds).
     func seek(to time: TimeInterval) throws {
         cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
+        try seekInCurrentFile(to: time)
+        EnsembleLogger.debug("[AudioEngine] Seeked to \(String(format: "%.1f", time))s")
+    }
+
+    private func seekInCurrentFile(to time: TimeInterval) throws {
         if streamingPipeline != nil {
             throw AudioPlaybackEngineError.streamingSeekUnavailable
         }
@@ -2075,12 +2108,103 @@ public final class AudioPlaybackEngine {
             }
             activePlayerNode.play()
             wasPlaying = true
-            startTimeUpdates(from: time)
+            if timeUpdateTimer == nil {
+                startTimeUpdates(from: time)
+            } else {
+                captureWallTimeBase(position: time)
+            }
         }
 
         // Update time immediately for responsive UI
         updateDurablePlaybackPosition(time)
-        EnsembleLogger.debug("[AudioEngine] Seeked to \(String(format: "%.1f", time))s")
+    }
+
+    // MARK: - Scan
+
+    @discardableResult
+    func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        guard wasPlaying, engine.isRunning, currentTrackId != nil, smartMixTransition == nil else { return false }
+        guard scanDirection != direction else { return false }
+        endScanning()
+        let position = streamingPipeline == nil ? currentTime() : scanPosition
+        if direction == .forward, fileDuration - position <= 2 { return false }
+        if direction == .backward, streamingPipeline != nil, streamingStartTime != 0 { return false }
+
+        scanDirection = direction
+        let startedAt = CACurrentMediaTime()
+        if direction == .forward {
+            updateForwardScanRate(2, at: position)
+        }
+        let interval: DispatchTimeInterval = direction == .forward ? .milliseconds(50) : .milliseconds(250)
+        scanTimer = startMainTimer(every: interval) { [weak self] in
+            self?.updateScan(direction, startedAt: startedAt)
+        }
+        return true
+    }
+
+    @discardableResult
+    func endScanning() -> Bool {
+        guard let direction = scanDirection else { return false }
+        let position = scanPosition
+        scanDirection = nil
+        scanTimer?.cancel()
+        scanTimer = nil
+        if direction == .forward {
+            updateForwardScanRate(1, at: position)
+        } else {
+            updateDurablePlaybackPosition(position)
+        }
+        return true
+    }
+
+    private var scanPosition: TimeInterval {
+        if let progress = streamingPipeline?.renderProgress {
+            return streamingStartTime + Double(progress.consumedFrames) / sampleRate
+        }
+        return estimatedPosition
+    }
+
+    private var estimatedPosition: TimeInterval {
+        let elapsed = CACurrentMediaTime() - timeBase.wallTime
+        let rate = scanDirection == .forward ? scanPlaybackRate ?? 1 : 1
+        return max(0, min(timeBase.position + elapsed * rate, timeBase.duration))
+    }
+
+    private func updateForwardScanRate(_ rate: Float, at position: TimeInterval) {
+        let node = timePitchNode(for: activePlaybackDeck)
+        node.pitch = 0
+        node.rate = rate
+        captureWallTimeBase(position: position)
+        updateDurablePlaybackPosition(position)
+    }
+
+    private func updateScan(_ direction: PlaybackScanDirection, startedAt: TimeInterval) {
+        switch direction {
+        case .forward:
+            let position = scanPosition
+            if fileDuration - position <= 2 {
+                endScanning()
+            } else if timePitchNode(for: activePlaybackDeck).rate == 2, CACurrentMediaTime() - startedAt >= 2 {
+                updateForwardScanRate(4, at: position)
+            }
+        case .backward:
+            var position = max(0, scanPosition - 1.25)
+            if let pipeline = streamingPipeline {
+                guard pipeline.isDownloadComplete, let trackID = currentTrackId else { return }
+                guard let file = try? AVAudioFile(forReading: pipeline.cacheURL), file.length > 0 else {
+                    endScanning()
+                    return
+                }
+                load(file: file, trackId: trackID, playbackGeneration: playbackRequestGeneration, preservingScan: true)
+                position = min(position, max(0, fileDuration - 0.05))
+            }
+            do {
+                try seekInCurrentFile(to: position)
+            } catch {
+                endScanning()
+                onError?(error, currentTrackId, playbackRequestGeneration)
+            }
+        }
     }
 
     // MARK: - Time Tracking
@@ -2089,6 +2213,9 @@ public final class AudioPlaybackEngine {
     func currentTime() -> TimeInterval {
         if smartMixTransition?.promoted == true {
             return updateDurablePlaybackPosition(currentSmartMixIncomingTime(), publish: false)
+        }
+        if scanDirection == .forward {
+            return updateDurablePlaybackPosition(scanPosition, publish: false)
         }
         guard let renderClockPosition = currentRenderClockPosition() else {
             return Self.resolvedCurrentPlaybackPosition(
@@ -2150,22 +2277,24 @@ public final class AudioPlaybackEngine {
     private func startTimeUpdates(from position: TimeInterval? = nil) {
         stopTimeUpdates()
         captureWallTimeBase(position: position)
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(100))
-        timer.setEventHandler { [weak self] in
+        timeUpdateTimer = startMainTimer(every: .milliseconds(100)) { [weak self] in
             guard let self else { return }
             if let pipeline = self.streamingPipeline, let progress = pipeline.renderProgress {
                 self.updateStreamingProgress(pipeline, progress: progress)
                 return
             }
-            let base = self.timeBase
-            let elapsed = CACurrentMediaTime() - base.wallTime
-            let estimated = min(base.position + elapsed, base.duration)
-            self.updateDurablePlaybackPosition(max(0, estimated))
-
+            self.updateDurablePlaybackPosition(self.estimatedPosition)
         }
+    }
+
+    private func startMainTimer(every interval: DispatchTimeInterval, update: @escaping () -> Void)
+        -> DispatchSourceTimer
+    {
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now(), repeating: interval)
+        timer.setEventHandler(handler: update)
         timer.resume()
-        timeUpdateTimer = timer
+        return timer
     }
 
     private func setStreamingBufferPressure(_ low: Bool) {
@@ -2390,6 +2519,7 @@ public final class AudioPlaybackEngine {
             EnsembleLogger.debug("[AudioEngine] Segment complete ignored — wasPlaying=false")
             return
         }
+        endScanning()
         logIfSegmentEndedEarly()
 
         if let next = scheduledFiles.first {
@@ -2452,6 +2582,7 @@ public final class AudioPlaybackEngine {
     private func handleStreamingComplete(generation: UInt64, earlyEnd: Error?) {
         guard generation == streamingCompletionGeneration else { return }
         guard wasPlaying, !streamingCompletionNotified else { return }
+        endScanning()
         streamingCompletionNotified = true
         if let earlyEnd {
             // The audio played out to where it really ends; that end is a failure, not a finish.
@@ -2481,6 +2612,7 @@ public final class AudioPlaybackEngine {
             EnsembleLogger.debug("[AudioEngine] Gapless completion ignored — wasPlaying=false, trackId=\(trackId)")
             return
         }
+        endScanning()
         logIfSegmentEndedEarly()
 
         if let next = scheduledFiles.first {
@@ -2660,6 +2792,7 @@ public final class AudioPlaybackEngine {
             NotificationCenter.default.removeObserver(observer)
         }
         stopTimeUpdates()
+        scanTimer?.cancel()
         smartMixFadeTimer?.cancel()
         playerNode.stop()
         smartMixPlayerNode.stop()

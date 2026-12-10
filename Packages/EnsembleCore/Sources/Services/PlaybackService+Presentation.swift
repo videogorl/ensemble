@@ -159,7 +159,7 @@ extension PlaybackService {
         Self.resolvedPresentationTime(
             rawTime: rawTime,
             playbackState: playbackState,
-            effectiveLatency: effectivePresentationLatency
+            effectiveLatency: effectivePresentationLatency * max(1, scanRate ?? 1)
         )
     }
 

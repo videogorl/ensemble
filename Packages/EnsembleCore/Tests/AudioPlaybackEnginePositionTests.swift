@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 @testable import EnsembleCore
 import XCTest
@@ -27,6 +28,55 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         XCTAssertNil(engine.currentTrackId)
         XCTAssertNil(engine.currentPlaybackFileURL)
         XCTAssertEqual(engine.fileDuration, 0)
+    }
+
+    func testHoldToScanStepsRateAndStaysWithinTheCurrentTrack() async throws {
+        let engine = AudioPlaybackEngine()
+        try engine.setup()
+        defer { engine.stop() }
+        let file = try makeSilentFile(seconds: 12)
+        try engine.load(fileURL: file, trackId: "first", playbackGeneration: 1)
+        try engine.play(from: 0.4)
+        XCTAssertFalse(engine.endScanning())
+        XCTAssertTrue(engine.beginScanning(.forward))
+        XCTAssertEqual(engine.scanPlaybackRate, 2)
+
+        let accelerated = expectation(description: "forward scan reaches 4×")
+        let acceleration = engine.currentTimeSubject
+            .filter { _ in engine.scanPlaybackRate == 4 }
+            .first()
+            .sink { _ in accelerated.fulfill() }
+        await fulfillment(of: [accelerated], timeout: 4)
+        acceleration.cancel()
+        XCTAssertTrue(engine.endScanning())
+        XCTAssertNil(engine.scanPlaybackRate)
+        XCTAssertFalse(engine.endScanning())
+
+        try engine.seek(to: 0.4)
+        XCTAssertTrue(engine.beginScanning(.backward))
+        let clamped = expectation(description: "backward scan clamps to the start")
+        let rewind = engine.currentTimeSubject
+            .filter { $0.time == 0 }
+            .first()
+            .sink { _ in clamped.fulfill() }
+        await fulfillment(of: [clamped], timeout: 2)
+        rewind.cancel()
+        XCTAssertEqual(engine.currentTrackId, "first")
+
+        try engine.load(fileURL: file, trackId: "second", playbackGeneration: 2)
+        XCTAssertNil(engine.scanPlaybackRate)
+        XCTAssertFalse(engine.endScanning())
+        try engine.play(from: 9.3)
+        XCTAssertTrue(engine.beginScanning(.forward))
+        let slowed = expectation(description: "forward scan ends before the track boundary")
+        let deceleration = engine.currentTimeSubject
+            .filter { _ in engine.scanPlaybackRate == nil }
+            .first()
+            .sink { _ in slowed.fulfill() }
+        await fulfillment(of: [slowed], timeout: 2)
+        deceleration.cancel()
+        XCTAssertEqual(engine.currentTrackId, "second")
+        XCTAssertFalse(engine.beginScanning(.forward))
     }
 
     /// Relaunch restore loads the item paused, then resume plays it; the gapless

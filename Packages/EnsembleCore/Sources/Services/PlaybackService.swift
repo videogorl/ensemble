@@ -142,6 +142,11 @@ public struct QueueItem: Identifiable, Equatable, Sendable, Codable {
 
 // MARK: - Playback Service Protocol
 
+public enum PlaybackScanDirection: Equatable, Sendable {
+    case forward
+    case backward
+}
+
 public protocol PlaybackServiceProtocol: AnyObject {
     /// The current playback snapshot, then each change; views and view models render from it.
     @MainActor func snapshots() -> AsyncStream<PlaybackSnapshot>
@@ -175,6 +180,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     func retryCurrentTrack() async
     @MainActor func next()
     @MainActor func previous()
+    @MainActor func beginScanning(_ direction: PlaybackScanDirection)
+    @MainActor func endScanning()
     @MainActor func seek(to time: TimeInterval)
     func playNext(_ track: Track)
     func playNext(_ tracks: [Track])
@@ -214,6 +221,9 @@ public protocol PlaybackServiceProtocol: AnyObject {
 }
 
 public extension PlaybackServiceProtocol {
+    @MainActor func beginScanning(_ direction: PlaybackScanDirection) {}
+    @MainActor func endScanning() {}
+
     @MainActor var playbackRequestRevision: UInt64 { 0 }
     @MainActor var queueStateRevision: Int { 0 }
     @MainActor @discardableResult func beginPlaybackRequest() -> UInt64 { playbackRequestRevision }
@@ -315,6 +325,9 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     public internal(set) var currentTrack: Track? {
         get { snapshot.currentTrack }
         set {
+            if snapshot.currentTrack?.playbackIdentity != newValue?.playbackIdentity {
+                endScanning()
+            }
             snapshot.currentTrack = newValue
             // Every path that makes another item current sets its track after its index.
             reconcileItemFailureMarkers()
@@ -326,6 +339,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             let oldValue = snapshot.playbackState
             snapshot.playbackState = newValue
             guard playbackState != oldValue else { return }
+            if playbackState != .playing { endScanning() }
             haltWaitsForServer = false
             let trackTitle = currentTrack?.title ?? "nil"
             EnsembleLogger.playback("STATE: \(oldValue) → \(playbackState), track='\(trackTitle)'")

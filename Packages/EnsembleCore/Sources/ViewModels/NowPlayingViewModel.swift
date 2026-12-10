@@ -1281,6 +1281,14 @@ public final class NowPlayingViewModel {
         playbackService.previous()
     }
 
+    public func beginScanning(_ direction: PlaybackScanDirection) {
+        playbackService.beginScanning(direction)
+    }
+
+    public func endScanning() {
+        playbackService.endScanning()
+    }
+
     public func seek(to time: TimeInterval) {
         playbackService.seek(to: time)
     }
