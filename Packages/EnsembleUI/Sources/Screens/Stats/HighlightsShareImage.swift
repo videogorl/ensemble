@@ -151,7 +151,7 @@ struct HighlightsShareCard: View {
             }
             .frame(width: Layout.album, height: Layout.album)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .elevation(.lifted(tint: .black))
+            .elevation(.raised)
             block("Top Album") {
                 Text(title).font(.system(size: Layout.albumTitle, weight: .bold)).lineLimit(3)
             }

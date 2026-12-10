@@ -61,54 +61,29 @@ public extension EnsembleDesign {
         case raised
         case lifted(tint: SwiftUI.Color)
 
-        var ambientColor: SwiftUI.Color {
+        struct Shadow {
+            let color: SwiftUI.Color
+            let radius: CGFloat
+            let y: CGFloat
+        }
+
+        var shadows: (ambient: Shadow, key: Shadow) {
             switch self {
             case .resting:
-                return SwiftUI.Color.black.opacity(0.10)
+                return (
+                    Shadow(color: .black.opacity(0.10), radius: 12, y: 4),
+                    Shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                )
             case .raised:
-                return SwiftUI.Color.black.opacity(0.18)
+                return (
+                    Shadow(color: .black.opacity(0.18), radius: 24, y: 10),
+                    Shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                )
             case .lifted(let tint):
-                return tint.opacity(0.35)
-            }
-        }
-
-        var ambientRadius: CGFloat {
-            switch self {
-            case .resting: return 12
-            case .raised: return 24
-            case .lifted: return 40
-            }
-        }
-
-        var ambientY: CGFloat {
-            switch self {
-            case .resting: return 4
-            case .raised: return 10
-            case .lifted: return 18
-            }
-        }
-
-        var keyColor: SwiftUI.Color {
-            switch self {
-            case .resting: return SwiftUI.Color.black.opacity(0.12)
-            case .raised: return SwiftUI.Color.black.opacity(0.14)
-            case .lifted: return SwiftUI.Color.black.opacity(0.20)
-            }
-        }
-
-        var keyRadius: CGFloat {
-            switch self {
-            case .resting: return 2
-            case .raised: return 4
-            case .lifted: return 6
-            }
-        }
-
-        var keyY: CGFloat {
-            switch self {
-            case .resting: return 1
-            case .raised: return 2
-            case .lifted: return 3
+                return (
+                    Shadow(color: tint.opacity(0.35), radius: 40, y: 18),
+                    Shadow(color: .black.opacity(0.20), radius: 6, y: 3)
+                )
             }
         }
     }

@@ -29,10 +29,10 @@ struct ControlsCard: View {
                 .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
                     view.elevation(playbackProjection.isPlaying ? .lifted(tint: .black) : .resting)
                 }
-                .scaleEffect(reduceMotion || playbackProjection.isPlaying ? 1 : 0.86)
+                .scaleEffect(artworkScale)
                 .animation(
                     reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7),
-                    value: playbackProjection.isPlaying
+                    value: playbackProjection.playbackState
                 )
             titleBlock
         }
@@ -41,6 +41,10 @@ struct ControlsCard: View {
 
     private var cornerRadius: CGFloat {
         ArtworkCornerRadius.square(for: m.artwork)
+    }
+
+    private var artworkScale: CGFloat {
+        !reduceMotion && playbackProjection.playbackState == .paused ? 0.86 : 1
     }
 
     @ViewBuilder

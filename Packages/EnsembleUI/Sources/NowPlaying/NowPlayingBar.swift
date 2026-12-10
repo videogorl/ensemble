@@ -69,19 +69,37 @@ struct NowPlayingBar: View {
             target: $lastPlaylistQuickTarget
         )
         .sheet(isPresented: $showingCustomizeSheet) {
-            NowPlayingActionsSettingsView()
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") {
-                            showingCustomizeSheet = false
-                        }
-                    }
-                }
-                .nativeSheetNavigationContainer()
+            customizeSheet
                 .environment(\.hasMiniPlayer, false)
-                #if os(macOS)
+        }
+    }
+
+    private var customizeSheet: some View {
+        #if os(macOS)
+        NowPlayingActionsSettingsView()
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack {
+                    Spacer()
+                    customizeDoneButton.keyboardShortcut(.defaultAction)
+                }
+                .padding(EnsembleDesign.Spacing.lg)
+                .background(.bar)
+            }
             .frame(minWidth: 420, idealWidth: 460, minHeight: 360, idealHeight: 420)
-                #endif
+        #else
+        NowPlayingActionsSettingsView()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    customizeDoneButton
+                }
+            }
+            .nativeSheetNavigationContainer()
+        #endif
+    }
+
+    private var customizeDoneButton: some View {
+        Button("Done") {
+            showingCustomizeSheet = false
         }
     }
 
@@ -138,8 +156,6 @@ struct NowPlayingBar: View {
         .chromelessMediaControlMenu()
         .barGlass(Capsule())
         .animation(.default, value: settingsManager.nowPlayingSecondaryLayout)
-        .disabled(!playbackProjection.hasCurrentTrack)
-        .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
     }
 
     private var slotActions: [NowPlayingSecondaryAction] {
@@ -223,22 +239,20 @@ struct NowPlayingBar: View {
 
     private var overflowMenu: some View {
         Menu {
-            #if os(iOS)
-            if let track = playbackProjection.currentTrack,
-                let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
-            {
-                MediaRatingMenuRow(control: rating)
-            }
-            #endif
-            Section {
-                ForEach(foldedActions.filter { $0 != .customize && isInOverflowMenu($0) }) { overflowRow($0) }
-            }
-            ForEach(Array(NowPlayingSecondaryMenu.menuSections.enumerated()), id: \.offset) { _, section in
+            ForEach(NowPlayingSecondaryMenuSection.allCases) { section in
                 Section {
-                    ForEach(overflowActions(in: section)) {
+                    #if os(iOS)
+                    if section == .primary,
+                        let track = playbackProjection.currentTrack,
+                        let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
+                    {
+                        MediaRatingMenuRow(control: rating)
+                    }
+                    #endif
+                    ForEach(section.actions(folded: foldedActions).filter(isInOverflowMenu)) {
                         overflowRow($0)
                     }
-                    if section.kind == .playlistsAndQueue {
+                    if section == .playlistsAndQueue {
                         if let (origin, remove) = viewModel.currentPlaylistRemoval {
                             Button(role: .destructive, action: remove) {
                                 MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
@@ -260,15 +274,10 @@ struct NowPlayingBar: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)
+        .buttonStyle(NowPlayingPressStyle())
         .accessibilityLabel("More Actions")
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
-    }
-
-    private func overflowActions(in section: NowPlayingSecondaryMenu.MenuSection) -> [NowPlayingSecondaryAction] {
-        if section.kind == .customize {
-            return section.actions.filter(isInOverflowMenu)
-        }
-        return section.actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }
     }
 
     @ViewBuilder

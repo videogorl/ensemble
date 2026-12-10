@@ -12,7 +12,7 @@ struct NowPlayingTitleRow: View {
     @ScaledMetric(relativeTo: .body) private var subtitleBase: CGFloat = 17
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: NowPlayingMetrics.titleLineSpacing) {
             Button(action: onShowInfo) {
                 MarqueeText(
                     text: track.title,
@@ -20,6 +20,7 @@ struct NowPlayingTitleRow: View {
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
                 )
+                .frame(minHeight: m.titleTargetHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -51,7 +52,7 @@ struct NowPlayingTitleRow: View {
     private func subtitleLine(
         text: String,
         destination: NavigationCoordinator.Destination?,
-        hint: String
+        hint: LocalizedStringKey
     ) -> some View {
         let marquee = MarqueeText(
             text: text,
@@ -64,6 +65,7 @@ struct NowPlayingTitleRow: View {
                 onOpen(destination)
             } label: {
                 marquee
+                    .frame(minHeight: m.titleTargetHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

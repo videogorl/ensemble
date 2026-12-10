@@ -7,6 +7,7 @@ struct NowPlayingMetrics: Equatable {
     static let minimumPaneWidth: CGFloat = 340
     static let wideAspectRatio: CGFloat = 0.8
     static let controlsPaneFraction: CGFloat = 0.46
+    static let titleLineSpacing: CGFloat = 2
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
     let margin: CGFloat
@@ -29,7 +30,14 @@ struct NowPlayingMetrics: Equatable {
     var barGlyph: CGFloat { 18 * min(scale, 1.15) }
     var waveformHeight: CGFloat { 28 * scale }
 
-    var titleRowHeight: CGFloat { 82 * scale }
+    var titleTargetHeight: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        0
+        #endif
+    }
+    var titleRowHeight: CGFloat { max(82 * scale, titleTargetHeight * 3 + Self.titleLineSpacing * 2) }
     var scrubberHeight: CGFloat { waveformHeight + 22 * scale }
     var transportHeight: CGFloat { max(64, playGlyph + 24) }
     var playbackGroupSpacing: CGFloat { 4 * scale }

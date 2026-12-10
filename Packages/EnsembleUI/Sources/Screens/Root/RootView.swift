@@ -424,6 +424,9 @@ public struct RootView: View {
                 isNowPlayingPresented = presented
             } completion: {
                 finish()
+                if !presented && !isNowPlayingPresented {
+                    completeNowPlayingDismissal()
+                }
             }
         } else {
             let cancelsUnattachedSheet = !presented && finishNowPlayingSheetInteraction != nil
@@ -528,9 +531,6 @@ public struct RootView: View {
 
     private func dismissNowPlaying() {
         setNowPlayingPresented(false)
-        if supportsViewportNowPlayingPresentation {
-            completeNowPlayingDismissal()
-        }
     }
 
     private func syncSidebarSelection(to tab: TabItem) {

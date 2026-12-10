@@ -109,7 +109,10 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
         XCTAssertTrue(overflow.waitForExistence(timeout: 10), "Controls overflow not found")
         overflow.tap()
-        dismissMenu(showing: assertOffersRemoveFromPlaylist(in: "controls overflow menu"))
+        let removal = assertOffersRemoveFromPlaylist(in: "controls overflow menu")
+        XCTAssertTrue(app.buttons["Save Queue as Playlist"].exists)
+        XCTAssertFalse(app.buttons["Clear Queue"].exists)
+        dismissMenu(showing: removal)
     }
 
     private func assertOffersRemoveFromPlaylist(in surface: String) -> XCUIElement {

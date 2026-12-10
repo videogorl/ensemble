@@ -18,7 +18,8 @@ final class NowPlayingSecondaryLayoutTests: XCTestCase {
         let data = Data(#"{"slots":["favorite","futureAction",null,"airPlay","shareLink"]}"#.utf8)
         let layout = try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: data)
         XCTAssertEqual(layout.slots, [.favorite, nil, nil, .airPlay])
-        for value in [layout, NowPlayingSecondaryLayout(slots: [])] {
+        let pinned = NowPlayingSecondaryLayout(slots: [nil, .customize, .info])
+        for value in [layout, NowPlayingSecondaryLayout(slots: []), pinned] {
             XCTAssertEqual(try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: JSONEncoder().encode(value)), value)
         }
         for payload in ["{}", "null", #"{"slots":false}"#, #"{"slots":[1]}"#] {

@@ -22,7 +22,7 @@ SEARCH_RULES = [
     ("track-list-host", r"\bMediaTrackList\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
      ["**/TrackListHost.swift"],
      "Build track lists through TrackListHost, which owns MediaTrackList's configuration."),
-    ("raw-shadow", r"\.shadow\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
+    ("raw-shadow", r"\.shadow\s*\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
      ["**/DesignSystem/View+DesignModifiers.swift"],
      "Use `.elevation(_:)` from EnsembleDesign.Elevation instead of raw `.shadow(...)`."),
     ("connector-writes-repository", r"\b\w*[Rr]epository\.(upsert|delete|remove|save|insert|update)\w*\(",

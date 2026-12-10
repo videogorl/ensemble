@@ -1,20 +1,12 @@
 import EnsembleDesignTokens
 import SwiftUI
 
-extension View {
-    public func elevation(_ level: EnsembleDesign.Elevation) -> some View {
-        self
-            .shadow(
-                color: level.ambientColor,
-                radius: level.ambientRadius,
-                x: 0,
-                y: level.ambientY
-            )
-            .shadow(
-                color: level.keyColor,
-                radius: level.keyRadius,
-                x: 0,
-                y: level.keyY
-            )
+public extension View {
+    func elevation(_ level: EnsembleDesign.Elevation) -> some View {
+        let (ambient, key) = level.shadows
+        return
+            self
+            .shadow(color: ambient.color, radius: ambient.radius, y: ambient.y)
+            .shadow(color: key.color, radius: key.radius, y: key.y)
     }
 }

@@ -20,11 +20,18 @@ final class EnsembleUITests: XCTestCase {
     }
 
     func testNowPlayingOverflowContainsEveryActionRegardlessOfPinnedSlots() {
-        let actions = NowPlayingSecondaryMenu.sections.flatMap { $0 }
-        XCTAssertEqual(actions.first, .airPlay)
-        XCTAssertEqual(NowPlayingSecondaryMenu.sections.last, [.customize])
-        XCTAssertEqual(Set(actions), Set(NowPlayingSecondaryAction.allCases))
-        XCTAssertEqual(actions.count, NowPlayingSecondaryAction.allCases.count)
+        let sections = NowPlayingSecondaryMenuSection.allCases
+        let folded: [NowPlayingSecondaryAction] = [.info, .customize, .addToPlaylist, .airPlay]
+        for foldedActions in [[], folded] {
+            let actionsBySection = sections.map { $0.actions(folded: foldedActions) }
+            let actions = actionsBySection.flatMap { $0 }
+            XCTAssertEqual(actionsBySection.last, [.customize])
+            XCTAssertEqual(Set(actions), Set(NowPlayingSecondaryAction.allCases))
+            XCTAssertEqual(actions.count, NowPlayingSecondaryAction.allCases.count)
+        }
+        XCTAssertEqual(sections.first, .playlistsAndQueue)
+        XCTAssertEqual(sections.first?.actions(folded: folded), [.addToPlaylist])
+        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded), [.info, .airPlay])
     }
 
     func testMediaDetailSourceLabelsUseProviderOrLibraryAndServer() {
@@ -1957,11 +1964,12 @@ final class EnsembleUITests: XCTestCase {
 
     func testAppKitQueueContextMenuAddsRemoveFromQueueThroughCatalog() throws {
         let track = Track(id: "track-1", key: "/tracks/1", title: "Track")
-        let resolved = TrackRowInteractionModel(
+        var resolved = TrackRowInteractionModel(
             onPlayNext: { _ in },
             onPlayLast: { _ in }
         )
         .resolve(for: track)
+        resolved.infoSections = [MediaMenuInfoSection(title: "Stats", rows: [.init(title: "1 play", subtitle: nil)])]
 
         let menu = try XCTUnwrap(
             NativeMediaTableActionBuilder.contextMenu(
@@ -1974,6 +1982,12 @@ final class EnsembleUITests: XCTestCase {
         let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
 
         XCTAssertEqual(titles, ["Play Next", "Play Last", "Remove from Queue"])
+        let history = try XCTUnwrap(
+            NativeMediaTableActionBuilder.contextMenu(for: track, resolvedActions: resolved, context: .history)
+        )
+        XCTAssertEqual(history.items.filter { !$0.isSeparatorItem }.map(\.title), ["Play Next", "Play Last"])
+        let library = try XCTUnwrap(NativeMediaTableActionBuilder.contextMenu(for: track, resolvedActions: resolved))
+        XCTAssertTrue(library.items.contains { $0.title == "1 play" })
     }
 
     func testAppKitPlaylistTrackContextMenuAddsRemoveFromPlaylistThroughCatalog() throws {

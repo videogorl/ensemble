@@ -150,7 +150,6 @@ struct QueueCard: View {
                         }
                     )
                 .padding(.horizontal, -TrackListLayoutMetrics.queueHorizontalGutter)
-                .nowPlayingSoftScrollEdges()
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator

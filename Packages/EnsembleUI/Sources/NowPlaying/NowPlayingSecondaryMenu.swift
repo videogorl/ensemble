@@ -1,32 +1,22 @@
 import EnsembleCore
 
-enum NowPlayingSecondaryMenu {
-    enum SectionKind: Equatable {
-        case primary
-        case playlistsAndQueue
-        case navigation
-        case share
-        case recentPlaylist
-        case visualizer
-        case customize
-    }
+enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
+    case playlistsAndQueue, folded, primary, navigation, share, recentPlaylist, visualizer, customize
 
-    struct MenuSection: Equatable {
-        let kind: SectionKind
+    var id: Self { self }
+
+    func actions(folded: [NowPlayingSecondaryAction]) -> [NowPlayingSecondaryAction] {
         let actions: [NowPlayingSecondaryAction]
-    }
-
-    static let menuSections: [MenuSection] = [
-        MenuSection(kind: .primary, actions: [.airPlay, .favorite, .addToLibrary]),
-        MenuSection(kind: .playlistsAndQueue, actions: [.addToPlaylist]),
-        MenuSection(kind: .navigation, actions: [.goToAlbum, .goToArtist, .info]),
-        MenuSection(kind: .share, actions: [.shareEnsembleLink, .shareLink, .shareAudioFile]),
-        MenuSection(kind: .recentPlaylist, actions: [.addToRecentPlaylist]),
-        MenuSection(kind: .visualizer, actions: [.visualizer]),
-        MenuSection(kind: .customize, actions: [.customize])
-    ]
-
-    static var sections: [[NowPlayingSecondaryAction]] {
-        menuSections.map(\.actions)
+        switch self {
+        case .folded: return folded.filter { $0 != .addToPlaylist && $0 != .customize }
+        case .primary: actions = [.airPlay, .favorite, .addToLibrary]
+        case .playlistsAndQueue: return [.addToPlaylist]
+        case .navigation: actions = [.goToAlbum, .goToArtist, .info]
+        case .share: actions = [.shareEnsembleLink, .shareLink, .shareAudioFile]
+        case .recentPlaylist: actions = [.addToRecentPlaylist]
+        case .visualizer: actions = [.visualizer]
+        case .customize: return [.customize]
+        }
+        return actions.filter { !folded.contains($0) }
     }
 }
