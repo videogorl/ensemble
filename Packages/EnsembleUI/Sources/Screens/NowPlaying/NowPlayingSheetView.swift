@@ -59,10 +59,6 @@ struct NowPlayingPresentationMotion {
     var controlsOpacity: Double {
         surfaceTravel == 0 ? progress : min(1, max(0, (progress - 0.18) / 0.67))
     }
-
-    var surfaceOpacity: Double {
-        surfaceTravel == 0 ? 1 : min(1, progress / 0.08)
-    }
 }
 
 extension EnvironmentValues {
@@ -93,11 +89,13 @@ private struct NowPlayingPresentationControls: ViewModifier {
 struct NowPlayingHeroFrames: Equatable {
     let surface: CGRect
     let artwork: CGRect?
+    var showsWaveform = false
 
     func relative(to origin: CGPoint) -> Self {
         Self(
             surface: surface.offsetBy(dx: -origin.x, dy: -origin.y),
-            artwork: artwork?.offsetBy(dx: -origin.x, dy: -origin.y)
+            artwork: artwork?.offsetBy(dx: -origin.x, dy: -origin.y),
+            showsWaveform: showsWaveform
         )
     }
 }
@@ -106,10 +104,12 @@ struct NowPlayingHeroFrames: Equatable {
 final class NowPlayingArtworkHandoff {
     var miniFrame: CGRect?
     var miniSurface: CGRect?
+    var miniShowsWaveform = false
     var openingFrames: NowPlayingHeroFrames?
+    var morphOwnsMiniPlayer = false
 
     var miniFrames: NowPlayingHeroFrames? {
-        miniSurface.map { NowPlayingHeroFrames(surface: $0, artwork: miniFrame) }
+        miniSurface.map { NowPlayingHeroFrames(surface: $0, artwork: miniFrame, showsWaveform: miniShowsWaveform) }
     }
 }
 
@@ -118,6 +118,7 @@ struct NowPlayingCoverDrag {
     let isRequested: Binding<Bool>
     let releaseVelocity: Binding<CGFloat>
     let height: CGFloat
+    let dismiss: () -> Void
 }
 
 extension EnvironmentValues {
@@ -168,14 +169,15 @@ struct NowPlayingCover: View {
                 .coordinateSpace(name: NowPlayingCoverSpace.presentation)
                 .modifier(
                     NowPlayingCoverMorph(
-                        progress: progress, source: source, viewport: viewport, isVisible: isVisible,
+                        progress: progress, source: source, viewport: viewport, phaseStarted: phase != .waiting,
+                        isVisible: isVisible, viewModel: viewModel,
                         dragOffset: reduceMotion ? 0 : dragOffset, releaseOffset: releaseOffset)
                 )
                 .environment(
                     \.nowPlayingCoverDrag,
                     NowPlayingCoverDrag(
                         offset: $dragOffset, isRequested: $isRequested, releaseVelocity: $releaseVelocity,
-                        height: viewport.height)
+                        height: viewport.height, dismiss: requestDismissal)
                 )
                 .offset(x: -safeArea.leading, y: -safeArea.top)
                 .onChange(of: isRequested, initial: true) {
@@ -243,6 +245,7 @@ struct NowPlayingCover: View {
         guard isRequested, !isVisible else { return }
         if phase == .waiting {
             transitionFrames = artworkHandoff.openingFrames ?? artworkHandoff.miniFrames
+            artworkHandoff.morphOwnsMiniPlayer = !reduceMotion && transitionFrames != nil
         }
         let opening = Phase.visible(UUID())
         let travel = transitionSource(origin: origin, viewport: viewport).map { $0.surface.minY - viewport.minY }
@@ -261,7 +264,9 @@ private struct NowPlayingCoverMorph: ViewModifier {
     var progress: CGFloat
     @AnimatableIgnored let source: NowPlayingHeroFrames?
     @AnimatableIgnored let viewport: CGRect
+    @AnimatableIgnored let phaseStarted: Bool
     @AnimatableIgnored let isVisible: Bool
+    @AnimatableIgnored let viewModel: NowPlayingViewModel
     var dragOffset: CGFloat
     @AnimatableIgnored let releaseOffset: CGFloat
 
@@ -282,22 +287,39 @@ private struct NowPlayingCoverMorph: ViewModifier {
             x: left, y: viewport.minY + top, width: width, height: max(0, bottom - viewport.minY - top))
         let cardRadius = EnsembleScaffold.MiniPlayer.cornerRadius
         let cornerRadius =
-            destination.height / 2 * inset
+            cardRadius * inset
             + cardRadius * min(1, (top + dragOffset) / cardRadius) * (1 - inset)
 
         content
             .environment(\.nowPlayingPresentationMotion, motion)
-            .background {
-                if source != nil {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .opacity(1 - motion.backdropOpacity)
-                }
-            }
             .geometryGroup()
             .offset(y: top)
             .clipShape(NowPlayingSurfaceMask(frame: frame, cornerRadius: cornerRadius))
-            .opacity(motion.surfaceOpacity)
+            .background(alignment: .topLeading) {
+                if let source, source.surface.minY < viewport.maxY, motion.backdropOpacity < 1 {
+                    Color.clear
+                        .overlay(alignment: .topLeading) {
+                            MiniPlayerTrackInfo(
+                                playbackProjection: viewModel.playbackProjection,
+                                artworkProjection: viewModel.artworkProjection,
+                                viewModel: viewModel,
+                                showsWaveform: source.showsWaveform,
+                                waveformColor: .accentColor,
+                                onOpen: {},
+                                showsArtwork: source.artwork == nil
+                            )
+                            .frame(width: destination.width, height: destination.height)
+                            .opacity(max(0, 1 - open / 0.08))
+                        }
+                        .frame(width: frame.width, height: frame.height)
+                        .modifier(MiniPlayerSurface(cornerRadius: cornerRadius))
+                        .position(x: frame.midX, y: frame.midY)
+                        .opacity(1 - motion.backdropOpacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(nil) { $0.opacity(phaseStarted ? 1 : 0) }
             .offset(y: dragOffset)
             .background { Color.black.opacity(scrim).ignoresSafeArea().allowsHitTesting(false) }
     }
@@ -314,15 +336,13 @@ private struct NowPlayingSurfaceMask: Shape {
 }
 
 struct NowPlayingDismissDrag: ViewModifier {
-    let enabled: Bool
     var tap: (() -> Void)?
-    let dismiss: () -> Void
     @Environment(\.nowPlayingCoverDrag) private var coverDrag
     @Environment(\.nowPlayingPresentationMotion) private var motion
     @GestureState private var isDragging = false
 
     private var canDrag: Bool {
-        enabled && motion?.isVisible == true && coverDrag?.isRequested.wrappedValue == true
+        motion?.isVisible == true && coverDrag?.isRequested.wrappedValue == true
     }
 
     func body(content: Content) -> some View {
@@ -351,7 +371,7 @@ struct NowPlayingDismissDrag: ViewModifier {
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
                 guard canDrag else { return }
-                coverDrag?.offset.wrappedValue = max(0, value.translation.height - 10)
+                coverDrag?.offset.wrappedValue = max(0, value.translation.height - abs(value.translation.width) - 10)
             }
             .onEnded { value in
                 guard canDrag, let coverDrag else { return }
@@ -359,7 +379,7 @@ struct NowPlayingDismissDrag: ViewModifier {
                 guard downward >= coverDrag.height * 0.35 || (downward >= 24 && value.velocity.height >= 1_000)
                 else { return }
                 coverDrag.releaseVelocity.wrappedValue = max(0, value.velocity.height)
-                dismiss()
+                coverDrag.dismiss()
             }
     }
 }

@@ -29,7 +29,7 @@ struct LyricsCard: View {
         contentView
             .nowPlayingDrawerChips {
                 if viewModel.hasChordLyrics || viewModel.isInstrumentalModeSupported {
-                    chips.nowPlayingDrawerHeaderDismiss()
+                    chips
                 }
             }
         .onAppear {

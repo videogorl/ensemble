@@ -87,8 +87,9 @@ public struct NowPlayingBackdrop: View {
             ? .black.opacity(NowPlayingAccentContrast.darkWashOpacity)
             : .white.opacity(NowPlayingAccentContrast.lightWashOpacity)
         layers
-            .overlay { wash }
-            .drawingGroup(opaque: true, colorMode: .nonLinear)
+            .overlay {
+                if settingsManager.nowPlayingBackdropMode != .artist { wash }
+            }
         #endif
     }
 

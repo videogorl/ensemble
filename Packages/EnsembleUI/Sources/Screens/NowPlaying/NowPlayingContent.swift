@@ -14,11 +14,11 @@ struct NowPlayingContent: View {
             let isWide = NowPlayingMetrics.isWide(paneWidth: geometry.size.width)
             ZStack(alignment: .topTrailing) {
                 if isWide {
-                    NowPlayingWideLayout(viewModel: viewModel, dismissNowPlaying: close)
+                    NowPlayingWideLayout(viewModel: viewModel)
                 } else {
                     VStack(spacing: 0) {
                         dismissPill
-                        NowPlayingCompactLayout(viewModel: viewModel, dismissNowPlaying: close)
+                        NowPlayingCompactLayout(viewModel: viewModel)
                     }
                 }
                 if showsCloseButton(isWide: isWide) {
@@ -51,7 +51,7 @@ struct NowPlayingContent: View {
             )
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
-            .modifier(NowPlayingDismissDrag(enabled: viewModel.drawer == nil, tap: close, dismiss: close))
+            .modifier(NowPlayingDismissDrag(tap: close))
             .accessibilityLabel("Close Now Playing")
             .nowPlayingPresentationControls()
         #endif
@@ -70,7 +70,7 @@ struct NowPlayingContent: View {
                 .overlay {
                     Color.clear
                         .contentShape(Rectangle())
-                        .modifier(NowPlayingDismissDrag(enabled: true, tap: close, dismiss: close))
+                        .modifier(NowPlayingDismissDrag(tap: close))
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)

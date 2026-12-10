@@ -56,21 +56,15 @@ public struct MiniPlayer: View {
 
     public var body: some View {
         // Branch on OS version for surface treatment, then apply shared interaction modifiers.
-        Group {
-            if surfaceStyle == .automatic, #available(iOS 26, macOS 26, *) {
-                // Native Liquid Glass — the real material, handles blur/lighting/elevation itself.
-                liquidGlassPillContent
-            } else {
-                // iOS 15–25 fallback: low-cost system material stack.
-                stableMaterialPillContent
-            }
-        }
+        pillContent
+            .frame(maxWidth: .infinity)
+            .modifier(MiniPlayerSurface(style: surfaceStyle, cornerRadius: pillCornerRadius))
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
         #if os(iOS)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
         } action: { frame in
-            surfaceFrameChanged?(frame.isEmpty ? nil : frame)
+            surfaceFrameChanged?(frame.isEmpty ? nil : frame, showsWaveform)
         }
         #endif
         .background {
@@ -137,23 +131,6 @@ public struct MiniPlayer: View {
 
     // MARK: - Pill Content
 
-    @available(iOS 26, macOS 26, *)
-    @ViewBuilder
-    private var liquidGlassPillContent: some View {
-        pillContent
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .glassEffect(in: .rect(cornerRadius: pillCornerRadius))
-    }
-
-    private var stableMaterialPillContent: some View {
-        pillContent
-            .frame(maxWidth: .infinity)
-            .background(MiniPlayerBackground(pillCornerRadius: pillCornerRadius))
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .elevation(.raised)
-    }
-
     /// Composed of scoped sub-views so observation stays local.
     /// The parent body (above) doesn't re-evaluate when NVM publishes.
     private var pillContent: some View {
@@ -174,13 +151,14 @@ public struct MiniPlayer: View {
 /// the "Nothing Playing" empty state. Owns @ObservedObject so only this slice
 /// re-renders on NVM changes — the parent MiniPlayer body (gestures, background,
 /// context menu) stays untouched.
-private struct MiniPlayerTrackInfo: View {
+struct MiniPlayerTrackInfo: View {
     let playbackProjection: NowPlayingPlaybackProjection
     let artworkProjection: NowPlayingArtworkProjection
     let viewModel: NowPlayingViewModel
     let showsWaveform: Bool
     let waveformColor: Color
     let onOpen: () -> Void
+    var showsArtwork = true
 
     @State private var dragOffset: CGFloat = 0
     @State private var opacity: Double = 1.0
@@ -320,6 +298,7 @@ private struct MiniPlayerTrackInfo: View {
         let artwork = ResolvedArtworkImageView(image: image)
             .frame(width: artworkDimension, height: artworkDimension)
             .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
+            .opacity(showsArtwork ? 1 : 0)
 
         #if os(iOS)
         return artwork.modifier(MiniPlayerArtworkSource())
@@ -492,7 +471,7 @@ private struct MiniPlayerControls: View {
 #if os(iOS)
 extension EnvironmentValues {
     @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
-    @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?) -> Void)? = nil
+    @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?, Bool) -> Void)? = nil
 }
 
 private struct MiniPlayerArtworkSource: ViewModifier {

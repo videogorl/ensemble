@@ -69,8 +69,6 @@ struct ControlsCard: View {
 
     private var compactHeader: some View {
         NowPlayingCompactHeader(viewModel: viewModel) { onDismissDrawer?() }
-            .nowPlayingDrawerHeaderDismiss()
-            .environment(\.nowPlayingDismissDrawer, onDismissDrawer)
             .opacity(drawerProgress)
             .nowPlayingPresentationControls()
             .allowsHitTesting(onDismissDrawer != nil)
@@ -88,13 +86,17 @@ struct ControlsCard: View {
                     let closed = 1 - (presentationMotion?.progress ?? 1)
                     let travel = presentationMotion?.surfaceTravel ?? 0
                     let appearanceScale = source.map { scale + ($0.width / max(1, size) - scale) * closed } ?? scale
+                    let radius = ArtworkCornerRadius.square(for: size)
+                    let cornerRadius =
+                        source.map {
+                            radius + (ArtworkCornerRadius.square(for: $0.width) * size / max(1, $0.width) - radius)
+                                * closed
+                        } ?? radius
 
                     artwork
                         .frame(width: size, height: size)
-                        .clipShape(
-                            RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: size), style: .continuous)
-                        )
-                        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .if(closed < 0.92 && !EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
                             view.elevation(playbackProjection.isPlaying ? .lifted(tint: artworkShadowColor) : .resting)
                         }
                         .animation(

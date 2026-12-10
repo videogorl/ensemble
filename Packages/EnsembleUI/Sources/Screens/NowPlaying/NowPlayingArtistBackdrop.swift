@@ -71,7 +71,6 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 .clipped()
                 .scaleEffect(1.08 + 0.12 * progress)
                 .offset(x: size.width * (progress - 0.5) * 0.06, y: size.height * (0.5 - progress) * 0.04)
-                .blur(radius: 5)
 
             RadialGradient(
                 colors: [wash.opacity(0.08), wash.opacity(0.45)],

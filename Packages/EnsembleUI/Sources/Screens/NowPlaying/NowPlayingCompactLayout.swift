@@ -4,7 +4,6 @@ import SwiftUI
 
 struct NowPlayingCompactLayout: View {
     let viewModel: NowPlayingViewModel
-    let dismissNowPlaying: () -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -63,7 +62,7 @@ struct NowPlayingCompactLayout: View {
                 onDismissDrawer: drawerIsOpen ? dismissDrawer : nil
             )
             #if os(iOS)
-            .modifier(NowPlayingDismissDrag(enabled: drawer == nil, dismiss: dismissNowPlaying))
+            .modifier(NowPlayingDismissDrag())
             #endif
         }
         .frame(width: metrics.column, height: metrics.heroHeight + metrics.gap, alignment: .top)

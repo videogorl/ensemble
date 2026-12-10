@@ -206,7 +206,14 @@ struct RootSceneLayerHost<Content: View>: View {
             )
             #if os(iOS)
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
-            .environment(\.miniPlayerSurfaceFrameChanged) { artworkHandoff.miniSurface = $0 }
+            .environment(\.miniPlayerSurfaceFrameChanged) { frame, showsWaveform in
+                artworkHandoff.miniSurface = frame
+                artworkHandoff.miniShowsWaveform = showsWaveform
+            }
+            .opacity(artworkHandoff.morphOwnsMiniPlayer ? 0 : 1)
+            .allowsHitTesting(!artworkHandoff.morphOwnsMiniPlayer)
+            .accessibilityHidden(artworkHandoff.morphOwnsMiniPlayer)
+            .animation(nil, value: artworkHandoff.morphOwnsMiniPlayer)
             #endif
             .zIndex(5)
         }
@@ -242,6 +249,7 @@ struct RootSceneLayerHost<Content: View>: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            if !presented { artworkHandoff.morphOwnsMiniPlayer = false }
             coverPresented = presented
         }
     }

@@ -5,7 +5,6 @@ import SwiftUI
 
 struct NowPlayingWideLayout: View {
     let viewModel: NowPlayingViewModel
-    var dismissNowPlaying: (() -> Void)? = nil
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -26,8 +25,7 @@ struct NowPlayingWideLayout: View {
                 NowPlayingControlsStack(viewModel: viewModel) {
                     ControlsCard(viewModel: viewModel)
                         #if os(iOS)
-                    .modifier(
-                        NowPlayingDismissDrag(enabled: dismissNowPlaying != nil, dismiss: { dismissNowPlaying?() }))
+                    .modifier(NowPlayingDismissDrag())
                         #endif
                 } bar: {
                     NowPlayingBar(viewModel: viewModel)

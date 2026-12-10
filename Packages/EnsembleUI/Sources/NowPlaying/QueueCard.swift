@@ -33,7 +33,7 @@ struct QueueCard: View {
 
     var body: some View {
         queueListView
-            .nowPlayingDrawerChips { chips.nowPlayingDrawerHeaderDismiss() }
+            .nowPlayingDrawerChips { chips }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: viewModel)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .recentPlaylistTargetObservation(

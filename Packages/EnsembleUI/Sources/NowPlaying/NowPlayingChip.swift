@@ -97,6 +97,10 @@ struct NowPlayingChipRow<Content: View>: View {
             HStack(spacing: 6) { content }
         }
         .scrollBounceBehavior(.basedOnSize)
+        #if os(iOS)
+        .contentShape(Rectangle())
+        .modifier(NowPlayingDismissDrag())
+        #endif
     }
 }
 
