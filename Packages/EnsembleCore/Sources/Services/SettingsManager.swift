@@ -53,7 +53,7 @@ public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifia
 public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case airPlay, favorite, addToPlaylist, addToRecentPlaylist, addToLibrary
     case goToAlbum, goToArtist, shareEnsembleLink, shareLink, shareAudioFile
-    case visualizer, info
+    case visualizer, info, customize
 
     public var id: String { rawValue }
 
@@ -71,6 +71,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareAudioFile: return "Share Audio File…"
         case .visualizer: return "Visualizer"
         case .info: return "Info"
+        case .customize: return "Customize…"
         }
     }
 
@@ -86,6 +87,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareAudioFile: return "square.and.arrow.up"
         case .visualizer: return "music.note.tv"
         case .info: return "info.circle"
+        case .customize: return "slider.horizontal.3"
         }
     }
 
@@ -95,7 +97,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         canAddToLibrary: Bool,
         hasRecentPlaylist: Bool
     ) -> Bool {
-        if self == .airPlay { return true }
+        if self == .airPlay || self == .customize { return true }
         guard let track else { return false }
         switch self {
         case .favorite: return track.actionAvailability(for: .favorite, isFavorited: isFavorited).isAvailable

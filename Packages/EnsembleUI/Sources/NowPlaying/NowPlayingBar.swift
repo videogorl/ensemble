@@ -18,6 +18,7 @@ struct NowPlayingBar: View {
     @State private var airPlayPresentation = AirPlayPresentationController()
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var lastPlaylistQuickTarget: Playlist?
+    @State private var showingCustomizeSheet = false
 
     private static let swipeDistance: CGFloat = 40
 
@@ -67,6 +68,21 @@ struct NowPlayingBar: View {
             tracks: playbackProjection.currentTrack.map { [$0] } ?? [],
             target: $lastPlaylistQuickTarget
         )
+        .sheet(isPresented: $showingCustomizeSheet) {
+            NowPlayingActionsSettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            showingCustomizeSheet = false
+                        }
+                    }
+                }
+                .nativeSheetNavigationContainer()
+                .environment(\.hasMiniPlayer, false)
+                #if os(macOS)
+            .frame(minWidth: 420, idealWidth: 460, minHeight: 360, idealHeight: 420)
+                #endif
+        }
     }
 
     private var swipeGesture: some Gesture {
@@ -215,11 +231,11 @@ struct NowPlayingBar: View {
             }
             #endif
             Section {
-                ForEach(foldedActions.filter(isInOverflowMenu)) { overflowRow($0) }
+                ForEach(foldedActions.filter { $0 != .customize && isInOverflowMenu($0) }) { overflowRow($0) }
             }
             ForEach(Array(NowPlayingSecondaryMenu.menuSections.enumerated()), id: \.offset) { _, section in
                 Section {
-                    ForEach(section.actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }) {
+                    ForEach(overflowActions(in: section)) {
                         overflowRow($0)
                     }
                     if section.kind == .playlistsAndQueue {
@@ -246,6 +262,13 @@ struct NowPlayingBar: View {
         }
         .accessibilityLabel("More Actions")
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
+    }
+
+    private func overflowActions(in section: NowPlayingSecondaryMenu.MenuSection) -> [NowPlayingSecondaryAction] {
+        if section.kind == .customize {
+            return section.actions.filter(isInOverflowMenu)
+        }
+        return section.actions.filter { isInOverflowMenu($0) && !foldedActions.contains($0) }
     }
 
     @ViewBuilder
@@ -279,7 +302,7 @@ struct NowPlayingBar: View {
         case .shareEnsembleLink: MediaActionLabel(kind: .shareEnsembleLink)
         case .shareLink: MediaActionLabel(kind: .shareLink)
         case .shareAudioFile: MediaActionLabel(kind: .shareAudioFile)
-        case .visualizer, .info: Label(action.title, systemImage: action.systemImage)
+        case .visualizer, .info, .customize: Label(action.title, systemImage: action.systemImage)
         }
     }
 
@@ -289,9 +312,13 @@ struct NowPlayingBar: View {
             airPlayPresentation.present()
             return
         }
+        if action == .customize {
+            showingCustomizeSheet = true
+            return
+        }
         guard let track = playbackProjection.currentTrack else { return }
         switch action {
-        case .airPlay: break
+        case .airPlay, .customize: break
         case .favorite: viewModel.toggleRating()
         case .addToPlaylist:
             playlistActionRequest = PlaylistActionPresentationHost.request(for: [track], title: "Add to Playlist")

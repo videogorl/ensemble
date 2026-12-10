@@ -22,6 +22,7 @@ final class EnsembleUITests: XCTestCase {
     func testNowPlayingOverflowContainsEveryActionRegardlessOfPinnedSlots() {
         let actions = NowPlayingSecondaryMenu.sections.flatMap { $0 }
         XCTAssertEqual(actions.first, .airPlay)
+        XCTAssertEqual(NowPlayingSecondaryMenu.sections.last, [.customize])
         XCTAssertEqual(Set(actions), Set(NowPlayingSecondaryAction.allCases))
         XCTAssertEqual(actions.count, NowPlayingSecondaryAction.allCases.count)
     }

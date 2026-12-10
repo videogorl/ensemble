@@ -46,6 +46,7 @@ final class NowPlayingSecondaryLayoutTests: XCTestCase {
             action.isAvailable(for: track, isFavorited: favorited, canAddToLibrary: false, hasRecentPlaylist: false)
         }
         XCTAssertTrue(available(.airPlay, nil))
+        XCTAssertTrue(available(.customize, nil))
         XCTAssertFalse(available(.favorite, nil))
         XCTAssertTrue(available(.shareAudioFile, plex))
         XCTAssertFalse(available(.shareAudioFile, apple))

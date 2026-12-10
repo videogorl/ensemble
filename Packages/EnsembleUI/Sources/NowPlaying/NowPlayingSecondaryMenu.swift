@@ -8,6 +8,7 @@ enum NowPlayingSecondaryMenu {
         case share
         case recentPlaylist
         case visualizer
+        case customize
     }
 
     struct MenuSection: Equatable {
@@ -21,7 +22,8 @@ enum NowPlayingSecondaryMenu {
         MenuSection(kind: .navigation, actions: [.goToAlbum, .goToArtist, .info]),
         MenuSection(kind: .share, actions: [.shareEnsembleLink, .shareLink, .shareAudioFile]),
         MenuSection(kind: .recentPlaylist, actions: [.addToRecentPlaylist]),
-        MenuSection(kind: .visualizer, actions: [.visualizer])
+        MenuSection(kind: .visualizer, actions: [.visualizer]),
+        MenuSection(kind: .customize, actions: [.customize])
     ]
 
     static var sections: [[NowPlayingSecondaryAction]] {
