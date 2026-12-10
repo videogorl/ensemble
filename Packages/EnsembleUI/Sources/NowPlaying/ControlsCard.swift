@@ -7,7 +7,6 @@ struct ControlsCard: View {
     let viewModel: NowPlayingViewModel
     var drawerProgress: CGFloat
     var onDismissDrawer: (() -> Void)?
-    let onTitleHeightChange: (CGFloat) -> Void
     private let playbackProjection: NowPlayingPlaybackProjection
     private let artworkProjection: NowPlayingArtworkProjection
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
@@ -25,13 +24,11 @@ struct ControlsCard: View {
     init(
         viewModel: NowPlayingViewModel,
         drawerProgress: CGFloat = 0,
-        onDismissDrawer: (() -> Void)? = nil,
-        onTitleHeightChange: @escaping (CGFloat) -> Void
+        onDismissDrawer: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.drawerProgress = drawerProgress
         self.onDismissDrawer = onDismissDrawer
-        self.onTitleHeightChange = onTitleHeightChange
         self.playbackProjection = viewModel.playbackProjection
         self.artworkProjection = viewModel.artworkProjection
     }
@@ -84,12 +81,7 @@ struct ControlsCard: View {
 
     private var heroTitle: some View {
         titleBlock
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.height
-            } action: {
-                onTitleHeightChange($0)
-            }
+            .frame(height: m.titleRowHeight)
             .nowPlayingControlsEntrance()
             .opacity(1 - drawerProgress)
             .allowsHitTesting(drawerProgress == 0)
@@ -205,7 +197,6 @@ struct ControlsCard: View {
 }
 struct NowPlayingControlsStack<Hero: View>: View {
     let viewModel: NowPlayingViewModel
-    let onScrubberHeightChange: (CGFloat) -> Void
     @ViewBuilder let hero: () -> Hero
     @ViewBuilder let bar: () -> NowPlayingBar
     @Environment(\.nowPlayingMetrics) private var m
@@ -214,7 +205,7 @@ struct NowPlayingControlsStack<Hero: View>: View {
         VStack(spacing: m.gap) {
             hero()
                 .frame(height: m.heroHeight)
-            NowPlayingPlaybackGroup(viewModel: viewModel, onScrubberHeightChange: onScrubberHeightChange)
+            NowPlayingPlaybackGroup(viewModel: viewModel)
             bar().nowPlayingControlsEntrance()
         }
         .frame(width: m.column, height: m.stackHeight, alignment: .bottom)

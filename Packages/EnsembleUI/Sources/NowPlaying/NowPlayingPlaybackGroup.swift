@@ -6,7 +6,6 @@ import SwiftUI
 
 struct NowPlayingPlaybackGroup: View {
     let viewModel: NowPlayingViewModel
-    let onScrubberHeightChange: (CGFloat) -> Void
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.nowPlayingMetrics) private var m
@@ -14,9 +13,8 @@ struct NowPlayingPlaybackGroup: View {
     @State private var wasPlayingBeforeTransition = false
     @State private var loadingIndicatorDelay: Debouncer?
 
-    init(viewModel: NowPlayingViewModel, onScrubberHeightChange: @escaping (CGFloat) -> Void) {
+    init(viewModel: NowPlayingViewModel) {
         self.viewModel = viewModel
-        self.onScrubberHeightChange = onScrubberHeightChange
         self.playbackProjection = viewModel.playbackProjection
     }
 
@@ -39,12 +37,6 @@ struct NowPlayingPlaybackGroup: View {
             seekToProgress: viewModel.seekToProgress
         )
         .frame(width: m.column)
-        .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.height
-        } action: {
-            onScrubberHeightChange($0)
-        }
     }
 
     private var transportRow: some View {

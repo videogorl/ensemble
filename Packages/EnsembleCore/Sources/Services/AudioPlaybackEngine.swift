@@ -2136,7 +2136,9 @@ public final class AudioPlaybackEngine {
         endScanning()
         let position = scanPosition
         if direction == .forward, fileDuration - position <= 2 { return false }
-        if direction == .backward, streamingPipeline != nil, streamingStartTime != 0 { return false }
+        if direction == .backward, let pipeline = streamingPipeline {
+            guard streamingStartTime == 0, pipeline.isDownloadComplete else { return false }
+        }
 
         scanDirection = direction
         let startedAt = CACurrentMediaTime()

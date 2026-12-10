@@ -11,7 +11,6 @@ struct PlaybackScrubber: View {
     let track: Track?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nowPlayingMetrics) private var m
-    @ScaledMetric(relativeTo: .caption) private var captionBase: CGFloat = 12
     let seekToProgress: (Double) -> Void
 
     @State private var isDragging = false
@@ -27,55 +26,43 @@ struct PlaybackScrubber: View {
     @State private var playbackDuration: TimeInterval = 0
 
     private var isLive: Bool { scenePhase != .background }
-    private var captionFont: Font { .system(size: captionBase * m.scale).monospacedDigit() }
+    private var captionFont: Font { .system(size: m.fontSizes.caption).monospacedDigit() }
 
     var body: some View {
-        VStack(spacing: 6 * m.scale) {
+        VStack(spacing: m.scrubberLineSpacing) {
             GeometryReader { geometry in
                 waveformContent(width: geometry.size.width)
             }
             .frame(height: m.waveformHeight)
             .clipped()
 
-            HStack {
+            HStack(spacing: 4 * m.scale) {
                 Text(
                     isDragging
                         ? MediaFormatters.trackClock(localProgress * displayDuration)
                         : MediaFormatters.trackClock(playbackCurrentTime)
                 )
-                .font(captionFont)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize()
 
-                if isDragging {
-                    scrubIndicator
-                } else if let scanLabel {
-                    Text(scanLabel)
-                        .font(captionFont.weight(.semibold))
-                        .foregroundStyle(EnsembleDesign.Color.primaryText)
-                } else if !playbackProjection.isPlaying, let reason = playbackProjection.playbackUnavailableReason {
-                    Text(reason)
-                        .font(captionFont)
-                        .foregroundStyle(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                } else if playbackProjection.isSmartMixTransitionActive {
-                    Text("Mixing")
-                        .font(EnsembleDesign.Typography.statusBadgeIcon)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .transition(.opacity)
-                }
+                status
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity)
 
                 Text(
                     isDragging
                         ? MediaFormatters.trackClock((1 - localProgress) * displayDuration)
                         : MediaFormatters.negativeTrackClock(max(0, displayDuration - playbackCurrentTime))
                 )
-                .font(captionFont)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize()
             }
+            .font(captionFont)
+            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+            .frame(height: m.captionLineHeight)
         }
-        .frame(minHeight: 44)
+        .frame(height: m.scrubberHeight)
         .contentShape(Rectangle())
         .gesture(scrubberGesture(width: m.column))
         .accessibilityElement(children: .ignore)
@@ -110,6 +97,24 @@ struct PlaybackScrubber: View {
         .onReceive(playbackProjection.durationPublisher) { duration in
             guard isLive, abs(playbackDuration - duration) > 0.001 else { return }
             playbackDuration = duration
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if isDragging {
+            scrubIndicator
+        } else if let scanLabel {
+            Text(scanLabel)
+                .fontWeight(.semibold)
+                .foregroundStyle(EnsembleDesign.Color.primaryText)
+        } else if !playbackProjection.isPlaying, let reason = playbackProjection.playbackUnavailableReason {
+            Text(reason)
+        } else if playbackProjection.isSmartMixTransitionActive {
+            Text("Mixing")
+                .transition(.opacity)
+        } else {
+            Color.clear
         }
     }
 
@@ -211,12 +216,8 @@ struct PlaybackScrubber: View {
                     ? EnsembleDesign.Icon.scrubFine
                     : (isMovingUp ? EnsembleDesign.Icon.scrubUp : EnsembleDesign.Icon.scrubDown)
             )
-            .font(EnsembleDesign.Typography.statusBadgeIcon)
-            .foregroundColor(EnsembleDesign.Color.secondaryText)
 
             Text(scrubLabel(verticalDistance: verticalDistance))
-                .font(EnsembleDesign.Typography.statusBadgeIcon)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
         }
         .transition(.opacity)
     }

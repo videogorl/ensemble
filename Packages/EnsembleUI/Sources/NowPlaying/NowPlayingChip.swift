@@ -26,7 +26,7 @@ struct NowPlayingChip: View {
                     isOn ? accent : EnsembleDesign.Color.primaryText.opacity(0.1),
                     in: Capsule()
                 )
-                .frame(minHeight: 44)
+                .frame(height: m.chipRowHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

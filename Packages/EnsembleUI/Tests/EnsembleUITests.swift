@@ -123,13 +123,17 @@ final class EnsembleUITests: XCTestCase {
     }
 
     func testNowPlayingMetricsShrinkArtworkBeforeControlsWhenTheTitleNeedsMoreSpace() {
-        let tall = NowPlayingMetrics(paneWidth: 390, height: 900, titleHeight: 132)
-        let short = NowPlayingMetrics(paneWidth: 390, height: 520, titleHeight: 132)
-        let largeText = NowPlayingMetrics(paneWidth: 390, height: 520, titleHeight: 180)
+        let tall = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let short = NowPlayingMetrics(paneWidth: 390, height: 440)
+        let largeText = NowPlayingMetrics(
+            paneWidth: 390, height: 440, fontSizes: .init(album: 26, title: 44, artist: 34, caption: 24)
+        )
 
         XCTAssertEqual(tall.artwork, tall.column)
         XCTAssertLessThan(short.artwork, tall.artwork)
         XCTAssertLessThan(largeText.artwork, short.artwork)
+        XCTAssertGreaterThan(largeText.titleRowHeight, short.titleRowHeight)
+        XCTAssertGreaterThan(largeText.scrubberHeight, short.scrubberHeight)
         XCTAssertEqual(largeText.column, tall.column)
         XCTAssertEqual(short.gap, short.minimumGap)
         XCTAssertGreaterThan(tall.minimumGap, short.minimumGap)
@@ -148,7 +152,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: window.width))
         XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: 820))
         XCTAssertFalse(NowPlayingMetrics.isWide(paneWidth: 600))
-        let mac = NowPlayingMetrics.wide(in: window, titleHeight: 132, scrubberHeight: 50)
+        let mac = NowPlayingMetrics.wide(in: window)
         XCTAssertLessThan(mac.artwork, mac.column)
         XCTAssertGreaterThanOrEqual(mac.controlsWidth, NowPlayingMetrics.minimumPaneWidth)
     }

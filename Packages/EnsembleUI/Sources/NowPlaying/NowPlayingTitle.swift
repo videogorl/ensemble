@@ -8,58 +8,63 @@ struct NowPlayingTitleRow: View {
     let onShowInfo: () -> Void
     let onOpen: (NavigationCoordinator.Destination) -> Void
     @Environment(\.nowPlayingMetrics) private var m
-    @ScaledMetric(relativeTo: .title2) private var titleBase: CGFloat = 22
-    @ScaledMetric(relativeTo: .body) private var subtitleBase: CGFloat = 17
-    @ScaledMetric(relativeTo: .footnote) private var albumBase: CGFloat = 13
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: m.titleLineSpacing) {
             if let album = track.albumName, !album.isEmpty {
                 line(
                     MarqueeText(
                         text: album,
-                        font: .system(size: albumBase * m.scale),
+                        font: .system(size: m.fontSizes.album),
                         color: .secondary,
                         fontWeight: .medium
                     ),
                     label: Text("Album, \(album)"),
-                    alignment: .bottomLeading,
+                    height: m.albumLineHeight,
+                    hitAlignment: .bottom,
                     sortPriority: 1,
                     hint: "Opens album",
                     action: NavigationCoordinator.Destination.album(for: track).map { album in { onOpen(album) } }
                 )
+            } else {
+                Color.clear.frame(height: m.albumLineHeight).accessibilityHidden(true)
             }
 
             line(
                 MarqueeText(
                     text: track.title,
-                    font: .system(size: titleBase * m.scale),
+                    font: .system(size: m.fontSizes.title),
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
                 ),
                 label: Text(verbatim: track.title),
-                alignment: .leading,
+                height: m.titleLineHeight,
+                hitAlignment: .center,
                 sortPriority: 3,
                 hint: "Shows track info",
                 action: onShowInfo
             )
+            .zIndex(1)
 
             if let artist = track.artistName, !artist.isEmpty {
                 line(
                     MarqueeText(
                         text: artist,
-                        font: .system(size: subtitleBase * m.scale),
+                        font: .system(size: m.fontSizes.artist),
                         color: EnsembleDesign.Color.primaryText.opacity(
                             EnsembleScaffold.NowPlaying.inactiveControlOpacity)
                     ),
                     label: Text(verbatim: artist),
-                    alignment: .topLeading,
+                    height: m.artistLineHeight,
+                    hitAlignment: .top,
                     sortPriority: 2,
                     hint: "Opens artist",
                     action: track.artistRatingKey.map { id in
                         { onOpen(.artist(id: id, sourceKey: track.sourceCompositeKey)) }
                     }
                 )
+            } else {
+                Color.clear.frame(height: m.artistLineHeight).accessibilityHidden(true)
             }
         }
         .frame(width: m.column, alignment: .leading)
@@ -70,24 +75,38 @@ struct NowPlayingTitleRow: View {
     private func line(
         _ marquee: MarqueeText,
         label: Text,
-        alignment: Alignment,
+        height: CGFloat,
+        hitAlignment: VerticalAlignment,
         sortPriority: Double,
         hint: LocalizedStringKey,
         action: (() -> Void)?
     ) -> some View {
         if let action {
+            #if os(iOS)
+            let extraHeight = max(0, 44 - height)
+            let top = hitAlignment == .bottom ? extraHeight : (hitAlignment == .center ? extraHeight / 2 : 0)
+            let bottom = extraHeight - top
+            #endif
             Button(action: action) {
                 marquee
-                    .frame(minHeight: 44, alignment: alignment)
+                    .frame(height: height)
+                    #if os(iOS)
+                .padding(.top, top)
+                .padding(.bottom, bottom)
+                    #endif
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .accessibilitySortPriority(sortPriority)
             .accessibilityHint(hint)
+            #if os(iOS)
+            .padding(.top, -top)
+            .padding(.bottom, -bottom)
+            #endif
         } else {
             marquee
-                .padding(.vertical, 2)
+                .frame(height: height)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
                 .accessibilitySortPriority(sortPriority)

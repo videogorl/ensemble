@@ -25,6 +25,9 @@ verified until they run there.
 - iPhone: Open a track with album metadata and synced lyrics in both appearances. Check the album, title and
   artist targets, VoiceOver order, lyric wrapping, and scrubber above transport. At an accessibility text size,
   verify that artwork shrinks and the bar stays within the safe area.
+- On the Now Playing review-fix build, skip between tracks with and without an album. Check that the title
+  opens without a layout jump and the scrubber, transport and bar stay put. Drag the scrubber until the speed
+  changes and check that its height stays fixed. Scroll Queue and check that the rows pass under the chips.
 - With the final critique-fix build, hold Previous and Next on a playing Plex track. Verify that scan status stays
   in the time row, changes to 4× after a sustained hold, and clears on release. Repeat on an Apple Music track
   when a signed-in test account is available.

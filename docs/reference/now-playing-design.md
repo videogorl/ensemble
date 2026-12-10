@@ -19,7 +19,7 @@ it; none compute their own sizes.
 | `margin` | 8.5% of the pane width, clamped to 28–72 pt. |
 | `column` | Pane width minus both margins, at most 520 pt. The column stays the same when height limits the artwork. |
 | `stackHeight` | The pane height, capped at `column × 1.95` (*tune*) or the height needed for full artwork and controls, whichever is larger. The stack aligns to the bottom, leaving spare room above it. |
-| `artwork` | The smaller of `column` and `stackHeight` minus the measured title block and scrubber, transport, bar and spacing. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
+| `artwork` | The smaller of `column` and `stackHeight` minus the reserved title block and scrubber, transport, bar and spacing. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
 | `scale` | `column / 340`, clamped to 1–1.3. Multiplies type, transport glyphs and the waveform height, so large panes grow their controls instead of shrinking them in a sea of space. |
 | `gap` | The space left in `stackHeight` after every element, split evenly between the groups ("space-between"), with a minimum of 2% of the available height clamped to 12–24 pt. |
 
@@ -54,18 +54,18 @@ Slots that don’t fit between the two circles fold into ⋯.
   a sheet over the player.
 - ⋯ omits actions visible on the bar. On iOS, Dislike remains available when Favorite is pinned.
 - Playlist actions sit with Save Queue as Playlist and Clear Queue. Clear Queue appears only in the Queue drawer.
-- **Share** offers Link for Ensemble, Apple Music Link or Plex Link, and Audio File as available. If the provider
-  has no shareable URL, Streaming Link uses the universal link lookup.
+- **Share** offers Ensemble Link, Streaming Link, and Audio File as available. Streaming Link uses the song.link
+  lookup to share a URL that works across music services.
 - Play counts and other stats stay in library views.
 
 ### Title block
 
-The album (13 pt at the default phone size), bold title and artist sit on separate lines in a tight block. Each
-button has a 44 pt minimum height. VoiceOver reads title, artist, then “Album, [name].” The title opens Info.
-Artist and album are separate targets that
-dismiss Now Playing and open that artist or album in the library through `NavigationCoordinator.Destination`
-(`.artist`, `Destination.album(for:)`), the same plumbing as in-app links. A line with nothing to open is plain
-text.
+The album (13 pt at the default phone size), bold title and artist sit on separate lines in a tight block.
+The first layout pass reserves all three lines at the current Dynamic Type size, including space for absent
+metadata. Larger text takes space from the artwork, and skipping tracks keeps the scrubber, transport and bar in
+place. On iPhone and iPad, each button has a 44 pt minimum tap area independent of the visible line height.
+VoiceOver reads title, artist, then “Album, [name].” The title opens Info. Artist and album buttons dismiss Now
+Playing and open the corresponding library page. A line with no destination is plain text.
 
 ### Queue rows
 

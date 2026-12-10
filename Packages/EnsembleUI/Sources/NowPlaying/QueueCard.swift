@@ -15,6 +15,7 @@ struct QueueCard: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
+    @Environment(\.nowPlayingMetrics) private var metrics
 
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
@@ -85,6 +86,7 @@ struct QueueCard: View {
                         hiddenQueueItemCount: hiddenQueueItemCount,
                         history: queueProjection.playbackHistory,
                         showHistory: queueProjection.showHistory,
+                    topContentInset: metrics.chipRowHeight,
                         onItemTap: { _, absoluteIndex in
                             viewModel.playFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
                         },
@@ -108,6 +110,7 @@ struct QueueCard: View {
                         }
                     )
                 .padding(.leading, -TrackListLayoutMetrics.queueHorizontalGutter)
+                .ignoresSafeArea(.container, edges: .top)
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator

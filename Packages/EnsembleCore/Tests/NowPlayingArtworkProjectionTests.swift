@@ -43,7 +43,7 @@ final class NowPlayingArtworkProjectionTests: XCTestCase {
         XCTAssertTrue(projection.artworkImage === firstImage)
     }
 
-    func testProjectionRetainsOnlyMatchingArtworkIdentityAndRejectsLateResults() throws {
+    func testProjectionKeepsOutgoingArtworkUntilNewArtworkIsUnavailable() throws {
         let albumPath = "/library/metadata/album-1/thumb"
         let firstTrack = makeTrack(id: "track-1", sourceKey: "plex:a:s:1", albumPath: albumPath)
         let sameAlbumTrack = makeTrack(id: "track-2", sourceKey: "plex:a:s:1", albumPath: albumPath)
@@ -80,19 +80,28 @@ final class NowPlayingArtworkProjectionTests: XCTestCase {
         )
         XCTAssertTrue(projection.artworkImage === image)
 
-        projection.beginLoading(
-            otherSourceTrack,
-            retaining: ArtworkRequest(
-                track: otherSourceTrack,
-                tier: .hero,
-                priority: .high
-            ).candidateIdentityKeys
-        )
-        XCTAssertNil(projection.artworkImage)
+        let blurredArtwork = try XCTUnwrap(ArtworkBlurRenderer.blurredImage(from: image))
+        let palette = ArtworkPalette.resolve(from: image, key: resolved.blurCacheKey)
+        projection.resolveBackdrop(blurredArtwork, palette: palette, artwork: resolved)
+
+        XCTAssertTrue(
+            projection.beginLoading(
+                otherSourceTrack,
+                retaining: ArtworkRequest(track: otherSourceTrack, tier: .hero, priority: .high).candidateIdentityKeys
+            ))
+        XCTAssertNil(projection.state.artworkIdentityKey)
+        XCTAssertTrue(projection.artworkImage === image)
+        XCTAssertTrue(projection.blurredArtworkImage === blurredArtwork)
 
         projection.resolveArtwork(resolved, for: firstTrack)
-        XCTAssertNil(projection.artworkImage)
         XCTAssertEqual(projection.currentTrack?.sourceScopedID, otherSourceTrack.sourceScopedID)
+        XCTAssertNil(projection.state.artworkIdentityKey)
+
+        projection.clear(track: otherSourceTrack)
+        XCTAssertNil(projection.artworkImage)
+        XCTAssertNil(projection.blurredArtworkImage)
+        XCTAssertNil(projection.artworkPalette)
+        XCTAssertFalse(projection.isPreparingBackdrop)
     }
 
     func testPalettePrioritizesChromaticColorsAndKeepsDistinctHues() throws {

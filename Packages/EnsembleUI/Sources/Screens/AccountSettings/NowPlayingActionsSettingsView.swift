@@ -19,7 +19,7 @@ public struct NowPlayingActionsSettingsView: View {
 
             SettingsSection(
                 "Secondary Actions",
-                footer: "Empty slots are hidden. Every action is still under More."
+                footer: "Empty slots are hidden. Unpinned actions stay under More."
             ) {
                 ForEach(0..<NowPlayingSecondaryLayout.slotCount, id: \.self) { index in
                     SettingsRow {

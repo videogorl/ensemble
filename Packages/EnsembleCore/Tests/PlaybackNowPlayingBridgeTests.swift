@@ -300,6 +300,34 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertEqual(artworkLoader.requestCount, 0)
     }
 
+    func testPendingArtworkDoesNotRepublishPreviousCoverWithNewPlaybackTime() async {
+        let nowPlayingCenter = FakeNowPlayingInfoCenter()
+        let bridge = PlaybackNowPlayingBridge(
+            artworkLoader: MockArtworkLoader(),
+            nowPlayingCenter: nowPlayingCenter,
+            commandCenter: FakeRemoteCommandCenter()
+        )
+        let first = makeTrack(id: "first", title: "First", thumbPath: nil, fallbackThumbPath: nil)
+        let second = makeTrack(id: "second", title: "Second", thumbPath: "/thumb/second")
+
+        bridge.updateNowPlayingInfo(makeState(track: first))
+        let firstArtwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertNotNil(firstArtwork)
+
+        bridge.updateNowPlayingInfo(makeState(track: second))
+        bridge.updateNowPlayingInfo(makeState(track: second, currentTime: 5))
+        XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
+        XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Second")
+
+        await waitUntil("fallback artwork") {
+            guard let artwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+            else {
+                return false
+            }
+            return artwork !== firstArtwork
+        }
+    }
+
     func testArtworkCompletionDoesNotRestoreStalePlaybackState() async throws {
         let artworkURL = try makeTemporaryPNG()
         defer { try? FileManager.default.removeItem(at: artworkURL.deletingLastPathComponent()) }

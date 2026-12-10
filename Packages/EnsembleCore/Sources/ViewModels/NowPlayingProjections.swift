@@ -248,13 +248,14 @@ public final class NowPlayingArtworkProjection {
                 ?? ArtworkBlurRenderer.cachedBlurredImage(for: $0.image)
         }
         let needsLoad = !keepsResolvedArtwork && cached == nil
+        let keepsDisplayedArtwork = keepsResolvedArtwork || needsLoad
         state = State(
             currentTrack: track,
             artworkIdentityKey: cached?.identityKey ?? (keepsResolvedArtwork ? state.artworkIdentityKey : nil),
-            artworkImage: cached?.image ?? (keepsResolvedArtwork ? state.artworkImage : nil),
-            blurredArtworkImage: cachedBlurredArtwork ?? (keepsResolvedArtwork ? state.blurredArtworkImage : nil),
+            artworkImage: cached?.image ?? (keepsDisplayedArtwork ? state.artworkImage : nil),
+            blurredArtworkImage: cachedBlurredArtwork ?? (keepsDisplayedArtwork ? state.blurredArtworkImage : nil),
             artworkPalette: cached.flatMap { ArtworkPalette.cached(for: $0.blurCacheKey) }
-                ?? (keepsResolvedArtwork ? state.artworkPalette : nil),
+                ?? (keepsDisplayedArtwork ? state.artworkPalette : nil),
             isLoading: needsLoad
         )
         return needsLoad

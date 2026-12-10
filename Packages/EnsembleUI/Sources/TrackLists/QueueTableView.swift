@@ -182,6 +182,7 @@ public struct QueueTableView: UIViewRepresentable {
     let hiddenQueueItemCount: Int
     let history: [QueueItem]
     let showHistory: Bool
+    let topContentInset: CGFloat
     let onItemTap: (QueueItem, Int) -> Void
     let onHistoryTap: (QueueItem, Int) -> Void  // Called when tapping a history item (item, historyIndex)
     let interactionModel: TrackRowInteractionModel
@@ -198,6 +199,7 @@ public struct QueueTableView: UIViewRepresentable {
         hiddenQueueItemCount: Int,
         history: [QueueItem],
         showHistory: Bool,
+        topContentInset: CGFloat,
         onItemTap: @escaping (QueueItem, Int) -> Void,
         onHistoryTap: @escaping (QueueItem, Int) -> Void,
         interactionModel: TrackRowInteractionModel,
@@ -212,6 +214,7 @@ public struct QueueTableView: UIViewRepresentable {
         self.hiddenQueueItemCount = hiddenQueueItemCount
         self.history = history
         self.showHistory = showHistory
+        self.topContentInset = topContentInset
         self.onItemTap = onItemTap
         self.onHistoryTap = onHistoryTap
         self.interactionModel = interactionModel
@@ -246,6 +249,9 @@ public struct QueueTableView: UIViewRepresentable {
             context.coordinator, action: #selector(Coordinator.handleDrawerPan(_:))
         )
         tableView.contentInsetAdjustmentBehavior = .never
+        tableView.contentInset.top = topContentInset
+        tableView.verticalScrollIndicatorInsets.top = topContentInset
+        tableView.contentOffset.y = -topContentInset
         if #available(iOS 26.0, *) {
             tableView.topEdgeEffect.style = .soft
             tableView.bottomEdgeEffect.style = .soft

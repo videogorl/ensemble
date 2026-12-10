@@ -370,7 +370,6 @@ final class PlaybackNowPlayingBridge {
             artworkForMetadata = nil
         } else {
             artworkForMetadata = Self.fallbackArtwork(for: track)
-            artwork = artworkForMetadata
         }
 
         nowPlayingCenter.nowPlayingInfo = Self.makeNowPlayingInfo(
@@ -388,21 +387,22 @@ final class PlaybackNowPlayingBridge {
         guard artworkRequestKey != nextArtworkRequestKey else { return }
         cancelArtworkLoad(clearArtwork: false)
         artworkRequestKey = nextArtworkRequestKey
+        artwork = artworkForMetadata
 
         guard hasArtworkPath else { return }
 
         artworkTask = Task { [weak self] in
             guard let self else { return }
 
-            guard let image = await self.resolvedArtworkImage(for: artworkRequest) else {
+            let image = await self.resolvedArtworkImage(for: artworkRequest)
+            guard !Task.isCancelled else { return }
+            guard let image else {
                 EnsembleLogger.debug("[NowPlaying] Artwork unavailable for '\(track.title)'; applying generated fallback")
                 await MainActor.run {
                     self.applyFallbackArtwork(for: track, requestKey: nextArtworkRequestKey)
                 }
                 return
             }
-
-            if Task.isCancelled { return }
 
             let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in
                 image

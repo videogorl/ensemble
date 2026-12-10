@@ -1,4 +1,31 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+struct NowPlayingFontSizes: Equatable {
+    var album: CGFloat = 13
+    var title: CGFloat = 22
+    var artist: CGFloat = 17
+    var caption: CGFloat = 12
+
+    fileprivate func scaled(by scale: CGFloat) -> Self {
+        Self(album: album * scale, title: title * scale, artist: artist * scale, caption: caption * scale)
+    }
+}
+
+struct NowPlayingDynamicType: DynamicProperty {
+    @ScaledMetric(relativeTo: .footnote) private var album = NowPlayingFontSizes().album
+    @ScaledMetric(relativeTo: .title2) private var title = NowPlayingFontSizes().title
+    @ScaledMetric(relativeTo: .body) private var artist = NowPlayingFontSizes().artist
+    @ScaledMetric(relativeTo: .caption) private var caption = NowPlayingFontSizes().caption
+
+    var fontSizes: NowPlayingFontSizes {
+        NowPlayingFontSizes(album: album, title: title, artist: artist, caption: caption)
+    }
+}
 
 struct NowPlayingMetrics: Equatable {
     static let referenceColumn: CGFloat = 340
@@ -17,8 +44,15 @@ struct NowPlayingMetrics: Equatable {
     var stackHeight: CGFloat {
         min(availableHeight, max(column * Self.stackHeightRatio, column + controlsHeight + minimumGap * Self.gapCount))
     }
-    let titleRowHeight: CGFloat
-    let scrubberHeight: CGFloat
+    let fontSizes: NowPlayingFontSizes
+    let albumLineHeight: CGFloat
+    let titleLineHeight: CGFloat
+    let artistLineHeight: CGFloat
+    let captionLineHeight: CGFloat
+    var titleLineSpacing: CGFloat { 2 * scale }
+    var titleRowHeight: CGFloat { albumLineHeight + titleLineHeight + artistLineHeight + 2 * titleLineSpacing }
+    var scrubberLineSpacing: CGFloat { 6 * scale }
+    var scrubberHeight: CGFloat { max(44, waveformHeight + scrubberLineSpacing + captionLineHeight) }
     let minimumGap: CGFloat
     var gap: CGFloat {
         max(minimumGap, (stackHeight - controlsHeight - artwork) / Self.gapCount)
@@ -27,9 +61,9 @@ struct NowPlayingMetrics: Equatable {
 
     var controlsWidth: CGFloat { column + margin * 2 }
 
-    var captionSize: CGFloat { 12 * scale }
     var chipSize: CGFloat { 13 * scale }
     var chipHeight: CGFloat { 30 * scale }
+    var chipRowHeight: CGFloat { max(44, chipHeight) }
     var playGlyph: CGFloat { 40 * scale }
     var skipGlyph: CGFloat { 26 * scale }
     var auxGlyph: CGFloat { 17 * scale }
@@ -57,7 +91,7 @@ struct NowPlayingMetrics: Equatable {
         min(max(width * 0.03, 20), 40)
     }
 
-    static func wide(in size: CGSize, titleHeight: CGFloat, scrubberHeight: CGFloat) -> NowPlayingMetrics {
+    static func wide(in size: CGSize, fontSizes: NowPlayingFontSizes = .init()) -> NowPlayingMetrics {
         let outer = outerPadding(forWidth: size.width)
         let available = size.width - outer * 2
         return NowPlayingMetrics(
@@ -66,8 +100,7 @@ struct NowPlayingMetrics: Equatable {
                 available - minimumPaneWidth
             ),
             height: size.height - outer * 2,
-            titleHeight: titleHeight,
-            scrubberHeight: scrubberHeight
+            fontSizes: fontSizes
         )
     }
 
@@ -75,7 +108,7 @@ struct NowPlayingMetrics: Equatable {
         paneWidth - outerPadding(forWidth: paneWidth) * 2 >= minimumPaneWidth * 2
     }
 
-    init(paneWidth: CGFloat, height: CGFloat, titleHeight: CGFloat = 0, scrubberHeight: CGFloat = 0) {
+    init(paneWidth: CGFloat, height: CGFloat, fontSizes: NowPlayingFontSizes = .init()) {
         let margin = min(max(paneWidth * 0.085, 28), 72)
         let column = max(0, min(paneWidth - margin * 2, Self.maxColumn))
         self.margin = margin
@@ -83,11 +116,23 @@ struct NowPlayingMetrics: Equatable {
         let scale = min(max(column / Self.referenceColumn, 1), 1.3)
         self.scale = scale
         availableHeight = max(0, height)
-        titleRowHeight = titleHeight > 0 ? titleHeight : 66 * scale
-        self.scrubberHeight = scrubberHeight > 0 ? scrubberHeight : 50 * scale
+        let sizes = fontSizes.scaled(by: scale)
+        self.fontSizes = sizes
+        albumLineHeight = Self.lineHeight(sizes.album)
+        titleLineHeight = Self.lineHeight(sizes.title)
+        artistLineHeight = Self.lineHeight(sizes.artist)
+        captionLineHeight = Self.lineHeight(sizes.caption)
         minimumGap = min(24, max(12, height * 0.02))
     }
 
+    private static func lineHeight(_ size: CGFloat) -> CGFloat {
+        #if canImport(UIKit)
+        ceil(UIFont.systemFont(ofSize: size).lineHeight)
+        #elseif os(macOS)
+        let font = NSFont.systemFont(ofSize: size)
+        return ceil(font.ascender - font.descender + font.leading)
+        #endif
+    }
 }
 
 private struct NowPlayingMetricsKey: EnvironmentKey {
