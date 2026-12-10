@@ -58,7 +58,6 @@ struct NowPlayingTitleRow: View {
             }
         }
         .frame(width: m.column, alignment: .leading)
-        .frame(minHeight: m.titleRowHeight)
     }
 
     @ViewBuilder

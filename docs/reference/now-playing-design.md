@@ -17,34 +17,31 @@ it; none compute their own sizes.
 | Value | Rule |
 |---|---|
 | `margin` | 8.5% of the pane width, clamped to 28–72 pt. |
-| `column` | Pane width minus both margins, at most 520 pt. On a pane whose height limits the artwork, the column narrows to the artwork, never below 240 pt. |
-| `stackHeight` | The pane height, capped at `column × 1.95` (*tune*). A taller pane centers the stack. |
-| `artwork` | The smaller of `column` and `stackHeight` minus the title block, playback group, bar and the minimum gaps. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
+| `column` | Pane width minus both margins, at most 520 pt. The column stays the same when height limits the artwork. |
+| `stackHeight` | The pane height, capped at `column × 1.95` (*tune*). The stack aligns to the bottom, leaving spare room above it. |
+| `artwork` | The smaller of `column` and `stackHeight` minus the measured title block and scrubber, transport, bar and spacing. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
 | `scale` | `column / 340`, clamped to 1–1.3. Multiplies type, transport glyphs and the waveform height, so large panes grow their controls instead of shrinking them in a sea of space. |
-| `gap` | The space left in `stackHeight` after every element, split evenly between the groups ("space-between"), never below 12 pt. |
+| `gap` | The space left in `stackHeight` after every element, split evenly between the groups ("space-between"), with a minimum of 2% of the available height clamped to 12–24 pt. |
 
-Every element in the Controls stack spans exactly `column`: artwork, title block, transport, scrubber and bar.
-Nothing switches at a size threshold; values move continuously.
+The title block, scrubber, transport and bar span `column`. Artwork can be narrower to fit the available height.
 
 ## Regions
 
 Top to bottom, with `gap` between each group:
 
-1. **Artwork.**
-2. **Title block.** Title, artist and album.
-3. **Transport.**
-4. **Scrubber.**
-5. **Bar.**
+1. **Track identity.** Artwork and the title block.
+2. **Playback.** Scrubber above transport.
+3. **Bar.**
 
 When a drawer is open on iPhone, the artwork and title block collapse into the compact header (56 pt artwork,
-title, artist) at the top and the drawer fills the space down to the transport. The transport, scrubber and bar
+title, artist) at the top and the drawer fills the space down to the scrubber. The transport, scrubber and bar
 never move.
 
 ## Groups
 
 | Group | Members | Home |
 |---|---|---|
-| Transport | repeat · previous · play/pause · next · shuffle | Above the scrubber. Repeat and shuffle align to the column edges. |
+| Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges. |
 | Navigation | Queue (left circle), Lyrics (right circle) | Bar. The open drawer's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
 | Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips at the top of that drawer. Active chips use the accent tint. |
@@ -99,8 +96,7 @@ and use the scrubber to seek.
   completes on release, otherwise it springs back. A drag elsewhere on the bar does nothing, so it can't collide
   with the scrubber. A vertical drag down on an open drawer's chips or header, or on its list while scrolled to
   the top, closes it. Info opens from the title, from ⋯, or from a pinned Info slot.
-- **Wide (iPad landscape, Mac, external display, Duo inner display).** Wide when two panes of at least 340 pt fit
-  and the view is at least 0.8× as wide as it is tall. The Controls pane is exactly `column + 2 × margin` wide;
+- **Wide (iPad landscape, Mac, external display, Duo inner display).** Wide when two panes of at least 340 pt fit across the available width. The Controls pane is exactly `column + 2 × margin` wide;
   the detail drawer is a rounded container taking the rest and slides in from the trailing edge while the
   Controls pane moves from center to leading. The bar's Queue, Lyrics and Info controls choose the drawer;
   tapping the active one closes it. No segmented picker, no top header. The Mac keeps its in-window viewport

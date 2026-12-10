@@ -3,9 +3,7 @@ import SwiftUI
 struct NowPlayingMetrics: Equatable {
     static let referenceColumn: CGFloat = 340
     static let maxColumn: CGFloat = 520
-    static let minColumn: CGFloat = 240
     static let minimumPaneWidth: CGFloat = 340
-    static let wideAspectRatio: CGFloat = 0.8
     static let controlsPaneFraction: CGFloat = 0.46
     static let compactArtwork: CGFloat = 56
     static let titleLineSpacing: CGFloat = 2
@@ -14,18 +12,19 @@ struct NowPlayingMetrics: Equatable {
     let margin: CGFloat
     let column: CGFloat
     var artwork: CGFloat {
-        max(0, min(column, stackHeight - controlsHeight - Self.gapCount * Self.minimumGap))
+        max(0, min(column, stackHeight - controlsHeight - Self.gapCount * minimumGap))
     }
     let stackHeight: CGFloat
+    let titleRowHeight: CGFloat
+    let scrubberHeight: CGFloat
+    let minimumGap: CGFloat
     var gap: CGFloat {
-        max(Self.minimumGap, (stackHeight - controlsHeight - artwork) / Self.gapCount)
+        max(minimumGap, (stackHeight - controlsHeight - artwork) / Self.gapCount)
     }
     let scale: CGFloat
 
     var controlsWidth: CGFloat { column + margin * 2 }
 
-    var titleSize: CGFloat { 22 * scale }
-    var subtitleSize: CGFloat { 17 * scale }
     var captionSize: CGFloat { 12 * scale }
     var chipSize: CGFloat { 13 * scale }
     var chipHeight: CGFloat { 30 * scale }
@@ -43,80 +42,55 @@ struct NowPlayingMetrics: Equatable {
         0
         #endif
     }
-    var titleRowHeight: CGFloat { 78 * scale }
-    var scrubberHeight: CGFloat { waveformHeight + 22 * scale }
-    var transportHeight: CGFloat { max(64, playGlyph + 24) }
-    var heroHeight: CGFloat { artwork + gap + titleRowHeight }
+    var transportHeight: CGFloat { max(64, playGlyph) }
+    var identitySpacing: CGFloat { 10 * scale }
+    var playbackSpacing: CGFloat { 2 * scale }
+    var heroHeight: CGFloat { artwork + identitySpacing + titleRowHeight }
     var capsuleItemWidth: CGFloat { max(44, barButton - 2) }
     var capsuleSlotCapacity: Int {
         max(0, Int((column - barButton * 2 - 24) / capsuleItemWidth) - 1)
     }
 
-    private static let minimumGap: CGFloat = 12
     private static let stackHeightRatio: CGFloat = 1.95
-    private static let gapCount: CGFloat = 4
+    private static let gapCount: CGFloat = 2
 
-    private var controlsHeight: CGFloat { titleRowHeight + scrubberHeight + transportHeight + barButton }
-
-    private var fullArtworkStackHeight: CGFloat {
-        column + controlsHeight + Self.gapCount * Self.minimumGap
+    private var controlsHeight: CGFloat {
+        titleRowHeight + identitySpacing + scrubberHeight + playbackSpacing + transportHeight + barButton
     }
 
     static func outerPadding(forWidth width: CGFloat) -> CGFloat {
         min(max(width * 0.03, 20), 40)
     }
 
-    static func wide(in size: CGSize) -> NowPlayingMetrics {
+    static func wide(in size: CGSize, titleHeight: CGFloat, scrubberHeight: CGFloat) -> NowPlayingMetrics {
         let outer = outerPadding(forWidth: size.width)
         let available = size.width - outer * 2
         return NowPlayingMetrics(
             paneWidth: min(
-                max(Self.minimumPaneWidth, available * controlsPaneFraction),
-                available - Self.minimumPaneWidth
+                max(minimumPaneWidth, available * controlsPaneFraction),
+                available - minimumPaneWidth
             ),
-            height: size.height - outer * 2
+            height: size.height - outer * 2,
+            titleHeight: titleHeight,
+            scrubberHeight: scrubberHeight
         )
     }
 
-    static func isWide(_ size: CGSize) -> Bool {
-        guard size.width >= size.height * wideAspectRatio else { return false }
-        let controls = wide(in: size).controlsWidth
-        let detail = size.width - outerPadding(forWidth: size.width) * 2 - controls
-        return min(controls, detail) >= minimumPaneWidth
+    static func isWide(paneWidth: CGFloat) -> Bool {
+        paneWidth - outerPadding(forWidth: paneWidth) * 2 >= minimumPaneWidth * 2
     }
 
-    private static func scale(forColumn column: CGFloat) -> CGFloat {
-        min(max(column / referenceColumn, 1), 1.3)
-    }
-
-    private init(margin: CGFloat, column: CGFloat, height: CGFloat) {
+    init(paneWidth: CGFloat, height: CGFloat, titleHeight: CGFloat = 0, scrubberHeight: CGFloat = 0) {
+        let margin = min(max(paneWidth * 0.085, 28), 72)
+        let column = max(0, min(paneWidth - margin * 2, Self.maxColumn))
         self.margin = margin
         self.column = column
-        scale = Self.scale(forColumn: column)
+        let scale = min(max(column / Self.referenceColumn, 1), 1.3)
+        self.scale = scale
         stackHeight = min(max(0, height), column * Self.stackHeightRatio)
-    }
-
-    init(paneWidth: CGFloat, height: CGFloat) {
-        let margin = min(max(paneWidth * 0.085, 28), 72)
-        let widthColumn = max(0, min(paneWidth - margin * 2, Self.maxColumn))
-        let widest = Self(margin: margin, column: widthColumn, height: height)
-        guard widest.fullArtworkStackHeight > height else {
-            self = widest
-            return
-        }
-
-        var lower = min(Self.minColumn, widthColumn)
-        var upper = widthColumn
-        while upper - lower > 0.01 {
-            let middle = (lower + upper) / 2
-            let metrics = Self(margin: margin, column: middle, height: height)
-            if metrics.fullArtworkStackHeight <= height {
-                lower = middle
-            } else {
-                upper = middle
-            }
-        }
-        self.init(margin: margin, column: lower, height: height)
+        titleRowHeight = titleHeight > 0 ? titleHeight : 66 * scale
+        self.scrubberHeight = scrubberHeight > 0 ? scrubberHeight : 50 * scale
+        minimumGap = min(24, max(12, height * 0.02))
     }
 
 }

@@ -7,6 +7,7 @@ struct ControlsCard: View {
     let viewModel: NowPlayingViewModel
     var drawerProgress: CGFloat
     var onDismissDrawer: (() -> Void)?
+    let onTitleHeightChange: (CGFloat) -> Void
     private let playbackProjection: NowPlayingPlaybackProjection
     private let artworkProjection: NowPlayingArtworkProjection
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
@@ -21,10 +22,16 @@ struct ControlsCard: View {
 
     private enum Piece { case artwork, title }
 
-    init(viewModel: NowPlayingViewModel, drawerProgress: CGFloat = 0, onDismissDrawer: (() -> Void)? = nil) {
+    init(
+        viewModel: NowPlayingViewModel,
+        drawerProgress: CGFloat = 0,
+        onDismissDrawer: (() -> Void)? = nil,
+        onTitleHeightChange: @escaping (CGFloat) -> Void
+    ) {
         self.viewModel = viewModel
         self.drawerProgress = drawerProgress
         self.onDismissDrawer = onDismissDrawer
+        self.onTitleHeightChange = onTitleHeightChange
         self.playbackProjection = viewModel.playbackProjection
         self.artworkProjection = viewModel.artworkProjection
     }
@@ -38,7 +45,7 @@ struct ControlsCard: View {
                     .opacity(1 - drawerProgress)
                 heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
                     .opacity(drawerProgress)
-                heroTitle.offset(y: m.artwork + m.gap)
+                heroTitle.offset(y: m.artwork + m.identitySpacing)
                 compactHeader
             } else {
                 let compactSize = NowPlayingMetrics.compactArtwork
@@ -57,7 +64,7 @@ struct ControlsCard: View {
                 Color.clear
                     .frame(width: m.column, height: 0)
                     .matchedGeometryEffect(id: Piece.title, in: heroNamespace)
-                    .offset(y: (m.artwork + m.gap) * (1 - drawerProgress))
+                    .offset(y: (m.artwork + m.identitySpacing) * (1 - drawerProgress))
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 heroTitle
@@ -76,7 +83,14 @@ struct ControlsCard: View {
     }
 
     private var heroTitle: some View {
-        titleBlock.nowPlayingControlsEntrance()
+        titleBlock
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.height
+            } action: {
+                onTitleHeightChange($0)
+            }
+            .nowPlayingControlsEntrance()
             .opacity(1 - drawerProgress)
             .allowsHitTesting(drawerProgress == 0)
             .accessibilityHidden(drawerProgress > 0)
@@ -158,7 +172,7 @@ struct ControlsCard: View {
                     .foregroundColor(EnsembleDesign.Color.secondaryText)
                     .multilineTextAlignment(.center)
             }
-            .frame(width: m.column, height: m.titleRowHeight)
+            .frame(width: m.column)
         }
     }
 
@@ -183,6 +197,7 @@ struct ControlsCard: View {
 }
 struct NowPlayingControlsStack<Hero: View>: View {
     let viewModel: NowPlayingViewModel
+    let onScrubberHeightChange: (CGFloat) -> Void
     @ViewBuilder let hero: () -> Hero
     @ViewBuilder let bar: () -> NowPlayingBar
     @Environment(\.nowPlayingMetrics) private var m
@@ -191,10 +206,10 @@ struct NowPlayingControlsStack<Hero: View>: View {
         VStack(spacing: m.gap) {
             hero()
                 .frame(height: m.heroHeight)
-            NowPlayingPlaybackGroup(viewModel: viewModel)
+            NowPlayingPlaybackGroup(viewModel: viewModel, onScrubberHeightChange: onScrubberHeightChange)
             bar().nowPlayingControlsEntrance()
         }
-        .frame(width: m.column, height: m.stackHeight)
+        .frame(width: m.column, height: m.stackHeight, alignment: .bottom)
     }
 }
 #endif

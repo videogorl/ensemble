@@ -9,23 +9,26 @@ struct NowPlayingWideLayout: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
 
+    @State private var titleHeight: CGFloat = 0
+    @State private var scrubberHeight: CGFloat = 0
+
     var body: some View {
         GeometryReader { geometry in
             let outer = NowPlayingMetrics.outerPadding(forWidth: geometry.size.width)
             let available = max(0, geometry.size.width - outer * 2)
-            let m = NowPlayingMetrics.wide(in: geometry.size)
+            let m = NowPlayingMetrics.wide(in: geometry.size, titleHeight: titleHeight, scrubberHeight: scrubberHeight)
             let drawerWidth = max(0, available - m.controlsWidth)
             let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
             let progress = viewModel.drawerProgress
             let detailProgress = viewModel.drawerPull.map { CGFloat($0.progress) } ?? progress
 
             HStack(spacing: 0) {
-                NowPlayingControlsStack(viewModel: viewModel) {
-                    ControlsCard(viewModel: viewModel)
+                NowPlayingControlsStack(viewModel: viewModel, onScrubberHeightChange: { scrubberHeight = $0 }) {
+                    ControlsCard(viewModel: viewModel, onTitleHeightChange: { titleHeight = $0 })
                 } bar: {
                     NowPlayingBar(viewModel: viewModel)
                 }
-                .frame(width: m.controlsWidth)
+                .frame(width: m.controlsWidth, height: max(0, geometry.size.height - outer * 2), alignment: .bottom)
                 .modifier(
                     WideControlsPlacement(
                         progress: progress,

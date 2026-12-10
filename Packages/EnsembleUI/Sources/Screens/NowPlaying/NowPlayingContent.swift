@@ -12,7 +12,7 @@ struct NowPlayingContent: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isWide = NowPlayingMetrics.isWide(geometry.size)
+            let isWide = NowPlayingMetrics.isWide(paneWidth: geometry.size.width)
             #if os(iOS)
             let isInteractiveDismissDisabled = !isWide && viewModel.drawer != nil
             let dismissGestureMask: GestureMask =

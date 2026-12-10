@@ -7,15 +7,23 @@ struct NowPlayingCompactLayout: View {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var titleHeight: CGFloat = 0
+    @State private var scrubberHeight: CGFloat = 0
+
     var body: some View {
         GeometryReader { geometry in
-            let m = NowPlayingMetrics(paneWidth: geometry.size.width, height: geometry.size.height)
-            NowPlayingControlsStack(viewModel: viewModel) {
+            let m = NowPlayingMetrics(
+                paneWidth: geometry.size.width,
+                height: geometry.size.height,
+                titleHeight: titleHeight,
+                scrubberHeight: scrubberHeight
+            )
+            NowPlayingControlsStack(viewModel: viewModel, onScrubberHeightChange: { scrubberHeight = $0 }) {
                 hero(metrics: m)
             } bar: {
                 NowPlayingBar(viewModel: viewModel, supportsDrawerPull: true)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .environment(\.nowPlayingMetrics, m)
         }
         .onDisappear { viewModel.finishDrawerPull(open: false) }
@@ -49,7 +57,8 @@ struct NowPlayingCompactLayout: View {
             ControlsCard(
                 viewModel: viewModel,
                 drawerProgress: progress,
-                onDismissDrawer: drawerIsOpen ? dismissDrawer : nil
+                onDismissDrawer: drawerIsOpen ? dismissDrawer : nil,
+                onTitleHeightChange: { titleHeight = $0 }
             )
         }
         .frame(width: metrics.column, height: metrics.heroHeight)
