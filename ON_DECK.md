@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: the Mac mini player doesn't open Now Playing from accessibility (2026-12-10)
+
+- Evidence: on macOS build `202612101215.5715` at 1100×612, Cua Driver's AXPress on `miniPlayer.open` (twice) and
+  pixel clicks on its frame (background and foreground) left the window on Home. The control is an
+  `onTapGesture` with an `.isButton` trait and no accessibility action (`MiniPlayer.swift:321-331`), so AXPress may have
+  nothing to run. Pixel clicks failing too means the automation itself may be at fault.
+- Impact: VoiceOver and Switch Control users on the Mac may be unable to open Now Playing from the mini player.
+- Next step: with VoiceOver on, press VO-Space on the mini player. If nothing opens, make it a `Button` or add
+  `.accessibilityAction { onOpen() }`.
+
 ## Confirmed: the Now Playing scrubber can report “nan” while paused (2026-12-10)
 
 - Evidence: Device MCP on the iPhone 17 Pro simulator (iOS 27.0, Now Playing review build
