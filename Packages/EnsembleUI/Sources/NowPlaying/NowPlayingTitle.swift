@@ -10,63 +10,70 @@ struct NowPlayingTitleRow: View {
     @Environment(\.nowPlayingMetrics) private var m
     @ScaledMetric(relativeTo: .title2) private var titleBase: CGFloat = 22
     @ScaledMetric(relativeTo: .body) private var subtitleBase: CGFloat = 17
+    @ScaledMetric(relativeTo: .footnote) private var albumBase: CGFloat = 13
 
     var body: some View {
         VStack(alignment: .leading, spacing: NowPlayingMetrics.titleLineSpacing) {
-            Button(action: onShowInfo) {
+            if let album = track.albumName, !album.isEmpty {
+                line(
+                    MarqueeText(
+                        text: album,
+                        font: .system(size: albumBase * m.scale),
+                        color: EnsembleDesign.Color.primaryText.opacity(
+                            EnsembleScaffold.NowPlaying.supportingTextOpacity),
+                        fontWeight: .medium
+                    ),
+                    text: album,
+                    hint: "Opens album",
+                    action: NavigationCoordinator.Destination.album(for: track).map { album in { onOpen(album) } }
+                )
+            }
+
+            line(
                 MarqueeText(
                     text: track.title,
                     font: .system(size: titleBase * m.scale),
                     color: EnsembleDesign.Color.primaryText,
                     fontWeight: .bold
-                )
-                .frame(minHeight: m.titleTargetHeight)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(track.title)
-            .accessibilityHint("Shows track info")
+                ),
+                text: track.title,
+                hint: "Shows track info",
+                action: onShowInfo
+            )
 
             if let artist = track.artistName, !artist.isEmpty {
-                subtitleLine(
+                line(
+                    MarqueeText(
+                        text: artist,
+                        font: .system(size: subtitleBase * m.scale),
+                        color: EnsembleDesign.Color.primaryText.opacity(
+                            EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+                    ),
                     text: artist,
-                    destination: track.artistRatingKey.map {
-                        .artist(id: $0, sourceKey: track.sourceCompositeKey)
-                    },
-                    hint: "Opens artist"
-                )
-            }
-
-            if let album = track.albumName, !album.isEmpty {
-                subtitleLine(
-                    text: album,
-                    destination: NavigationCoordinator.Destination.album(for: track),
-                    hint: "Opens album"
+                    hint: "Opens artist",
+                    action: track.artistRatingKey.map { id in
+                        { onOpen(.artist(id: id, sourceKey: track.sourceCompositeKey)) }
+                    }
                 )
             }
         }
-        .frame(width: m.column, height: m.titleRowHeight, alignment: .leading)
+        .frame(width: m.column, alignment: .leading)
+        .frame(minHeight: m.titleRowHeight)
     }
 
     @ViewBuilder
-    private func subtitleLine(
+    private func line(
+        _ marquee: MarqueeText,
         text: String,
-        destination: NavigationCoordinator.Destination?,
-        hint: LocalizedStringKey
+        hint: LocalizedStringKey,
+        action: (() -> Void)?
     ) -> some View {
-        let marquee = MarqueeText(
-            text: text,
-            font: .system(size: subtitleBase * m.scale),
-            color: EnsembleDesign.Color.primaryText.opacity(
-                EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-        )
-        if let destination {
-            Button {
-                onOpen(destination)
-            } label: {
+        if let action {
+            Button(action: action) {
                 marquee
-                    .frame(minHeight: m.titleTargetHeight)
+                    .padding(.vertical, m.titleHitSlop)
                     .contentShape(Rectangle())
+                    .padding(.vertical, -m.titleHitSlop)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(text)

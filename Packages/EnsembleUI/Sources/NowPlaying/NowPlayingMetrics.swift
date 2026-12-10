@@ -36,14 +36,14 @@ struct NowPlayingMetrics: Equatable {
     var barGlyph: CGFloat { 18 * min(scale, 1.15) }
     var waveformHeight: CGFloat { 28 * scale }
 
-    var titleTargetHeight: CGFloat {
+    var titleHitSlop: CGFloat {
         #if os(iOS)
-        44
+        10
         #else
         0
         #endif
     }
-    var titleRowHeight: CGFloat { max(82 * scale, titleTargetHeight * 3 + Self.titleLineSpacing * 2) }
+    var titleRowHeight: CGFloat { 78 * scale }
     var scrubberHeight: CGFloat { waveformHeight + 22 * scale }
     var transportHeight: CGFloat { max(64, playGlyph + 24) }
     var heroHeight: CGFloat { artwork + gap + titleRowHeight }

@@ -348,6 +348,7 @@ public enum EnsembleScaffold {
         public static let secondaryControlsStackSpacing = EnsembleDesign.Spacing.sm
         public static let scrubIndicatorSpacing = EnsembleDesign.Spacing.xs
         public static let inactiveControlOpacity = 0.7
+        public static let supportingTextOpacity = 0.5
         public static let unavailableControlOpacity = 0.4
         public static let backgroundDarkOverlayOpacity = 0.45
         public static let backgroundLightOverlayOpacity = 0.38
