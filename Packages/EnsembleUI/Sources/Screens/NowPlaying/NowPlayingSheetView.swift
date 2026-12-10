@@ -20,7 +20,7 @@ public struct NowPlayingSheetView: View {
                 activeContentMaxWidth: nowPlayingSheetAuroraActiveContentMaxWidth,
                 forceDarkPresentation: false
             )
-            .opacity(motion?.isVisible == false ? 0 : 1)
+            .opacity(motion?.surfaceOpacity ?? 1)
 
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
         }
@@ -46,6 +46,11 @@ enum NowPlayingCoverSpace: Hashable {
 struct NowPlayingPresentationMotion {
     let source: CGRect?
     let isVisible: Bool
+    let surfaceTravel: CGFloat
+
+    var surfaceOpacity: Double {
+        isVisible || surfaceTravel > 0 ? 1 : 0
+    }
 }
 
 extension EnvironmentValues {
@@ -60,13 +65,11 @@ extension View {
 
 private struct NowPlayingPresentationControls: ViewModifier {
     @Environment(\.nowPlayingPresentationMotion) private var motion
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         let isHidden = motion?.isVisible == false
         content
-            .opacity(isHidden ? 0 : 1)
-            .offset(y: isHidden && !reduceMotion ? 12 : 0)
+            .opacity(motion?.surfaceOpacity ?? 1)
             .allowsHitTesting(!isHidden)
             .accessibilityHidden(isHidden)
     }
@@ -76,123 +79,176 @@ private struct NowPlayingPresentationControls: ViewModifier {
 @MainActor @Observable
 final class NowPlayingArtworkHandoff {
     var miniFrame: CGRect?
-    var sourceFrame: CGRect?
+    var openingFrame: CGRect?
     var isAttached = false
 }
 
+struct NowPlayingCoverDrag {
+    let offset: Binding<CGFloat>
+    let isRequested: Binding<Bool>
+    let releaseVelocity: Binding<CGFloat>
+}
+
 extension EnvironmentValues {
-    @Entry var nowPlayingCoverDrag: Binding<CGFloat>? = nil
+    @Entry var nowPlayingCoverDrag: NowPlayingCoverDrag? = nil
 }
 
 struct NowPlayingCover: View {
+    private enum Phase: Equatable {
+        case waiting
+        case visible(UUID)
+        case closing(UUID, source: CGRect?, slides: Bool)
+    }
+
     let viewModel: NowPlayingViewModel
     @Binding var isRequested: Bool
     let artworkHandoff: NowPlayingArtworkHandoff
+    let hasMiniPlayer: Bool
     let requestDismissal: () -> Void
     let didOpen: () -> Void
     let didClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isVisible = false
+    @State private var phase = Phase.waiting
     @State private var dragOffset: CGFloat = 0
+    @State private var releaseVelocity: CGFloat = 0
+
+    private var isVisible: Bool {
+        if case .visible = phase { return true }
+        return false
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let origin = geometry.frame(in: .global).origin
-            let source = reduceMotion ? nil : artworkHandoff.sourceFrame?.offsetBy(dx: -origin.x, dy: -origin.y)
-            let drag = reduceMotion ? 0 : dragOffset
+            let travel = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
+            let source = transitionSource?.offsetBy(dx: -origin.x, dy: -origin.y)
+            let surfaceTravel = slidesWhenHidden ? travel : 0
 
             NowPlayingSheetView(viewModel: viewModel, dismissAction: requestDismissal)
                 .coordinateSpace(name: NowPlayingCoverSpace.presentation)
                 .environment(
-                    \.nowPlayingPresentationMotion, NowPlayingPresentationMotion(source: source, isVisible: isVisible)
+                    \.nowPlayingPresentationMotion,
+                    NowPlayingPresentationMotion(source: source, isVisible: isVisible, surfaceTravel: surfaceTravel)
                 )
-                .environment(\.nowPlayingCoverDrag, $dragOffset)
-                .scaleEffect(1 - min(0.16, drag / max(1, geometry.size.height)), anchor: .top)
-                .offset(y: drag)
+                .environment(
+                    \.nowPlayingCoverDrag,
+                    NowPlayingCoverDrag(
+                        offset: $dragOffset, isRequested: $isRequested, releaseVelocity: $releaseVelocity)
+                )
+                .offset(y: isVisible ? (reduceMotion ? 0 : dragOffset) : surfaceTravel)
+                .onChange(of: isRequested, initial: true) {
+                    if isRequested {
+                        if case .closing = phase { open() }
+                    } else if isVisible {
+                        close(travel: travel)
+                    } else if phase == .waiting {
+                        didClose()
+                    }
+                }
         }
         .presentationBackground(.clear)
         .interactiveDismissDisabled()
         .background {
-            if isRequested && !isVisible {
+            if isRequested && phase == .waiting {
                 TimelineView(.animation) { timeline in
                     Color.clear
                         .onChange(of: timeline.date) { open() }
                 }
             }
         }
-        .onChange(of: isRequested) {
-            guard !isRequested else { return }
-            guard isVisible else {
-                didClose()
-                return
-            }
-            withAnimation(
-                reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.36),
-                completionCriteria: .removed
-            ) {
-                isVisible = false
-                dragOffset = 0
-            } completion: {
-                didClose()
-            }
+    }
+
+    private var transitionSource: CGRect? {
+        guard !reduceMotion else { return nil }
+        switch phase {
+        case .waiting: return artworkHandoff.openingFrame ?? artworkHandoff.miniFrame
+        case let .closing(_, source, _): return source
+        case .visible: return nil
+        }
+    }
+
+    private var slidesWhenHidden: Bool {
+        guard !reduceMotion else { return false }
+        if case let .closing(_, _, slides) = phase { return slides }
+        return hasMiniPlayer || transitionSource != nil
+    }
+
+    private func presentationSpring(initialVelocity: Double = 0) -> Animation {
+        reduceMotion
+            ? .easeInOut(duration: 0.2)
+            : .interpolatingSpring(duration: 0.34, bounce: 0, initialVelocity: initialVelocity)
+    }
+
+    private func close(travel: CGFloat) {
+        let source = artworkHandoff.miniFrame
+        let closing = Phase.closing(UUID(), source: source, slides: source != nil || dragOffset > 0)
+        let velocity = Double(min(8, releaseVelocity / max(1, travel - dragOffset)))
+        withAnimation(presentationSpring(initialVelocity: velocity), completionCriteria: .removed) {
+            phase = closing
+            dragOffset = 0
+            releaseVelocity = 0
+        } completion: {
+            if phase == closing && !isRequested { didClose() }
         }
     }
 
     private func open() {
         guard isRequested, !isVisible else { return }
+        let opening = Phase.visible(UUID())
         artworkHandoff.isAttached = true
-        withAnimation(
-            reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.52, bounce: 0.1),
-            completionCriteria: .logicallyComplete
-        ) {
-            isVisible = true
+        withAnimation(presentationSpring(), completionCriteria: .logicallyComplete) {
+            phase = opening
         } completion: {
-            if isRequested { didOpen() }
+            if phase == opening && isRequested { didOpen() }
         }
     }
 }
 
 struct NowPlayingDismissDrag: ViewModifier {
     let enabled: Bool
-    var includesTap = false
+    var tap: (() -> Void)?
     let dismiss: () -> Void
-    @Environment(\.nowPlayingCoverDrag) private var offset
+    @Environment(\.nowPlayingCoverDrag) private var coverDrag
+    @Environment(\.nowPlayingPresentationMotion) private var motion
     @GestureState private var isDragging = false
-    @State private var isDismissing = false
+
+    private var canDrag: Bool {
+        enabled && motion?.isVisible == true && coverDrag?.isRequested.wrappedValue == true
+    }
 
     func body(content: Content) -> some View {
         gestureTarget(content)
             .onChange(of: isDragging) {
-                guard !isDragging, !isDismissing, let offset, offset.wrappedValue > 0 else { return }
+                guard !isDragging, canDrag, let offset = coverDrag?.offset, offset.wrappedValue > 0 else { return }
                 withAnimation(.spring(duration: 0.3, bounce: 0.1)) { offset.wrappedValue = 0 }
             }
     }
 
     @ViewBuilder
     private func gestureTarget(_ content: Content) -> some View {
-        if includesTap {
+        if let tap {
             content
-                .gesture(drag.exclusively(before: TapGesture().onEnded { dismiss() }))
+                .gesture(drag.exclusively(before: TapGesture().onEnded { tap() }))
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction { dismiss() }
+                .accessibilityAction { tap() }
         } else {
-            content.simultaneousGesture(drag, including: enabled ? .all : .subviews)
+            content.simultaneousGesture(drag, including: canDrag ? .all : .subviews)
         }
     }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($isDragging) { _, active, _ in active = true }
             .onChanged { value in
-                guard enabled, !isDismissing else { return }
-                offset?.wrappedValue = max(0, value.translation.height - abs(value.translation.width))
+                guard canDrag else { return }
+                coverDrag?.offset.wrappedValue = max(0, value.translation.height)
             }
             .onEnded { value in
-                guard enabled else { return }
+                guard canDrag else { return }
                 let downward = value.translation.height - abs(value.translation.width)
                 guard downward >= 72 || (downward >= 24 && value.predictedEndTranslation.height >= 140) else { return }
-                isDismissing = true
+                coverDrag?.releaseVelocity.wrappedValue = max(0, value.velocity.height)
                 dismiss()
             }
     }

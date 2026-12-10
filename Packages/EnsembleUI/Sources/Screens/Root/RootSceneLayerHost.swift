@@ -18,8 +18,6 @@ struct RootSceneLayerHost<Content: View>: View {
     let isSoftwareKeyboardVisible: Bool
     let sidebarChromeRegistration: RootSidebarChromeRegistration
     let supportsViewportNowPlayingPresentation: Bool
-    let namespace: Namespace.ID
-    let animationID: String
     let presentNowPlaying: () -> Void
     let dismissNowPlaying: () -> Void
     let onCoverAppear: () -> Void
@@ -29,6 +27,7 @@ struct RootSceneLayerHost<Content: View>: View {
     @State private var sidebarChromeRootSize: CGSize = .zero
     #if os(iOS)
     @State private var coverPresented = false
+    @State private var isClosingCover = false
     @State private var artworkHandoff = NowPlayingArtworkHandoff()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
@@ -43,8 +42,6 @@ struct RootSceneLayerHost<Content: View>: View {
         isSoftwareKeyboardVisible: Bool,
         sidebarChromeRegistration: RootSidebarChromeRegistration = .absent,
         supportsViewportNowPlayingPresentation: Bool,
-        namespace: Namespace.ID,
-        animationID: String,
         presentNowPlaying: @escaping () -> Void,
         dismissNowPlaying: @escaping () -> Void,
         onCoverAppear: @escaping () -> Void,
@@ -60,8 +57,6 @@ struct RootSceneLayerHost<Content: View>: View {
         self.isSoftwareKeyboardVisible = isSoftwareKeyboardVisible
         self.sidebarChromeRegistration = sidebarChromeRegistration
         self.supportsViewportNowPlayingPresentation = supportsViewportNowPlayingPresentation
-        self.namespace = namespace
-        self.animationID = animationID
         self.presentNowPlaying = presentNowPlaying
         self.dismissNowPlaying = dismissNowPlaying
         self.onCoverAppear = onCoverAppear
@@ -118,20 +113,24 @@ struct RootSceneLayerHost<Content: View>: View {
                     rootMiniPlayerLayer(layout: layout)
                 }
                 #if os(iOS)
-                .fullScreenCover(isPresented: $coverPresented, onDismiss: onCoverDismiss) {
+                .onChange(of: RootMiniPlayerOverlay.width(in: layout) > 0) { _, showsMiniPlayer in
+                    if !showsMiniPlayer { artworkHandoff.miniFrame = nil }
+                }
+                .fullScreenCover(isPresented: $coverPresented, onDismiss: coverDidDismiss) {
                     NowPlayingCover(
                         viewModel: nowPlayingVM,
                         isRequested: $isNowPlayingPresented,
                         artworkHandoff: artworkHandoff,
+                        hasMiniPlayer: RootMiniPlayerOverlay.width(in: layout) > 0,
                         requestDismissal: dismissNowPlaying,
                         didOpen: onCoverAppear,
-                        didClose: { setCoverPresented(false) }
+                        didClose: closeCover
                     )
                     .accentColor(accentColor)
                     .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
                 }
                 .onChange(of: isNowPlayingPresented, initial: true) {
-                    if isNowPlayingPresented { setCoverPresented(true) }
+                    if isNowPlayingPresented && !coverPresented && !isClosingCover { presentCover() }
                 }
                 #endif
             }
@@ -203,15 +202,13 @@ struct RootSceneLayerHost<Content: View>: View {
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
                 accentColor: accentColor,
-                namespace: namespace,
-                animationID: animationID,
                 surfaceStyle: miniPlayerSurfaceStyle,
                 presentNowPlaying: openFromMiniPlayer
             )
             #if os(iOS)
             .environment(
                 \.miniPlayerArtworkHidden,
-                artworkHandoff.isAttached && artworkHandoff.sourceFrame != nil && !reduceMotion
+                artworkHandoff.isAttached && artworkHandoff.miniFrame != nil && !reduceMotion
             )
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
             #endif
@@ -221,21 +218,40 @@ struct RootSceneLayerHost<Content: View>: View {
 
     private func openFromMiniPlayer() {
         #if os(iOS)
-        artworkHandoff.sourceFrame = artworkHandoff.miniFrame
+        if !coverPresented { artworkHandoff.openingFrame = artworkHandoff.miniFrame }
         #endif
         presentNowPlaying()
     }
 
     #if os(iOS)
+    private func presentCover() {
+        setCoverPresented(true)
+    }
+
+    private func closeCover() {
+        guard !isNowPlayingPresented else { return }
+        isClosingCover = true
+        setCoverPresented(false)
+    }
+
+    private func coverDidDismiss() {
+        let reopen = isClosingCover && isNowPlayingPresented
+        isClosingCover = false
+        artworkHandoff.isAttached = false
+        artworkHandoff.openingFrame = nil
+        if reopen {
+            presentCover()
+        } else {
+            isNowPlayingPresented = false
+            onCoverDismiss()
+        }
+    }
+
     private func setCoverPresented(_ presented: Bool) {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             coverPresented = presented
-            if !presented {
-                artworkHandoff.isAttached = false
-                artworkHandoff.sourceFrame = nil
-            }
         }
     }
     #endif

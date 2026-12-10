@@ -7,6 +7,9 @@ struct NowPlayingTitleRow: View {
     let track: Track
     let onOpen: (NavigationCoordinator.Destination) -> Void
     @Environment(\.nowPlayingMetrics) private var m
+    #if os(iOS)
+    @Environment(\.nowPlayingCoverDrag) private var coverDrag
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: m.titleLineSpacing) {
@@ -19,7 +22,7 @@ struct NowPlayingTitleRow: View {
                     ),
                     label: Text("Album, \(album)"),
                     height: m.albumLineHeight,
-                    hitAlignment: .bottom,
+                    hitAlignment: .bottomLeading,
                     sortPriority: 1,
                     hint: "Opens album",
                     action: NavigationCoordinator.Destination.album(for: track).map { album in { onOpen(album) } }
@@ -49,7 +52,7 @@ struct NowPlayingTitleRow: View {
                     ),
                     label: Text(verbatim: artist),
                     height: m.artistLineHeight,
-                    hitAlignment: .top,
+                    hitAlignment: .topLeading,
                     sortPriority: 2,
                     hint: "Opens artist",
                     action: track.artistRatingKey.map { id in
@@ -69,33 +72,49 @@ struct NowPlayingTitleRow: View {
         _ marquee: MarqueeText,
         label: Text,
         height: CGFloat,
-        hitAlignment: VerticalAlignment,
+        hitAlignment: Alignment,
         sortPriority: Double,
         hint: LocalizedStringKey,
         action: (() -> Void)?
     ) -> some View {
         if let action {
             #if os(iOS)
-            let extraHeight = max(0, 44 - height)
-            let top = hitAlignment == .bottom ? extraHeight : 0
-            let bottom = extraHeight - top
-            #endif
+            let hitHeight = max(44, height)
+            let bounds = CGRect(x: 0, y: 0, width: m.column, height: hitHeight)
+            marquee
+                .frame(height: height)
+                .accessibilityHidden(true)
+                .overlay(alignment: hitAlignment) {
+                    Color.clear
+                        .frame(width: m.column, height: hitHeight)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 10).exclusively(
+                                before: SpatialTapGesture().onEnded { value in
+                                    guard bounds.contains(value.location),
+                                        (coverDrag?.offset.wrappedValue ?? 0) == 0
+                                    else { return }
+                                    action()
+                                }
+                            )
+                        )
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(label)
+                        .accessibilitySortPriority(sortPriority)
+                        .accessibilityHint(hint)
+                        .accessibilityAction { action() }
+                }
+            #else
             Button(action: action) {
                 marquee
                     .frame(height: height)
-                    #if os(iOS)
-                .padding(.top, top)
-                .padding(.bottom, bottom)
-                    #endif
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .accessibilitySortPriority(sortPriority)
             .accessibilityHint(hint)
-            #if os(iOS)
-            .padding(.top, -top)
-            .padding(.bottom, -bottom)
             #endif
         } else {
             marquee

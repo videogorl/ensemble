@@ -33,6 +33,10 @@ verified until they run there.
   when a signed-in test account is available.
 - iPad: Open the Queue in portrait and landscape. Check that the drawer fits beside the controls when there is
   room for both panes, and that the bottom bar stays visible when the window height is reduced.
+- On the Now Playing transition hardening build, pull beyond the dismiss threshold and release. The sheet
+  should keep moving down from the release point as the artwork returns to the mini player. Repeat with a
+  short pull and check that the sheet springs back. On a Plex track playing from a playlist, open More
+  Actions and check that Share and Add to Recent Playlist are visible alongside Remove from Playlist.
 
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 

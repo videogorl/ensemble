@@ -27,11 +27,7 @@ public struct MiniPlayer: View {
     private let waveformColor: Color
     private let horizontalPadding: CGFloat
     private let surfaceStyle: SurfaceStyle
-    private let usesGlassEffectIdentity: Bool
     private let pillCornerRadius: CGFloat = EnsembleScaffold.MiniPlayer.cornerRadius
-
-    private let namespace: Namespace.ID?
-    private let animationID: String?
 
     public init(
         viewModel: NowPlayingViewModel,
@@ -40,9 +36,6 @@ public struct MiniPlayer: View {
         waveformColor: Color = .primary,
         horizontalPadding: CGFloat? = nil,
         surfaceStyle: SurfaceStyle = .automatic,
-        usesGlassEffectIdentity: Bool = true,
-        namespace: Namespace.ID? = nil,
-        animationID: String? = nil,
         onTap: @escaping () -> Void
     ) {
         self.viewModel = viewModel
@@ -55,9 +48,6 @@ public struct MiniPlayer: View {
                 : EnsembleScaffold.MiniPlayer.inlineHorizontalPadding
         )
         self.surfaceStyle = surfaceStyle
-        self.usesGlassEffectIdentity = usesGlassEffectIdentity
-        self.namespace = namespace
-        self.animationID = animationID
         self.onTap = onTap
     }
 
@@ -73,7 +63,11 @@ public struct MiniPlayer: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
-        .onTapGesture(perform: onTap)
+        .background {
+            Color.clear
+                .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
+                .onTapGesture(perform: onTap)
+        }
         .modifier(
             MiniPlayerSwipeModifier(
                 animation: .spring(),
@@ -136,19 +130,10 @@ public struct MiniPlayer: View {
     @available(iOS 26, macOS 26, *)
     @ViewBuilder
     private var liquidGlassPillContent: some View {
-        let glassContent = pillContent
+        pillContent
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
             .glassEffect(in: .rect(cornerRadius: pillCornerRadius))
-
-        if usesGlassEffectIdentity {
-            glassContent
-                .ifLet(namespace, animationID) { view, ns, id in
-                    view.glassEffectID("mini-player-glass-\(id)", in: ns)
-                }
-        } else {
-            glassContent
-        }
     }
 
     private var stableMaterialPillContent: some View {
@@ -168,8 +153,6 @@ public struct MiniPlayer: View {
             viewModel: viewModel,
             showsWaveform: showsWaveform,
             waveformColor: waveformColor,
-            namespace: namespace,
-            animationID: animationID,
             onOpen: onTap
         )
     }
@@ -187,8 +170,6 @@ private struct MiniPlayerTrackInfo: View {
     let viewModel: NowPlayingViewModel
     let showsWaveform: Bool
     let waveformColor: Color
-    let namespace: Namespace.ID?
-    let animationID: String?
     let onOpen: () -> Void
 
     @State private var dragOffset: CGFloat = 0
@@ -218,7 +199,7 @@ private struct MiniPlayerTrackInfo: View {
             } else {
                 // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                    emptyTrackInfoLane
+                    openNowPlayingButton { emptyTrackInfoLane }
 
                     Spacer()
 
@@ -321,6 +302,7 @@ private struct MiniPlayerTrackInfo: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Show Now Playing")
+            .accessibilityAction { onOpen() }
             .accessibilityIdentifier("miniPlayer.open")
     }
 
@@ -332,9 +314,7 @@ private struct MiniPlayerTrackInfo: View {
         #if os(iOS)
         return artwork.modifier(MiniPlayerArtworkSource())
         #else
-        return artwork.ifLet(namespace, animationID) { view, ns, id in
-            view.matchedGeometryEffect(id: id, in: ns, isSource: true)
-        }
+        return artwork
         #endif
     }
 
@@ -502,7 +482,7 @@ private struct MiniPlayerControls: View {
 #if os(iOS)
 extension EnvironmentValues {
     @Entry var miniPlayerArtworkHidden = false
-    @Entry var miniPlayerArtworkFrameChanged: ((CGRect) -> Void)? = nil
+    @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
 }
 
 private struct MiniPlayerArtworkSource: ViewModifier {
@@ -515,7 +495,7 @@ private struct MiniPlayerArtworkSource: ViewModifier {
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: { frame in
-                if !frame.isEmpty { frameChanged?(frame) }
+                frameChanged?(frame.isEmpty ? nil : frame)
             }
     }
 }

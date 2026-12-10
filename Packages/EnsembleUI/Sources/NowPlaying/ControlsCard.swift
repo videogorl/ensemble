@@ -102,13 +102,14 @@ struct ControlsCard: View {
                         .scaleEffect(appearanceScale / scale)
                         .offset(
                             x: startingFrame.map { $0.midX - target.midX } ?? x,
-                            y: startingFrame.map { $0.midY - target.midY } ?? 0
+                            y: startingFrame.map { $0.midY - target.midY - (presentationMotion?.surfaceTravel ?? 0) }
+                                ?? 0
                         )
                         .opacity(source == nil && presentationMotion?.isVisible == false ? 0 : 1)
                 }
             }
-            .allowsHitTesting(compactness == 0 && drawerProgress == 0)
-            .accessibilityHidden(compactness > 0 || drawerProgress > 0)
+            .allowsHitTesting(compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false)
+            .accessibilityHidden(compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
     }
 
     private var artworkScale: CGFloat {

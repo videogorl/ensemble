@@ -5,6 +5,7 @@ import SwiftUI
 
 struct NowPlayingWideLayout: View {
     let viewModel: NowPlayingViewModel
+    var dismissNowPlaying: (() -> Void)? = nil
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -24,6 +25,10 @@ struct NowPlayingWideLayout: View {
             HStack(spacing: 0) {
                 NowPlayingControlsStack(viewModel: viewModel) {
                     ControlsCard(viewModel: viewModel)
+                        #if os(iOS)
+                    .modifier(
+                        NowPlayingDismissDrag(enabled: dismissNowPlaying != nil, dismiss: { dismissNowPlaying?() }))
+                        #endif
                 } bar: {
                     NowPlayingBar(viewModel: viewModel)
                 }
@@ -46,11 +51,12 @@ struct NowPlayingWideLayout: View {
                     }
                 }
                 .frame(width: drawerWidth)
+                .clipped()
                 .allowsHitTesting(viewModel.drawerPull == nil)
                 .accessibilityHidden(viewModel.drawerPull != nil)
+                .nowPlayingPresentationControls()
             }
             .frame(width: available, height: max(0, geometry.size.height - outer * 2))
-            .clipped()
             .padding(outer)
             .environment(\.nowPlayingMetrics, m)
         }

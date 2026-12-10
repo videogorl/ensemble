@@ -357,8 +357,6 @@ public enum EnsembleScaffold {
         public static let routePickerSize: CGFloat = 24
         public static let loadingIndicatorScale: CGFloat = 1.5
         public static let emptyIconSize: CGFloat = 48
-        public static let emptyArtworkFillOpacity = 0.05
-        public static let emptyArtworkIconOpacity = 0.35
         public static let emptyVerticalPadding = TrackListLayoutMetrics.detailHorizontalPadding
         public static let emptyTextSpacing = TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs
         public static let statusDotSize = EnsembleDesign.Spacing.sm

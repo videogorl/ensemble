@@ -256,37 +256,38 @@ struct NowPlayingBar: View {
     private var overflowMenu: some View {
         Menu {
             ForEach(NowPlayingSecondaryMenuSection.allCases) { section in
-                let actions = section.actions(folded: foldedActions).filter { $0 != .favorite && isAvailable($0) }
-                Section {
-                    if section == .primary,
-                        let track = playbackProjection.currentTrack,
-                        let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
-                    {
-                        MediaRatingMenuRow(control: rating)
-                    }
-                    if section == .share {
-                        if !actions.isEmpty {
-                            Menu {
-                                ForEach(actions) { overflowRow($0) }
-                            } label: {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                    } else {
+                let actions = section.actions(folded: foldedActions)
+                if section == .share {
+                    Menu {
                         ForEach(actions) { overflowRow($0) }
+                    } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
                     }
-                    if section == .playlistsAndQueue {
-                        if let (origin, remove) = viewModel.currentPlaylistRemoval {
-                            Button(role: .destructive, action: remove) {
-                                MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
+                } else {
+                    Section {
+                        ForEach(actions) { action in
+                            if action == .favorite,
+                                let track = playbackProjection.currentTrack,
+                                let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
+                            {
+                                MediaRatingMenuRow(control: rating)
+                            } else {
+                                overflowRow(action)
                             }
-                            .accessibilityIdentifier("menu.removeFromPlaylist")
                         }
-                        NowPlayingQueueMenuItems(
-                            viewModel: viewModel,
-                            showsClear: viewModel.drawer == .queue,
-                            playlistRequest: $playlistActionRequest
-                        )
+                        if section == .playlistsAndQueue {
+                            if let (origin, remove) = viewModel.currentPlaylistRemoval {
+                                Button(role: .destructive, action: remove) {
+                                    MediaActionLabel(kind: .removeFromPlaylist(named: origin.title))
+                                }
+                                .accessibilityIdentifier("menu.removeFromPlaylist")
+                            }
+                            NowPlayingQueueMenuItems(
+                                viewModel: viewModel,
+                                showsClear: viewModel.drawer == .queue,
+                                playlistRequest: $playlistActionRequest
+                            )
+                        }
                     }
                 }
             }
@@ -303,28 +304,27 @@ struct NowPlayingBar: View {
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
     }
 
-    @ViewBuilder
     private func overflowRow(_ action: NowPlayingSecondaryAction) -> some View {
-        if action == .visualizer {
-            Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
-                menuLabel(action)
-            }
-        } else {
-            Button {
-                perform(action)
-            } label: {
-                menuLabel(action)
+        Group {
+            if action == .visualizer {
+                Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
+                    menuLabel(action)
+                }
+            } else {
+                Button {
+                    perform(action)
+                } label: {
+                    menuLabel(action)
+                }
             }
         }
+        .disabled(!isAvailable(action))
     }
 
     @ViewBuilder
     private func menuLabel(_ action: NowPlayingSecondaryAction) -> some View {
         switch action {
         case .airPlay: Label("AirPlay…", systemImage: action.systemImage)
-        case .favorite:
-            MediaActionLabel(
-                kind: .favorite(isFavorited: ratingProjection.currentRating != .unrated, usesFilledIcon: false))
         case .addToPlaylist: MediaActionLabel(kind: .addToPlaylist)
         case .addToRecentPlaylist:
             Label(
@@ -336,7 +336,7 @@ struct NowPlayingBar: View {
         case .shareEnsembleLink: Label("Ensemble Link", systemImage: action.systemImage)
         case .shareLink: Label("Streaming Link", systemImage: action.systemImage)
         case .shareAudioFile: Label("Audio File", systemImage: action.systemImage)
-        case .visualizer, .info, .customize: Label(action.title, systemImage: action.systemImage)
+        default: Label(action.title, systemImage: action.systemImage)
         }
     }
 

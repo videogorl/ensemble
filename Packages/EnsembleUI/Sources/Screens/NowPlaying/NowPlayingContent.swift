@@ -14,7 +14,7 @@ struct NowPlayingContent: View {
             let isWide = NowPlayingMetrics.isWide(paneWidth: geometry.size.width)
             ZStack(alignment: .topTrailing) {
                 if isWide {
-                    NowPlayingWideLayout(viewModel: viewModel)
+                    NowPlayingWideLayout(viewModel: viewModel, dismissNowPlaying: close)
                 } else {
                     VStack(spacing: 0) {
                         dismissPill
@@ -23,9 +23,6 @@ struct NowPlayingContent: View {
                 }
                 if showsCloseButton(isWide: isWide) {
                     closeButton
-                        #if os(iOS)
-                    .modifier(NowPlayingDismissDrag(enabled: true, dismiss: close))
-                        #endif
                 }
             }
 
@@ -54,24 +51,41 @@ struct NowPlayingContent: View {
             )
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
-            .modifier(NowPlayingDismissDrag(enabled: viewModel.drawer == nil, includesTap: true, dismiss: close))
+            .modifier(NowPlayingDismissDrag(enabled: viewModel.drawer == nil, tap: close, dismiss: close))
             .accessibilityLabel("Close Now Playing")
             .nowPlayingPresentationControls()
         #endif
     }
 
     private var closeButton: some View {
-        Button(action: close) {
-            Image(systemName: EnsembleDesign.Icon.closeCircle)
-                .font(.system(size: EnsembleDesign.Spacing.xl))
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .frame(minWidth: 44, minHeight: 44)
+        let button = Button(action: close) { closeIcon }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+
+        return Group {
+            #if os(iOS)
+            button
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .overlay {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .modifier(NowPlayingDismissDrag(enabled: true, tap: close, dismiss: close))
+                        .accessibilityLabel("Close Now Playing")
+                }
+            #else
+            button.accessibilityLabel("Close Now Playing")
+            #endif
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Close Now Playing")
         .nowPlayingPresentationControls()
-        .keyboardShortcut(.cancelAction)
         .padding(8)
+    }
+
+    private var closeIcon: some View {
+        Image(systemName: EnsembleDesign.Icon.closeCircle)
+            .font(.system(size: EnsembleDesign.Spacing.xl))
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
+            .frame(minWidth: 44, minHeight: 44)
     }
 
     private func close() {

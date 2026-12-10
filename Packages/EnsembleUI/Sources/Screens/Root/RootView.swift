@@ -34,8 +34,6 @@ public struct RootView: View {
     @State private var hasAppliedAutomationNetworkState = false
     @State private var hasAppliedAutomationLaunchRoute = false
     @State private var hasAppliedAutomationPlaylistRefresh = false
-    @Namespace private var playerNamespace
-    private let artworkAnimationID = "nowPlayingArtwork"
 
     private var showsRootAurora: Bool {
         #if os(iOS)
@@ -69,8 +67,6 @@ public struct RootView: View {
             isSoftwareKeyboardVisible: isSoftwareKeyboardVisible,
             sidebarChromeRegistration: rootSidebarChromeRegistration,
             supportsViewportNowPlayingPresentation: supportsViewportNowPlayingPresentation,
-            namespace: playerNamespace,
-            animationID: artworkAnimationID,
             presentNowPlaying: presentNowPlayingFromMiniPlayer,
             dismissNowPlaying: dismissNowPlaying,
             onCoverAppear: {

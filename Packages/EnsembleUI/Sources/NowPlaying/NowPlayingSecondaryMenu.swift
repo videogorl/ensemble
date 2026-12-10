@@ -1,7 +1,7 @@
 import EnsembleCore
 
 enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
-    case customize, folded, playlistsAndQueue, primary, navigation, share, recentPlaylist, visualizer
+    case customize, folded, playlistsAndQueue, share, primary, navigation, visualizer
 
     var id: Self { self }
 
@@ -13,13 +13,13 @@ enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
         case .customize: actions = [.customize]
         case .folded:
             return folded.filter {
-                ![.customize, .addToPlaylist, .shareEnsembleLink, .shareLink, .shareAudioFile].contains($0)
+                ![.customize, .addToPlaylist, .addToRecentPlaylist, .shareEnsembleLink, .shareLink, .shareAudioFile]
+                    .contains($0)
             }
-        case .playlistsAndQueue: actions = [.addToPlaylist]
+        case .playlistsAndQueue: actions = [.addToPlaylist, .addToRecentPlaylist]
         case .primary: actions = [.airPlay, .favorite, .addToLibrary]
         case .navigation: actions = [.goToAlbum, .goToArtist, .info]
         case .share: actions = [.shareEnsembleLink, .shareLink, .shareAudioFile]
-        case .recentPlaylist: actions = [.addToRecentPlaylist]
         case .visualizer: actions = [.visualizer]
         }
         if self == .customize || self == .share || self == .playlistsAndQueue { return actions }
