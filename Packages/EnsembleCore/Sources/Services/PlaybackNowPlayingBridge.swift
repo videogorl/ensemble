@@ -45,6 +45,8 @@ protocol PlaybackRemoteCommandCenter: AnyObject {
     var nextTrackCommand: PlaybackRemoteCommand { get }
     var previousTrackCommand: PlaybackRemoteCommand { get }
     var changePlaybackPositionCommand: PlaybackRemoteCommand { get }
+    var seekForwardCommand: PlaybackRemoteCommand { get }
+    var seekBackwardCommand: PlaybackRemoteCommand { get }
     var changeRepeatModeCommand: PlaybackChangeRepeatModeCommand { get }
     var changeShuffleModeCommand: PlaybackChangeShuffleModeCommand { get }
     var likeCommand: PlaybackFeedbackCommand { get }
@@ -107,6 +109,8 @@ private final class LivePlaybackRemoteCommandCenter: PlaybackRemoteCommandCenter
     let nextTrackCommand: PlaybackRemoteCommand
     let previousTrackCommand: PlaybackRemoteCommand
     let changePlaybackPositionCommand: PlaybackRemoteCommand
+    let seekForwardCommand: PlaybackRemoteCommand
+    let seekBackwardCommand: PlaybackRemoteCommand
     let changeRepeatModeCommand: PlaybackChangeRepeatModeCommand
     let changeShuffleModeCommand: PlaybackChangeShuffleModeCommand
     let likeCommand: PlaybackFeedbackCommand
@@ -119,6 +123,8 @@ private final class LivePlaybackRemoteCommandCenter: PlaybackRemoteCommandCenter
         self.nextTrackCommand = LivePlaybackRemoteCommandAdapter(center.nextTrackCommand)
         self.previousTrackCommand = LivePlaybackRemoteCommandAdapter(center.previousTrackCommand)
         self.changePlaybackPositionCommand = LivePlaybackRemoteCommandAdapter(center.changePlaybackPositionCommand)
+        self.seekForwardCommand = LivePlaybackRemoteCommandAdapter(center.seekForwardCommand)
+        self.seekBackwardCommand = LivePlaybackRemoteCommandAdapter(center.seekBackwardCommand)
         self.changeRepeatModeCommand = LivePlaybackChangeRepeatModeCommand(center.changeRepeatModeCommand)
         self.changeShuffleModeCommand = LivePlaybackChangeShuffleModeCommand(center.changeShuffleModeCommand)
         self.likeCommand = LivePlaybackFeedbackCommand(center.likeCommand)
@@ -133,6 +139,8 @@ struct PlaybackNowPlayingCommandHandlers {
     let next: () -> Void
     let previous: () -> Void
     let seek: (TimeInterval) -> Void
+    let beginScanning: (PlaybackScanDirection) -> Void
+    let endScanning: () -> Void
     let setRepeatMode: (RepeatMode) -> Void
     let setShuffleEnabled: (Bool) -> Void
     let rateLike: () -> MPRemoteCommandHandlerStatus
@@ -165,6 +173,12 @@ struct PlaybackNowPlayingState: Equatable {
     var timelineRevision: UInt64 = 0
     /// Whether a load or buffer in progress is meant to play.
     var intendsToPlay = false
+    var canScan = false
+    var scanRate: Double?
+
+    var playbackRate: Double {
+        playbackState == .playing ? scanRate ?? 1 : 0
+    }
 }
 
 /// Owns lock-screen metadata plus remote command registration.
@@ -178,6 +192,7 @@ final class PlaybackNowPlayingBridge {
     private let nowPlayingCenter: PlaybackNowPlayingInfoCenter?
     private let commandCenter: PlaybackRemoteCommandCenter?
     private var commandHandlerTokens: [RemoteCommandHandlerToken] = []
+    var publishedPlaybackRate: Double? { lastPublishedState?.playbackRate }
     private var artworkTask: Task<Void, Never>?
     private var artworkRequestKey: String?
     private var artwork: MPMediaItemArtwork?
@@ -274,6 +289,22 @@ final class PlaybackNowPlayingBridge {
             return .success
         }
 
+        for (command, direction) in [
+            (commandCenter.seekForwardCommand, PlaybackScanDirection.forward),
+            (commandCenter.seekBackwardCommand, .backward),
+        ] {
+            command.isEnabled = false
+            register(command) { event in
+                guard let event = event as? MPSeekCommandEvent else { return .commandFailed }
+                switch event.type {
+                case .beginSeeking: handlers.beginScanning(direction)
+                case .endSeeking: handlers.endScanning()
+                @unknown default: return .commandFailed
+                }
+                return .success
+            }
+        }
+
         register(commandCenter.changeRepeatModeCommand) { event in
             guard let event = event as? MPChangeRepeatModeCommandEvent else {
                 return .commandFailed
@@ -350,7 +381,7 @@ final class PlaybackNowPlayingBridge {
         updateCommandAvailability(state)
         updateFeedbackCommandState(isLiked: state.isLiked, isDisliked: state.isDisliked)
 
-        let rate = state.playbackState == .playing ? 1.0 : 0.0
+        let rate = state.playbackRate
         let effectiveDuration = state.playbackState == .loading ? track.duration : state.duration
         EnsembleLogger.debug("[NowPlaying] Updated: '\(track.title)' rate=\(rate) elapsed=\(String(format: "%.1f", state.currentTime))s duration=\(String(format: "%.1f", effectiveDuration))s state=\(state.playbackState)")
 
@@ -439,6 +470,8 @@ final class PlaybackNowPlayingBridge {
         commandCenter.nextTrackCommand.isEnabled = state.canSkipForward
         commandCenter.previousTrackCommand.isEnabled = state.canSkipBackward
         commandCenter.changePlaybackPositionCommand.isEnabled = state.canSeek
+        commandCenter.seekForwardCommand.isEnabled = state.canScan
+        commandCenter.seekBackwardCommand.isEnabled = state.canScan
         commandCenter.changeShuffleModeCommand.isEnabled = state.canToggleShuffle
         commandCenter.changeRepeatModeCommand.isEnabled = state.canCycleRepeatMode
         commandCenter.likeCommand.isEnabled = state.canLike
@@ -454,14 +487,13 @@ final class PlaybackNowPlayingBridge {
         guard let track = state.track else { return [:] }
 
         let effectiveDuration = state.playbackState == .loading ? track.duration : state.duration
-        let playbackRate = state.playbackState == .playing ? 1.0 : 0.0
         let sourceScopedTrackID = sourceScopedTrackIdentifier(for: track)
 
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyPlaybackDuration: effectiveDuration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: state.currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: playbackRate,
+            MPNowPlayingInfoPropertyPlaybackRate: state.playbackRate,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyExternalContentIdentifier: sourceScopedTrackID,

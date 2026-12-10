@@ -81,6 +81,11 @@ import Foundation
             guard time.isFinite, time >= 0,
                   session != nil,
                   controller.activeQueueGeneration == queueGeneration else { return }
+        if controller.isSeeking {
+            noteSeek(to: time)
+            deliver(.progress(trackID: nil, position: time), queueGeneration: queueGeneration)
+            return
+        }
             let threshold = PlaybackService.previousRestartThreshold
             let hasSuccessor = hasContinuousSuccessor
             if hasSuccessor || time > threshold {

@@ -311,6 +311,7 @@ private struct AppleMusicPlaybackEndSnapshot {
 protocol AppleMusicPlaybackControlling: AnyObject {
     var isStationActive: Bool { get }
     var isRepeatOneEnabled: Bool { get }
+    var isSeeking: Bool { get }
     var hasQueuedSuccessor: Bool { get }
     var activeQueueGeneration: UInt64? { get }
     var onTrackChanged: ((String, UInt64) -> Void)? { get set }
@@ -330,6 +331,8 @@ protocol AppleMusicPlaybackControlling: AnyObject {
     func resume() async throws
     func stop()
     func seek(to time: TimeInterval)
+    func beginScanning(_ direction: PlaybackScanDirection)
+    func endScanning()
     func setRepeatOneEnabled(_ enabled: Bool)
     func setInterruptionActive(_ isActive: Bool)
     func startStation(
@@ -354,6 +357,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     private var trackByMusicID: [String: Track] = [:]
     private var submittedTracks: [Track] = []
     private var wasPlaying = false
+    private var scanDirection: PlaybackScanDirection?
     private var hasReportedEnd = false
     private var endStallTracker = AppleMusicPlaybackEndStallTracker()
     private var pausedEndTask: Task<Void, Never>?
@@ -377,6 +381,10 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
 
     private(set) var isStationActive = false
     private(set) var isRepeatOneEnabled = false
+    var isSeeking: Bool {
+        let status = player.state.playbackStatus
+        return status == .seekingForward || status == .seekingBackward
+    }
     var hasQueuedSuccessor: Bool {
         guard let currentEntry else { return false }
         let entries = player.queue.entries
@@ -417,6 +425,16 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         guard let queueGeneration = activeQueueGeneration else { return }
         publishCurrentEntry(allowsArtworkRetry: false)
         let playbackTime = player.playbackTime
+        if isSeeking {
+            onTimeChanged?(playbackTime, queueGeneration)
+            if player.state.playbackStatus == .seekingForward,
+                let duration = resolvedOrTransientSong(from: currentEntry)?.duration,
+                duration - playbackTime <= 2
+            {
+                endScanning()
+            }
+            return
+        }
         let now = Date()
         if UIApplication.shared.applicationState != .active,
            now.timeIntervalSince(lastEndMonitorDiagnosticAt) >= 10 {
@@ -622,6 +640,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     func pause() {
+        endScanning()
         let wasPreparingQueue = isPreparingQueue
         let wasAlreadyInactive = player.state.playbackStatus == .paused
             || player.state.playbackStatus == .stopped
@@ -660,6 +679,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         }
     }
     func stop() {
+        endScanning()
         endPauseLanding()
         operations.stop()
         pausedEndTask?.cancel()
@@ -685,12 +705,43 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     func setInterruptionActive(_ isActive: Bool) {
         isInterrupted = isActive
         if isActive {
+            endScanning()
             suppressPausedEndUntilPlaybackResumes = true
             pausedEndTask?.cancel()
             pausedEndTask = nil
         }
     }
-    func seek(to time: TimeInterval) { player.playbackTime = time }
+    func seek(to time: TimeInterval) {
+        endScanning()
+        player.playbackTime = time
+    }
+
+    func beginScanning(_ direction: PlaybackScanDirection) {
+        guard activeQueueGeneration != nil, currentEntry != nil,
+            direction != scanDirection
+        else { return }
+        if direction == .forward,
+            let duration = resolvedOrTransientSong(from: currentEntry)?.duration,
+            duration - player.playbackTime <= 2
+        {
+            return
+        }
+        endScanning()
+        guard player.state.playbackStatus == .playing else { return }
+        scanDirection = direction
+        lastPlayingEndSnapshot = nil
+        endStallTracker.reset()
+        switch direction {
+        case .forward: player.beginSeekingForward()
+        case .backward: player.beginSeekingBackward()
+        }
+    }
+
+    func endScanning() {
+        guard scanDirection != nil || isSeeking else { return }
+        scanDirection = nil
+        player.endSeeking()
+    }
 
     func setRepeatOneEnabled(_ enabled: Bool) {
         isRepeatOneEnabled = enabled
@@ -776,6 +827,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     func skipToNextEntry() async throws {
+        endScanning()
         try await runOperation(staleResult: ()) { generation in
             try await self.player.skipToNextEntry()
             try Task.checkCancellation()
@@ -850,6 +902,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     private func beginQueuePreparation() {
+        endScanning()
         pausedEndTask?.cancel()
         pausedEndTask = nil
         lastPlayingEndSnapshot = nil
@@ -923,6 +976,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
             }
             return
         }
+        endScanning()
         lastPublishedEntryID = entryID
         if let identity = trackIdentityByMusicID[id] {
             onTrackChanged?(identity, queueGeneration)
