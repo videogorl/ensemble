@@ -17,7 +17,7 @@ struct LyricsCard: View {
     @State private var lyricsScrollTargetIndex: Int?
     @State private var instrumentalProgress: Double?
     @State private var isUserDrivenLyricsScrollActive = false
-    @State private var lyricsScrollPhaseResetToken = 0
+    @State private var isLyricsScrollInProgress = false
     @State private var lyricsRecenterRequestToken = 0
 
     init(viewModel: NowPlayingViewModel, isLowPowerMode: Bool = false) {
@@ -35,8 +35,8 @@ struct LyricsCard: View {
         .onAppear {
             syncLyricsSnapshot()
         }
-        .task(id: lyricsScrollPhaseResetToken) {
-            guard isUserDrivenLyricsScrollActive else { return }
+            .task(id: isUserDrivenLyricsScrollActive && !isLyricsScrollInProgress) {
+                guard !isLyricsScrollInProgress, isUserDrivenLyricsScrollActive else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard !Task.isCancelled else { return }
             isUserDrivenLyricsScrollActive = false
@@ -246,7 +246,7 @@ struct LyricsCard: View {
             // Scroll to active lyric — animate for natural progression, snap for seeks.
             // nil target means "before first lyric" — scroll to top (index 0 or intro).
             .onChange(of: lyricsScrollTargetIndex) { newIndex in
-                guard lyrics.isTimed else { return }
+                guard lyrics.isTimed, !isUserDrivenLyricsScrollActive else { return }
 
                 // Determine scroll destination: active line, or intro dot if before lyrics
                 let scrollTarget: AnyHashable
@@ -300,39 +300,16 @@ struct LyricsCard: View {
         }
     }
 
-    @ViewBuilder
     private func observedLyricsScrollView<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let scrollView = ScrollView(showsIndicators: false) {
+        ScrollView(showsIndicators: false) {
             content()
         }
         .nowPlayingSoftScrollEdges()
-        .nowPlayingDrawerScrollDismiss()
-
-        if #available(iOS 18.0, macOS 15.0, *) {
-            scrollView
-                .onScrollPhaseChange { _, newPhase in
-                    handleLyricsScrollPhaseChange(newPhase)
-                }
-        } else {
-            scrollView
-        }
-    }
-
-    @available(iOS 18.0, macOS 15.0, *)
-    private func handleLyricsScrollPhaseChange(_ phase: ScrollPhase) {
-        let isUserDrivenScroll = phase == .tracking
-            || phase == .interacting
-            || phase == .decelerating
-        handleLyricsScrollPhaseChange(isUserDrivenScroll: isUserDrivenScroll)
-    }
-
-    private func handleLyricsScrollPhaseChange(isUserDrivenScroll: Bool) {
-
-        if isUserDrivenScroll {
-            isUserDrivenLyricsScrollActive = true
-            lyricsScrollPhaseResetToken &+= 1
+        .nowPlayingDrawerScrollDismiss { scrolling in
+            isLyricsScrollInProgress = scrolling
+            if scrolling { isUserDrivenLyricsScrollActive = true }
         }
     }
 
@@ -356,6 +333,8 @@ struct LyricsCard: View {
                 isNextActive: isNextActive,
                 opacity: opacity
             )
+            .blur(radius: blur)
+            .animation(.easeInOut(duration: EnsembleDesign.Animation.standardDuration), value: blur)
         } else {
             // Use Equatable wrapper so SwiftUI skips re-rendering lines whose params
             // haven't changed — reduces N re-renders per tick to ~2 (old + new active line)
@@ -458,10 +437,7 @@ struct LyricsCard: View {
             !isUserDrivenLyricsScrollActive
         else { return 0 }
 
-        // Use active line index, fall back to scroll target during instrumental gaps
-        let center = currentLyricsLineIndex
-            ?? lyricsScrollTargetIndex
-        guard let center else { return 0 }
+        let center = currentLyricsLineIndex ?? lyricsScrollTargetIndex ?? 0
 
         let distance = abs(index - center)
         guard distance > EnsembleScaffold.NowPlaying.lyricBlurStartDistance else { return 0 }

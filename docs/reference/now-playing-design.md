@@ -7,7 +7,7 @@ here.
 
 Approved 2026-12-09 from the critique in `.impeccable/critique/` and the v3 SwiftUI mockup
 (`/private/tmp/claude-501/nowplaying-critique/mockup-v3/`). Revised 2026-12-10 for motion, drawers, depth and
-a livelier backdrop; values marked *tune* are starting points to adjust on the iPhone.
+a livelier backdrop. Felicity’s iPhone feedback later that day sets the presentation, spacing, and action rules below.
 
 ## Metrics
 
@@ -18,10 +18,10 @@ it; none compute their own sizes.
 |---|---|
 | `margin` | 8.5% of the pane width, clamped to 28–72 pt. |
 | `column` | Pane width minus both margins, at most 520 pt. The column stays the same when height limits the artwork. |
-| `stackHeight` | The pane height, capped at `column × 1.95` (*tune*) or the height needed for full artwork and controls, whichever is larger. The stack aligns to the bottom, leaving spare room above it. |
-| `artwork` | The smaller of `column` and `stackHeight` minus the reserved title block and scrubber, transport, bar and spacing. Artwork is the only element that shrinks for height; it gives way before any gap drops below its minimum. |
+| `stackHeight` | The usable pane height. The compact stack starts 6 pt below the close control’s touch area and the bar ends at the bottom safe area. |
+| `artwork` | Starts from a preferred 90% of the column width. It shrinks as needed to fit the reserved controls and grows up to the full column width once the group gaps reach their cap. |
 | `scale` | `column / 340`, clamped to 1–1.3. Multiplies type, transport glyphs and the waveform height, so large panes grow their controls instead of shrinking them in a sea of space. |
-| `gap` | The space left in `stackHeight` after every element, split evenly between the groups ("space-between"), with a minimum of 2% of the available height clamped to 12–24 pt. |
+| `gap` | Divides the available height evenly between groups, between a 12–24 pt minimum and a 76 pt cap scaled with the column. Spare height once the artwork and gaps both reach their caps goes above the pinned bar. |
 
 The title block, scrubber, transport and bar span `column`. Artwork can be narrower to fit the available height.
 
@@ -34,8 +34,8 @@ Top to bottom, with `gap` between each group:
 3. **Bar.**
 
 When a drawer is open on iPhone, the artwork and title block collapse into the compact header (56 pt artwork,
-title, artist) at the top and the drawer fills the space down to the scrubber. The transport, scrubber and bar
-never move.
+title, artist) at the same top inset as the normal artwork. The chips follow after 8 pt and the drawer
+extends to 8 pt above the scrubber. The scrubber, transport and bar keep their positions.
 
 ## Groups
 
@@ -46,13 +46,14 @@ never move.
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
 | Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. |
 
-The capsule uses the existing `NowPlayingSecondaryLayout`. The default slots are AirPlay, Favorite and Info,
-with slot 4 empty. Saved layouts keep their selections. Slots are customizable in Settings and synced.
-Slots that don’t fit between the two circles fold into ⋯.
+The center capsule holds three customizable buttons and ⋯. AirPlay, Favorite and Info are the defaults.
+Settings shows the first three choices from saved or synced layouts. The fourth entry in older layouts is
+hidden and the stored format stays compatible. On narrow panes, buttons that exceed the capsule’s width
+remain available in ⋯.
 
-- **Customize…** appears near the top of ⋯ unless it is already on the bar. It opens the Now Playing settings in
-  a sheet over the player.
-- ⋯ omits actions visible on the bar. On iOS, Dislike remains available when Favorite is pinned.
+- **Customize…** appears near the top of ⋯ and opens the Now Playing settings in a sheet over the player.
+- ⋯ includes every available action, including pinned actions and the Favorite toggle. Add to Recent Playlist
+  uses a clock icon. The History chip uses a list icon.
 - Playlist actions sit with Save Queue as Playlist and Clear Queue. Clear Queue appears only in the Queue drawer.
 - **Share** offers Ensemble Link, Streaming Link, and Audio File as available. Streaming Link uses the song.link
   lookup to share a URL that works across music services.
@@ -60,12 +61,13 @@ Slots that don’t fit between the two circles fold into ⋯.
 
 ### Title block
 
-The album (13 pt at the default phone size), bold title and artist sit on separate lines in a tight block.
+The regular 13 pt album line uses 45% primary color, above the bold title. The 17 pt artist line uses 70%
+primary color. These sizes are for the default phone size.
 The first layout pass reserves all three lines at the current Dynamic Type size, including space for absent
 metadata. Larger text takes space from the artwork, and skipping tracks keeps the scrubber, transport and bar in
 place. On iPhone and iPad, each button has a 44 pt minimum tap area independent of the visible line height.
-VoiceOver reads title, artist, then “Album, [name].” The title opens Info. Artist and album buttons dismiss Now
-Playing and open the corresponding library page. A line with no destination is plain text.
+VoiceOver reads title, artist, then “Album, [name].” Artist and album buttons dismiss Now Playing and open the
+corresponding library page. The track title and lines without a destination are plain text.
 
 ### Queue rows
 
@@ -75,7 +77,8 @@ drag-to-reorder.
 
 ### Hold to scan
 
-Tapping Previous or Next skips. Holding either for 0.35 s scans until release when playback supports it.
+Tapping Previous or Next skips and nudges the glyph in the skip direction on release. Reduce Motion uses a
+stationary glyph. Holding either for 0.35 s scans until release when playback supports it.
 If scanning cannot start, releasing the button skips as usual. Plex scans forward through the deck's
 `AVAudioUnitTimePitch` at 2×, then 4× after 2 s, with pitch preserved. Backward scan seeks back 1.25 s
 every 250 ms. Apple Music steps the player's `playbackTime` forward or backward because MusicKit's native
@@ -87,17 +90,17 @@ Autoplay as offline when there’s no connection.
 
 ## Platforms
 
-- **iPhone and narrow iPad.** Now Playing is a full-screen cover that zooms out of the mini player's artwork
-  (`navigationTransition(.zoom(sourceID:in:))`, the mini player artwork as `matchedTransitionSource`) and
-  covers the status bar. The cover uses the system's interactive drag-down with zoom. On iOS 17 or with
-  Reduce Motion, drag down on the close control to dismiss. With Reduce Motion, iOS 27 and later cross-fade
-  the cover. Earlier versions use the system's default cover transition.
+- **iPhone and narrow iPad.** A transparent full-screen cover presents without a system animation. The artwork
+  moves from its frame in the mini player to its frame in Now Playing as the backdrop and controls appear.
+  The mini player stays mounted for the return flight. Drag down from the close pill or the artwork to move
+  and scale the cover under the finger. Release to close or spring back. Reduce Motion uses a cross-fade.
   Queue, Lyrics and Info are drawers, not pages: there is no carousel and no horizontal swipe on the content.
   Tapping a circle opens its drawer and tapping it again closes it. A horizontal drag that starts on the Queue or
   Lyrics circle and moves toward the center pulls that drawer open under the finger; past about a third it
   completes on release, otherwise it springs back. A drag elsewhere on the bar does nothing, so it can't collide
   with the scrubber. A vertical drag down on an open drawer's chips or header, or on its list while scrolled to
-  the top, closes it. Info opens from the title, from ⋯, or from a pinned Info slot.
+  the top, closes it. Tapping the compact artwork, title or artist also closes the drawer. Info opens from
+  ⋯ or a pinned Info slot.
 - **Wide (iPad landscape, Mac, external display, Duo inner display).** Wide when two panes of at least 340 pt fit across the available width. The Controls pane is exactly `column + 2 × margin` wide;
   the detail drawer is a rounded container taking the rest and slides in from the trailing edge while the
   Controls pane moves from center to leading. The bar's Queue, Lyrics and Info controls choose the drawer;
@@ -121,12 +124,12 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 
 | Moment | Motion |
 |---|---|
-| Open | The zoom transition carries the artwork from the mini player. As it lands the artwork settles from 0.96 with a light overshoot (spring response 0.5, damping 0.62, *tune*); the title, transport, scrubber and bar rise 12 pt and fade in 60 ms behind it. |
+| Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and the controls fade in during the flight, with the controls rising 12 pt. Closing reverses the handoff. |
 | Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
-| Track artwork | Artwork changes cross-fade over 1.2 s, or 0.18 s with Reduce Motion. |
+| Track artwork | The last resolved image stays in place while the next loads, then the artwork cuts as the backdrop cross-fades. |
 | Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
-| Drawer | Artwork and title move between hero and compact header with `matchedGeometryEffect`, interpolated by the drawer's progress. On release the spring takes the finger's velocity. |
-| Play/pause glyph | `.contentTransition(.symbolEffect(.replace))`, unchanged. |
+| Drawer | Artwork and title move between the normal and compact header positions as drawer progress changes. On release the spring takes the finger's velocity. |
+| Play/pause glyph | Symbol replacement has its own short animation. The press scale and the symbol transition use separate modifiers. |
 
 ## Depth
 
@@ -142,7 +145,9 @@ sites), not only in Now Playing. Each level is a wide soft ambient shadow plus a
 Values are *tune*. The artwork color is the artwork projection's dominant color, darkened for light mode.
 
 Drawers, the queue and lyrics fade their scroll edges with `scrollEdgeEffectStyle(.soft)` on iOS and macOS 26+.
-A gradient mask fades the drawer’s bottom edge. A gradient-masked material sits behind the bar. No full-screen variable blur.
+A gradient mask fades the drawer’s bottom edge. A gradient-masked material sits behind the bar. Timed lyrics
+keep the active and adjacent lines sharp and progressively blur more distant lines, including chord lyrics.
+Manual scrolling keeps lines sharp until the lyrics recenter.
 
 ## Backdrop
 
@@ -205,6 +210,5 @@ Dynamic Type sizes beyond the current caps, scrubber growth on touch, and toolba
   clearing the pin on every device.
 - tvOS compiles some of the same card files; its branches must keep building after the carousel goes.
 - A full-screen cover on iPad loses the sheet's inset look; wide layout covers that, but check iPad portrait.
-- The zoom transition needs the mini player's artwork on screen; opening from Siri, a deep link or automation
-  falls back to the default transition.
+- When the mini player has no visible artwork frame, the full-screen player uses a fade.
 - Changing the shadow token touches every surface that uses it; each needs a look in light and dark mode.

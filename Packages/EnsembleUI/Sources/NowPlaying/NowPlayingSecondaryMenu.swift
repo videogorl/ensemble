@@ -5,7 +5,7 @@ enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
 
     var id: Self { self }
 
-    func actions(folded: [NowPlayingSecondaryAction], pinned: [NowPlayingSecondaryAction])
+    func actions(folded: [NowPlayingSecondaryAction])
         -> [NowPlayingSecondaryAction]
     {
         let actions: [NowPlayingSecondaryAction]
@@ -22,9 +22,7 @@ enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
         case .recentPlaylist: actions = [.addToRecentPlaylist]
         case .visualizer: actions = [.visualizer]
         }
-        return actions.filter { action in
-            !pinned.contains(action)
-                && (self == .customize || self == .share || self == .playlistsAndQueue || !folded.contains(action))
-        }
+        if self == .customize || self == .share || self == .playlistsAndQueue { return actions }
+        return actions.filter { !folded.contains($0) }
     }
 }

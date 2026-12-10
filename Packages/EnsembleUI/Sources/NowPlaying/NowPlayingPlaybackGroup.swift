@@ -9,6 +9,7 @@ struct NowPlayingPlaybackGroup: View {
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLoadingIndicator = false
     @State private var wasPlayingBeforeTransition = false
     @State private var loadingIndicatorDelay: Debouncer?
@@ -27,7 +28,6 @@ struct NowPlayingPlaybackGroup: View {
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
         .foregroundStyle(EnsembleDesign.Color.primaryText)
         .chromelessMediaControlButton()
-        .nowPlayingControlsEntrance()
     }
 
     private var scrubber: some View {
@@ -108,8 +108,8 @@ struct NowPlayingPlaybackGroup: View {
                 } else {
                     Image(systemName: shouldShowPauseIcon ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)
                         .font(.system(size: m.playGlyph, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
-                        .animation(.default, value: shouldShowPauseIcon)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: shouldShowPauseIcon)
                 }
             }
             .frame(minWidth: 64, minHeight: 64)
@@ -164,32 +164,55 @@ private struct NowPlayingScanButton: View {
     let skip: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(DependencyContainer.self) private var dependencies
     @State private var scanDelay: Debouncer?
     @State private var isPressed = false
     @State private var didScan = false
     @State private var isScanning = false
+    @State private var skipCount = 0
 
     var body: some View {
         Button {
             stopScanning()
-            if !didScan { skip() }
+            if !didScan { performSkip() }
         } label: {
-            Image(systemName: symbol)
+            skipGlyph
                 .font(.system(size: m.skipGlyph, weight: .semibold))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(NowPlayingPressStyle(onPressChanged: handlePress))
         .accessibilityLabel(label)
-        .accessibilityAction { if isEnabled { skip() } }
+        .accessibilityAction { if isEnabled { performSkip() } }
         .onDisappear(perform: stopScanning)
         .onChange(of: isEnabled) { if !isEnabled { stopScanning() } }
         .onChange(of: scenePhase) { if scenePhase != .active { stopScanning() } }
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: isScanning) { _, scanning in scanning }
         #endif
+    }
+
+    @ViewBuilder
+    private var skipGlyph: some View {
+        if reduceMotion {
+            Image(systemName: symbol)
+        } else {
+            let nudge: CGFloat = direction == .forward ? 3 : -3
+            Image(systemName: symbol)
+                .keyframeAnimator(initialValue: CGFloat.zero, trigger: skipCount) { glyph, offset in
+                    glyph.offset(x: offset)
+                } keyframes: { _ in
+                    CubicKeyframe(nudge, duration: 0.09)
+                    CubicKeyframe(0, duration: 0.16)
+                }
+        }
+    }
+
+    private func performSkip() {
+        if !reduceMotion { skipCount &+= 1 }
+        skip()
     }
 
     private func handlePress(_ pressed: Bool) {

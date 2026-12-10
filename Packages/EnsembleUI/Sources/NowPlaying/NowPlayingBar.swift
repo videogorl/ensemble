@@ -182,7 +182,7 @@ struct NowPlayingBar: View {
     }
 
     private var slotActions: [NowPlayingSecondaryAction] {
-        settingsManager.nowPlayingSecondaryLayout.slots.compactMap { $0 }
+        settingsManager.nowPlayingSecondaryLayout.visibleSlots.compactMap { $0 }
     }
 
     private var pinnedActions: [NowPlayingSecondaryAction] {
@@ -253,44 +253,17 @@ struct NowPlayingBar: View {
         }
     }
 
-    private func isInOverflowMenu(_ action: NowPlayingSecondaryAction) -> Bool {
-        #if os(iOS)
-        if action == .favorite { return false }
-        #endif
-        return isAvailable(action)
-    }
-
     private var overflowMenu: some View {
         Menu {
             ForEach(NowPlayingSecondaryMenuSection.allCases) { section in
-                let actions = section.actions(folded: foldedActions, pinned: pinnedActions).filter(isInOverflowMenu)
+                let actions = section.actions(folded: foldedActions).filter { $0 != .favorite && isAvailable($0) }
                 Section {
-                    #if os(iOS)
                     if section == .primary,
                         let track = playbackProjection.currentTrack,
                         let rating = MediaRatingControl(track: track, nowPlayingVM: viewModel)
                     {
-                        if pinnedActions.contains(.favorite) {
-                            let availability = rating.availability(for: .disliked)
-                            Toggle(
-                                isOn: Binding(
-                                    get: { rating.selection == .disliked },
-                                    set: { _ in rating.tap(.disliked) }
-                                )
-                            ) {
-                                Label(
-                                    "Dislike",
-                                    systemImage: MediaRating.disliked.systemImage(
-                                        isSelected: rating.selection == .disliked)
-                                )
-                            }
-                            .disabled(!availability.isAvailable)
-                            .accessibilityHint(availability.reason ?? "")
-                        } else {
-                            MediaRatingMenuRow(control: rating)
-                        }
+                        MediaRatingMenuRow(control: rating)
                     }
-                    #endif
                     if section == .share {
                         if !actions.isEmpty {
                             Menu {

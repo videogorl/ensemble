@@ -62,7 +62,7 @@ struct QueueCard: View {
             )
             NowPlayingChip(
                 title: "History",
-                symbol: EnsembleDesign.Icon.recentPlaylist,
+                symbol: "list.bullet.rectangle",
                 isOn: queueProjection.showHistory
             ) {
                 withAnimation(.spring()) { viewModel.toggleHistory() }

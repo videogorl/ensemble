@@ -242,13 +242,7 @@ private struct MiniPlayerTrackInfo: View {
 
     private var emptyTrackInfoLane: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous)
-                .fill(EnsembleDesign.Color.placeholderArtwork)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .overlay(
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
-                        .foregroundColor(EnsembleDesign.Color.mutedPrimaryText)
-                )
+            trackArtwork(image: nil)
 
             Text("Nothing Playing")
                 .font(EnsembleDesign.Typography.miniPlayerTitle)
@@ -330,25 +324,23 @@ private struct MiniPlayerTrackInfo: View {
             .accessibilityIdentifier("miniPlayer.open")
     }
 
+    private func trackArtwork(image: PlatformImage?) -> some View {
+        let artwork = ResolvedArtworkImageView(image: image)
+            .frame(width: artworkDimension, height: artworkDimension)
+            .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
+
+        #if os(iOS)
+        return artwork.modifier(MiniPlayerArtworkSource())
+        #else
+        return artwork.ifLet(namespace, animationID) { view, ns, id in
+            view.matchedGeometryEffect(id: id, in: ns, isSource: true)
+        }
+        #endif
+    }
+
     private func trackInfoLane(for track: Track) -> some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Artwork
-            ZStack {
-                let artwork = ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                    .frame(width: artworkDimension, height: artworkDimension)
-                    .aspectRatio(1, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
-                #if os(iOS)
-                artwork
-                    .mediaNavigationTransitionSource(id: animationID)
-                    .environment(\.mediaNavigationTransitionNamespace, namespace)
-                #else
-                artwork.ifLet(namespace, animationID) { view, ns, id in
-                    view.matchedGeometryEffect(id: id, in: ns, isSource: true)
-                }
-                #endif
-            }
-            .frame(width: artworkDimension, height: artworkDimension)
+            trackArtwork(image: artworkProjection.artworkImage)
 
             // Track info (swipable)
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
@@ -507,4 +499,25 @@ private struct MiniPlayerControls: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 }
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var miniPlayerArtworkHidden = false
+    @Entry var miniPlayerArtworkFrameChanged: ((CGRect) -> Void)? = nil
+}
+
+private struct MiniPlayerArtworkSource: ViewModifier {
+    @Environment(\.miniPlayerArtworkHidden) private var hidden
+    @Environment(\.miniPlayerArtworkFrameChanged) private var frameChanged
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(hidden ? 0 : 1)
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: { frame in
+                if !frame.isEmpty { frameChanged?(frame) }
+            }
+    }
+}
+#endif
 #endif

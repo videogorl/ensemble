@@ -8,12 +8,6 @@ import UIKit
 import AppKit
 #endif
 
-enum NowPlayingCoverTransition {
-    case automatic
-    case zoom
-    case crossFade
-}
-
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel
     let playbackService: PlaybackServiceProtocol
@@ -21,7 +15,6 @@ struct RootSceneLayerHost<Content: View>: View {
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
     @Binding var isNowPlayingPresented: Bool
-    let nowPlayingCoverTransition: NowPlayingCoverTransition
     let isSoftwareKeyboardVisible: Bool
     let sidebarChromeRegistration: RootSidebarChromeRegistration
     let supportsViewportNowPlayingPresentation: Bool
@@ -34,6 +27,11 @@ struct RootSceneLayerHost<Content: View>: View {
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
+    #if os(iOS)
+    @State private var coverPresented = false
+    @State private var artworkHandoff = NowPlayingArtworkHandoff()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     init(
         nowPlayingVM: NowPlayingViewModel,
@@ -42,7 +40,6 @@ struct RootSceneLayerHost<Content: View>: View {
         isAuroraEnabled: Bool,
         isLowPowerMode: Bool,
         isNowPlayingPresented: Binding<Bool>,
-        nowPlayingCoverTransition: NowPlayingCoverTransition,
         isSoftwareKeyboardVisible: Bool,
         sidebarChromeRegistration: RootSidebarChromeRegistration = .absent,
         supportsViewportNowPlayingPresentation: Bool,
@@ -60,7 +57,6 @@ struct RootSceneLayerHost<Content: View>: View {
         self.isAuroraEnabled = isAuroraEnabled
         self.isLowPowerMode = isLowPowerMode
         self._isNowPlayingPresented = isNowPlayingPresented
-        self.nowPlayingCoverTransition = nowPlayingCoverTransition
         self.isSoftwareKeyboardVisible = isSoftwareKeyboardVisible
         self.sidebarChromeRegistration = sidebarChromeRegistration
         self.supportsViewportNowPlayingPresentation = supportsViewportNowPlayingPresentation
@@ -122,8 +118,20 @@ struct RootSceneLayerHost<Content: View>: View {
                     rootMiniPlayerLayer(layout: layout)
                 }
                 #if os(iOS)
-                .fullScreenCover(isPresented: $isNowPlayingPresented, onDismiss: onCoverDismiss) {
-                    nowPlayingCover
+                .fullScreenCover(isPresented: $coverPresented, onDismiss: onCoverDismiss) {
+                    NowPlayingCover(
+                        viewModel: nowPlayingVM,
+                        isRequested: $isNowPlayingPresented,
+                        artworkHandoff: artworkHandoff,
+                        requestDismissal: dismissNowPlaying,
+                        didOpen: onCoverAppear,
+                        didClose: { setCoverPresented(false) }
+                    )
+                    .accentColor(accentColor)
+                    .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
+                }
+                .onChange(of: isNowPlayingPresented, initial: true) {
+                    if isNowPlayingPresented { setCoverPresented(true) }
                 }
                 #endif
             }
@@ -198,30 +206,36 @@ struct RootSceneLayerHost<Content: View>: View {
                 namespace: namespace,
                 animationID: animationID,
                 surfaceStyle: miniPlayerSurfaceStyle,
-                presentNowPlaying: presentNowPlaying
+                presentNowPlaying: openFromMiniPlayer
             )
+            #if os(iOS)
+            .environment(
+                \.miniPlayerArtworkHidden,
+                artworkHandoff.isAttached && artworkHandoff.sourceFrame != nil && !reduceMotion
+            )
+            .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
+            #endif
             .zIndex(5)
         }
     }
 
-    #if os(iOS)
-    @ViewBuilder
-    private var nowPlayingCover: some View {
-        let content = NowPlayingSheetView(
-            viewModel: nowPlayingVM,
-            dismissAction: dismissNowPlaying,
-            usesTopDragToDismiss: nowPlayingCoverTransition != .zoom
-        )
-            .accentColor(accentColor)
-            .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
-            .onAppear(perform: onCoverAppear)
+    private func openFromMiniPlayer() {
+        #if os(iOS)
+        artworkHandoff.sourceFrame = artworkHandoff.miniFrame
+        #endif
+        presentNowPlaying()
+    }
 
-        if #available(iOS 27.0, *), nowPlayingCoverTransition == .crossFade {
-            content.navigationTransition(.crossFade)
-        } else if #available(iOS 18.0, *), nowPlayingCoverTransition == .zoom {
-            content.navigationTransition(.zoom(sourceID: animationID, in: namespace))
-        } else {
-            content
+    #if os(iOS)
+    private func setCoverPresented(_ presented: Bool) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            coverPresented = presented
+            if !presented {
+                artworkHandoff.isAttached = false
+                artworkHandoff.sourceFrame = nil
+            }
         }
     }
     #endif

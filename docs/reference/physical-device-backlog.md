@@ -1880,8 +1880,13 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
 
 - On iPhone, open Add to Playlist from Now Playing and type in its search field. The picker and playback controls
   stay visible while the keyboard appears. Repeat while playback reaches the end of the queue.
-- With Reduce Motion enabled, swipe down from the close pill. The cover dismisses when no drawer is open. With a
-  drawer open, the swipe leaves Now Playing open. On iOS 27, presenting and dismissing the cover cross-fades.
+- On iPhone 16 Pro, open from the mini player while playing and while paused. Check that the artwork travels in
+  both directions and that the controls arrive during the flight. Tap play/pause immediately after opening and
+  check the Previous and Next tap feedback. Drag from the grabber, then release before and past the threshold.
+  Repeat with Reduce Motion enabled and check the cross-fade.
+- Compare normal and open drawer spacing in light and dark mode. Check the compact header tap, More and Share
+  actions, and the lighter album line. During timed lyrics, look for sharp active lyrics and blurred distant lines,
+  including when chords are enabled.
 - On the SE, play a downloaded Plex track and hold Previous for two seconds from the middle of the song. The
   elapsed time decreases during the hold and resumes advancing on release. Try a quick tap and a hold while
   paused to confirm both fall back to the normal Previous action.

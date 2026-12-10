@@ -16,12 +16,16 @@ extension View {
     }
 
     @ViewBuilder
-    func nowPlayingDrawerScrollDismiss() -> some View {
+    func nowPlayingDrawerScrollDismiss(onScrollActivity: ((Bool) -> Void)? = nil) -> some View {
         #if os(iOS)
         if #available(iOS 18.0, *) {
-            modifier(NowPlayingDrawerDismissGesture(requiresScrollTop: true))
+            modifier(NowPlayingDrawerDismissGesture(requiresScrollTop: true, onScrollActivity: onScrollActivity))
         } else {
             self
+        }
+        #elseif os(macOS)
+        self.onScrollPhaseChange { _, phase in
+            onScrollActivity?(phase == .interacting || phase == .decelerating)
         }
         #else
         self
@@ -53,24 +57,26 @@ extension Animation {
 #if os(iOS)
 private struct NowPlayingDrawerDismissGesture: ViewModifier {
     let requiresScrollTop: Bool
+    var onScrollActivity: ((Bool) -> Void)? = nil
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
     @State private var scrollStartedAtTop = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if dismissDrawer == nil {
-            content
-        } else if requiresScrollTop, #available(iOS 18.0, *) {
+        if requiresScrollTop, #available(iOS 18.0, *) {
             content
                 .onScrollPhaseChange { _, phase, context in
+                    onScrollActivity?(phase == .interacting || phase == .decelerating)
                     if phase == .tracking {
                         let geometry = context.geometry
                         scrollStartedAtTop = geometry.contentOffset.y + geometry.contentInsets.top <= 1
                     }
                 }
-                .simultaneousGesture(drag)
-        } else {
+                .simultaneousGesture(drag, including: dismissDrawer == nil ? .subviews : .all)
+        } else if dismissDrawer != nil {
             content.contentShape(Rectangle()).simultaneousGesture(drag)
+        } else {
+            content
         }
     }
 

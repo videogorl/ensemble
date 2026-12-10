@@ -3,7 +3,7 @@ import XCTest
 
 final class NowPlayingSecondaryLayoutTests: XCTestCase {
     func testDefaultsAndSanitizationPreserveSlotPositions() {
-        XCTAssertEqual(NowPlayingSecondaryLayout.default.slots, [.airPlay, .favorite, .info, nil])
+        XCTAssertEqual(Array(NowPlayingSecondaryLayout.default.visibleSlots), [.airPlay, .favorite, .info])
         let cases: [([NowPlayingSecondaryAction?], [NowPlayingSecondaryAction?])] = [
             ([], [nil, nil, nil, nil]),
             ([.favorite], [.favorite, nil, nil, nil]),
@@ -18,6 +18,7 @@ final class NowPlayingSecondaryLayoutTests: XCTestCase {
         let data = Data(#"{"slots":["favorite","futureAction",null,"airPlay","shareLink"]}"#.utf8)
         let layout = try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: data)
         XCTAssertEqual(layout.slots, [.favorite, nil, nil, .airPlay])
+        XCTAssertEqual(Array(layout.visibleSlots), [.favorite, nil, nil])
         let pinned = NowPlayingSecondaryLayout(slots: [nil, .customize, .info])
         for value in [layout, NowPlayingSecondaryLayout(slots: []), pinned] {
             XCTAssertEqual(try JSONDecoder().decode(NowPlayingSecondaryLayout.self, from: JSONEncoder().encode(value)), value)
@@ -28,16 +29,13 @@ final class NowPlayingSecondaryLayoutTests: XCTestCase {
     }
 
     func testSelectingAssignedActionSwapsSlots() {
-        var layout = NowPlayingSecondaryLayout(slots: [.airPlay, .favorite, .addToPlaylist, nil])
+        var layout = NowPlayingSecondaryLayout(slots: [.airPlay, .favorite, .addToPlaylist, .info])
         layout.setAction(.favorite, at: 0)
-        XCTAssertEqual(layout.slots, [.favorite, .airPlay, .addToPlaylist, nil])
+        XCTAssertEqual(layout.slots, [.favorite, .airPlay, .addToPlaylist, .info])
         layout.setAction(.favorite, at: 3)
-        XCTAssertEqual(layout.slots, [nil, .airPlay, .addToPlaylist, .favorite])
-        layout.setAction(nil, at: 1)
-        XCTAssertEqual(layout.slots, [nil, nil, .addToPlaylist, .favorite])
-        let before = layout
-        layout.setAction(.airPlay, at: 4)
-        XCTAssertEqual(layout, before)
+        XCTAssertEqual(layout.slots, [.favorite, .airPlay, .addToPlaylist, .info])
+        layout.setAction(.info, at: 1)
+        XCTAssertEqual(layout.slots, [.favorite, .info, .addToPlaylist, nil])
     }
 
     func testAvailabilityUsesProviderAndTrackCapabilities() {

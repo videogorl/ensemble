@@ -1,3 +1,4 @@
+import EnsembleCore
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -33,17 +34,17 @@ struct NowPlayingMetrics: Equatable {
     static let minimumPaneWidth: CGFloat = 340
     static let controlsPaneFraction: CGFloat = 0.46
     static let compactArtwork: CGFloat = 56
+    static let topInset: CGFloat = 6
+    static let drawerSpacing: CGFloat = 8
     static let reference = NowPlayingMetrics(paneWidth: 390, height: 800)
 
     let margin: CGFloat
     let column: CGFloat
     var artwork: CGFloat {
-        max(0, min(column, stackHeight - controlsHeight - Self.gapCount * minimumGap))
+        let preferred = min(column * 0.9, roomForArtworkAndGaps - 2 * minimumGap)
+        return max(0, min(column, max(preferred, roomForArtworkAndGaps - 2 * maximumGap)))
     }
-    private let availableHeight: CGFloat
-    var stackHeight: CGFloat {
-        min(availableHeight, max(column * Self.stackHeightRatio, column + controlsHeight + minimumGap * Self.gapCount))
-    }
+    let stackHeight: CGFloat
     let fontSizes: NowPlayingFontSizes
     let albumLineHeight: CGFloat
     let titleLineHeight: CGFloat
@@ -54,9 +55,11 @@ struct NowPlayingMetrics: Equatable {
     var scrubberLineSpacing: CGFloat { 6 * scale }
     var scrubberHeight: CGFloat { max(44, waveformHeight + scrubberLineSpacing + captionLineHeight) }
     let minimumGap: CGFloat
+    var maximumGap: CGFloat { 76 * scale }
     var gap: CGFloat {
-        max(minimumGap, (stackHeight - controlsHeight - artwork) / Self.gapCount)
+        min(maximumGap, max(minimumGap, (roomForArtworkAndGaps - artwork) / 2))
     }
+    var barGap: CGFloat { max(gap, roomForArtworkAndGaps - artwork - gap) }
     let scale: CGFloat
 
     var controlsWidth: CGFloat { column + margin * 2 }
@@ -75,13 +78,19 @@ struct NowPlayingMetrics: Equatable {
     var identitySpacing: CGFloat { 10 * scale }
     var playbackSpacing: CGFloat { 2 * scale }
     var heroHeight: CGFloat { artwork + identitySpacing + titleRowHeight }
-    var capsuleItemWidth: CGFloat { max(44, barButton - 2) }
+    private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
+    var capsuleItemWidth: CGFloat {
+        let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)
+        return min(barButton + 2, max(44, capsuleAvailableWidth / items))
+    }
     var capsuleSlotCapacity: Int {
-        max(0, Int((column - barButton * 2 - 24) / capsuleItemWidth) - 1)
+        min(
+            NowPlayingSecondaryLayout.slotCount,
+            max(0, Int(capsuleAvailableWidth / capsuleItemWidth) - 1)
+        )
     }
 
-    private static let stackHeightRatio: CGFloat = 1.95
-    private static let gapCount: CGFloat = 2
+    private var roomForArtworkAndGaps: CGFloat { stackHeight - controlsHeight }
 
     private var controlsHeight: CGFloat {
         titleRowHeight + identitySpacing + scrubberHeight + playbackSpacing + transportHeight + barButton
@@ -115,7 +124,7 @@ struct NowPlayingMetrics: Equatable {
         self.column = column
         let scale = min(max(column / Self.referenceColumn, 1), 1.3)
         self.scale = scale
-        availableHeight = max(0, height)
+        stackHeight = max(0, height)
         let sizes = fontSizes.scaled(by: scale)
         self.fontSizes = sizes
         albumLineHeight = Self.lineHeight(sizes.album)

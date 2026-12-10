@@ -19,11 +19,11 @@ public struct NowPlayingActionsSettingsView: View {
 
             SettingsSection(
                 "Secondary Actions",
-                footer: "Empty slots are hidden. Unpinned actions stay under More."
+                footer: "Choose up to three buttons. Empty slots are hidden. All actions are always under More."
             ) {
                 ForEach(0..<NowPlayingSecondaryLayout.slotCount, id: \.self) { index in
                     SettingsRow {
-                        Picker("Slot \(index + 1)", selection: slotBinding(index)) {
+                        Picker("Button \(index + 1)", selection: slotBinding(index)) {
                             Text("None").tag(Optional<NowPlayingSecondaryAction>.none)
                             ForEach(NowPlayingSecondaryAction.allCases) { action in
                                 Label(action.title, systemImage: action.systemImage).tag(Optional(action))
@@ -97,7 +97,7 @@ public struct NowPlayingActionsSettingsView: View {
 
     private func slotBinding(_ index: Int) -> Binding<NowPlayingSecondaryAction?> {
         Binding(
-            get: { settingsManager.nowPlayingSecondaryLayout.slots[index] },
+            get: { settingsManager.nowPlayingSecondaryLayout.visibleSlots[index] },
             set: { settingsManager.setNowPlayingSecondaryAction($0, index: index) }
         )
     }

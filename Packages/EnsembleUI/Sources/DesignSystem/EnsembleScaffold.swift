@@ -388,7 +388,7 @@ public enum EnsembleScaffold {
         public static let lyricPastOpacity = 0.5
         public static let lyricFutureOpacity = 0.3
         public static let lyricPlainOpacity = 0.9
-        public static let lyricBlurStartDistance = 2
+        public static let lyricBlurStartDistance = 1
         public static let lyricBlurStep: CGFloat = 1.5
         public static let lyricMaxBlur: CGFloat = 5
     }

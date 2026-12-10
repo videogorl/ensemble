@@ -14,12 +14,9 @@ struct ControlsCard: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.nowPlayingEntrance) private var entrance
+    @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
-    @Namespace private var heroNamespace
-
-    private enum Piece { case artwork, title }
 
     init(
         viewModel: NowPlayingViewModel,
@@ -37,8 +34,7 @@ struct ControlsCard: View {
         let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
         ZStack(alignment: .topLeading) {
             if reduceMotion {
-                heroArtwork(size: m.artwork, compactness: 0)
-                    .offset(x: direction * (m.column - m.artwork) / 2)
+                heroArtwork(size: m.artwork, compactness: 0, x: direction * (m.column - m.artwork) / 2)
                     .opacity(1 - drawerProgress)
                 heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
                     .opacity(drawerProgress)
@@ -49,30 +45,13 @@ struct ControlsCard: View {
                 let size = m.artwork + (compactSize - m.artwork) * drawerProgress
                 let artworkX = direction * (m.column - m.artwork) / 2 * (1 - drawerProgress)
 
-                Color.clear
-                    .frame(width: size, height: size)
-                    .matchedGeometryEffect(id: Piece.artwork, in: heroNamespace)
-                    .offset(x: artworkX)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                heroArtwork(size: size, compactness: drawerProgress)
-                    .matchedGeometryEffect(id: Piece.artwork, in: heroNamespace, properties: .position, isSource: false)
-
-                Color.clear
-                    .frame(width: m.column, height: 0)
-                    .matchedGeometryEffect(id: Piece.title, in: heroNamespace)
-                    .offset(y: (m.artwork + m.identitySpacing) * (1 - drawerProgress))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                heroArtwork(size: size, compactness: drawerProgress, x: artworkX)
                 heroTitle
-                    .matchedGeometryEffect(
-                        id: Piece.title, in: heroNamespace, properties: .position, anchor: .top, isSource: false
+                    .offset(
+                        x: direction * (compactSize + 12) * drawerProgress,
+                        y: (m.artwork + m.identitySpacing) * (1 - drawerProgress)
                     )
-                    .offset(x: direction * (compactSize + 12) * drawerProgress)
                 compactHeader
-                    .matchedGeometryEffect(
-                        id: Piece.title, in: heroNamespace, properties: .position, anchor: .top, isSource: false
-                    )
                     .offset(x: -direction * (compactSize + 12) * (1 - drawerProgress))
             }
         }
@@ -82,35 +61,52 @@ struct ControlsCard: View {
     private var heroTitle: some View {
         titleBlock
             .frame(height: m.titleRowHeight)
-            .nowPlayingControlsEntrance()
+            .nowPlayingPresentationControls()
             .opacity(1 - drawerProgress)
             .allowsHitTesting(drawerProgress == 0)
             .accessibilityHidden(drawerProgress > 0)
     }
 
     private var compactHeader: some View {
-        NowPlayingCompactHeader(viewModel: viewModel, onShowInfo: toggleInfo)
+        NowPlayingCompactHeader(viewModel: viewModel) { onDismissDrawer?() }
             .nowPlayingDrawerHeaderDismiss()
             .environment(\.nowPlayingDismissDrawer, onDismissDrawer)
             .opacity(drawerProgress)
+            .nowPlayingPresentationControls()
             .allowsHitTesting(onDismissDrawer != nil)
             .accessibilityHidden(onDismissDrawer == nil)
     }
 
-    private func heroArtwork(size: CGFloat, compactness: CGFloat) -> some View {
-        artwork
+    private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
+        let scale = artworkScale + (1 - artworkScale) * compactness
+        return Color.clear
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: size), style: .continuous))
-            .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-                view.elevation(playbackProjection.isPlaying ? .lifted(tint: artworkShadowColor) : .resting)
+            .overlay {
+                GeometryReader { geometry in
+                    let source = presentationMotion?.source
+                    let target = geometry.frame(in: .named(NowPlayingCoverSpace.presentation))
+                    let startingFrame = presentationMotion?.isVisible == false ? source : nil
+                    let appearanceScale = startingFrame.map { $0.width / max(1, size) } ?? scale
+
+                    artwork
+                        .frame(width: size, height: size)
+                        .clipShape(
+                            RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: size), style: .continuous)
+                        )
+                        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
+                            view.elevation(playbackProjection.isPlaying ? .lifted(tint: artworkShadowColor) : .resting)
+                        }
+                        .animation(
+                            reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
+                        ) { $0.scaleEffect(scale) }
+                        .scaleEffect(appearanceScale / scale)
+                        .offset(
+                            x: startingFrame.map { $0.midX - target.midX } ?? x,
+                            y: startingFrame.map { $0.midY - target.midY } ?? 0
+                        )
+                        .opacity(source == nil && presentationMotion?.isVisible == false ? 0 : 1)
+                }
             }
-            .scaleEffect(artworkScale + (1 - artworkScale) * compactness)
-            .animation(
-                reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7),
-                value: playbackProjection.playbackState
-            )
-            .scaleEffect(!reduceMotion && entrance == .waiting ? 0.96 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.62), value: entrance)
             .allowsHitTesting(compactness == 0 && drawerProgress == 0)
             .accessibilityHidden(compactness > 0 || drawerProgress > 0)
     }
@@ -123,35 +119,14 @@ struct ControlsCard: View {
         artworkProjection.artworkPalette?.dominant?.color(brightness: colorScheme == .light ? 0.55 : 1) ?? .black
     }
 
-    @ViewBuilder
     private var artwork: some View {
-        if playbackProjection.currentTrack != nil {
-            let image = artworkProjection.artworkImage
-            let imageID = image.map(ObjectIdentifier.init)
-            ZStack {
-                ResolvedArtworkImageView(image: image)
-                    .contrast(1.1)
-                    .id(imageID)
-                    .transition(.opacity)
-            }
-            .animation(.easeInOut(duration: reduceMotion ? 0.18 : 1.2), value: imageID)
+        ResolvedArtworkImageView(image: artworkProjection.artworkImage)
             .favoriteArtworkFeedback(isEnabled: canFavoriteArtwork) {
                 guard let track = playbackProjection.currentTrack,
                     !viewModel.isTrackFavorited(track)
                 else { return }
                 Task { await viewModel.setTrackFavorite(true, for: track) }
             }
-        } else {
-            Rectangle()
-                .fill(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.emptyArtworkFillOpacity))
-                .overlay(
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
-                        .font(EnsembleDesign.Typography.emptyStateIcon)
-                        .foregroundColor(
-                            EnsembleDesign.Color.primaryText.opacity(
-                                EnsembleScaffold.NowPlaying.emptyArtworkIconOpacity))
-                )
-        }
     }
 
     @ViewBuilder
@@ -159,7 +134,6 @@ struct ControlsCard: View {
         if let track = playbackProjection.currentTrack {
             NowPlayingTitleRow(
                 track: track,
-                onShowInfo: toggleInfo,
                 onOpen: open
             )
         } else {
@@ -182,10 +156,6 @@ struct ControlsCard: View {
             || track.actionAvailability(for: .favorite, isFavorited: false).isAvailable
     }
 
-    private func toggleInfo() {
-        viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
-    }
-
     private func open(_ destination: NavigationCoordinator.Destination) {
         navigationCoordinator.navigateFromNowPlaying(to: destination)
         if let dismissNowPlaying {
@@ -202,13 +172,16 @@ struct NowPlayingControlsStack<Hero: View>: View {
     @Environment(\.nowPlayingMetrics) private var m
 
     var body: some View {
-        VStack(spacing: m.gap) {
+        VStack(spacing: 0) {
             hero()
-                .frame(height: m.heroHeight)
+                .frame(height: m.heroHeight + m.gap, alignment: .top)
             NowPlayingPlaybackGroup(viewModel: viewModel)
-            bar().nowPlayingControlsEntrance()
+                .nowPlayingPresentationControls()
+            bar()
+                .nowPlayingPresentationControls()
+                .padding(.top, m.barGap)
         }
-        .frame(width: m.column, height: m.stackHeight, alignment: .bottom)
+        .frame(width: m.column, height: m.stackHeight, alignment: .top)
     }
 }
 #endif

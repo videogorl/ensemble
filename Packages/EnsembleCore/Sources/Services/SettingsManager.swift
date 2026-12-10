@@ -90,7 +90,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .airPlay: return "airplay.audio"
         case .favorite: return "heart"
         case .addToPlaylist, .addToLibrary: return "text.badge.plus"
-        case .addToRecentPlaylist: return "music.note.list"
+        case .addToRecentPlaylist: return "clock.arrow.circlepath"
         case .goToAlbum: return "square.stack"
         case .goToArtist: return "music.mic"
         case .shareEnsembleLink, .shareLink: return "link"
@@ -125,8 +125,10 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
 }
 
 public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
-    public static let slotCount = 4
+    public static let slotCount = 3
+    private static let storedSlotCount = 4
     public var slots: [NowPlayingSecondaryAction?]
+    public var visibleSlots: ArraySlice<NowPlayingSecondaryAction?> { slots.prefix(Self.slotCount) }
 
     public init(slots: [NowPlayingSecondaryAction?]) {
         self.slots = slots
@@ -134,7 +136,7 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     }
 
     public static var `default`: Self {
-        Self(slots: [.airPlay, .favorite, .info, nil])
+        Self(slots: [.airPlay, .favorite, .info])
     }
 
     private enum CodingKeys: String, CodingKey { case slots }
@@ -154,8 +156,8 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     }
 
     public mutating func sanitize() {
-        slots = Array(slots.prefix(Self.slotCount))
-        slots.append(contentsOf: repeatElement(nil, count: Self.slotCount - slots.count))
+        slots = Array(slots.prefix(Self.storedSlotCount))
+        slots.append(contentsOf: repeatElement(nil, count: Self.storedSlotCount - slots.count))
         var seen = Set<NowPlayingSecondaryAction>()
         for index in slots.indices {
             if let action = slots[index], !seen.insert(action).inserted {
@@ -168,10 +170,11 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     public mutating func setAction(_ action: NowPlayingSecondaryAction?, at index: Int) {
         guard (0..<Self.slotCount).contains(index) else { return }
         sanitize()
-        if let action, let previousIndex = slots.firstIndex(of: action), previousIndex != index {
+        if let action, let previousIndex = visibleSlots.firstIndex(of: action), previousIndex != index {
             slots[previousIndex] = slots[index]
         }
         slots[index] = action
+        sanitize()
     }
 }
 

@@ -19,22 +19,21 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(WaveformView.peakPreservingResample([0, 0, 1, 0, 0], to: 2), [0, 1])
     }
 
-    func testNowPlayingOverflowOmitsPinnedActionsAndGroupsSharing() {
+    func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
-        let pinned: [NowPlayingSecondaryAction] = [.favorite, .airPlay, .shareAudioFile]
         let folded: [NowPlayingSecondaryAction] = [.info, .shareLink, .addToPlaylist]
-        let actions = sections.flatMap { $0.actions(folded: folded, pinned: pinned) }
-        let unpinned = Set(NowPlayingSecondaryAction.allCases).subtracting(pinned)
+        let actions = sections.flatMap { $0.actions(folded: folded) }
+        let expected = Set(NowPlayingSecondaryAction.allCases)
 
         XCTAssertEqual(actions.first, .customize)
-        XCTAssertEqual(Set(actions), unpinned)
-        XCTAssertEqual(actions.count, unpinned.count)
-        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded, pinned: pinned), [.info])
+        XCTAssertEqual(Set(actions), expected)
+        XCTAssertEqual(actions.count, expected.count)
+        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded), [.info])
         XCTAssertEqual(
-            NowPlayingSecondaryMenuSection.share.actions(folded: folded, pinned: pinned),
-            [.shareEnsembleLink, .shareLink])
+            NowPlayingSecondaryMenuSection.share.actions(folded: folded),
+            [.shareEnsembleLink, .shareLink, .shareAudioFile])
         XCTAssertEqual(
-            NowPlayingSecondaryMenuSection.playlistsAndQueue.actions(folded: folded, pinned: pinned), [.addToPlaylist])
+            NowPlayingSecondaryMenuSection.playlistsAndQueue.actions(folded: folded), [.addToPlaylist])
     }
 
     func testMediaDetailSourceLabelsUseProviderOrLibraryAndServer() {
@@ -113,10 +112,11 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.artwork, roomy.column)
         XCTAssertEqual(roomy.margin, 72)
         XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
-        XCTAssertEqual(roomy.stackHeight, roomy.column * 1.95)
+        XCTAssertEqual(roomy.stackHeight, 1400)
+        XCTAssertEqual(roomy.gap, roomy.maximumGap)
         XCTAssertEqual(
             roomy.artwork + roomy.titleRowHeight + roomy.transportHeight + roomy.scrubberHeight + roomy.barButton
-                + roomy.identitySpacing + roomy.playbackSpacing + 2 * roomy.gap,
+                + roomy.identitySpacing + roomy.playbackSpacing + roomy.gap + roomy.barGap,
             roomy.stackHeight,
             accuracy: 0.001
         )
@@ -142,7 +142,10 @@ final class EnsembleUITests: XCTestCase {
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
         let wide = NowPlayingMetrics(paneWidth: 520, height: 900)
         let narrow = NowPlayingMetrics(paneWidth: 300, height: 900)
+        let smallPhone = NowPlayingMetrics(paneWidth: 375, height: 667)
 
+        XCTAssertEqual(wide.capsuleSlotCapacity, 3)
+        XCTAssertEqual(smallPhone.capsuleSlotCapacity, 3)
         XCTAssertGreaterThan(wide.capsuleSlotCapacity, narrow.capsuleSlotCapacity)
         XCTAssertGreaterThanOrEqual(narrow.capsuleSlotCapacity, 0)
     }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct NowPlayingCompactLayout: View {
     let viewModel: NowPlayingViewModel
+    let dismissNowPlaying: () -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -13,7 +14,7 @@ struct NowPlayingCompactLayout: View {
         GeometryReader { geometry in
             let m = NowPlayingMetrics(
                 paneWidth: geometry.size.width,
-                height: geometry.size.height,
+                height: geometry.size.height - NowPlayingMetrics.topInset,
                 fontSizes: dynamicType.fontSizes
             )
             NowPlayingControlsStack(viewModel: viewModel) {
@@ -21,7 +22,8 @@ struct NowPlayingCompactLayout: View {
             } bar: {
                 NowPlayingBar(viewModel: viewModel, supportsDrawerPull: true)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.top, NowPlayingMetrics.topInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.nowPlayingMetrics, m)
         }
         .onDisappear { viewModel.finishDrawerPull(open: false) }
@@ -32,9 +34,10 @@ struct NowPlayingCompactLayout: View {
         let progress = viewModel.drawerProgress
         let detailProgress = viewModel.drawerPull.map { CGFloat($0.progress) } ?? progress
         let drawerIsOpen = viewModel.drawer != nil && viewModel.drawerPull == nil
-        let drawerHeight = max(0, metrics.heroHeight - NowPlayingMetrics.compactArtwork - metrics.gap)
+        let headerHeight = NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
+        let drawerHeight = max(0, metrics.heroHeight + metrics.gap - headerHeight - NowPlayingMetrics.drawerSpacing)
 
-        return ZStack(alignment: .bottom) {
+        return ZStack(alignment: .top) {
             if let drawer {
                 NowPlayingDetailPanel(
                     viewModel: viewModel,
@@ -50,6 +53,8 @@ struct NowPlayingCompactLayout: View {
                 .accessibilityHidden(!drawerIsOpen)
                 .frame(height: drawerHeight)
                 .clipped()
+                .offset(y: headerHeight)
+                .nowPlayingPresentationControls()
             }
 
             ControlsCard(
@@ -57,8 +62,11 @@ struct NowPlayingCompactLayout: View {
                 drawerProgress: progress,
                 onDismissDrawer: drawerIsOpen ? dismissDrawer : nil
             )
+            #if os(iOS)
+            .modifier(NowPlayingDismissDrag(enabled: drawer == nil, dismiss: dismissNowPlaying))
+            #endif
         }
-        .frame(width: metrics.column, height: metrics.heroHeight)
+        .frame(width: metrics.column, height: metrics.heroHeight + metrics.gap, alignment: .top)
     }
 
     private func dismissDrawer() {

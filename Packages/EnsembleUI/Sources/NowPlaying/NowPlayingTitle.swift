@@ -5,7 +5,6 @@ import SwiftUI
 
 struct NowPlayingTitleRow: View {
     let track: Track
-    let onShowInfo: () -> Void
     let onOpen: (NavigationCoordinator.Destination) -> Void
     @Environment(\.nowPlayingMetrics) private var m
 
@@ -16,8 +15,7 @@ struct NowPlayingTitleRow: View {
                     MarqueeText(
                         text: album,
                         font: .system(size: m.fontSizes.album),
-                        color: .secondary,
-                        fontWeight: .medium
+                        color: EnsembleDesign.Color.primaryText.opacity(0.45)
                     ),
                     label: Text("Album, \(album)"),
                     height: m.albumLineHeight,
@@ -30,21 +28,16 @@ struct NowPlayingTitleRow: View {
                 Color.clear.frame(height: m.albumLineHeight).accessibilityHidden(true)
             }
 
-            line(
-                MarqueeText(
-                    text: track.title,
-                    font: .system(size: m.fontSizes.title),
-                    color: EnsembleDesign.Color.primaryText,
-                    fontWeight: .bold
-                ),
-                label: Text(verbatim: track.title),
-                height: m.titleLineHeight,
-                hitAlignment: .center,
-                sortPriority: 3,
-                hint: "Shows track info",
-                action: onShowInfo
+            MarqueeText(
+                text: track.title,
+                font: .system(size: m.fontSizes.title),
+                color: EnsembleDesign.Color.primaryText,
+                fontWeight: .bold
             )
-            .zIndex(1)
+            .frame(height: m.titleLineHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: track.title))
+            .accessibilitySortPriority(3)
 
             if let artist = track.artistName, !artist.isEmpty {
                 line(
@@ -84,7 +77,7 @@ struct NowPlayingTitleRow: View {
         if let action {
             #if os(iOS)
             let extraHeight = max(0, 44 - height)
-            let top = hitAlignment == .bottom ? extraHeight : (hitAlignment == .center ? extraHeight / 2 : 0)
+            let top = hitAlignment == .bottom ? extraHeight : 0
             let bottom = extraHeight - top
             #endif
             Button(action: action) {
@@ -115,21 +108,21 @@ struct NowPlayingTitleRow: View {
 }
 
 struct NowPlayingCompactHeader: View {
-    let onShowInfo: () -> Void
+    let onDismiss: () -> Void
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(\.nowPlayingMetrics) private var m
 
-    init(viewModel: NowPlayingViewModel, onShowInfo: @escaping () -> Void) {
-        self.onShowInfo = onShowInfo
+    init(viewModel: NowPlayingViewModel, onDismiss: @escaping () -> Void) {
+        self.onDismiss = onDismiss
         self.playbackProjection = viewModel.playbackProjection
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Color.clear
-                .frame(width: NowPlayingMetrics.compactArtwork)
-                .accessibilityHidden(true)
-            Button(action: onShowInfo) {
+        Button(action: onDismiss) {
+            HStack(spacing: 12) {
+                Color.clear
+                    .frame(width: NowPlayingMetrics.compactArtwork)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playbackProjection.currentTrack?.title ?? "Nothing Playing")
                         .font(.headline)
@@ -146,13 +139,12 @@ struct NowPlayingCompactHeader: View {
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Shows track info")
-            .disabled(playbackProjection.currentTrack == nil)
+            .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
+            .contentShape(Rectangle())
         }
-        .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
+        .buttonStyle(.plain)
+        .accessibilityHint("Closes the drawer")
     }
 }
 #endif
