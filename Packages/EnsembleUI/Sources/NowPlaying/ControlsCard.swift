@@ -85,8 +85,9 @@ struct ControlsCard: View {
                 GeometryReader { geometry in
                     let source = presentationMotion?.source
                     let target = geometry.frame(in: .named(NowPlayingCoverSpace.presentation))
-                    let startingFrame = presentationMotion?.isVisible == false ? source : nil
-                    let appearanceScale = startingFrame.map { $0.width / max(1, size) } ?? scale
+                    let closed = 1 - (presentationMotion?.progress ?? 1)
+                    let travel = presentationMotion?.surfaceTravel ?? 0
+                    let appearanceScale = source.map { scale + ($0.width / max(1, size) - scale) * closed } ?? scale
 
                     artwork
                         .frame(width: size, height: size)
@@ -101,11 +102,10 @@ struct ControlsCard: View {
                         ) { $0.scaleEffect(scale) }
                         .scaleEffect(appearanceScale / scale)
                         .offset(
-                            x: startingFrame.map { $0.midX - target.midX } ?? x,
-                            y: startingFrame.map { $0.midY - target.midY - (presentationMotion?.surfaceTravel ?? 0) }
-                                ?? 0
+                            x: source.map { x + ($0.midX - target.midX - x) * closed } ?? x,
+                            y: source.map { ($0.midY - target.midY - travel) * closed } ?? 0
                         )
-                        .opacity(source == nil && presentationMotion?.isVisible == false ? 0 : 1)
+                        .opacity(source == nil ? Double(1 - closed) : 1)
                 }
             }
             .allowsHitTesting(compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false)

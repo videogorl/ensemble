@@ -71,8 +71,11 @@ struct NowPlayingContent: View {
                     Color.clear
                         .contentShape(Rectangle())
                         .modifier(NowPlayingDismissDrag(enabled: true, tap: close, dismiss: close))
-                        .accessibilityLabel("Close Now Playing")
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Close Now Playing")
+                .accessibilityAction { close() }
             #else
             button.accessibilityLabel("Close Now Playing")
             #endif

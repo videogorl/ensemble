@@ -19,6 +19,9 @@ public struct MiniPlayer: View {
     let onTap: () -> Void
 
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    #if os(iOS)
+    @Environment(\.miniPlayerSurfaceFrameChanged) private var surfaceFrameChanged
+    #endif
     @State private var verticalOffset: CGFloat = 0
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
@@ -63,6 +66,13 @@ public struct MiniPlayer: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
+        #if os(iOS)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { frame in
+            surfaceFrameChanged?(frame.isEmpty ? nil : frame)
+        }
+        #endif
         .background {
             Color.clear
                 .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
@@ -483,6 +493,7 @@ private struct MiniPlayerControls: View {
 extension EnvironmentValues {
     @Entry var miniPlayerArtworkHidden = false
     @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
+    @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?) -> Void)? = nil
 }
 
 private struct MiniPlayerArtworkSource: ViewModifier {

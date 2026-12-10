@@ -114,14 +114,16 @@ struct RootSceneLayerHost<Content: View>: View {
                 }
                 #if os(iOS)
                 .onChange(of: RootMiniPlayerOverlay.width(in: layout) > 0) { _, showsMiniPlayer in
-                    if !showsMiniPlayer { artworkHandoff.miniFrame = nil }
+                    if !showsMiniPlayer {
+                        artworkHandoff.miniFrame = nil
+                        artworkHandoff.miniSurface = nil
+                    }
                 }
                 .fullScreenCover(isPresented: $coverPresented, onDismiss: coverDidDismiss) {
                     NowPlayingCover(
                         viewModel: nowPlayingVM,
                         isRequested: $isNowPlayingPresented,
                         artworkHandoff: artworkHandoff,
-                        hasMiniPlayer: RootMiniPlayerOverlay.width(in: layout) > 0,
                         requestDismissal: dismissNowPlaying,
                         didOpen: onCoverAppear,
                         didClose: closeCover
@@ -130,7 +132,7 @@ struct RootSceneLayerHost<Content: View>: View {
                     .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
                 }
                 .onChange(of: isNowPlayingPresented, initial: true) {
-                    if isNowPlayingPresented && !coverPresented && !isClosingCover { presentCover() }
+                    if isNowPlayingPresented && !coverPresented && !isClosingCover { setCoverPresented(true) }
                 }
                 #endif
             }
@@ -208,9 +210,10 @@ struct RootSceneLayerHost<Content: View>: View {
             #if os(iOS)
             .environment(
                 \.miniPlayerArtworkHidden,
-                artworkHandoff.isAttached && artworkHandoff.miniFrame != nil && !reduceMotion
+                artworkHandoff.isAttached && artworkHandoff.miniFrames?.artwork != nil && !reduceMotion
             )
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
+            .environment(\.miniPlayerSurfaceFrameChanged) { artworkHandoff.miniSurface = $0 }
             #endif
             .zIndex(5)
         }
@@ -218,16 +221,12 @@ struct RootSceneLayerHost<Content: View>: View {
 
     private func openFromMiniPlayer() {
         #if os(iOS)
-        if !coverPresented { artworkHandoff.openingFrame = artworkHandoff.miniFrame }
+        if !coverPresented { artworkHandoff.openingFrames = artworkHandoff.miniFrames }
         #endif
         presentNowPlaying()
     }
 
     #if os(iOS)
-    private func presentCover() {
-        setCoverPresented(true)
-    }
-
     private func closeCover() {
         guard !isNowPlayingPresented else { return }
         isClosingCover = true
@@ -238,9 +237,9 @@ struct RootSceneLayerHost<Content: View>: View {
         let reopen = isClosingCover && isNowPlayingPresented
         isClosingCover = false
         artworkHandoff.isAttached = false
-        artworkHandoff.openingFrame = nil
+        artworkHandoff.openingFrames = nil
         if reopen {
-            presentCover()
+            setCoverPresented(true)
         } else {
             isNowPlayingPresented = false
             onCoverDismiss()
