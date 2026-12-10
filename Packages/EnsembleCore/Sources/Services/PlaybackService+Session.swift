@@ -1670,19 +1670,20 @@ extension PlaybackService {
     }
 
     @MainActor
-    public func beginScanning(_ direction: PlaybackScanDirection) {
-        guard playbackState == .playing, let currentTrack else { return }
+    @discardableResult
+    public func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        guard playbackState == .playing, let currentTrack else { return false }
         #if os(iOS) || os(tvOS)
         if currentTrack.isAppleMusic {
-            appleMusicPlaybackController?.beginScanning(direction)
-            return
+            return appleMusicPlaybackController?.beginScanning(direction) ?? false
         }
         #endif
         guard let audioEngine, audioEngine.currentTrackId == currentTrack.playbackIdentity,
             audioEngine.beginScanning(direction)
-        else { return }
+        else { return false }
         updatePlaybackTimes(rawTime: audioEngine.currentTimeSubject.value.time)
         updateNowPlayingInfo()
+        return true
     }
 
     public func endScanning() {

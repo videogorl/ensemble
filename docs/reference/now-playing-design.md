@@ -78,17 +78,21 @@ drag-to-reorder.
 
 ### Hold to scan
 
-Tapping previous or next skips. Holding either for 0.35 s scans in that direction until release, then playback
-resumes at normal speed. Plex scans through the deck's `AVAudioUnitTimePitch` at 2×, then 4× after 2 s, with
-pitch preserved. Apple Music uses the player's `beginSeekingForward()` / `beginSeekingBackward()` and
-`endSeeking()`. VoiceOver keeps tap-to-skip; scanning is the scrubber's job there.
+Tapping Previous or Next skips. Holding either for 0.35 s scans until release when playback supports it.
+If scanning cannot start, releasing the button skips as usual. Plex scans forward through the deck's
+`AVAudioUnitTimePitch` at 2×, then 4× after 2 s, with pitch preserved. Backward scan seeks back 1.25 s
+every 250 ms. Apple Music steps the player's `playbackTime` forward or backward because MusicKit's native
+seeking has no effect on streamed tracks. Forward steps stop two seconds before the end when the duration
+is known. All steps stop when the queue entry changes. With VoiceOver, activate Previous or Next to skip
+and use the scrubber to seek.
 
 ## Platforms
 
 - **iPhone and narrow iPad.** Now Playing is a full-screen cover that zooms out of the mini player's artwork
   (`navigationTransition(.zoom(sourceID:in:))`, the mini player artwork as `matchedTransitionSource`) and
-  covers the status bar. The system's interactive drag-down dismisses it. With no mini player on screen it uses
-  the default cover transition.
+  covers the status bar. The cover uses the system's interactive drag-down with zoom. On iOS 17 or with
+  Reduce Motion, drag down on the close control to dismiss. With Reduce Motion, iOS 27 and later cross-fade
+  the cover. Earlier versions use the system's default cover transition.
   Queue, Lyrics and Info are drawers, not pages: there is no carousel and no horizontal swipe on the content.
   Tapping a circle opens its drawer and tapping it again closes it. A horizontal drag that starts on the Queue or
   Lyrics circle and moves toward the center pulls that drawer open under the finger; past about a third it
@@ -115,8 +119,7 @@ interactive drawer pull while a finger is down. The external display reads the s
 
 ## Motion
 
-All motion uses springs; nothing uses a fixed-duration curve. Reduce Motion replaces every spring below with a
-short cross-fade and stops the backdrop drift.
+The motion below uses springs. Reduce Motion uses short fades for the controls and stops the backdrop drift.
 
 | Moment | Motion |
 |---|---|

@@ -8,6 +8,12 @@ import UIKit
 import AppKit
 #endif
 
+enum NowPlayingCoverTransition {
+    case automatic
+    case zoom
+    case crossFade
+}
+
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel
     let playbackService: PlaybackServiceProtocol
@@ -15,6 +21,7 @@ struct RootSceneLayerHost<Content: View>: View {
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
     @Binding var isNowPlayingPresented: Bool
+    let nowPlayingCoverTransition: NowPlayingCoverTransition
     let isSoftwareKeyboardVisible: Bool
     let sidebarChromeRegistration: RootSidebarChromeRegistration
     let supportsViewportNowPlayingPresentation: Bool
@@ -24,7 +31,6 @@ struct RootSceneLayerHost<Content: View>: View {
     let dismissNowPlaying: () -> Void
     let onCoverAppear: () -> Void
     let onCoverDismiss: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
@@ -36,6 +42,7 @@ struct RootSceneLayerHost<Content: View>: View {
         isAuroraEnabled: Bool,
         isLowPowerMode: Bool,
         isNowPlayingPresented: Binding<Bool>,
+        nowPlayingCoverTransition: NowPlayingCoverTransition,
         isSoftwareKeyboardVisible: Bool,
         sidebarChromeRegistration: RootSidebarChromeRegistration = .absent,
         supportsViewportNowPlayingPresentation: Bool,
@@ -53,6 +60,7 @@ struct RootSceneLayerHost<Content: View>: View {
         self.isAuroraEnabled = isAuroraEnabled
         self.isLowPowerMode = isLowPowerMode
         self._isNowPlayingPresented = isNowPlayingPresented
+        self.nowPlayingCoverTransition = nowPlayingCoverTransition
         self.isSoftwareKeyboardVisible = isSoftwareKeyboardVisible
         self.sidebarChromeRegistration = sidebarChromeRegistration
         self.supportsViewportNowPlayingPresentation = supportsViewportNowPlayingPresentation
@@ -115,7 +123,7 @@ struct RootSceneLayerHost<Content: View>: View {
                 }
                 #if os(iOS)
                 .fullScreenCover(isPresented: $isNowPlayingPresented, onDismiss: onCoverDismiss) {
-                    nowPlayingCover(hasArtworkSource: layout.showsMiniPlayer && layout.hasRenderableFrame)
+                    nowPlayingCover
                 }
                 #endif
             }
@@ -198,17 +206,19 @@ struct RootSceneLayerHost<Content: View>: View {
 
     #if os(iOS)
     @ViewBuilder
-    private func nowPlayingCover(hasArtworkSource: Bool) -> some View {
-        let content = NowPlayingSheetView(viewModel: nowPlayingVM, dismissAction: dismissNowPlaying)
+    private var nowPlayingCover: some View {
+        let content = NowPlayingSheetView(
+            viewModel: nowPlayingVM,
+            dismissAction: dismissNowPlaying,
+            usesTopDragToDismiss: nowPlayingCoverTransition != .zoom
+        )
             .accentColor(accentColor)
             .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
             .onAppear(perform: onCoverAppear)
 
-        if #available(iOS 27.0, *), reduceMotion {
+        if #available(iOS 27.0, *), nowPlayingCoverTransition == .crossFade {
             content.navigationTransition(.crossFade)
-        } else if #available(iOS 18.0, *), !reduceMotion, hasArtworkSource,
-            nowPlayingVM.playbackProjection.hasCurrentTrack
-        {
+        } else if #available(iOS 18.0, *), nowPlayingCoverTransition == .zoom {
             content.navigationTransition(.zoom(sourceID: animationID, in: namespace))
         } else {
             content

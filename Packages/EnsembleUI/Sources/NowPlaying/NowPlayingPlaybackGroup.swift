@@ -166,11 +166,13 @@ private struct NowPlayingScanButton: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(DependencyContainer.self) private var dependencies
     @State private var scanDelay: Debouncer?
+    @State private var isPressed = false
     @State private var didScan = false
     @State private var isScanning = false
 
     var body: some View {
         Button {
+            stopScanning()
             if !didScan { skip() }
         } label: {
             Image(systemName: symbol)
@@ -194,18 +196,21 @@ private struct NowPlayingScanButton: View {
             stopScanning()
             return
         }
+        isPressed = true
         didScan = false
         let delay = scanDelay ?? Debouncer(delay: .milliseconds(350), clock: dependencies.clock)
         scanDelay = delay
         delay.schedule {
-            guard isEnabled, scenePhase == .active else { return }
+            guard isPressed, isEnabled, scenePhase == .active,
+                viewModel.beginScanning(direction)
+            else { return }
             didScan = true
             isScanning = true
-            viewModel.beginScanning(direction)
         }
     }
 
     private func stopScanning() {
+        isPressed = false
         scanDelay?.cancel()
         guard isScanning else { return }
         isScanning = false

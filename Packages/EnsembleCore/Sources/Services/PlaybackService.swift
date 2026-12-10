@@ -181,7 +181,7 @@ public protocol PlaybackServiceProtocol: AnyObject {
     func retryCurrentTrack() async
     @MainActor func next()
     @MainActor func previous()
-    @MainActor func beginScanning(_ direction: PlaybackScanDirection)
+    @MainActor @discardableResult func beginScanning(_ direction: PlaybackScanDirection) -> Bool
     @MainActor func endScanning()
     @MainActor func seek(to time: TimeInterval)
     func playNext(_ track: Track)
@@ -222,7 +222,7 @@ public protocol PlaybackServiceProtocol: AnyObject {
 }
 
 public extension PlaybackServiceProtocol {
-    @MainActor func beginScanning(_ direction: PlaybackScanDirection) {}
+    @MainActor @discardableResult func beginScanning(_ direction: PlaybackScanDirection) -> Bool { false }
     @MainActor func endScanning() {}
 
     @MainActor var playbackRequestRevision: UInt64 { 0 }

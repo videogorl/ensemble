@@ -15,6 +15,7 @@ public final class Debouncer {
         task?.cancel()
         task = Task { [delay, clock] in
             do { try await clock.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled else { return }
             await work()
         }
     }

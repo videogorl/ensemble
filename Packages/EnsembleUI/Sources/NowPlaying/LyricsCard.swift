@@ -495,9 +495,6 @@ struct LyricsCard: View {
         guard let scrollTarget = lyricsScrollTargetIndex else { return false }
         return scrollTarget == index
     }
-
-    /// Fade mask matching QueueCard style — gradual top and bottom fades
-
 }
 
 // MARK: - Equatable Lyrics Line

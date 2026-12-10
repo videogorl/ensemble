@@ -1227,6 +1227,8 @@ final class PlaybackServiceTests: XCTestCase {
         XCTAssertEqual(AppleMusicScanStep.destination(from: 37.5, duration: 40, direction: .forward), 38)
         XCTAssertNil(AppleMusicScanStep.destination(from: 38, duration: 40, direction: .forward))
         XCTAssertNil(AppleMusicScanStep.destination(from: .nan, duration: 40, direction: .forward))
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: nil, direction: .forward), 13)
+        XCTAssertEqual(AppleMusicScanStep.destination(from: 12, duration: nil, direction: .backward), 10.75)
         XCTAssertEqual(AppleMusicScanStep.destination(from: 0.5, duration: 40, direction: .backward), 0)
     }
 

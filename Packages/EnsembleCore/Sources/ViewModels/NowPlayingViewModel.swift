@@ -1300,7 +1300,8 @@ public final class NowPlayingViewModel {
         playbackService.previous()
     }
 
-    public func beginScanning(_ direction: PlaybackScanDirection) {
+    @discardableResult
+    public func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
         playbackService.beginScanning(direction)
     }
 

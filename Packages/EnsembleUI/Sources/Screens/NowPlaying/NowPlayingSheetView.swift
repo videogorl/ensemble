@@ -2,23 +2,35 @@
 import EnsembleCore
 import SwiftUI
 #if os(iOS)
+import EnsembleSupport
 import UIKit
 #endif
 
 public struct NowPlayingSheetView: View {
     let viewModel: NowPlayingViewModel
     private let dismissAction: (() -> Void)?
+    private let usesTopDragToDismiss: Bool
     #if os(iOS)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(DependencyContainer.self) private var dependencies
     @State private var entrance: NowPlayingEntrance = .waiting
+    @State private var entranceFallback: Debouncer?
     #endif
 
     public init(
         viewModel: NowPlayingViewModel,
         dismissAction: (() -> Void)? = nil
     ) {
+        self.init(viewModel: viewModel, dismissAction: dismissAction, usesTopDragToDismiss: true)
+    }
+
+    init(
+        viewModel: NowPlayingViewModel,
+        dismissAction: (() -> Void)?,
+        usesTopDragToDismiss: Bool
+    ) {
         self.viewModel = viewModel
         self.dismissAction = dismissAction
+        self.usesTopDragToDismiss = usesTopDragToDismiss
     }
 
     public var body: some View {
@@ -29,7 +41,11 @@ public struct NowPlayingSheetView: View {
                 activeContentMaxWidth: nowPlayingSheetAuroraActiveContentMaxWidth,
                 forceDarkPresentation: false
             )
-            NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
+            NowPlayingContent(
+                viewModel: viewModel,
+                dismissAction: dismissAction,
+                usesTopDragToDismiss: usesTopDragToDismiss
+            )
         }
         .modifier(NowPlayingVisualizerColorScheme(playbackProjection: viewModel.playbackProjection))
         #if os(iOS)
@@ -37,14 +53,19 @@ public struct NowPlayingSheetView: View {
         .environment(\.nowPlayingEntrance, entrance)
         .background {
             NowPlayingCoverAppearance {
-                guard entrance == .waiting else { return }
-                withAnimation(reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.5, dampingFraction: 0.62)) {
-                    entrance = .landed
-                }
+                entranceFallback?.cancel()
+                entrance = .landed
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+        .onAppear {
+            guard entrance == .waiting else { return }
+            let fallback = entranceFallback ?? Debouncer(delay: .seconds(1), clock: dependencies.clock)
+            entranceFallback = fallback
+            fallback.schedule { entrance = .landed }
+        }
+        .onDisappear { entranceFallback?.cancel() }
         #endif
     }
 

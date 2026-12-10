@@ -36,6 +36,8 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         defer { engine.stop() }
         let file = try makeSilentFile(seconds: 12)
         try engine.load(fileURL: file, trackId: "first", playbackGeneration: 1)
+        XCTAssertFalse(engine.beginScanning(.forward))
+        XCTAssertFalse(engine.beginScanning(.backward))
         try engine.play(from: 0.4)
         XCTAssertFalse(engine.endScanning())
         XCTAssertTrue(engine.beginScanning(.forward))
@@ -52,15 +54,24 @@ final class AudioPlaybackEnginePositionTests: XCTestCase {
         XCTAssertNil(engine.scanPlaybackRate)
         XCTAssertFalse(engine.endScanning())
 
-        try engine.seek(to: 0.4)
-        XCTAssertTrue(engine.beginScanning(.backward))
+        try engine.seek(to: 3)
+        let rewound = expectation(description: "backward scan publishes an intermediate seek")
+        rewound.assertForOverFulfill = false
         let clamped = expectation(description: "backward scan clamps to the start")
-        let rewind = engine.currentTimeSubject
-            .filter { $0.time == 0 }
-            .first()
-            .sink { _ in clamped.fulfill() }
-        await fulfillment(of: [clamped], timeout: 2)
-        rewind.cancel()
+        clamped.assertForOverFulfill = false
+        let adapter = NativePlaybackEngineAdapter(engine: engine)
+        adapter.willLoad(trackID: "first")
+        adapter.onEvent = { envelope in
+            guard case let .progress(trackID, position) = envelope.event, trackID == "first" else { return }
+            if position == 0 {
+                clamped.fulfill()
+            } else if position < 2 {
+                rewound.fulfill()
+            }
+        }
+        XCTAssertTrue(engine.beginScanning(.backward))
+        await fulfillment(of: [rewound, clamped], timeout: 2, enforceOrder: true)
+        adapter.onEvent = nil
         XCTAssertEqual(engine.currentTrackId, "first")
 
         try engine.load(fileURL: file, trackId: "second", playbackGeneration: 2)

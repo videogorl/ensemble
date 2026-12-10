@@ -16,6 +16,7 @@ import AppKit
 public struct RootView: View {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var usesExpandedPhoneBrowse = false
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     private var powerStateMonitor: PowerStateMonitor { dependencies.powerStateMonitor }
@@ -25,6 +26,7 @@ public struct RootView: View {
     @State private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
     @State private var isNowPlayingPresented = false
+    @State private var nowPlayingCoverTransition: NowPlayingCoverTransition = .automatic
     @State private var finishNowPlayingCoverInteraction: (@MainActor () -> Void)?
     @State private var sidebarSelection: SidebarSelection? = .library(.home)
     @State private var browseRootReset: TabItem?
@@ -66,6 +68,7 @@ public struct RootView: View {
             isAuroraEnabled: settingsManager.auroraVisualizationEnabled && showsRootAurora && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false,
             isLowPowerMode: powerStateMonitor.isLowPowerMode,
             isNowPlayingPresented: $isNowPlayingPresented,
+            nowPlayingCoverTransition: nowPlayingCoverTransition,
             isSoftwareKeyboardVisible: isSoftwareKeyboardVisible,
             sidebarChromeRegistration: rootSidebarChromeRegistration,
             supportsViewportNowPlayingPresentation: supportsViewportNowPlayingPresentation,
@@ -403,6 +406,17 @@ public struct RootView: View {
 
     private func setNowPlayingPresented(_ presented: Bool) {
         guard isNowPlayingPresented != presented else { return }
+        #if os(iOS)
+        if presented {
+            if #available(iOS 27.0, *), reduceMotion {
+                nowPlayingCoverTransition = .crossFade
+            } else if #available(iOS 18.0, *), !reduceMotion {
+                nowPlayingCoverTransition = .zoom
+            } else {
+                nowPlayingCoverTransition = .automatic
+            }
+        }
+        #endif
         let finish = dependencies.foregroundWorkScheduler.beginNowPlayingInteraction()
         let animation = Animation.interactiveSpring(response: 0.4, dampingFraction: 0.9)
         if supportsViewportNowPlayingPresentation {

@@ -1861,3 +1861,13 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
 - External display (needs an AirPlay receiver or a display adapter): the mirrored Now Playing letterboxes at 4:3 and
   follows the phone's card.
 - Glass fallback below iOS 26 (needs a device on iOS 18 or earlier): the bar and chips draw with materials.
+
+## Now Playing cover and hold-to-scan follow-up (2026-12-10)
+
+- On iPhone, open Add to Playlist from Now Playing and type in its search field. The picker and playback controls
+  stay visible while the keyboard appears. Repeat while playback reaches the end of the queue.
+- With Reduce Motion enabled, swipe down from the close pill. The cover dismisses when no drawer is open. With a
+  drawer open, the swipe leaves Now Playing open. On iOS 27, presenting and dismissing the cover cross-fades.
+- On the SE, play a downloaded Plex track and hold Previous for two seconds from the middle of the song. The
+  elapsed time decreases during the hold and resumes advancing on release. Try a quick tap and a hold while
+  paused to confirm both fall back to the normal Previous action.
