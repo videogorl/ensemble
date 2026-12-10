@@ -25,7 +25,7 @@ public struct RootView: View {
     @State private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
     @State private var isNowPlayingPresented = false
-    @State private var finishNowPlayingSheetInteraction: (@MainActor () -> Void)?
+    @State private var finishNowPlayingCoverInteraction: (@MainActor () -> Void)?
     @State private var sidebarSelection: SidebarSelection? = .library(.home)
     @State private var browseRootReset: TabItem?
     @State private var rootSidebarChromeRegistration: RootSidebarChromeRegistration = .absent
@@ -65,14 +65,21 @@ public struct RootView: View {
             accentColor: settingsManager.accentColor.color,
             isAuroraEnabled: settingsManager.auroraVisualizationEnabled && showsRootAurora && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false,
             isLowPowerMode: powerStateMonitor.isLowPowerMode,
-            isNowPlayingPresented: isNowPlayingPresented,
+            isNowPlayingPresented: $isNowPlayingPresented,
             isSoftwareKeyboardVisible: isSoftwareKeyboardVisible,
             sidebarChromeRegistration: rootSidebarChromeRegistration,
             supportsViewportNowPlayingPresentation: supportsViewportNowPlayingPresentation,
             namespace: playerNamespace,
             animationID: artworkAnimationID,
             presentNowPlaying: presentNowPlayingFromMiniPlayer,
-            dismissNowPlaying: dismissNowPlaying
+            dismissNowPlaying: dismissNowPlaying,
+            onCoverAppear: {
+                if isNowPlayingPresented { endNowPlayingCoverInteraction() }
+            },
+            onCoverDismiss: {
+                if !isNowPlayingPresented { endNowPlayingCoverInteraction() }
+                completeNowPlayingDismissal()
+            }
         ) {
             mainContentView
         }
@@ -190,18 +197,7 @@ public struct RootView: View {
             }
         }
         #endif
-        .rootNowPlayingPresentation(
-            isPresented: $isNowPlayingPresented,
-            onDismiss: {
-                if !isNowPlayingPresented { endNowPlayingSheetInteraction() }
-                completeNowPlayingDismissal()
-            }
-        ) {
-            nowPlayingPresentationContent.onAppear {
-                if isNowPlayingPresented { endNowPlayingSheetInteraction() }
-            }
-        }
-        .onDisappear(perform: endNowPlayingSheetInteraction)
+        .onDisappear(perform: endNowPlayingCoverInteraction)
         .task {
             screenModels.library.start()
             screenModels.home.start()
@@ -401,16 +397,6 @@ public struct RootView: View {
         #endif
     }
 
-    private var nowPlayingPresentationContent: some View {
-        NowPlayingSheetView(
-            viewModel: nowPlayingVM,
-            dismissAction: dismissNowPlaying
-        )
-        .accentColor(settingsManager.accentColor.color)
-        .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
-        .environment(navigationCoordinator)
-    }
-
     private func presentNowPlayingFromMiniPlayer() {
         setNowPlayingPresented(true)
     }
@@ -429,19 +415,19 @@ public struct RootView: View {
                 }
             }
         } else {
-            let cancelsUnattachedSheet = !presented && finishNowPlayingSheetInteraction != nil
-            endNowPlayingSheetInteraction()
-            if !cancelsUnattachedSheet { finishNowPlayingSheetInteraction = finish }
+            let cancelsUnattachedCover = !presented && finishNowPlayingCoverInteraction != nil
+            endNowPlayingCoverInteraction()
+            if !cancelsUnattachedCover { finishNowPlayingCoverInteraction = finish }
             withAnimation(animation) {
                 isNowPlayingPresented = presented
             }
-            if cancelsUnattachedSheet { finish() }
+            if cancelsUnattachedCover { finish() }
         }
     }
 
-    private func endNowPlayingSheetInteraction() {
-        let finish = finishNowPlayingSheetInteraction
-        finishNowPlayingSheetInteraction = nil
+    private func endNowPlayingCoverInteraction() {
+        let finish = finishNowPlayingCoverInteraction
+        finishNowPlayingCoverInteraction = nil
         finish?()
     }
 

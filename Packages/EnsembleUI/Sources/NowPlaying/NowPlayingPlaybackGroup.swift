@@ -19,20 +19,24 @@ struct NowPlayingPlaybackGroup: View {
     }
 
     var body: some View {
-        VStack(spacing: m.playbackGroupSpacing) {
-            PlaybackScrubber(
-                playbackProjection: playbackProjection,
-                track: playbackProjection.currentTrack,
-                seekToProgress: viewModel.seekToProgress
-            )
-            .frame(width: m.column, height: m.scrubberHeight)
-
+        VStack(spacing: m.gap) {
             transportRow
+            scrubber
         }
         .disabled(!playbackProjection.hasCurrentTrack)
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
         .foregroundStyle(EnsembleDesign.Color.primaryText)
         .chromelessMediaControlButton()
+        .nowPlayingControlsEntrance()
+    }
+
+    private var scrubber: some View {
+        PlaybackScrubber(
+            playbackProjection: playbackProjection,
+            track: playbackProjection.currentTrack,
+            seekToProgress: viewModel.seekToProgress
+        )
+        .frame(width: m.column, height: m.scrubberHeight)
     }
 
     private var transportRow: some View {
@@ -47,12 +51,17 @@ struct NowPlayingPlaybackGroup: View {
                 action: viewModel.cycleRepeatMode
             )
             Spacer(minLength: 0)
-            transportButton(
-                EnsembleDesign.Icon.previous, size: m.skipGlyph, label: "Previous", action: viewModel.previous)
+            NowPlayingScanButton(
+                viewModel: viewModel, direction: .backward, symbol: EnsembleDesign.Icon.previous,
+                label: "Previous", skip: viewModel.previous
+            )
             Spacer(minLength: 0)
             playPauseButton
             Spacer(minLength: 0)
-            transportButton(EnsembleDesign.Icon.forward, size: m.skipGlyph, label: "Next", action: viewModel.next)
+            NowPlayingScanButton(
+                viewModel: viewModel, direction: .forward, symbol: EnsembleDesign.Icon.forward,
+                label: "Next", skip: viewModel.next
+            )
             Spacer(minLength: 0)
             transportButton(
                 EnsembleDesign.Icon.shuffle,
@@ -144,6 +153,63 @@ struct NowPlayingPlaybackGroup: View {
             showLoadingIndicator = false
             wasPlayingBeforeTransition = (state == .playing)
         }
+    }
+}
+private struct NowPlayingScanButton: View {
+    let viewModel: NowPlayingViewModel
+    let direction: PlaybackScanDirection
+    let symbol: String
+    let label: String
+    let skip: () -> Void
+    @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(DependencyContainer.self) private var dependencies
+    @State private var scanDelay: Debouncer?
+    @State private var didScan = false
+    @State private var isScanning = false
+
+    var body: some View {
+        Button {
+            if !didScan { skip() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: m.skipGlyph, weight: .semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NowPlayingPressStyle(onPressChanged: handlePress))
+        .accessibilityLabel(label)
+        .accessibilityAction { if isEnabled { skip() } }
+        .onDisappear(perform: stopScanning)
+        .onChange(of: isEnabled) { if !isEnabled { stopScanning() } }
+        .onChange(of: scenePhase) { if scenePhase != .active { stopScanning() } }
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: isScanning) { _, scanning in scanning }
+        #endif
+    }
+
+    private func handlePress(_ pressed: Bool) {
+        guard pressed else {
+            stopScanning()
+            return
+        }
+        didScan = false
+        let delay = scanDelay ?? Debouncer(delay: .milliseconds(350), clock: dependencies.clock)
+        scanDelay = delay
+        delay.schedule {
+            guard isEnabled, scenePhase == .active else { return }
+            didScan = true
+            isScanning = true
+            viewModel.beginScanning(direction)
+        }
+    }
+
+    private func stopScanning() {
+        scanDelay?.cancel()
+        guard isScanning else { return }
+        isScanning = false
+        viewModel.endScanning()
     }
 }
 #endif

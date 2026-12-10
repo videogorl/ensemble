@@ -17,6 +17,23 @@ enum AppleMusicPlaybackResolutionPolicy {
     }
 }
 
+enum AppleMusicScanStep {
+    static func destination(
+        from position: TimeInterval,
+        duration: TimeInterval?,
+        direction: PlaybackScanDirection
+    ) -> TimeInterval? {
+        guard position.isFinite, position >= 0 else { return nil }
+        switch direction {
+        case .forward:
+            guard let duration, duration.isFinite, duration - position > 2 else { return nil }
+            return min(position + 1, duration - 2)
+        case .backward:
+            return max(0, position - 1.25)
+        }
+    }
+}
+
 enum AppleMusicPlaybackEndPolicy {
     static func isFinalEntry(
         hasQueuedSuccessor: Bool,
@@ -381,10 +398,7 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
 
     private(set) var isStationActive = false
     private(set) var isRepeatOneEnabled = false
-    var isSeeking: Bool {
-        let status = player.state.playbackStatus
-        return status == .seekingForward || status == .seekingBackward
-    }
+    var isSeeking: Bool { scanDirection != nil }
     var hasQueuedSuccessor: Bool {
         guard let currentEntry else { return false }
         let entries = player.queue.entries
@@ -425,14 +439,8 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
         guard let queueGeneration = activeQueueGeneration else { return }
         publishCurrentEntry(allowsArtworkRetry: false)
         let playbackTime = player.playbackTime
-        if isSeeking {
-            onTimeChanged?(playbackTime, queueGeneration)
-            if player.state.playbackStatus == .seekingForward,
-                let duration = resolvedOrTransientSong(from: currentEntry)?.duration,
-                duration - playbackTime <= 2
-            {
-                endScanning()
-            }
+        if let scanDirection {
+            advanceScan(scanDirection, from: playbackTime, queueGeneration: queueGeneration)
             return
         }
         let now = Date()
@@ -717,30 +725,34 @@ final class AppleMusicPlaybackController: AppleMusicPlaybackControlling {
     }
 
     func beginScanning(_ direction: PlaybackScanDirection) {
-        guard activeQueueGeneration != nil, currentEntry != nil,
-            direction != scanDirection
+        guard let queueGeneration = activeQueueGeneration, currentEntry != nil,
+            direction != scanDirection, player.state.playbackStatus == .playing
         else { return }
-        if direction == .forward,
-            let duration = resolvedOrTransientSong(from: currentEntry)?.duration,
-            duration - player.playbackTime <= 2
-        {
-            return
-        }
-        endScanning()
-        guard player.state.playbackStatus == .playing else { return }
         scanDirection = direction
         lastPlayingEndSnapshot = nil
         endStallTracker.reset()
-        switch direction {
-        case .forward: player.beginSeekingForward()
-        case .backward: player.beginSeekingBackward()
-        }
+        advanceScan(direction, from: player.playbackTime, queueGeneration: queueGeneration)
     }
 
     func endScanning() {
-        guard scanDirection != nil || isSeeking else { return }
         scanDirection = nil
-        player.endSeeking()
+    }
+
+    private func advanceScan(
+        _ direction: PlaybackScanDirection, from position: TimeInterval, queueGeneration: UInt64
+    ) {
+        let duration = direction == .forward ? resolvedOrTransientSong(from: currentEntry)?.duration : nil
+        guard currentEntry != nil, player.state.playbackStatus == .playing,
+            let destination = AppleMusicScanStep.destination(from: position, duration: duration, direction: direction)
+        else {
+            endScanning()
+            return
+        }
+        if destination != position { player.playbackTime = destination }
+        onTimeChanged?(destination, queueGeneration)
+        if direction == .forward, let duration, destination >= duration - 2 {
+            endScanning()
+        }
     }
 
     func setRepeatOneEnabled(_ enabled: Bool) {

@@ -334,13 +334,19 @@ private struct MiniPlayerTrackInfo: View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
             // Artwork
             ZStack {
-                ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
-                .ifLet(namespace, animationID) { view, ns, id in
+                let artwork = ResolvedArtworkImageView(image: artworkProjection.artworkImage)
+                    .frame(width: artworkDimension, height: artworkDimension)
+                    .aspectRatio(1, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
+                #if os(iOS)
+                artwork
+                    .mediaNavigationTransitionSource(id: animationID)
+                    .environment(\.mediaNavigationTransitionNamespace, namespace)
+                #else
+                artwork.ifLet(namespace, animationID) { view, ns, id in
                     view.matchedGeometryEffect(id: id, in: ns, isSource: true)
                 }
+                #endif
             }
             .frame(width: artworkDimension, height: artworkDimension)
 

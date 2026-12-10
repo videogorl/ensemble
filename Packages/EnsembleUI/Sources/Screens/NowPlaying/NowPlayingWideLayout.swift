@@ -48,15 +48,14 @@ struct NowPlayingWideLayout: View {
 private struct WideControlsPane: View {
     let viewModel: NowPlayingViewModel
     let navigation: NowPlayingCardNavigation
-    @Environment(\.nowPlayingMetrics) private var m
 
     var body: some View {
-        VStack(spacing: 0) {
+        NowPlayingControlsStack(viewModel: viewModel) {
             ControlsCard(viewModel: viewModel, navigation: navigation)
-            NowPlayingPlaybackGroup(viewModel: viewModel)
-                .padding(.vertical, m.playbackGroupPadding)
+        } bar: {
             NowPlayingBar(viewModel: viewModel, navigation: navigation)
         }
+        .frame(maxHeight: .infinity)
     }
 }
 #endif

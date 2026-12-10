@@ -110,6 +110,13 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.artwork, roomy.column)
         XCTAssertEqual(roomy.margin, 72)
         XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
+        XCTAssertEqual(roomy.stackHeight, roomy.column * 1.95)
+        XCTAssertEqual(
+            roomy.artwork + roomy.titleRowHeight + roomy.transportHeight + roomy.scrubberHeight + roomy.barButton
+                + 4 * roomy.gap,
+            roomy.stackHeight,
+            accuracy: 0.001
+        )
     }
 
     func testNowPlayingMetricsNarrowTheColumnToTheArtworkWhenHeightLimitsIt() {
@@ -118,6 +125,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertLessThan(short.artwork, 390 - short.margin * 2)
         XCTAssertGreaterThanOrEqual(short.column, NowPlayingMetrics.minColumn)
         XCTAssertEqual(short.column, max(short.artwork, NowPlayingMetrics.minColumn))
+        XCTAssertEqual(short.gap, 12)
     }
 
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {

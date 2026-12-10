@@ -13,10 +13,9 @@ struct NowPlayingCarousel: View {
     var body: some View {
         GeometryReader { geometry in
             let m = NowPlayingMetrics(paneWidth: geometry.size.width, height: geometry.size.height)
-            VStack(spacing: 0) {
+            NowPlayingControlsStack(viewModel: viewModel) {
                 pager(metrics: m)
-                NowPlayingPlaybackGroup(viewModel: viewModel)
-                    .padding(.vertical, m.playbackGroupPadding)
+            } bar: {
                 NowPlayingBar(viewModel: viewModel, navigation: viewModel.compactNavigation, onSwipe: page(by:))
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

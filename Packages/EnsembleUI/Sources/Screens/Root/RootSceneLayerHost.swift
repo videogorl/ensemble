@@ -14,7 +14,7 @@ struct RootSceneLayerHost<Content: View>: View {
     let accentColor: Color
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
-    let isNowPlayingPresented: Bool
+    @Binding var isNowPlayingPresented: Bool
     let isSoftwareKeyboardVisible: Bool
     let sidebarChromeRegistration: RootSidebarChromeRegistration
     let supportsViewportNowPlayingPresentation: Bool
@@ -22,6 +22,9 @@ struct RootSceneLayerHost<Content: View>: View {
     let animationID: String
     let presentNowPlaying: () -> Void
     let dismissNowPlaying: () -> Void
+    let onCoverAppear: () -> Void
+    let onCoverDismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
@@ -32,7 +35,7 @@ struct RootSceneLayerHost<Content: View>: View {
         accentColor: Color,
         isAuroraEnabled: Bool,
         isLowPowerMode: Bool,
-        isNowPlayingPresented: Bool,
+        isNowPlayingPresented: Binding<Bool>,
         isSoftwareKeyboardVisible: Bool,
         sidebarChromeRegistration: RootSidebarChromeRegistration = .absent,
         supportsViewportNowPlayingPresentation: Bool,
@@ -40,6 +43,8 @@ struct RootSceneLayerHost<Content: View>: View {
         animationID: String,
         presentNowPlaying: @escaping () -> Void,
         dismissNowPlaying: @escaping () -> Void,
+        onCoverAppear: @escaping () -> Void,
+        onCoverDismiss: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.nowPlayingVM = nowPlayingVM
@@ -47,7 +52,7 @@ struct RootSceneLayerHost<Content: View>: View {
         self.accentColor = accentColor
         self.isAuroraEnabled = isAuroraEnabled
         self.isLowPowerMode = isLowPowerMode
-        self.isNowPlayingPresented = isNowPlayingPresented
+        self._isNowPlayingPresented = isNowPlayingPresented
         self.isSoftwareKeyboardVisible = isSoftwareKeyboardVisible
         self.sidebarChromeRegistration = sidebarChromeRegistration
         self.supportsViewportNowPlayingPresentation = supportsViewportNowPlayingPresentation
@@ -55,6 +60,8 @@ struct RootSceneLayerHost<Content: View>: View {
         self.animationID = animationID
         self.presentNowPlaying = presentNowPlaying
         self.dismissNowPlaying = dismissNowPlaying
+        self.onCoverAppear = onCoverAppear
+        self.onCoverDismiss = onCoverDismiss
         self.content = content()
     }
 
@@ -106,6 +113,11 @@ struct RootSceneLayerHost<Content: View>: View {
 
                     rootMiniPlayerLayer(layout: layout)
                 }
+                #if os(iOS)
+                .fullScreenCover(isPresented: $isNowPlayingPresented, onDismiss: onCoverDismiss) {
+                    nowPlayingCover(hasArtworkSource: layout.showsMiniPlayer && layout.hasRenderableFrame)
+                }
+                #endif
             }
         }
     }
@@ -141,7 +153,7 @@ struct RootSceneLayerHost<Content: View>: View {
         registration: RootChromeRegistration,
         proxy: GeometryProxy
     ) -> RootChromeLayout {
-        guard !isNowPlayingPresented,
+        guard !isViewportNowPlayingActive,
               !isSoftwareKeyboardVisible else {
             return .hidden
         }
@@ -175,7 +187,7 @@ struct RootSceneLayerHost<Content: View>: View {
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
                 accentColor: accentColor,
-                namespace: miniPlayerNamespace,
+                namespace: namespace,
                 animationID: animationID,
                 surfaceStyle: miniPlayerSurfaceStyle,
                 presentNowPlaying: presentNowPlaying
@@ -184,14 +196,25 @@ struct RootSceneLayerHost<Content: View>: View {
         }
     }
 
-    private var miniPlayerNamespace: Namespace.ID? {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            return nil
+    #if os(iOS)
+    @ViewBuilder
+    private func nowPlayingCover(hasArtworkSource: Bool) -> some View {
+        let content = NowPlayingSheetView(viewModel: nowPlayingVM, dismissAction: dismissNowPlaying)
+            .accentColor(accentColor)
+            .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
+            .onAppear(perform: onCoverAppear)
+
+        if #available(iOS 27.0, *), reduceMotion {
+            content.navigationTransition(.crossFade)
+        } else if #available(iOS 18.0, *), !reduceMotion, hasArtworkSource,
+            nowPlayingVM.playbackProjection.hasCurrentTrack
+        {
+            content.navigationTransition(.zoom(sourceID: animationID, in: namespace))
+        } else {
+            content
         }
-        #endif
-        return namespace
     }
+    #endif
 
     private var miniPlayerSurfaceStyle: MiniPlayer.SurfaceStyle {
         return .automatic
@@ -219,39 +242,4 @@ struct RootSceneLayerHost<Content: View>: View {
 
 }
 
-extension View {
-    @ViewBuilder
-    func rootNowPlayingPresentation<PresentationContent: View>(
-        isPresented: Binding<Bool>,
-        onDismiss: @escaping () -> Void,
-        @ViewBuilder content: @escaping () -> PresentationContent
-    ) -> some View {
-        #if os(iOS)
-        sheet(isPresented: isPresented, onDismiss: onDismiss) {
-            if #available(iOS 18.0, *) {
-                content()
-                    .presentationSizing(NowPlayingPresentationSizing())
-                    .presentationDetents([.large])
-                    .presentationCompactAdaptation(.sheet)
-            } else {
-                content()
-                    .presentationDetents([.large])
-                    .presentationCompactAdaptation(.sheet)
-            }
-        }
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(iOS)
-@available(iOS 18.0, *)
-private struct NowPlayingPresentationSizing: PresentationSizing {
-    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        // Let the native sheet clamp to the window so wide layouts retain both panels.
-        ProposedViewSize(width: .infinity, height: .infinity)
-    }
-}
-#endif
 #endif

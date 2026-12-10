@@ -13,6 +13,7 @@ struct ControlsCard: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nowPlayingEntrance) private var entrance
 
     init(viewModel: NowPlayingViewModel, navigation: NowPlayingCardNavigation) {
         self.viewModel = viewModel
@@ -22,7 +23,7 @@ struct ControlsCard: View {
     }
 
     var body: some View {
-        VStack(spacing: m.heroSpacing) {
+        VStack(spacing: m.gap) {
             artwork
                 .frame(width: m.artwork, height: m.artwork)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -34,9 +35,10 @@ struct ControlsCard: View {
                     reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7),
                     value: playbackProjection.playbackState
                 )
-            titleBlock
+                .scaleEffect(!reduceMotion && entrance == .waiting ? 0.96 : 1)
+            titleBlock.nowPlayingControlsEntrance()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .frame(width: m.column, height: m.heroHeight)
     }
 
     private var cornerRadius: CGFloat {
@@ -106,6 +108,22 @@ struct ControlsCard: View {
         } else {
             dismiss()
         }
+    }
+}
+struct NowPlayingControlsStack<Hero: View>: View {
+    let viewModel: NowPlayingViewModel
+    @ViewBuilder let hero: () -> Hero
+    @ViewBuilder let bar: () -> NowPlayingBar
+    @Environment(\.nowPlayingMetrics) private var m
+
+    var body: some View {
+        VStack(spacing: m.gap) {
+            hero()
+                .frame(height: m.heroHeight)
+            NowPlayingPlaybackGroup(viewModel: viewModel)
+            bar().nowPlayingControlsEntrance()
+        }
+        .frame(width: m.column, height: m.stackHeight)
     }
 }
 #endif
