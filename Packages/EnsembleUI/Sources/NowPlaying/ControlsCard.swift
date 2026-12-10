@@ -12,6 +12,7 @@ struct ControlsCard: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(viewModel: NowPlayingViewModel, navigation: NowPlayingCardNavigation) {
         self.viewModel = viewModel
@@ -28,6 +29,11 @@ struct ControlsCard: View {
                 .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
                     view.ensembleStandardShadow()
                 }
+                .scaleEffect(reduceMotion || playbackProjection.isPlaying ? 1 : 0.86)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.7),
+                    value: playbackProjection.isPlaying
+                )
             titleBlock
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
