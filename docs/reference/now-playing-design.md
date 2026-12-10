@@ -171,21 +171,17 @@ Bars are 2 pt wide with 1 pt gaps at every width. The bar count is `floor((width
 samples are resampled to that count (the peak of each group when shrinking, interpolation when growing), and the
 leftover width is split evenly on both sides. The mini player uses the same renderer.
 
-## Animated covers (spike first)
+## Animated covers: not available
 
-Apple Music's catalog returns `editorialVideo` on albums with motion artwork (square and 3:4 tall HLS streams)
-through `MusicDataRequest` with `extend=editorialVideo`. It is not in Apple's public reference. A spike answers,
-before any product work:
+Apple Music's motion album covers are not available to third-party apps. On 2026-12-10 a developer token signed
+with the team's MusicKit key (`5XLD88SLPG`, in 1Password) requested `extend=editorialVideo` on six albums that
+have motion covers in Apple Music (eleven catalog entries), as a single album, a batch `ids=` request, a localized
+request and through `extend[albums]` on tracks. None returned `editorialVideo`; Apple returns only `artwork` and
+`editorialNotes`. MusicKit's in-app requests use the same kind of developer token. Only Apple's web player token
+gets the attribute, and Ensemble does not use it.
 
-1. Whether the attribute still comes back for this app's token and storefront, and for which albums.
-2. Whether an Apple Music track played through the system player already shows motion art on the lock screen.
-3. How to turn the HLS stream into the local file `MPMediaItemAnimatedArtwork` requires (iOS 26+,
-   `MPNowPlayingInfoProperty1x1AnimatedArtwork` / `3x4AnimatedArtwork`), and what that costs in storage and data.
-4. Whether a Plex album can be matched to a catalog album confidently enough (UPC or exact album and artist);
-   no fuzzy matches.
-
-If it holds up: the square video plays in the artwork slot, looping and muted, falling back to the still on Low
-Power Mode, Low Data Mode, Reduce Motion or Auto-Play Animated Images off; the lock screen gets the same asset.
+The Color and Artist backdrops carry the "alive" goal instead. `MPMediaItemAnimatedArtwork` stays unused until
+there is a motion source to feed it.
 
 ## What this replaces
 
@@ -210,4 +206,3 @@ Dynamic Type sizes beyond the current caps, scrubber growth on touch, and toolba
 - The zoom transition needs the mini player's artwork on screen; opening from Siri, a deep link or automation
   falls back to the default transition.
 - Changing the shadow token touches every surface that uses it; each needs a look in light and dark mode.
-- `editorialVideo` is undocumented and can change without notice; the feature must fail to the still artwork.
