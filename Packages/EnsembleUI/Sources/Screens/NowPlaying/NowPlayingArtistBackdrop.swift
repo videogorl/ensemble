@@ -2,14 +2,13 @@
 import EnsembleCore
 import SwiftUI
 
-struct NowPlayingArtistBackdrop<Fallback: View, Readability: View>: View {
+struct NowPlayingArtistBackdrop<Fallback: View>: View {
     let viewModel: NowPlayingViewModel
     let animates: Bool
     let reduceMotion: Bool
     let usesDarkPresentation: Bool
     let wash: Color
     @ViewBuilder let fallback: Fallback
-    @ViewBuilder let readability: Readability
     @Environment(DependencyContainer.self) private var dependencies
     @State private var artwork: Artwork?
     @State private var clock = NowPlayingBackdropClock()
@@ -39,7 +38,7 @@ struct NowPlayingArtistBackdrop<Fallback: View, Readability: View>: View {
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
                     .animation(
-                        reduceMotion ? nil : .easeInOut(duration: 1.2),
+                        reduceMotion ? nil : .easeInOut(duration: BlurredArtworkBackground.imageChangeDuration),
                         value: artwork.map { ObjectIdentifier($0.image) }
                     )
                     .onChange(of: time, initial: true) { _, time in
@@ -80,8 +79,6 @@ struct NowPlayingArtistBackdrop<Fallback: View, Readability: View>: View {
                 startRadius: 0,
                 endRadius: max(size.width, size.height) * 0.72
             )
-            readability
-
             Text(verbatim: artwork.name)
                 .font(.system(size: min(size.width * 0.26, size.height * 0.27), weight: .black))
                 .lineLimit(2)

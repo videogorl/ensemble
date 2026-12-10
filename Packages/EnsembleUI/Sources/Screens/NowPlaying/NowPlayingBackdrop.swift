@@ -19,6 +19,8 @@ public struct NowPlayingBackdrop: View {
     #if !os(tvOS)
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
+    static let colorCrossfadeDuration: TimeInterval = 4
     #endif
 
     public init(
@@ -44,17 +46,24 @@ public struct NowPlayingBackdrop: View {
             if showsVisualizer {
                 NowPlayingVisualizerBackdrop(
                     isPlaying: playbackProjection.playbackState == .playing,
-                    dimOpacity: isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity
+                    dimOpacity: isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity,
+                    accentColor: accentColor
                 )
             } else {
-                baseBackgroundColor
-                selectedBackdrop
-                auroraOverlay
+                styledBackdrop
             }
         }
-        .ignoresSafeArea()
+        .if(extendsIntoSafeArea) { $0.ignoresSafeArea() }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private var extendsIntoSafeArea: Bool {
+        #if os(tvOS)
+        true
+        #else
+        presentationMotion == nil
+        #endif
     }
 
     private var showsVisualizer: Bool {
@@ -62,6 +71,26 @@ public struct NowPlayingBackdrop: View {
     }
 
     private static let ambientDimOpacity = 0.05
+
+    @ViewBuilder
+    private var styledBackdrop: some View {
+        let layers = ZStack {
+            baseBackgroundColor
+            selectedBackdrop
+            auroraOverlay
+        }
+        #if os(tvOS)
+        layers
+        #else
+        let wash: Color =
+            usesDarkPresentation
+            ? .black.opacity(NowPlayingAccentContrast.darkWashOpacity)
+            : .white.opacity(NowPlayingAccentContrast.lightWashOpacity)
+        layers
+            .overlay { wash }
+            .drawingGroup(opaque: true, colorMode: .nonLinear)
+        #endif
+    }
 
     @ViewBuilder
     private var selectedBackdrop: some View {
@@ -72,7 +101,6 @@ public struct NowPlayingBackdrop: View {
         switch settingsManager.nowPlayingBackdropMode {
         case .artwork:
             artworkBackdrop
-            readabilityOverlay
         case .color:
             if #available(iOS 18, macOS 15, *) {
                 NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop, reduceMotion: reduceMotion) {
@@ -81,7 +109,6 @@ public struct NowPlayingBackdrop: View {
             } else {
                 artworkBackdrop
             }
-            readabilityOverlay
         case .artist:
             NowPlayingArtistBackdrop(
                 viewModel: viewModel,
@@ -91,9 +118,6 @@ public struct NowPlayingBackdrop: View {
                 wash: baseBackgroundColor
             ) {
                 artworkBackdrop
-                readabilityOverlay
-            } readability: {
-                readabilityOverlay
             }
         }
         #endif
@@ -118,6 +142,7 @@ public struct NowPlayingBackdrop: View {
             preBlurredImage: artworkProjection.blurredArtworkImage,
             topDimming: 0,
             bottomDimming: 0,
+            shouldIgnoreSafeArea: extendsIntoSafeArea,
             overlayColor: baseBackgroundColor
         )
         .saturation(usesDarkPresentation ? 1.0 : 1.35)
@@ -131,12 +156,21 @@ public struct NowPlayingBackdrop: View {
             AuroraVisualizationView(
                 playbackService: dependencies.playbackService,
                 consumer: consumer,
-                accentColor: settingsManager.accentColor.color,
+                accentColor: accentColor,
                 isLowPowerMode: powerStateMonitor.isLowPowerMode,
+                expandsBeyondBounds: extendsIntoSafeArea,
                 activeContentMaxWidth: activeContentMaxWidth
             )
             .allowsHitTesting(false)
         }
+    }
+
+    private var accentColor: Color {
+        #if os(tvOS)
+        settingsManager.accentColor.color
+        #else
+        .accentColor
+        #endif
     }
 
     private var usesDarkPresentation: Bool {
@@ -147,6 +181,7 @@ public struct NowPlayingBackdrop: View {
         usesDarkPresentation ? .black : platformBackgroundColor
     }
 
+    #if os(tvOS)
     @ViewBuilder
     private var readabilityOverlay: some View {
         if usesDarkPresentation {
@@ -156,6 +191,7 @@ public struct NowPlayingBackdrop: View {
             platformBackgroundColor.opacity(EnsembleScaffold.NowPlaying.backgroundLightOverlayOpacity)
         }
     }
+    #endif
 
     private var platformBackgroundColor: Color {
         #if os(iOS)

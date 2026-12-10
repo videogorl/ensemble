@@ -6,7 +6,6 @@ import SwiftUI
 public struct ExternalDisplayNowPlayingView: View {
     @State private var viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
-    private var settingsManager: SettingsManager { dependencies.settingsManager }
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
 
     private static let reference = CGSize(width: 1024, height: 768)
@@ -35,9 +34,10 @@ public struct ExternalDisplayNowPlayingView: View {
             }
         }
         .ignoresSafeArea()
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
+        .environment(\.colorScheme, .dark)
         .environment(dependencies.navigationCoordinator)
         .environment(sourceActionPresenter)
-        .accentColor(settingsManager.accentColor.color)
         .preferredColorScheme(.dark)
         .onReceive(dependencies.$activeNowPlayingViewModel.compactMap { $0 }) { viewModel = $0 }
     }

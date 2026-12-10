@@ -19,7 +19,9 @@ struct NowPlayingChip: View {
                 .font(.system(size: textBase * m.scale, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize()
-                .foregroundStyle(isOn ? labelColor(on: accent) : EnsembleDesign.Color.primaryText.opacity(0.85))
+                .foregroundStyle(
+                    isOn ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText.opacity(0.85)
+                )
                 .padding(.horizontal, 10 * m.scale)
                 .frame(height: m.chipHeight)
                 .background(
@@ -36,9 +38,11 @@ struct NowPlayingChip: View {
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityHint(isEnabled ? "" : disabledHint)
     }
+}
 
-    private func labelColor(on color: Color) -> Color {
-        let fill = color.resolve(in: environment)
+extension Color {
+    func nowPlayingLabelColor(in environment: EnvironmentValues) -> Color {
+        let fill = resolve(in: environment)
         let luminance = 0.2126 * fill.linearRed + 0.7152 * fill.linearGreen + 0.0722 * fill.linearBlue
         return luminance >= 0.179 ? .black : .white
     }

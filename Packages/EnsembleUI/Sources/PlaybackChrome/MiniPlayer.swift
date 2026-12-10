@@ -491,18 +491,15 @@ private struct MiniPlayerControls: View {
 }
 #if os(iOS)
 extension EnvironmentValues {
-    @Entry var miniPlayerArtworkHidden = false
     @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
     @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?) -> Void)? = nil
 }
 
 private struct MiniPlayerArtworkSource: ViewModifier {
-    @Environment(\.miniPlayerArtworkHidden) private var hidden
     @Environment(\.miniPlayerArtworkFrameChanged) private var frameChanged
 
     func body(content: Content) -> some View {
         content
-            .opacity(hidden ? 0 : 1)
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .global)
             } action: { frame in

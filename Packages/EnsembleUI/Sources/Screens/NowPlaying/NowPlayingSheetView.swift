@@ -26,6 +26,7 @@ public struct NowPlayingSheetView: View {
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
                 .padding(coverInsets)
         }
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
         .modifier(NowPlayingVisualizerColorScheme(playbackProjection: viewModel.playbackProjection))
         #if os(iOS)
         .statusBarHidden(true)
@@ -58,9 +59,14 @@ struct NowPlayingPresentationMotion {
     var controlsOpacity: Double {
         surfaceTravel == 0 ? progress : min(1, max(0, (progress - 0.18) / 0.67))
     }
+
+    var surfaceOpacity: Double {
+        surfaceTravel == 0 ? 1 : min(1, progress / 0.08)
+    }
 }
 
 extension EnvironmentValues {
+    @Entry var isNowPlayingCoverRequested = false
     @Entry var nowPlayingPresentationMotion: NowPlayingPresentationMotion? = nil
     @Entry var nowPlayingCoverInsets = EdgeInsets()
 }
@@ -101,7 +107,6 @@ final class NowPlayingArtworkHandoff {
     var miniFrame: CGRect?
     var miniSurface: CGRect?
     var openingFrames: NowPlayingHeroFrames?
-    var isAttached = false
 
     var miniFrames: NowPlayingHeroFrames? {
         miniSurface.map { NowPlayingHeroFrames(surface: $0, artwork: miniFrame) }
@@ -242,7 +247,6 @@ struct NowPlayingCover: View {
         let opening = Phase.visible(UUID())
         let travel = transitionSource(origin: origin, viewport: viewport).map { $0.surface.minY - viewport.minY }
         let destination = travel.map { $0 / max(1, $0 - releaseOffset) } ?? 1
-        artworkHandoff.isAttached = true
         withAnimation(presentationSpring(), completionCriteria: .logicallyComplete) {
             phase = opening
             progress = destination
@@ -258,7 +262,7 @@ private struct NowPlayingCoverMorph: ViewModifier {
     @AnimatableIgnored let source: NowPlayingHeroFrames?
     @AnimatableIgnored let viewport: CGRect
     @AnimatableIgnored let isVisible: Bool
-    @AnimatableIgnored let dragOffset: CGFloat
+    var dragOffset: CGFloat
     @AnimatableIgnored let releaseOffset: CGFloat
 
     func body(content: Content) -> some View {
@@ -269,32 +273,33 @@ private struct NowPlayingCoverMorph: ViewModifier {
             source: source?.artwork, isVisible: isVisible, progress: open, surfaceTravel: travel)
         let drag = dragOffset + min(releaseOffset, top)
         let scrim = 0.17 * open * (1 - min(0.35, drag / max(1, viewport.height)))
+        let inset = source == nil ? 0 : max(0, 1 - open / 0.35)
+        let destination = source?.surface ?? viewport
+        let width = viewport.width + (destination.width - viewport.width) * inset
+        let left = viewport.minX + (destination.minX - viewport.minX) * inset
+        let bottom = viewport.maxY + (destination.maxY - viewport.maxY) * inset
+        let frame = CGRect(
+            x: left, y: viewport.minY + top, width: width, height: max(0, bottom - viewport.minY - top))
+        let cardRadius = EnsembleScaffold.MiniPlayer.cornerRadius
+        let cornerRadius =
+            destination.height / 2 * inset
+            + cardRadius * min(1, (top + dragOffset) / cardRadius) * (1 - inset)
 
-        Group {
-            if let source {
-                let inset = max(0, 1 - open / 0.35)
-                let width = viewport.width + (source.surface.width - viewport.width) * inset
-                let left = viewport.minX + (source.surface.minX - viewport.minX) * inset
-                let bottom = viewport.maxY + (source.surface.maxY - viewport.maxY) * inset
-                let frame = CGRect(
-                    x: left, y: viewport.minY + top, width: width, height: max(0, bottom - viewport.minY - top))
-
-                content
-                    .environment(\.nowPlayingPresentationMotion, motion)
-                    .background {
-                        Rectangle()
-                            .fill(.ultraThinMaterial)
-                            .ignoresSafeArea()
-                            .opacity(1 - motion.backdropOpacity)
-                    }
-                    .offset(y: top)
-                    .mask { NowPlayingSurfaceMask(frame: frame, cornerRadius: source.surface.height * inset / 2) }
-            } else {
-                content.environment(\.nowPlayingPresentationMotion, motion)
+        content
+            .environment(\.nowPlayingPresentationMotion, motion)
+            .background {
+                if source != nil {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .opacity(1 - motion.backdropOpacity)
+                }
             }
-        }
-        .offset(y: dragOffset)
-        .background { Color.black.opacity(scrim).ignoresSafeArea().allowsHitTesting(false) }
+            .geometryGroup()
+            .offset(y: top)
+            .clipShape(NowPlayingSurfaceMask(frame: frame, cornerRadius: cornerRadius))
+            .opacity(motion.surfaceOpacity)
+            .offset(y: dragOffset)
+            .background { Color.black.opacity(scrim).ignoresSafeArea().allowsHitTesting(false) }
     }
 }
 
@@ -303,7 +308,8 @@ private struct NowPlayingSurfaceMask: Shape {
     let cornerRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        Path(roundedRect: frame, cornerRadius: cornerRadius)
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .path(in: frame)
     }
 }
 

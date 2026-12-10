@@ -38,7 +38,7 @@ struct ControlsCard: View {
                     .opacity(1 - drawerProgress)
                 heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
                     .opacity(drawerProgress)
-                heroTitle.offset(y: m.artwork + m.identitySpacing)
+                heroTitle.offset(y: m.artwork + m.gap)
                 compactHeader
             } else {
                 let compactSize = NowPlayingMetrics.compactArtwork
@@ -49,7 +49,7 @@ struct ControlsCard: View {
                 heroTitle
                     .offset(
                         x: direction * (compactSize + 12) * drawerProgress,
-                        y: (m.artwork + m.identitySpacing) * (1 - drawerProgress)
+                        y: (m.artwork + m.gap) * (1 - drawerProgress)
                     )
                 compactHeader
                     .offset(x: -direction * (compactSize + 12) * (1 - drawerProgress))

@@ -100,7 +100,7 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
         let target: [ArtworkPalette.RGB]
         let start: Date
 
-        private static var duration: TimeInterval { 4 }
+        private static var duration: TimeInterval { NowPlayingBackdrop.colorCrossfadeDuration }
         var end: Date { start.addingTimeInterval(Self.duration) }
         var isBlending: Bool { origin != target }
 

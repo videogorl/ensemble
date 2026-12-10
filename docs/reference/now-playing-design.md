@@ -29,9 +29,10 @@ The title block, scrubber, transport and bar span `column`. Artwork can be narro
 
 Top to bottom, with `gap` between each group:
 
-1. **Track identity.** Artwork and the title block.
-2. **Playback.** Scrubber above transport.
-3. **Bar.**
+1. **Artwork.**
+2. **Title block.** Album, title and artist, with tight internal spacing.
+3. **Playback.** Scrubber above transport.
+4. **Bar.**
 
 When a drawer is open on iPhone, the artwork and title block collapse into the compact header (56 pt artwork,
 title, artist) at the same top inset as the normal artwork. The chips follow after 8 pt and the drawer
@@ -124,7 +125,7 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 
 | Moment | Motion |
 |---|---|
-| Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and the controls fade in during the flight, with the controls rising 12 pt. Closing reverses the handoff. |
+| Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and controls fade inside one continuous rounded clip. The surface fades to reveal the live mini player at both ends of the handoff. |
 | Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
 | Track artwork | The last resolved image stays in place while the next loads, then the artwork cuts as the backdrop cross-fades. |
 | Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
@@ -156,18 +157,19 @@ over any of them:
 
 - **Color.** A `MeshGradient` built from five colors sampled from the artwork, favoring saturated colors and distinct hues, drifting slowly.
   Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
-  and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio. Light mode keeps the
-  colors saturated under a 35–40% system-background layer instead of today's 70%.
-- **Artwork** (default). Blurred artwork with a single readability layer.
+  and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio.
+- **Artwork** (default). Blurred artwork.
 - **Artist.** The Plex artist's background art (`art`) panning and zooming slowly through a light blur and vignette, with the artist name set
-  large above the readability layer. Offered only while the playing artist has background art; otherwise the Artwork mode
+  large over the image. Offered only while the playing artist has background art; otherwise the Artwork mode
   shows.
 
 The Aurora visualization stays as it is.
 
-Active states (chips, toggles, active icons) use the app's accent color, never a fixed one; the active bar button
-stays white glass with a dark glyph. Liquid Glass (iOS and macOS 26+) only on the bar: two `Circle` buttons and
-one `Capsule`, in one `GlassEffectContainer`. Older systems use the existing material fallback in
+The three modes share a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
+Active chips, transport toggles and bar actions use the same accent. Solid active chips and bar buttons pick a
+black or white label with at least 4.5:1 contrast. The accent holds while the next palette loads and follows
+the backdrop's cross-fade, with a neutral fallback for muted artwork. Liquid Glass (iOS and macOS 26+) appears on
+the inactive `Circle` buttons and the `Capsule` in one `GlassEffectContainer`. Older systems use the existing material fallback in
 `EnsembleDesign`. Content, chips and the transport are never glass. Transport glyphs are plain SF Symbols. Every
 tappable target is at least 44 × 44 pt on iPhone and iPad. Text uses Dynamic Type styles, multiplied by `scale`;
 long titles keep the existing marquee.

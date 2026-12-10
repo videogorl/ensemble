@@ -37,6 +37,9 @@ verified until they run there.
   should keep moving down from the release point as the artwork returns to the mini player. Repeat with a
   short pull and check that the sheet springs back. On a Plex track playing from a playlist, open More
   Actions and check that Share and Add to Recent Playlist are visible alongside Remove from Playlist.
+- On the follow-up build, check the mini-player artwork through both handoffs and the rounded top edge during
+  a slow drag and its release. Compare Now Playing's active colors in light and dark with colorful and
+  monochrome covers. Switch between Artwork, Color and Artist backdrops while checking the active controls.
 
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 

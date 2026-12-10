@@ -101,7 +101,8 @@ public struct RootView: View {
         } message: {
             Text("This will replace the songs you added to the current queue.")
         }
-        .environment(\.isViewportNowPlayingPresented, isNowPlayingPresented)
+        .environment(\.isViewportNowPlayingPresented, supportsViewportNowPlayingPresentation && isNowPlayingPresented)
+        .environment(\.isNowPlayingCoverRequested, !supportsViewportNowPlayingPresentation && isNowPlayingPresented)
         .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
         .environment(\.isSoftwareKeyboardVisible, isSoftwareKeyboardVisible)
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)

@@ -152,7 +152,8 @@ public struct BlurredArtworkBackground: View {
         return ArtworkBlurRenderer.cachedBlurredImage(forStableKey: preBlurredCacheKey)
     }
 
-    private static let imageChangeAnimation = Animation.easeInOut(duration: 1.2)
+    static let imageChangeDuration = 1.2
+    private static let imageChangeAnimation = Animation.easeInOut(duration: imageChangeDuration)
 
     private var currentDisplayImage: PlatformImage? {
         if let preBlurredImage {

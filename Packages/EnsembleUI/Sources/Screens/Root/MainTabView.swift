@@ -20,6 +20,7 @@ public struct MainTabView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var deps
     @Environment(\.isViewportNowPlayingPresented) private var isViewportNowPlayingPresented
+    @Environment(\.isNowPlayingCoverRequested) private var isNowPlayingCoverRequested
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var didSetInitialTab = false
@@ -317,14 +318,13 @@ public struct MainTabView: View {
                 selectedRootTab == tab &&
                 auroraVisualizationEnabled &&
                 nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false &&
-                !isShowingNowPlaying &&
+                !isShowingNowPlaying && !isNowPlayingCoverRequested &&
                 !rootChromeSuppressed &&
                 navigationCoordinator.activeAuxiliaryPresentation == nil {
                 AuroraVisualizationView(
                     playbackService: deps.playbackService,
                     consumer: .phoneOverlay,
                     accentColor: accentColor.color,
-                    isPaused: isShowingNowPlaying,
                     isLowPowerMode: powerStateMonitor.isLowPowerMode
                 )
                 .ignoresSafeArea(.all)

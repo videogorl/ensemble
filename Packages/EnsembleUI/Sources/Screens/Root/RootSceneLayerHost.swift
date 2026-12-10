@@ -29,7 +29,6 @@ struct RootSceneLayerHost<Content: View>: View {
     @State private var coverPresented = false
     @State private var isClosingCover = false
     @State private var artworkHandoff = NowPlayingArtworkHandoff()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
 
     init(
@@ -82,7 +81,6 @@ struct RootSceneLayerHost<Content: View>: View {
                         viewModel: nowPlayingVM,
                         dismissAction: dismissNowPlaying
                     )
-                    .accentColor(accentColor)
                     .transition(.opacity)
                     .zIndex(10)
                 }
@@ -128,7 +126,6 @@ struct RootSceneLayerHost<Content: View>: View {
                         didOpen: onCoverAppear,
                         didClose: closeCover
                     )
-                    .accentColor(accentColor)
                     .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
                 }
                 .onChange(of: isNowPlayingPresented, initial: true) {
@@ -208,10 +205,6 @@ struct RootSceneLayerHost<Content: View>: View {
                 presentNowPlaying: openFromMiniPlayer
             )
             #if os(iOS)
-            .environment(
-                \.miniPlayerArtworkHidden,
-                artworkHandoff.isAttached && artworkHandoff.miniFrames?.artwork != nil && !reduceMotion
-            )
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
             .environment(\.miniPlayerSurfaceFrameChanged) { artworkHandoff.miniSurface = $0 }
             #endif
@@ -236,7 +229,6 @@ struct RootSceneLayerHost<Content: View>: View {
     private func coverDidDismiss() {
         let reopen = isClosingCover && isNowPlayingPresented
         isClosingCover = false
-        artworkHandoff.isAttached = false
         artworkHandoff.openingFrames = nil
         if reopen {
             setCoverPresented(true)

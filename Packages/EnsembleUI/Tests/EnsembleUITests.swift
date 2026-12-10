@@ -117,7 +117,7 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.gap, roomy.maximumGap)
         XCTAssertEqual(
             roomy.artwork + roomy.titleRowHeight + roomy.transportHeight + roomy.scrubberHeight + roomy.barButton
-                + roomy.identitySpacing + roomy.playbackSpacing + roomy.gap + roomy.barGap,
+                + roomy.playbackSpacing + 2 * roomy.gap + roomy.barGap,
             roomy.stackHeight,
             accuracy: 0.001
         )
@@ -138,6 +138,33 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(largeText.column, tall.column)
         XCTAssertEqual(short.gap, short.minimumGap)
         XCTAssertGreaterThan(tall.minimumGap, short.minimumGap)
+    }
+
+    func testNowPlayingAccentKeepsContrastAndFallsBackForGreyOrBlackArtwork() {
+        let saturated: [ArtworkPalette.RGB] = [
+            .init(red: 0.08, green: 0.13, blue: 0.92),
+            .init(red: 0.2, green: 0.97, blue: 0.45),
+            .init(red: 0.95, green: 0.08, blue: 0.24),
+        ]
+        let neutral: [ArtworkPalette.RGB] = [
+            .init(red: 0.58, green: 0.57, blue: 0.58),
+            .init(red: 0.15, green: 0.02, blue: 0.01),
+        ]
+
+        for dark in [false, true] {
+            let limit = dark ? 1 - NowPlayingAccentContrast.darkWashOpacity : NowPlayingAccentContrast.lightWashOpacity
+            let background = NowPlayingAccentContrast.linear(limit)
+            let fallback = NowPlayingAccentContrast.resolve([], dark: dark)
+            XCTAssertEqual(NowPlayingAccentContrast.resolve(neutral, dark: dark), fallback)
+            for swatch in saturated {
+                let color = NowPlayingAccentContrast.resolve([swatch], dark: dark)
+                let luminance = 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
+                XCTAssertGreaterThanOrEqual(
+                    (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05), 3
+                )
+                XCTAssertNotEqual(color, fallback)
+            }
+        }
     }
 
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {

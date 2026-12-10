@@ -41,8 +41,8 @@ struct NowPlayingMetrics: Equatable {
     let margin: CGFloat
     let column: CGFloat
     var artwork: CGFloat {
-        let preferred = min(column * 0.9, roomForArtworkAndGaps - 2 * minimumGap)
-        return max(0, min(column, max(preferred, roomForArtworkAndGaps - 2 * maximumGap)))
+        let preferred = min(column * 0.9, roomForArtworkAndGaps - 3 * minimumGap)
+        return max(0, min(column, max(preferred, roomForArtworkAndGaps - 3 * maximumGap)))
     }
     let stackHeight: CGFloat
     let fontSizes: NowPlayingFontSizes
@@ -57,9 +57,9 @@ struct NowPlayingMetrics: Equatable {
     let minimumGap: CGFloat
     var maximumGap: CGFloat { 76 * scale }
     var gap: CGFloat {
-        min(maximumGap, max(minimumGap, (roomForArtworkAndGaps - artwork) / 2))
+        min(maximumGap, max(0, (roomForArtworkAndGaps - artwork) / 3))
     }
-    var barGap: CGFloat { max(gap, roomForArtworkAndGaps - artwork - gap) }
+    var barGap: CGFloat { max(gap, roomForArtworkAndGaps - artwork - 2 * gap) }
     let scale: CGFloat
 
     var controlsWidth: CGFloat { column + margin * 2 }
@@ -75,9 +75,8 @@ struct NowPlayingMetrics: Equatable {
     var waveformHeight: CGFloat { 28 * scale }
 
     var transportHeight: CGFloat { max(64, playGlyph) }
-    var identitySpacing: CGFloat { 10 * scale }
     var playbackSpacing: CGFloat { 2 * scale }
-    var heroHeight: CGFloat { artwork + identitySpacing + titleRowHeight }
+    var heroHeight: CGFloat { artwork + gap + titleRowHeight }
     private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
     var capsuleItemWidth: CGFloat {
         let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)
@@ -93,7 +92,7 @@ struct NowPlayingMetrics: Equatable {
     private var roomForArtworkAndGaps: CGFloat { stackHeight - controlsHeight }
 
     private var controlsHeight: CGFloat {
-        titleRowHeight + identitySpacing + scrubberHeight + playbackSpacing + transportHeight + barButton
+        titleRowHeight + scrubberHeight + playbackSpacing + transportHeight + barButton
     }
 
     static func outerPadding(forWidth width: CGFloat) -> CGFloat {

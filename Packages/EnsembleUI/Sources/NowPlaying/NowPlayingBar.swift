@@ -16,6 +16,7 @@ struct NowPlayingBar: View {
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.self) private var environment
     @GestureState private var isPullingDrawer = false
     @State private var airPlayPresentation = AirPlayPresentationController()
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -145,15 +146,18 @@ struct NowPlayingBar: View {
 
     private func navigationButton(_ card: NowPlayingDrawer, symbol: String, label: String) -> some View {
         let isActive = viewModel.drawer == card
+        let accent = EnsembleDesign.Color.accent
         return Button {
             viewModel.toggleDrawer(card, reduceMotion: reduceMotion)
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: m.barGlyph, weight: .semibold))
-                .foregroundStyle(isActive ? Color.black : EnsembleDesign.Color.primaryText)
+                .foregroundStyle(
+                    isActive ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText
+                )
                 .frame(width: m.barButton, height: m.barButton)
                 .contentShape(Circle())
-                .barGlass(Circle(), isActive: isActive)
+                .barGlass(Circle(), fill: isActive ? accent : nil)
         }
         .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
@@ -395,16 +399,13 @@ extension View {
     }
 
     @ViewBuilder
-    fileprivate func barGlass<S: Shape>(_ shape: S, isActive: Bool = false) -> some View {
-        if #available(iOS 26, macOS 26, *) {
-            glassEffect(isActive ? .regular.tint(.white).interactive() : .regular.interactive(), in: shape)
+    fileprivate func barGlass<S: Shape>(_ shape: S, fill: Color? = nil) -> some View {
+        if let fill {
+            background(fill, in: shape)
+        } else if #available(iOS 26, macOS 26, *) {
+            glassEffect(.regular.interactive(), in: shape)
         } else {
-            background(
-                isActive
-                    ? AnyShapeStyle(Color.white)
-                    : AnyShapeStyle(EnsembleDesign.Material.Role.floatingControl.fallbackMaterial),
-                in: shape
-            )
+            background(EnsembleDesign.Material.Role.floatingControl.fallbackMaterial, in: shape)
         }
     }
 }

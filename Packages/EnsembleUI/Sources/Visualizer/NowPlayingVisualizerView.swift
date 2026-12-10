@@ -40,6 +40,7 @@ struct NowPlayingVisualizerColorScheme: ViewModifier {
 struct NowPlayingVisualizerBackdrop: View {
     let isPlaying: Bool
     var dimOpacity = EnsembleScaffold.NowPlaying.visualizerDimOpacity
+    var accentColor: Color?
 
     @Environment(DependencyContainer.self) private var dependencies
 
@@ -52,7 +53,7 @@ struct NowPlayingVisualizerBackdrop: View {
                 style: dependencies.settingsManager.visualizerStyle,
                 isPlaying: isPlaying,
                 isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
-                accentColor: dependencies.settingsManager.accentColor.color
+                accentColor: accentColor ?? dependencies.settingsManager.accentColor.color
             )
 
             Color.black.opacity(dimOpacity)
