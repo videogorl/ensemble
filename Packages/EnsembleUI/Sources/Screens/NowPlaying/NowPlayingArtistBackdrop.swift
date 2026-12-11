@@ -3,12 +3,17 @@ import EnsembleCore
 import SwiftUI
 import Vision
 
+struct ArtistDetectedFace: Equatable {
+    let center: CGPoint
+    let area: CGFloat
+}
+
 struct NowPlayingArtistPhoto {
     let reference: NowPlayingViewModel.ArtistBackdropReference
     let cacheKey: String
     let name: String
     let image: PlatformImage
-    let focalPoint: CGPoint?
+    let faces: [ArtistDetectedFace]
     let hasNextSlide: Bool
 }
 
@@ -176,7 +181,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             cacheKey: upcoming.cacheKey,
             name: upcoming.name,
             image: upcoming.image,
-            focalPoint: upcoming.focalPoint,
+            faces: upcoming.faces,
             hasNextSlide: false
         )
         currentIndex = upcomingIndex
@@ -247,7 +252,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             cacheKey: item.cacheKey,
             name: name,
             image: image,
-            focalPoint: analysis.focalPoint,
+            faces: analysis.faces,
             hasNextSlide: false
         )
     }
@@ -259,7 +264,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             cacheKey: photo.cacheKey,
             name: photo.name,
             image: photo.image,
-            focalPoint: photo.focalPoint,
+            faces: photo.faces,
             hasNextSlide: hasNext
         )
     }
@@ -268,10 +273,12 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 @MainActor
 enum ArtistPhotoFocus {
     private final class CachedFocus {
-        let point: CGPoint?
-        init(_ point: CGPoint?) { self.point = point }
+        let faces: [ArtistDetectedFace]
+        init(_ faces: [ArtistDetectedFace]) { self.faces = faces }
     }
 
+    static let minimumFaceAreaFraction: CGFloat = 0.20
+    static let maxDetectedFaces = 6
     private static let minimumDimension: CGFloat = 200
     private static let cache: NSCache<NSString, CachedFocus> = {
         let cache = NSCache<NSString, CachedFocus>()
@@ -279,8 +286,12 @@ enum ArtistPhotoFocus {
         return cache
     }()
 
+    static func cachedFaces(forKey key: String) -> [ArtistDetectedFace]? {
+        cache.object(forKey: key as NSString)?.faces
+    }
+
     static func cachedPoint(forKey key: String) -> CGPoint? {
-        cache.object(forKey: key as NSString)?.point
+        cache.object(forKey: key as NSString)?.faces.first?.center
     }
 
     static func hasCachedEntry(forKey key: String) -> Bool {
@@ -302,22 +313,22 @@ enum ArtistPhotoFocus {
     }
 
     static func resolve(_ image: PlatformImage, key: String) async -> CGPoint? {
-        await resolveAnalysis(image, key: key, includeFingerprint: false).focalPoint
+        await resolveAnalysis(image, key: key, includeFingerprint: false).faces.first?.center
     }
 
     static func resolveAnalysis(
         _ image: PlatformImage,
         key: String,
         includeFingerprint: Bool = true
-    ) async -> (focalPoint: CGPoint?, fingerprint: Data?) {
+    ) async -> (faces: [ArtistDetectedFace], fingerprint: Data?) {
         let cacheKey = key as NSString
         let cached = cache.object(forKey: cacheKey)
         if let cached, !includeFingerprint {
-            return (cached.point, nil)
+            return (cached.faces, nil)
         }
-        guard !Task.isCancelled else { return (nil, nil) }
+        guard !Task.isCancelled else { return ([], nil) }
         guard let (pixels, orientation) = cgImageAndOrientation(for: image) else {
-            return (cached?.point, nil)
+            return (cached?.faces ?? [], nil)
         }
         if let cached {
             let fingerprintTask = Task.detached(priority: .utility) { () -> Data? in
@@ -329,31 +340,52 @@ enum ArtistPhotoFocus {
             } onCancel: {
                 fingerprintTask.cancel()
             }
-            return (cached.point, fingerprint)
+            return (cached.faces, fingerprint)
         }
 
         let request = VNDetectFaceRectanglesRequest()
-        let task = Task.detached(priority: .userInitiated) { () -> (CGRect?, Data?) in
-            guard !Task.isCancelled else { return (nil, nil) }
+        let task = Task.detached(priority: .userInitiated) { () -> ([CGRect], Data?) in
+            guard !Task.isCancelled else { return ([], nil) }
             let fingerprint = includeFingerprint ? Self.makeFingerprint(pixels) : nil
             do {
                 try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
             } catch {
-                return (nil, fingerprint)
+                return ([], fingerprint)
             }
-            let face = request.results?.map(\.boundingBox).max { $0.width * $0.height < $1.width * $1.height }
-            return (face, fingerprint)
+            let boxes = request.results?.map(\.boundingBox) ?? []
+            return (boxes, fingerprint)
         }
-        let (face, fingerprint) = await withTaskCancellationHandler {
+        let (boxes, fingerprint) = await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
             request.cancel()
         }
-        guard !Task.isCancelled else { return (nil, nil) }
-        let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }
-        cache.setObject(CachedFocus(focalPoint), forKey: cacheKey)
-        return (focalPoint, fingerprint)
+        guard !Task.isCancelled else { return ([], nil) }
+        let faces = Self.filterFaces(from: boxes)
+        cache.setObject(CachedFocus(faces), forKey: cacheKey)
+        return (faces, fingerprint)
+    }
+
+    static func filterFaces(from boundingBoxes: [CGRect]) -> [ArtistDetectedFace] {
+        let raw = boundingBoxes.map { box in
+            ArtistDetectedFace(
+                center: CGPoint(x: box.midX, y: 1 - box.midY),
+                area: max(0, box.width * box.height)
+            )
+        }
+        guard let largestArea = raw.map(\.area).max(), largestArea > 0 else { return [] }
+        let threshold = largestArea * minimumFaceAreaFraction
+        return Array(
+            raw.filter { $0.area >= threshold }
+                .sorted { importance(of: $0) > importance(of: $1) }
+                .prefix(maxDetectedFaces)
+        )
+    }
+
+    static func importance(of face: ArtistDetectedFace) -> CGFloat {
+        let distanceFromCenter = hypot(face.center.x - 0.5, face.center.y - 0.5)
+        return max(0.0001, face.area) * max(0.2, 1 - 0.4 * distanceFromCenter)
     }
 
     private static func pixelDimensions(of image: PlatformImage) -> CGSize {
@@ -414,6 +446,24 @@ struct ArtistBackdropFrame: Equatable {
     let nameY: CGFloat
 
     static let sweepDuration: TimeInterval = 24
+    static let maxPanSpeedViewportFraction: CGFloat = 0.04
+    static let maxSingleFaceZoomDelta: CGFloat = 0.24
+    static let multiFaceScale: CGFloat = 1.12
+    static let closeFaceMaxWidthFraction: CGFloat = 0.40
+    static let closeFaceMaxHeightFraction: CGFloat = 0.28
+    static let mirroredSeamMinYFraction: CGFloat = 0.78
+
+    static func maxPanSpeed(for viewport: CGSize) -> CGFloat {
+        maxPanSpeedViewportFraction * viewport.width
+    }
+
+    static func maxCosineSweepTravel(for viewport: CGSize) -> CGFloat {
+        maxPanSpeed(for: viewport) * (2 * sweepDuration / .pi)
+    }
+
+    static func maxSineHalfSpan(for viewport: CGSize) -> CGFloat {
+        maxPanSpeed(for: viewport) * (sweepDuration / .pi)
+    }
 
     static func compute(
         imageSize: CGSize,
@@ -421,39 +471,132 @@ struct ArtistBackdropFrame: Equatable {
         focalPoint: CGPoint?,
         time: TimeInterval,
         reduceMotion: Bool,
-        reversePan: Bool = false
+        reversePan: Bool = false,
+        allowsMirroredBottomExtension: Bool = false
+    ) -> Self {
+        compute(
+            imageSize: imageSize,
+            viewport: viewport,
+            faces: focalPoint.map { [ArtistDetectedFace(center: $0, area: 0.1)] } ?? [],
+            time: time,
+            reduceMotion: reduceMotion,
+            reversePan: reversePan,
+            allowsMirroredBottomExtension: allowsMirroredBottomExtension
+        )
+    }
+
+    static func compute(
+        imageSize: CGSize,
+        viewport: CGSize,
+        faces: [ArtistDetectedFace],
+        time: TimeInterval,
+        reduceMotion: Bool,
+        reversePan: Bool = false,
+        allowsMirroredBottomExtension: Bool = false
     ) -> Self {
         let fill = max(viewport.width / max(1, imageSize.width), viewport.height / max(1, imageSize.height))
         let baseWidth = max(viewport.width, imageSize.width * fill)
         let baseHeight = max(viewport.height, imageSize.height * fill)
         let baseSize = CGSize(width: baseWidth, height: baseHeight)
         let phase = time * .pi / sweepDuration
-        let nameTravel = viewport.width * 0.22
+        let nameTravel = min(viewport.width * 0.22, maxSineHalfSpan(for: viewport))
+        let allowedBottom = allowsMirroredBottomExtension ? viewport.height * mirroredSeamMinYFraction : viewport.height
 
-        if let focalPoint {
-            let zoomProgress = reduceMotion ? 0 : (1 - cos(phase)) / 2
-            let scale = 1 + 0.24 * zoomProgress
-            let anchor = UnitPoint(x: focalPoint.x, y: focalPoint.y)
-            let x0 = (viewport.width - baseWidth) / 2
-            let y0 = (viewport.height - baseHeight) / 2
-            let anchorX = x0 + focalPoint.x * baseWidth
-            let anchorY = y0 + focalPoint.y * baseHeight
-            let scaledLeft = anchorX - focalPoint.x * baseWidth * scale
-            let scaledTop = anchorY - focalPoint.y * baseHeight * scale
-            let minDx = viewport.width - baseWidth * scale - scaledLeft
-            let maxDx = -scaledLeft
-            let minDy = viewport.height - baseHeight * scale - scaledTop
-            let maxDy = -scaledTop
-            let dx = clamp(viewport.width * 0.5 - anchorX, min: minDx, max: maxDx)
-            let dy = clamp(viewport.height * 0.34 - anchorY, min: minDy, max: maxDy)
-            let faceScreenY = anchorY + dy
-            let nameY = faceScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
-            let nameOffsetX = reduceMotion ? 0 : sin(phase) * nameTravel
+        if faces.count == 1 {
+            return singleFaceFrame(
+                focalPoint: faces[0].center,
+                baseSize: baseSize,
+                viewport: viewport,
+                allowedBottom: allowedBottom,
+                phase: phase,
+                nameTravel: nameTravel,
+                reduceMotion: reduceMotion
+            )
+        }
+
+        if faces.count >= 2 {
+            let xs = faces.map(\.center.x)
+            let ys = faces.map(\.center.y)
+            let minX = xs.min() ?? 0.5
+            let maxX = xs.max() ?? 0.5
+            let minY = ys.min() ?? 0.5
+            let maxY = ys.max() ?? 0.5
+            let groupCenter = CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+            let horizontalSpread = (maxX - minX) * baseWidth
+            let verticalSpread = (maxY - minY) * baseHeight
+
+            if horizontalSpread <= viewport.width * closeFaceMaxWidthFraction,
+                verticalSpread <= viewport.height * closeFaceMaxHeightFraction
+            {
+                return singleFaceFrame(
+                    focalPoint: groupCenter,
+                    baseSize: baseSize,
+                    viewport: viewport,
+                    allowedBottom: allowedBottom,
+                    phase: phase,
+                    nameTravel: nameTravel,
+                    reduceMotion: reduceMotion
+                )
+            }
+
+            let scale = multiFaceScale
+            let scaledW = baseWidth * scale
+            let scaledH = baseHeight * scale
+            let originX = (viewport.width - scaledW) / 2
+            let originY = (viewport.height - scaledH) / 2
+            let minDx = viewport.width - scaledW - originX
+            let maxDx = -originX
+            let minDy = allowedBottom - scaledH - originY
+            let maxDy = -originY
+
+            func clampedTarget(for point: CGPoint) -> CGSize {
+                let faceX = originX + point.x * scaledW
+                let faceY = originY + point.y * scaledH
+                return CGSize(
+                    width: clamp(viewport.width * 0.5 - faceX, min: minDx, max: maxDx),
+                    height: clamp(viewport.height * 0.34 - faceY, min: minDy, max: maxDy)
+                )
+            }
+
+            let ordered = faces.sorted { lhs, rhs in
+                if horizontalSpread >= verticalSpread {
+                    return lhs.center.x == rhs.center.x ? lhs.center.y < rhs.center.y : lhs.center.x < rhs.center.x
+                }
+                return lhs.center.y == rhs.center.y ? lhs.center.x < rhs.center.x : lhs.center.y < rhs.center.y
+            }
+            let targets = ordered.map { clampedTarget(for: $0.center) }
+            let importances = ordered.map { face in
+                let dist = hypot(face.center.x - 0.5, face.center.y - 0.5)
+                return max(0.0001, face.area) * max(0.2, 1 - 0.4 * dist)
+            }
+            let maxTravel = maxCosineSweepTravel(for: viewport)
+            var waypoints = selectMultiFaceWaypoints(
+                targets: targets,
+                faces: ordered,
+                importances: importances,
+                maxTravel: maxTravel
+            )
+            if reversePan { waypoints.reverse() }
+
+            let offset: CGSize
+            if reduceMotion {
+                offset = clampedTarget(for: groupCenter)
+            } else {
+                let progress = (1 - cos(phase)) / 2
+                offset = samplePolyline(waypoints, progress: progress)
+            }
+
+            let midOffset = samplePolyline(waypoints, progress: 0.5)
+            let groupScreenY = originY + groupCenter.y * scaledH + midOffset.height
+            let nameY = groupScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
+            let direction: CGFloat = reversePan ? -1 : 1
+            let nameOffsetX = reduceMotion ? 0 : sin(phase) * direction * nameTravel
+
             return Self(
                 baseSize: baseSize,
                 scale: scale,
-                scaleAnchor: anchor,
-                offset: CGSize(width: dx, height: dy),
+                scaleAnchor: .center,
+                offset: offset,
                 nameOffsetX: nameOffsetX,
                 nameY: nameY
             )
@@ -465,15 +608,16 @@ struct ArtistBackdropFrame: Equatable {
             abs(overflowX - overflowY) > 1 ? overflowX > overflowY : imageSize.width >= imageSize.height
         let direction: CGFloat = reversePan ? -1 : 1
         let wave = reduceMotion ? 0 : sin(phase) * direction
+        let maxHalfSpan = maxSineHalfSpan(for: viewport)
         let scale: CGFloat
         let offset: CGSize
         if pansHorizontally {
             scale = max(1, (viewport.width * 1.06) / max(1, baseWidth))
-            let maxX = max(0, (baseWidth * scale - viewport.width) / 2)
+            let maxX = min(max(0, (baseWidth * scale - viewport.width) / 2), maxHalfSpan)
             offset = CGSize(width: -wave * maxX, height: 0)
         } else {
             scale = max(1, (viewport.height * 1.06) / max(1, baseHeight))
-            let maxY = max(0, (baseHeight * scale - viewport.height) / 2)
+            let maxY = min(max(0, (baseHeight * scale - viewport.height) / 2), maxHalfSpan)
             offset = CGSize(width: 0, height: -wave * maxY)
         }
         return Self(
@@ -486,13 +630,161 @@ struct ArtistBackdropFrame: Equatable {
         )
     }
 
+    private static func singleFaceFrame(
+        focalPoint: CGPoint,
+        baseSize: CGSize,
+        viewport: CGSize,
+        allowedBottom: CGFloat,
+        phase: Double,
+        nameTravel: CGFloat,
+        reduceMotion: Bool
+    ) -> Self {
+        let baseWidth = baseSize.width
+        let baseHeight = baseSize.height
+        let maxEdgeDistance = max(1, max(viewport.width, viewport.height))
+        let zoomDelta = min(maxSingleFaceZoomDelta, maxCosineSweepTravel(for: viewport) / maxEdgeDistance)
+        let zoomProgress = reduceMotion ? 0 : (1 - cos(phase)) / 2
+        let scale = 1 + zoomDelta * zoomProgress
+        let anchor = UnitPoint(x: focalPoint.x, y: focalPoint.y)
+        let x0 = (viewport.width - baseWidth) / 2
+        let y0 = (viewport.height - baseHeight) / 2
+        let anchorX = x0 + focalPoint.x * baseWidth
+        let anchorY = y0 + focalPoint.y * baseHeight
+        let scaledLeft = anchorX - focalPoint.x * baseWidth * scale
+        let scaledTop = anchorY - focalPoint.y * baseHeight * scale
+        let minDx = viewport.width - baseWidth * scale - scaledLeft
+        let maxDx = -scaledLeft
+        let minDy = allowedBottom - baseHeight * scale - scaledTop
+        let maxDy = -scaledTop
+        let dx = clamp(viewport.width * 0.5 - anchorX, min: minDx, max: maxDx)
+        let dy = clamp(viewport.height * 0.34 - anchorY, min: minDy, max: maxDy)
+        let faceScreenY = anchorY + dy
+        let nameY = faceScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
+        let nameOffsetX = reduceMotion ? 0 : sin(phase) * nameTravel
+        return Self(
+            baseSize: baseSize,
+            scale: scale,
+            scaleAnchor: anchor,
+            offset: CGSize(width: dx, height: dy),
+            nameOffsetX: nameOffsetX,
+            nameY: nameY
+        )
+    }
+
+    private static func selectMultiFaceWaypoints(
+        targets: [CGSize],
+        faces: [ArtistDetectedFace],
+        importances: [CGFloat],
+        maxTravel: CGFloat
+    ) -> [CGSize] {
+        guard targets.count > 1 else { return targets }
+
+        var bestStart = 0
+        var bestEnd = 0
+        var bestImportance: CGFloat = -1
+        var bestCount = 0
+        var bestCenterProximity: CGFloat = -.infinity
+
+        for start in 0..<targets.count {
+            var length: CGFloat = 0
+            var importanceSum: CGFloat = 0
+            var centerDistanceSum: CGFloat = 0
+            for end in start..<targets.count {
+                if end > start {
+                    length += distance(targets[end - 1], targets[end])
+                }
+                if length > maxTravel { break }
+                importanceSum += importances[end]
+                centerDistanceSum += hypot(faces[end].center.x - 0.5, faces[end].center.y - 0.5)
+                let count = end - start + 1
+                let centerProximity = -centerDistanceSum / CGFloat(count)
+                let isBetter =
+                    importanceSum > bestImportance + 1e-6
+                    || (abs(importanceSum - bestImportance) <= 1e-6 && count > bestCount)
+                    || (abs(importanceSum - bestImportance) <= 1e-6 && count == bestCount
+                        && centerProximity > bestCenterProximity)
+                if isBetter {
+                    bestStart = start
+                    bestEnd = end
+                    bestImportance = importanceSum
+                    bestCount = count
+                    bestCenterProximity = centerProximity
+                }
+            }
+        }
+
+        if bestEnd > bestStart {
+            return Array(targets[bestStart...bestEnd])
+        }
+
+        let anchorIndex = bestStart
+        let leftCandidate = anchorIndex > 0 ? anchorIndex - 1 : nil
+        let rightCandidate = anchorIndex + 1 < targets.count ? anchorIndex + 1 : nil
+        let neighborIndex: Int?
+        switch (leftCandidate, rightCandidate) {
+        case (let l?, let r?):
+            neighborIndex = importances[l] >= importances[r] ? l : r
+        case (let l?, nil):
+            neighborIndex = l
+        case (nil, let r?):
+            neighborIndex = r
+        case (nil, nil):
+            neighborIndex = nil
+        }
+
+        guard let neighborIndex else { return [targets[anchorIndex]] }
+        let start = targets[anchorIndex]
+        let neighbor = targets[neighborIndex]
+        let span = distance(start, neighbor)
+        guard span > 0 else { return [start] }
+        let fraction = min(1, maxTravel / span)
+        let cappedEnd = CGSize(
+            width: start.width + (neighbor.width - start.width) * fraction,
+            height: start.height + (neighbor.height - start.height) * fraction
+        )
+        return anchorIndex < neighborIndex ? [start, cappedEnd] : [cappedEnd, start]
+    }
+
+    private static func distance(_ lhs: CGSize, _ rhs: CGSize) -> CGFloat {
+        hypot(rhs.width - lhs.width, rhs.height - lhs.height)
+    }
+
+    private static func samplePolyline(_ points: [CGSize], progress: CGFloat) -> CGSize {
+        guard let first = points.first else { return .zero }
+        guard points.count > 1 else { return first }
+        var segmentLengths: [CGFloat] = []
+        var totalLength: CGFloat = 0
+        for index in 0..<(points.count - 1) {
+            let length = distance(points[index], points[index + 1])
+            segmentLengths.append(length)
+            totalLength += length
+        }
+        guard totalLength > 0 else { return first }
+        let targetDistance = clamp(progress, min: 0, max: 1) * totalLength
+        var accumulated: CGFloat = 0
+        for index in 0..<segmentLengths.count {
+            let segmentLength = segmentLengths[index]
+            if accumulated + segmentLength >= targetDistance || index == segmentLengths.count - 1 {
+                let localProgress = segmentLength > 0 ? (targetDistance - accumulated) / segmentLength : 0
+                let a = points[index]
+                let b = points[index + 1]
+                return CGSize(
+                    width: a.width + (b.width - a.width) * localProgress,
+                    height: a.height + (b.height - a.height) * localProgress
+                )
+            }
+            accumulated += segmentLength
+        }
+        return points.last ?? first
+    }
+
     private static func clamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
         Swift.min(upper, Swift.max(lower, value))
     }
 }
 
 struct ArtistNameLayout: Equatable {
-    static let targetWidthMultiplier: CGFloat = 1.45
+    static let targetWidthMultiplier: CGFloat = 1.38
     static let reduceMotionWidthFraction: CGFloat = 0.88
     static let minimumFontSize: CGFloat = 56
     static let minimumReduceMotionFontSize: CGFloat = 32
@@ -542,13 +834,14 @@ struct ArtistNameLayout: Equatable {
         let metrics = verticalMetrics(at: fontSize)
         let lineSpacing = -(metrics.lineHeight - metrics.capHeight) + fontSize * capGapRatio
 
+        let maxAmplitude = ArtistBackdropFrame.maxSineHalfSpan(for: viewport)
         let driftAmplitude: CGFloat
         if reduceMotion {
             driftAmplitude = 0
         } else if measuredWidth > viewport.width {
-            driftAmplitude = (measuredWidth - viewport.width) / 2 + traversalEdgeMargin
+            driftAmplitude = min((measuredWidth - viewport.width) / 2 + traversalEdgeMargin, maxAmplitude)
         } else {
-            driftAmplitude = min(viewport.width * 0.12, max(0, (viewport.width - measuredWidth) / 2))
+            driftAmplitude = min(min(viewport.width * 0.12, max(0, (viewport.width - measuredWidth) / 2)), maxAmplitude)
         }
 
         return Self(
@@ -630,7 +923,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                                     active: activeSlide,
                                     outgoing: outgoingSlide,
                                     size: geometry.size,
-                                    time: time
+                                    time: time,
+                                    allowsMirroredBottomExtension: !usesFade
                                 )
                                 .transition(.opacity)
                             }
@@ -723,26 +1017,69 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     }
 
     @ViewBuilder
-    private func artistArtwork(active: Slide, outgoing: Slide?, size: CGSize, time: TimeInterval) -> some View {
+    private func artistArtwork(
+        active: Slide,
+        outgoing: Slide?,
+        size: CGSize,
+        time: TimeInterval,
+        allowsMirroredBottomExtension: Bool
+    ) -> some View {
         if let outgoing, outgoing.photo.reference != active.photo.reference {
             ZStack {
-                artistLayer(slide: outgoing, size: size, time: time)
-                artistLayer(slide: active, size: size, time: time)
-                    .opacity(slideOpacity)
+                artistLayer(
+                    slide: outgoing,
+                    size: size,
+                    time: time,
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
+                artistLayer(
+                    slide: active,
+                    size: size,
+                    time: time,
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
+                .opacity(slideOpacity)
             }
         } else {
-            let activeFrame = slideFrame(for: active, size: size, time: time)
+            let activeFrame = slideFrame(
+                for: active,
+                size: size,
+                time: time,
+                allowsMirroredBottomExtension: allowsMirroredBottomExtension
+            )
             ZStack {
-                slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
+                slideLayer(
+                    active: active,
+                    activeFrame: activeFrame,
+                    outgoing: outgoing,
+                    size: size,
+                    time: time,
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
                 artistNameOverlay(name: active.photo.name, nameY: activeFrame.nameY, size: size, time: time)
             }
         }
     }
 
-    private func artistLayer(slide: Slide, size: CGSize, time: TimeInterval) -> some View {
-        let frame = slideFrame(for: slide, size: size, time: time)
+    private func artistLayer(
+        slide: Slide,
+        size: CGSize,
+        time: TimeInterval,
+        allowsMirroredBottomExtension: Bool
+    ) -> some View {
+        let frame = slideFrame(
+            for: slide,
+            size: size,
+            time: time,
+            allowsMirroredBottomExtension: allowsMirroredBottomExtension
+        )
         return ZStack {
-            positionedImage(slide.photo, viewport: size, frame: frame)
+            positionedImage(
+                slide.photo,
+                viewport: size,
+                frame: frame,
+                allowsMirroredBottomExtension: allowsMirroredBottomExtension
+            )
             artistNameOverlay(
                 name: slide.photo.name,
                 nameY: frame.nameY,
@@ -755,7 +1092,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private func artistNameOverlay(name: String, nameY: CGFloat, size: CGSize, time: TimeInterval) -> some View {
         let layout = ArtistNameLayout.compute(name: name, viewport: size, reduceMotion: reduceMotion)
         let phase = time * .pi / ArtistBackdropFrame.sweepDuration
-        let nameOffsetX = reduceMotion ? 0 : sin(phase) * layout.driftAmplitude
+        let nameOffsetX = reduceMotion ? 0 : -cos(phase) * layout.driftAmplitude
         return VStack(spacing: layout.lineSpacing) {
             ForEach(Array(layout.lines.enumerated()), id: \.offset) { _, word in
                 Text(verbatim: word)
@@ -798,38 +1135,71 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         activeFrame: ArtistBackdropFrame,
         outgoing: Slide?,
         size: CGSize,
-        time: TimeInterval
+        time: TimeInterval,
+        allowsMirroredBottomExtension: Bool
     ) -> some View {
         ZStack {
             if let outgoing {
                 positionedImage(
-                    outgoing.photo, viewport: size, frame: slideFrame(for: outgoing, size: size, time: time))
+                    outgoing.photo,
+                    viewport: size,
+                    frame: slideFrame(
+                        for: outgoing,
+                        size: size,
+                        time: time,
+                        allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                    ),
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
             }
-            positionedImage(active.photo, viewport: size, frame: activeFrame)
-                .opacity(outgoing != nil ? slideOpacity : 1)
+            positionedImage(
+                active.photo,
+                viewport: size,
+                frame: activeFrame,
+                allowsMirroredBottomExtension: allowsMirroredBottomExtension
+            )
+            .opacity(outgoing != nil ? slideOpacity : 1)
         }
     }
 
-    private func slideFrame(for slide: Slide, size: CGSize, time: TimeInterval) -> ArtistBackdropFrame {
+    private func slideFrame(
+        for slide: Slide,
+        size: CGSize,
+        time: TimeInterval,
+        allowsMirroredBottomExtension: Bool
+    ) -> ArtistBackdropFrame {
         ArtistBackdropFrame.compute(
             imageSize: slide.photo.image.size,
             viewport: size,
-            focalPoint: slide.photo.focalPoint,
+            faces: slide.photo.faces,
             time: max(0, time - slide.startedAt),
             reduceMotion: reduceMotion,
-            reversePan: slide.reversePan
+            reversePan: slide.reversePan,
+            allowsMirroredBottomExtension: allowsMirroredBottomExtension
         )
     }
 
     private func positionedImage(
-        _ photo: NowPlayingArtistPhoto, viewport: CGSize, frame: ArtistBackdropFrame
+        _ photo: NowPlayingArtistPhoto,
+        viewport: CGSize,
+        frame: ArtistBackdropFrame,
+        allowsMirroredBottomExtension: Bool
     ) -> some View {
-        ResolvedArtworkImageView(image: photo.image)
-            .frame(width: frame.baseSize.width, height: frame.baseSize.height)
-            .scaleEffect(frame.scale, anchor: frame.scaleAnchor)
-            .offset(frame.offset)
-            .frame(width: viewport.width, height: viewport.height)
-            .clipped()
+        ZStack(alignment: .top) {
+            ResolvedArtworkImageView(image: photo.image)
+                .frame(width: frame.baseSize.width, height: frame.baseSize.height)
+            if allowsMirroredBottomExtension {
+                ResolvedArtworkImageView(image: photo.image)
+                    .frame(width: frame.baseSize.width, height: frame.baseSize.height)
+                    .scaleEffect(x: 1, y: -1)
+                    .offset(y: frame.baseSize.height - 0.5)
+            }
+        }
+        .frame(width: frame.baseSize.width, height: frame.baseSize.height, alignment: .top)
+        .scaleEffect(frame.scale, anchor: frame.scaleAnchor)
+        .offset(frame.offset)
+        .frame(width: viewport.width, height: viewport.height)
+        .clipped()
     }
 }
 

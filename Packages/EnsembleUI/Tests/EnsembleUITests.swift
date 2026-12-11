@@ -343,6 +343,173 @@ final class EnsembleUITests: XCTestCase {
         let reduced = ArtistNameLayout.compute(name: "Passion Pit", viewport: viewport, reduceMotion: true)
         XCTAssertEqual(reduced.driftAmplitude, 0)
         XCTAssertLessThanOrEqual(reduced.maxLineWidth, viewport.width)
+
+        let namePeakSpeed = passionPit.driftAmplitude * (.pi / ArtistBackdropFrame.sweepDuration)
+        XCTAssertLessThanOrEqual(namePeakSpeed, ArtistBackdropFrame.maxPanSpeed(for: viewport) + 0.01)
+    }
+
+    func testArtistBackdropFrameMultiFacePanSpeedCapAndMirroredExtension() {
+        let viewport = CGSize(width: 402, height: 874)
+        let wide = CGSize(width: 1920, height: 1080)
+        let maxSpeed = ArtistBackdropFrame.maxPanSpeed(for: viewport)
+
+        func verifyCoverageAndSpeed(
+            imageSize: CGSize,
+            faces: [ArtistDetectedFace],
+            allowsMirroredBottomExtension: Bool
+        ) -> [ArtistBackdropFrame] {
+            let steps = 48
+            let dt = ArtistBackdropFrame.sweepDuration / Double(steps)
+            var frames: [ArtistBackdropFrame] = []
+            for step in 0...steps {
+                let frame = ArtistBackdropFrame.compute(
+                    imageSize: imageSize,
+                    viewport: viewport,
+                    faces: faces,
+                    time: Double(step) * dt,
+                    reduceMotion: false,
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
+                frames.append(frame)
+
+                let x0 = (viewport.width - frame.baseSize.width) / 2
+                let y0 = (viewport.height - frame.baseSize.height) / 2
+                let anchorX = x0 + frame.scaleAnchor.x * frame.baseSize.width
+                let anchorY = y0 + frame.scaleAnchor.y * frame.baseSize.height
+                let left = anchorX - frame.scaleAnchor.x * frame.baseSize.width * frame.scale + frame.offset.width
+                let top = anchorY - frame.scaleAnchor.y * frame.baseSize.height * frame.scale + frame.offset.height
+                let right = left + frame.baseSize.width * frame.scale
+                let bottom = top + frame.baseSize.height * frame.scale
+
+                XCTAssertLessThanOrEqual(left, 0.5)
+                XCTAssertGreaterThanOrEqual(right, viewport.width - 0.5)
+                XCTAssertLessThanOrEqual(top, 0.5)
+                if allowsMirroredBottomExtension {
+                    XCTAssertGreaterThanOrEqual(
+                        bottom, viewport.height * ArtistBackdropFrame.mirroredSeamMinYFraction - 0.5
+                    )
+                    let mirroredBottom = bottom + frame.baseSize.height * frame.scale
+                    XCTAssertGreaterThanOrEqual(mirroredBottom, viewport.height - 0.5)
+                } else {
+                    XCTAssertGreaterThanOrEqual(bottom, viewport.height - 0.5)
+                }
+            }
+
+            for index in 1..<frames.count {
+                let prev = frames[index - 1]
+                let curr = frames[index]
+                let speed = hypot(curr.offset.width - prev.offset.width, curr.offset.height - prev.offset.height) / dt
+                XCTAssertLessThanOrEqual(speed, maxSpeed + 0.5)
+            }
+            return frames
+        }
+
+        let twoFaces = [
+            ArtistDetectedFace(center: CGPoint(x: 0.42, y: 0.36), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.56, y: 0.36), area: 0.06),
+        ]
+        let twoFaceFrames = verifyCoverageAndSpeed(
+            imageSize: wide, faces: twoFaces, allowsMirroredBottomExtension: true
+        )
+        XCTAssertEqual(twoFaceFrames.first?.scale, ArtistBackdropFrame.multiFaceScale)
+        XCTAssertEqual(twoFaceFrames.last?.scale, ArtistBackdropFrame.multiFaceScale)
+        XCTAssertGreaterThan(
+            abs((twoFaceFrames.last?.offset.width ?? 0) - (twoFaceFrames.first?.offset.width ?? 0)), 100
+        )
+        let firstFaceFrame = twoFaceFrames.first!
+        let scaledW = firstFaceFrame.baseSize.width * firstFaceFrame.scale
+        let originX = (viewport.width - scaledW) / 2
+        let firstFaceScreenX = originX + twoFaces[0].center.x * scaledW + firstFaceFrame.offset.width
+        let lastFaceFrame = twoFaceFrames.last!
+        let lastFaceScreenX = originX + twoFaces[1].center.x * scaledW + lastFaceFrame.offset.width
+        XCTAssertEqual(firstFaceScreenX, viewport.width * 0.5, accuracy: 2)
+        XCTAssertEqual(lastFaceScreenX, viewport.width * 0.5, accuracy: 2)
+
+        let closeFaces = [
+            ArtistDetectedFace(center: CGPoint(x: 0.47, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.53, y: 0.37), area: 0.06),
+        ]
+        let closeStart = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: closeFaces,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        let closePeak = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: closeFaces,
+            time: ArtistBackdropFrame.sweepDuration,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        XCTAssertEqual(closeStart.scale, 1, accuracy: 0.001)
+        XCTAssertGreaterThan(closePeak.scale, 1.2)
+
+        let threeFacesFitting = [
+            ArtistDetectedFace(center: CGPoint(x: 0.43, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.34), area: 0.08),
+            ArtistDetectedFace(center: CGPoint(x: 0.57, y: 0.36), area: 0.06),
+        ]
+        let threeFitFrames = verifyCoverageAndSpeed(
+            imageSize: wide, faces: threeFacesFitting, allowsMirroredBottomExtension: true
+        )
+        let threeFirstX =
+            originX + threeFacesFitting[0].center.x * scaledW + threeFitFrames.first!.offset.width
+        let threeLastX =
+            originX + threeFacesFitting[2].center.x * scaledW + threeFitFrames.last!.offset.width
+        XCTAssertEqual(threeFirstX, viewport.width * 0.5, accuracy: 2)
+        XCTAssertEqual(threeLastX, viewport.width * 0.5, accuracy: 2)
+
+        let chvrches = [
+            ArtistDetectedFace(center: CGPoint(x: 0.30, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.32), area: 0.08),
+            ArtistDetectedFace(center: CGPoint(x: 0.72, y: 0.36), area: 0.06),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: chvrches, allowsMirroredBottomExtension: true)
+
+        let arcadeFire = [
+            ArtistDetectedFace(center: CGPoint(x: 0.12, y: 0.38), area: 0.03),
+            ArtistDetectedFace(center: CGPoint(x: 0.25, y: 0.36), area: 0.04),
+            ArtistDetectedFace(center: CGPoint(x: 0.38, y: 0.34), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.33), area: 0.07),
+            ArtistDetectedFace(center: CGPoint(x: 0.62, y: 0.35), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.76, y: 0.37), area: 0.04),
+            ArtistDetectedFace(center: CGPoint(x: 0.89, y: 0.39), area: 0.03),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: arcadeFire, allowsMirroredBottomExtension: true)
+
+        let metric = [
+            ArtistDetectedFace(center: CGPoint(x: 0.36, y: 0.28), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.60, y: 0.30), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.42, y: 0.58), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.64, y: 0.56), area: 0.05),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: metric, allowsMirroredBottomExtension: true)
+
+        let lowFace = [ArtistDetectedFace(center: CGPoint(x: 0.5, y: 0.82), area: 0.08)]
+        let lifted = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: lowFace,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        let unlifted = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: lowFace,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: false
+        )
+        XCTAssertLessThan(lifted.offset.height, unlifted.offset.height)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: lowFace, allowsMirroredBottomExtension: true)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: lowFace, allowsMirroredBottomExtension: false)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: [], allowsMirroredBottomExtension: false)
     }
 
     @MainActor
