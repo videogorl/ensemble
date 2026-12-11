@@ -808,6 +808,13 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         prefetchController = PlaybackPrefetchController(artifactCache: artifactCache)
         smartMixAnalysisService = SmartMixAnalysisService()
         nowPlayingBridge = PlaybackNowPlayingBridge(artworkLoader: artworkLoader, libraryChanges: libraryChanges)
+        #if DEBUG && os(iOS)
+        if #available(iOS 26.0, *), ProcessInfo.processInfo.arguments.contains("-EnsembleLockScreenAnimatedArtwork") {
+            nowPlayingBridge.animatedArtworkSpike = LockScreenAnimatedArtworkSpike(
+                artworkLoader: artworkLoader, syncCoordinator: syncCoordinator
+            )
+        }
+        #endif
         audioSessionCoordinator = PlaybackAudioSessionCoordinator()
         startupCoordinator = PlaybackStartupCoordinator()
         resolvedFileCache = PlaybackResolvedFileCache(maxCachedFileURLs: maxCachedFileURLs)
