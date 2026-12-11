@@ -317,6 +317,34 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)
     }
 
+    func testArtistNameLayoutScalesByMeasuredWidthAndTraversesFullWord() {
+        let viewport = CGSize(width: 402, height: 874)
+
+        let passionPit = ArtistNameLayout.compute(name: "Passion Pit", viewport: viewport, reduceMotion: false)
+        XCTAssertEqual(passionPit.lines, ["Passion", "Pit"])
+        XCTAssertGreaterThan(passionPit.maxLineWidth, viewport.width * 1.2)
+        XCTAssertLessThan(passionPit.maxLineWidth, viewport.width * 1.8)
+        let leadingAtPeak = viewport.width / 2 - passionPit.maxLineWidth / 2 + passionPit.driftAmplitude
+        let trailingAtTrough = viewport.width / 2 + passionPit.maxLineWidth / 2 - passionPit.driftAmplitude
+        XCTAssertGreaterThanOrEqual(leadingAtPeak, 0)
+        XCTAssertLessThanOrEqual(trailingAtTrough, viewport.width)
+        XCTAssertLessThan(passionPit.lineSpacing, 0)
+
+        let billie = ArtistNameLayout.compute(name: "Billie Eilish", viewport: viewport, reduceMotion: false)
+        XCTAssertEqual(billie.lines, ["Billie", "Eilish"])
+        XCTAssertLessThan(billie.lineSpacing, 0)
+
+        let shortName = ArtistNameLayout.compute(name: "M83", viewport: viewport, reduceMotion: false)
+        XCTAssertLessThanOrEqual(shortName.fontSize, ArtistNameLayout.maximumFontSizeCap)
+
+        let longName = ArtistNameLayout.compute(name: "Supercalifragi", viewport: viewport, reduceMotion: false)
+        XCTAssertGreaterThanOrEqual(longName.fontSize, ArtistNameLayout.minimumFontSize)
+
+        let reduced = ArtistNameLayout.compute(name: "Passion Pit", viewport: viewport, reduceMotion: true)
+        XCTAssertEqual(reduced.driftAmplitude, 0)
+        XCTAssertLessThanOrEqual(reduced.maxLineWidth, viewport.width)
+    }
+
     @MainActor
     func testArtistPhotoFocusDetectsDuplicateFingerprints() {
         let first = Data(repeating: 120, count: 64)

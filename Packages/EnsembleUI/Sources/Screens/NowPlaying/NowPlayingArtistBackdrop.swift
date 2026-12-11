@@ -491,6 +491,98 @@ struct ArtistBackdropFrame: Equatable {
     }
 }
 
+struct ArtistNameLayout: Equatable {
+    static let targetWidthMultiplier: CGFloat = 1.45
+    static let reduceMotionWidthFraction: CGFloat = 0.88
+    static let minimumFontSize: CGFloat = 56
+    static let minimumReduceMotionFontSize: CGFloat = 32
+    static let maximumFontSizeWidthFraction: CGFloat = 0.44
+    static let maximumFontSizeCap: CGFloat = 220
+    static let maximumStackHeightFraction: CGFloat = 0.46
+    static let traversalEdgeMargin: CGFloat = 16
+    static let capGapRatio: CGFloat = 0.08
+    private static let referenceFontSize: CGFloat = 100
+
+    let lines: [String]
+    let fontSize: CGFloat
+    let maxLineWidth: CGFloat
+    let lineSpacing: CGFloat
+    let driftAmplitude: CGFloat
+
+    static func compute(name: String, viewport: CGSize, reduceMotion: Bool) -> Self {
+        let lines = name.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !lines.isEmpty, viewport.width > 0, viewport.height > 0 else {
+            return Self(lines: [], fontSize: minimumFontSize, maxLineWidth: 0, lineSpacing: 0, driftAmplitude: 0)
+        }
+
+        let targetWidth = viewport.width * (reduceMotion ? reduceMotionWidthFraction : targetWidthMultiplier)
+        let referenceWidth = maxWidth(of: lines, at: referenceFontSize)
+        let minSize = reduceMotion ? minimumReduceMotionFontSize : minimumFontSize
+        let widthCappedMax = min(maximumFontSizeCap, viewport.width * maximumFontSizeWidthFraction)
+        let heightCappedMax =
+            lines.count > 1
+            ? (viewport.height * maximumStackHeightFraction) / (CGFloat(lines.count) * 0.78)
+            : widthCappedMax
+        let maxSize = max(minSize, min(widthCappedMax, heightCappedMax))
+
+        var fontSize: CGFloat
+        if referenceWidth > 0 {
+            let scaled = referenceFontSize * (targetWidth / referenceWidth)
+            fontSize = min(maxSize, max(minSize, scaled))
+        } else {
+            fontSize = minSize
+        }
+
+        var measuredWidth = maxWidth(of: lines, at: fontSize)
+        if reduceMotion, measuredWidth > targetWidth, measuredWidth > 0 {
+            fontSize = max(minimumReduceMotionFontSize, fontSize * (targetWidth / measuredWidth))
+            measuredWidth = maxWidth(of: lines, at: fontSize)
+        }
+
+        let metrics = verticalMetrics(at: fontSize)
+        let lineSpacing = -(metrics.lineHeight - metrics.capHeight) + fontSize * capGapRatio
+
+        let driftAmplitude: CGFloat
+        if reduceMotion {
+            driftAmplitude = 0
+        } else if measuredWidth > viewport.width {
+            driftAmplitude = (measuredWidth - viewport.width) / 2 + traversalEdgeMargin
+        } else {
+            driftAmplitude = min(viewport.width * 0.12, max(0, (viewport.width - measuredWidth) / 2))
+        }
+
+        return Self(
+            lines: lines,
+            fontSize: fontSize,
+            maxLineWidth: measuredWidth,
+            lineSpacing: lineSpacing,
+            driftAmplitude: driftAmplitude
+        )
+    }
+
+    private static func maxWidth(of lines: [String], at fontSize: CGFloat) -> CGFloat {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .black)
+        #elseif canImport(AppKit)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .black)
+        #endif
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        return lines.reduce(0) { widest, line in
+            max(widest, ceil((line as NSString).size(withAttributes: attributes).width))
+        }
+    }
+
+    private static func verticalMetrics(at fontSize: CGFloat) -> (lineHeight: CGFloat, capHeight: CGFloat) {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .black)
+        return (font.lineHeight, font.capHeight)
+        #elseif canImport(AppKit)
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .black)
+        return (ceil(font.ascender - font.descender + font.leading), font.capHeight)
+        #endif
+    }
+}
+
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private struct Slide {
         let photo: NowPlayingArtistPhoto
@@ -661,19 +753,22 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     }
 
     private func artistNameOverlay(name: String, nameY: CGFloat, size: CGSize, time: TimeInterval) -> some View {
-        let fontSize = max(size.width * 0.42, size.height * 0.24)
-        let wrappedName = name.split(whereSeparator: \.isWhitespace).joined(separator: "\n")
-        let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
-        return Text(verbatim: wrappedName)
-            .font(.system(size: fontSize, weight: .black))
-            .multilineTextAlignment(.center)
-            .lineSpacing(-fontSize * 0.18)
-            .fixedSize(horizontal: true, vertical: true)
-            .foregroundStyle(artistNameColor)
-            .blendMode(.overlay)
-            .offset(x: nameOffsetX)
-            .position(x: size.width / 2, y: nameY)
-            .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: nameY)
+        let layout = ArtistNameLayout.compute(name: name, viewport: size, reduceMotion: reduceMotion)
+        let phase = time * .pi / ArtistBackdropFrame.sweepDuration
+        let nameOffsetX = reduceMotion ? 0 : sin(phase) * layout.driftAmplitude
+        return VStack(spacing: layout.lineSpacing) {
+            ForEach(Array(layout.lines.enumerated()), id: \.offset) { _, word in
+                Text(verbatim: word)
+                    .font(.system(size: layout.fontSize, weight: .black))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+        }
+        .foregroundStyle(artistNameColor)
+        .blendMode(.overlay)
+        .offset(x: nameOffsetX)
+        .position(x: size.width / 2, y: nameY)
+        .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: nameY)
     }
 
     private func lowerBackdropScrim(usesFade: Bool) -> some View {
