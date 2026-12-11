@@ -126,15 +126,8 @@ final class StreamingPCMBuffer {
         let requestedFrames = min(Int(frameCount), Int(buffer.frameCapacity))
         let framesToRead = min(requestedFrames, storedFrames)
 
-        for frameOffset in 0 ..< requestedFrames {
-            for channelIndex in channels.indices {
-                if frameOffset < framesToRead {
-                    let sourceIndex = (readIndex + frameOffset) % capacityFrames
-                    targetChannels[channelIndex][frameOffset] = channels[channelIndex][sourceIndex]
-                } else {
-                    targetChannels[channelIndex][frameOffset] = 0
-                }
-            }
+        for channel in channels.indices {
+            copy(channel, into: targetChannels[channel], count: framesToRead, requested: requestedFrames)
         }
 
         readIndex = (readIndex + framesToRead) % capacityFrames
@@ -157,7 +150,8 @@ final class StreamingPCMBuffer {
         defer { condition.unlock() }
 
         let requestedFrames = Int(frameCount)
-        if isComplete || storedFrames >= min(capacityFrames, resumeFrames) {
+        let threshold = consumedFrames == 0 ? min(requestedFrames, resumeFrames) : resumeFrames
+        if isComplete || storedFrames >= min(capacityFrames, threshold) {
             rebuffering = false
         }
         let framesToRead = rebuffering ? 0 : min(requestedFrames, storedFrames)
@@ -171,14 +165,7 @@ final class StreamingPCMBuffer {
         for channelIndex in 0 ..< min(buffers.count, channels.count) {
             let audioBuffer = buffers[channelIndex]
             guard let data = audioBuffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            for frameOffset in 0 ..< requestedFrames {
-                if frameOffset < framesToRead {
-                    let sourceIndex = (readIndex + frameOffset) % capacityFrames
-                    data[frameOffset] = channels[channelIndex][sourceIndex]
-                } else {
-                    data[frameOffset] = 0
-                }
-            }
+            copy(channelIndex, into: data, count: framesToRead, requested: requestedFrames)
         }
 
         readIndex = (readIndex + framesToRead) % capacityFrames
@@ -207,15 +194,28 @@ final class StreamingPCMBuffer {
         condition.unlock()
     }
 
+    private func copy(_ channel: Int, into target: UnsafeMutablePointer<Float>, count: Int, requested: Int) {
+        let first = min(count, capacityFrames - readIndex)
+        channels[channel].withUnsafeBufferPointer { buffer in
+            guard let source = buffer.baseAddress else { return }
+            target.update(from: source + readIndex, count: first)
+            if first < count { (target + first).update(from: source, count: count - first) }
+        }
+        if count < requested { (target + count).update(repeating: 0, count: requested - count) }
+    }
+
     private func writeLocked(
         sourceChannels: UnsafePointer<UnsafeMutablePointer<Float>>,
         sourceOffset: Int,
         frameCount: Int
     ) {
-        for frameOffset in 0 ..< frameCount {
-            let targetIndex = (writeIndex + frameOffset) % capacityFrames
-            for channelIndex in channels.indices {
-                channels[channelIndex][targetIndex] = sourceChannels[channelIndex][sourceOffset + frameOffset]
+        let first = min(frameCount, capacityFrames - writeIndex)
+        for channel in channels.indices {
+            let source = sourceChannels[channel] + sourceOffset
+            channels[channel].withUnsafeMutableBufferPointer { buffer in
+                guard let target = buffer.baseAddress else { return }
+                (target + writeIndex).update(from: source, count: first)
+                if first < frameCount { target.update(from: source + first, count: frameCount - first) }
             }
         }
 

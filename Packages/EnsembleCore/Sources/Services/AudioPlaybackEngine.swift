@@ -1097,10 +1097,11 @@ public final class AudioPlaybackEngine {
     /// (`play(from:)` and `seek(to:)` call `playerNode.stop()` first, which clears this schedule.)
     func load(
         fileURL: URL,
+        validatedFile: AVAudioFile? = nil,
         trackId: String,
         playbackGeneration: UInt64 = 0
     ) throws {
-        let file = try AVAudioFile(forReading: fileURL)
+        let file = try validatedFile ?? AVAudioFile(forReading: fileURL)
         endScanning()
         load(file: file, trackId: trackId, playbackGeneration: playbackGeneration)
     }
@@ -1111,7 +1112,11 @@ public final class AudioPlaybackEngine {
         playbackGeneration: UInt64,
         preservingScan: Bool = false
     ) {
-        engine.stop()
+        let reuseGraph =
+            streamingSourceNode == nil && activePlaybackDeck == .primary
+            && smartMixTransition == nil && currentFile?.processingFormat == file.processingFormat
+            && playerNode.outputFormat(forBus: 0) == file.processingFormat
+        if !reuseGraph { engine.stop() }
         clearStreamingPipeline()
         if !preservingScan { cancelSmartMixTransition() }
         activePlaybackDeck = .primary
@@ -1119,8 +1124,10 @@ public final class AudioPlaybackEngine {
         setVolume(1, for: .primary)
         setVolume(0, for: .smartMix)
         playerNode.stop()
-        engine.disconnectNodeOutput(playerNode)
-        engine.connect(playerNode, to: primarySourceMixer, format: file.processingFormat)
+        if !reuseGraph {
+            engine.disconnectNodeOutput(playerNode)
+            engine.connect(playerNode, to: primarySourceMixer, format: file.processingFormat)
+        }
         currentFile = file
         currentTrackId = trackId
         playbackRequestGeneration = playbackGeneration
@@ -1167,6 +1174,7 @@ public final class AudioPlaybackEngine {
     @MainActor
     func load(
         source: PlaybackSource,
+        validatedFile: AVAudioFile? = nil,
         trackId: String,
         playbackGeneration: UInt64 = 0,
         preparedPipeline: StreamingAudioPipeline? = nil
@@ -1174,10 +1182,7 @@ public final class AudioPlaybackEngine {
         switch source {
         case let .localFile(url), let .cachedFile(url, _):
             try load(
-                fileURL: url,
-                trackId: trackId,
-                playbackGeneration: playbackGeneration
-            )
+                fileURL: url, validatedFile: validatedFile, trackId: trackId, playbackGeneration: playbackGeneration)
         case let .directHTTP(request, metadata), let .transcodedHTTP(request, metadata):
             try await loadStreamingSource(
                 request: request,
@@ -1509,11 +1514,11 @@ public final class AudioPlaybackEngine {
     /// the segment plays immediately after the current segment finishes, with zero gap.
     /// Reads the file's packet table to trim encoder delay/padding for seamless transitions.
     /// Call this during prefetch to ensure seamless transitions.
-    func scheduleNext(fileURL: URL, trackId: String) throws {
+    func scheduleNext(fileURL: URL, validatedFile: AVAudioFile? = nil, trackId: String) throws {
         // The outgoing deck is stopped at mix completion. Scheduling another
         // segment there would fire its completion before the incoming song ends.
         guard smartMixTransition == nil else { return }
-        let file = try AVAudioFile(forReading: fileURL)
+        let file = try validatedFile ?? AVAudioFile(forReading: fileURL)
 
         // Read encoder delay/padding so the gapless boundary is sample-accurate
         let (contentStart, contentFrames) = Self.readContentBounds(for: fileURL, fileLength: file.length)
@@ -1543,22 +1548,24 @@ public final class AudioPlaybackEngine {
         EnsembleLogger.debug("[AudioEngine] Scheduled next: \(fileURL.lastPathComponent), trackId=\(trackId), frames=\(contentFrames)/\(file.length), duration=\(String(format: "%.1f", scheduledDuration))s, queueDepth=\(scheduledFiles.count)\(trimInfo)")
     }
 
-    func scheduleSmartMixNext(fileURL: URL, trackId: String, plan: SmartMixPlan) throws {
+    func scheduleSmartMixNext(fileURL: URL, validatedFile: AVAudioFile? = nil, trackId: String, plan: SmartMixPlan)
+        throws
+    {
         guard smartMixTransition == nil else { return }
         guard currentFile != nil, wasPlaying else {
-            try scheduleNext(fileURL: fileURL, trackId: trackId)
+            try scheduleNext(fileURL: fileURL, validatedFile: validatedFile, trackId: trackId)
             return
         }
 
         let primaryDeckFormat = currentFile?.processingFormat
-        let file = try AVAudioFile(forReading: fileURL)
+        let file = try validatedFile ?? AVAudioFile(forReading: fileURL)
         guard Self.smartMixFormatsMatch(primaryDeckFormat, file.processingFormat) else {
             EnsembleLogger.debug(
                 "[AudioEngine] SmartMix fallback: deck formats differ"
                 + " current=\(String(describing: primaryDeckFormat))"
                 + " incoming=\(file.processingFormat)"
             )
-            try scheduleNext(fileURL: fileURL, trackId: trackId)
+            try scheduleNext(fileURL: fileURL, validatedFile: file, trackId: trackId)
             return
         }
 
@@ -1573,7 +1580,7 @@ public final class AudioPlaybackEngine {
         let incomingStartFrame = contentStart + AVAudioFramePosition(plan.incomingPosition(elapsed: elapsedAtStart) * incomingRate)
         let contentEnd = contentStart + AVAudioFramePosition(contentFrames)
         guard incomingStartFrame < contentEnd else {
-            try scheduleNext(fileURL: fileURL, trackId: trackId)
+            try scheduleNext(fileURL: fileURL, validatedFile: file, trackId: trackId)
             return
         }
 
@@ -1900,6 +1907,14 @@ public final class AudioPlaybackEngine {
 
     /// Schedule and start playback from the given time offset (in user-visible seconds).
     func play(from time: TimeInterval = 0) throws {
+        try play(from: time, useLoadedSegment: false)
+    }
+
+    func playLoadedSource() throws {
+        try play(from: 0, useLoadedSegment: true)
+    }
+
+    private func play(from time: TimeInterval, useLoadedSegment: Bool) throws {
         cancelSmartMixTransition()
         if streamingPipeline != nil {
             pendingRouteRecovery = nil
@@ -1929,23 +1944,25 @@ public final class AudioPlaybackEngine {
             return
         }
 
-        scheduleGeneration &+= 1
-        let myGeneration = scheduleGeneration
+        if !useLoadedSegment {
+            scheduleGeneration &+= 1
+            let myGeneration = scheduleGeneration
 
-        seekFrameOffset = userFrame
-        playerTimeBaseOffset = 0
-        let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
+            seekFrameOffset = userFrame
+            playerTimeBaseOffset = 0
+            let frameCount = AVAudioFrameCount(contentEnd - fileFrame)
 
-        activePlayerNode.stop()
-        file.framePosition = fileFrame
-        activePlayerNode.scheduleSegment(
-            file,
-            startingFrame: fileFrame,
-            frameCount: frameCount,
-            at: nil
-        ) { [weak self] in
-            DispatchQueue.main.async {
-                self?.handleSegmentComplete(generation: myGeneration)
+            activePlayerNode.stop()
+            file.framePosition = fileFrame
+            activePlayerNode.scheduleSegment(
+                file,
+                startingFrame: fileFrame,
+                frameCount: frameCount,
+                at: nil
+            ) { [weak self] in
+                DispatchQueue.main.async {
+                    self?.handleSegmentComplete(generation: myGeneration)
+                }
             }
         }
 
@@ -1977,7 +1994,7 @@ public final class AudioPlaybackEngine {
     /// Streaming keeps its prepared render graph so AirPlay can resume the source node
     /// without rebuilding released engine resources. File playback retains the full
     /// stop used by its player-node resume path.
-    func pause() {
+    func pause(forReplacement: Bool = false) {
         streamingRebufferStartedAt = nil
         reportedStreamingStall = false
         cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
@@ -1987,13 +2004,13 @@ public final class AudioPlaybackEngine {
         wasPlaying = false
         stopTimeUpdates()
         if engine.isRunning {
-            if streamingPipeline != nil {
+            if streamingPipeline != nil || forReplacement {
                 engine.pause()
             } else {
                 engine.stop()
             }
         }
-        let suspension = streamingPipeline == nil ? "stopped" : "paused"
+        let suspension = streamingPipeline == nil && !forReplacement ? "stopped" : "paused"
         EnsembleLogger.debug("[AudioEngine] Paused (engine \(suspension)) at \(String(format: "%.1f", position))s")
     }
 

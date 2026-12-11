@@ -17,7 +17,7 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
     }
 
     public func isHidden(_ track: Track) -> Bool {
-        guard let sourceKey = track.sourceCompositeKey else { return false }
+        guard !identities.isEmpty, let sourceKey = track.sourceCompositeKey else { return false }
         if contains(.init(kind: .track, itemID: track.id, sourceCompositeKey: sourceKey)) { return true }
         if let albumID = track.albumRatingKey,
            contains(.init(kind: .album, itemID: albumID, sourceCompositeKey: sourceKey)) { return true }
@@ -42,7 +42,7 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
     }
 
     public func visibleTracks(_ tracks: [Track]) -> [Track] {
-        tracks.filter { !isHidden($0) }
+        identities.isEmpty ? tracks : tracks.filter { !isHidden($0) }
     }
 
 }
