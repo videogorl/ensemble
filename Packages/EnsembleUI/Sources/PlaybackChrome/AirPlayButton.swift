@@ -166,12 +166,8 @@ public struct AirPlayButton: NSViewRepresentable {
     }
 
     private func updateLook(_ picker: AVRoutePickerView) {
-        if let tintColor {
-            picker.setRoutePickerButtonColor(NSColor(tintColor), for: .normal)
-        }
-        if let activeTintColor {
-            picker.setRoutePickerButtonColor(NSColor(activeTintColor), for: .active)
-        }
+        picker.setRoutePickerButtonColor(tintColor.map { NSColor($0) }, for: .normal)
+        picker.setRoutePickerButtonColor(activeTintColor.map { NSColor($0) }, for: .active)
     }
 }
 #else

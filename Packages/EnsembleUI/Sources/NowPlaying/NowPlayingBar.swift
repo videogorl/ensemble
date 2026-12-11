@@ -221,7 +221,6 @@ struct NowPlayingBar: View {
     private func secondaryActionButton(_ action: NowPlayingSecondaryAction) -> some View {
         if action == .airPlay {
             NowPlayingAirPlayBarButton()
-                .nowPlayingAccentScope()
         } else {
             Button {
                 perform(action)
@@ -340,6 +339,8 @@ private struct NowPlayingNavigationGlyph: View {
     let size: CGFloat
     let isActive: Bool
     @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    @Environment(\.nowPlayingAccentState) private var accentState
     @Environment(\.self) private var environment
 
     var body: some View {
@@ -348,20 +349,50 @@ private struct NowPlayingNavigationGlyph: View {
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(
                 isActive
-                    ? accent.nowPlayingLabelColor(in: environment)
+                    ? activeForeground
                     : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
             )
+    }
+
+    private var activeForeground: Color {
+        let fill =
+            nowPlayingAccentColor
+            ?? accentState.map { Color(.sRGBLinear, red: $0.color.red, green: $0.color.green, blue: $0.color.blue) }
+            ?? EnsembleDesign.Color.accent
+        return fill.nowPlayingLabelColor(in: environment)
     }
 }
 
 private struct NowPlayingAirPlayBarButton: View {
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
-    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    @Environment(\.nowPlayingAccentState) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let color = state?.color ?? ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
+        let hasAccent = state?.hasAccent == true
+        let duration = state?.duration ?? 0
+        NowPlayingAnimatedAirPlayButton(
+            red: color.red,
+            green: color.green,
+            blue: color.blue,
+            hasAccent: hasAccent
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: duration), value: color)
+    }
+}
+
+@Animatable
+private struct NowPlayingAnimatedAirPlayButton: View {
+    var red: Double
+    var green: Double
+    var blue: Double
+    @AnimatableIgnored var hasAccent: Bool
+
+    var body: some View {
+        let accent = Color(.sRGBLinear, red: red, green: green, blue: blue)
         AirPlayButton(
-            tintColor: hasAccent ? nowPlayingAccentColor?.opacity(0.82) : nil,
-            activeTintColor: hasAccent ? nowPlayingAccentColor : nil
+            tintColor: hasAccent ? accent.opacity(0.82) : nil,
+            activeTintColor: hasAccent ? accent : nil
         )
         .accessibilityLabel("AirPlay")
     }

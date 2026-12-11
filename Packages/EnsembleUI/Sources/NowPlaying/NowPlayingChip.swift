@@ -9,13 +9,16 @@ struct NowPlayingChip: View {
     var disabledHint = ""
     let action: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
+    #if !os(tvOS)
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    @Environment(\.nowPlayingAccentState) private var accentState
+    #endif
     @Environment(\.self) private var environment
     @ScaledMetric(relativeTo: .footnote) private var textBase: CGFloat = 13
 
     var body: some View {
         let accent = EnsembleDesign.Color.accent
-        let labelColor =
-            isOn ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText.opacity(0.85)
+        let labelColor = isOn ? activeLabelColor : EnsembleDesign.Color.primaryText.opacity(0.85)
         Button(action: action) {
             Label {
                 Text(title)
@@ -41,6 +44,18 @@ struct NowPlayingChip: View {
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityHint(isEnabled ? "" : disabledHint)
+    }
+
+    private var activeLabelColor: Color {
+        #if !os(tvOS)
+        let fill =
+            nowPlayingAccentColor
+            ?? accentState.map { Color(.sRGBLinear, red: $0.color.red, green: $0.color.green, blue: $0.color.blue) }
+            ?? EnsembleDesign.Color.accent
+        #else
+        let fill = EnsembleDesign.Color.accent
+        #endif
+        return fill.nowPlayingLabelColor(in: environment)
     }
 }
 
