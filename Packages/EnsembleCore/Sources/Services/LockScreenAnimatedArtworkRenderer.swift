@@ -182,10 +182,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         try await writeFrames(
             scene: scene,
             variant: variant,
-            writer: writer,
-            input: input,
-            adaptor: adaptor,
-            pool: pool
+            state: EncoderState(writer: writer, input: input, adaptor: adaptor, pool: pool)
         )
 
         writer.endSession(atSourceTime: CMTime(value: CMTimeValue(Self.frameCount), timescale: Self.fps))
@@ -195,13 +192,17 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         return (start.duration(to: clock.now), bytes)
     }
 
+    private struct EncoderState: @unchecked Sendable {
+        let writer: AVAssetWriter
+        let input: AVAssetWriterInput
+        let adaptor: AVAssetWriterInputPixelBufferAdaptor
+        let pool: CVPixelBufferPool
+    }
+
     private func writeFrames(
         scene: PreparedScene,
         variant: LockScreenAnimatedArtworkVariant,
-        writer: AVAssetWriter,
-        input: AVAssetWriterInput,
-        adaptor: AVAssetWriterInputPixelBufferAdaptor,
-        pool: CVPixelBufferPool
+        state: EncoderState
     ) async throws {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
@@ -217,18 +218,18 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                 func finish(_ result: Result<Void, Error>) {
                     guard !completed else { return }
                     completed = true
-                    input.markAsFinished()
+                    state.input.markAsFinished()
                     continuation.resume(with: result)
                 }
 
-                input.requestMediaDataWhenReady(on: queue) { [self] in
-                    while !completed && input.isReadyForMoreMediaData {
+                state.input.requestMediaDataWhenReady(on: queue) { [self] in
+                    while !completed && state.input.isReadyForMoreMediaData {
                         if cancelled.withLock({ $0 }) {
                             finish(.failure(CancellationError()))
                             return
                         }
-                        guard writer.status == .writing else {
-                            finish(.failure(writer.error ?? RenderError.writer))
+                        guard state.writer.status == .writing else {
+                            finish(.failure(state.writer.error ?? RenderError.writer))
                             return
                         }
                         guard frame < Self.frameCount else {
@@ -238,15 +239,17 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                         do {
                             try autoreleasepool {
                                 var pixelBuffer: CVPixelBuffer?
-                                guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBuffer) == kCVReturnSuccess,
+                                guard
+                                    CVPixelBufferPoolCreatePixelBuffer(nil, state.pool, &pixelBuffer)
+                                        == kCVReturnSuccess,
                                     let pixelBuffer
                                 else { throw RenderError.frame }
                                 let progress = CGFloat(frame) / CGFloat(Self.frameCount)
                                 let image = compositeFrame(scene: scene, variant: variant, progress: progress)
                                 ciContext.render(image, to: pixelBuffer, bounds: bounds, colorSpace: Self.sRGBSpace)
                                 let time = CMTime(value: CMTimeValue(frame), timescale: Self.fps)
-                                guard adaptor.append(pixelBuffer, withPresentationTime: time) else {
-                                    throw writer.error ?? RenderError.writer
+                                guard state.adaptor.append(pixelBuffer, withPresentationTime: time) else {
+                                    throw state.writer.error ?? RenderError.writer
                                 }
                                 frame += 1
                             }
@@ -298,7 +301,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             palette.deepBackground.uiColor.setFill()
             cg.fill(CGRect(origin: .zero, size: size))
 
-            var photoCursor = 0
+            let imageGrid = Self.assignPhotoGrid(imageCount: images.count, textSlots: textSlots)
             for row in 0..<Self.gridCells {
                 for col in 0..<Self.gridCells {
                     let origin = CGPoint(
@@ -307,12 +310,10 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                     )
                     let rect = CGRect(origin: origin, size: CGSize(width: Self.tileSide, height: Self.tileSide))
                     let slot = row * Self.gridCells + col
-                    if textSlots.contains(slot) {
-                        drawBandNameTile(trimmedArtist, in: rect, palette: palette, context: cg)
+                    if let imageIndex = imageGrid[slot] {
+                        drawPhotoTile(images[imageIndex], in: rect, context: cg)
                     } else {
-                        let source = images[(photoCursor + row) % images.count]
-                        photoCursor += 1
-                        drawPhotoTile(source, in: rect, context: cg)
+                        drawBandNameTile(trimmedArtist, in: rect, palette: palette, context: cg)
                     }
                 }
             }
@@ -331,6 +332,35 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         blur.radius = 1.0
         guard let blurred = blur.outputImage?.cropped(to: extent) else { return base }
         return blurred
+    }
+
+    private static func assignPhotoGrid(imageCount: Int, textSlots: Set<Int>) -> [Int?] {
+        let count = max(1, imageCount)
+        let n = Self.gridCells
+        var grid = [Int?](repeating: nil, count: n * n)
+        var usage = [Int](repeating: 0, count: count)
+
+        for row in 0..<n {
+            for col in 0..<n {
+                let slot = row * n + col
+                guard !textSlots.contains(slot) else { continue }
+                let neighbors = [
+                    grid[row * n + ((col + n - 1) % n)],
+                    grid[row * n + ((col + 1) % n)],
+                    grid[((row + n - 1) % n) * n + col],
+                    grid[((row + 1) % n) * n + col],
+                ].compactMap { $0 }
+                let forbidden = Set(neighbors)
+                let candidates = (0..<count).sorted { lhs, rhs in
+                    if usage[lhs] != usage[rhs] { return usage[lhs] < usage[rhs] }
+                    return ((lhs + row * 2 + col) % count) < ((rhs + row * 2 + col) % count)
+                }
+                let chosen = candidates.first(where: { !forbidden.contains($0) }) ?? candidates[0]
+                grid[slot] = chosen
+                usage[chosen] += 1
+            }
+        }
+        return grid
     }
 
     private func drawPhotoTile(_ image: CGImage, in rect: CGRect, context: CGContext) {
