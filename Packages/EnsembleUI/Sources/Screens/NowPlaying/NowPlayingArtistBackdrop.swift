@@ -508,6 +508,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.nowPlayingArtistPhoto) private var photo
     @Environment(\.nowPlayingArtistSlideshow) private var slideshow
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     @State private var clock = NowPlayingBackdropClock()
     @State private var activeSlide: Slide?
     @State private var outgoingSlide: Slide?
@@ -620,6 +622,13 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         clock.reset(isRunning: isRunning)
     }
 
+    private var artistNameColor: Color {
+        if hasAccent, let nowPlayingAccentColor {
+            return nowPlayingAccentColor.opacity(0.60)
+        }
+        return (usesDarkPresentation ? Color.white : Color.black).opacity(0.38)
+    }
+
     private func artistArtwork(active: Slide, outgoing: Slide?, size: CGSize, time: TimeInterval) -> some View {
         let activeFrame = slideFrame(for: active, size: size, time: time)
         let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
@@ -629,7 +638,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 .font(.system(size: max(size.width * 0.42, size.height * 0.24), weight: .black))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.24))
+                .foregroundStyle(artistNameColor)
+                .blendMode(.overlay)
                 .offset(x: nameOffsetX)
                 .position(x: size.width / 2, y: activeFrame.nameY)
                 .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: activeFrame.nameY)
