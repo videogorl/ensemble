@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the macOS Now Playing sync test run can abort in XCTest (2026-12-11)
+
+- Evidence: on macOS 27.2 at `b3ab9e5e`, running `NowPlayingActionsSyncTests` with
+  `SettingsManagerConnectionPolicyTests` aborted in `XCTSwiftErrorObservation._observeErrors` during
+  `testBootstrapPullsSanitizedRemoteBeforeSeedingAndHonorsDisabledToggle` with
+  “freed pointer was not the last allocation”. That test passed in isolation.
+- Impact: the combined run can stop before it finishes checking iCloud settings sync.
+- Next step: run the combined filter on the parent commit to see whether the crash predates the accent setting.
+
 ## Suspected: the Mac mini player doesn't open Now Playing from accessibility (2026-12-10)
 
 - Evidence: on macOS build `202612101215.5715` at 1100×612, Cua Driver's AXPress on `miniPlayer.open` (twice) and
