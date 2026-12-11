@@ -19,6 +19,9 @@ def main():
     if "-jobs" in sys.argv[1:]:
         print("Build parallelism is capped at two jobs; omit -jobs.", file=sys.stderr)
         return 2
+    if "-project" in sys.argv[1:]:
+        print("Build with `-workspace Ensemble.xcworkspace`, never `-project Ensemble.xcodeproj`.", file=sys.stderr)
+        return 2
     directory = Path.home() / "Library" / "Caches" / "Ensemble"
     directory.mkdir(parents=True, exist_ok=True)
     def interrupt(signum, frame):

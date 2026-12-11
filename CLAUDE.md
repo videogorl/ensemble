@@ -8,9 +8,11 @@ specific to Ensemble.
 
 - `python3 scripts/lint.py` runs before every commit (`git config core.hooksPath .githooks` once per
   clone). Each failure names its fix.
-- A Claude hook blocks bare `xcodebuild`, `-project` builds and `simctl` driving. Build with
-  `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace <arguments>`; drive simulators with
-  Device MCP.
+- Global `xcodebuild`/`xcrun` shims enforce `ONLY_ACTIVE_ARCH=YES`, warm per-worktree DerivedData, a
+  15-minute build timeout, and block unsafe simulator shortcuts across every harness; a Claude hook also
+  blocks bare `xcodebuild` and `simctl` driving. Build with
+  `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace <arguments>` (which enforces `-workspace`
+  and caps jobs at 2); drive simulators with Device MCP.
 - Package checks: `swift test --package-path Packages/<Package> --filter <Tests>`.
 - Simulator hot reload: `python3 scripts/hot_reload.py --help`.
 
