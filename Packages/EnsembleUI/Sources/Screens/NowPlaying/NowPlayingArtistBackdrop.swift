@@ -59,12 +59,12 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         let reference =
             !showsLegacyVisualizer && dependencies.settingsManager.nowPlayingBackdropMode == .artist
             ? viewModel.artistBackdropReference : nil
-        let activePhoto = reference.flatMap { photo?.reference == $0 ? photo : nil }
+        let activePhoto = reference != nil ? photo : nil
         content
             .environment(\.nowPlayingArtistPhoto, activePhoto)
             .environment(\.nowPlayingArtistSlideshow, slideshowController)
             .task(id: reference) {
-                resetSlideshow(clearingCurrent: photo?.reference != reference)
+                resetSlideshow(clearingCurrent: reference == nil)
                 guard let reference else { return }
                 let changes = dependencies.libraryChanges.events([.artworkServersAvailable, .artworkCachesCleared])
                 await loadArtist(for: reference)
@@ -540,13 +540,11 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                                     size: geometry.size,
                                     time: time
                                 )
-                                .id(activeSlide.photo.reference)
                                 .transition(.opacity)
                             }
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
-                        .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide?.photo.reference)
                         .onChange(of: time, initial: true) { _, time in
                             clock.recordFrame(at: time)
                         }
@@ -588,22 +586,27 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             clock.reset(isRunning: false)
             return
         }
-        if let current = activeSlide, current.photo.reference == photo.reference {
-            guard current.photo.cacheKey != photo.cacheKey else {
+        if let current = activeSlide {
+            if current.photo.reference == photo.reference, current.photo.cacheKey == photo.cacheKey {
                 activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
                 return
             }
+            let sameArtist = current.photo.reference == photo.reference
             slideGeneration &+= 1
             let generation = slideGeneration
             let startTime = clock.currentTime
             advanceRequestedKey = nil
             withTransaction(Transaction(animation: nil)) {
                 outgoingSlide = current
-                activeSlide = Slide(photo: photo, startedAt: startTime, reversePan: !current.reversePan)
+                activeSlide = Slide(
+                    photo: photo,
+                    startedAt: startTime,
+                    reversePan: sameArtist ? !current.reversePan : false
+                )
                 slideOpacity = 0
             }
             withAnimation(
-                reduceMotion ? nil : .nowPlayingArtistSlide,
+                reduceMotion ? nil : (sameArtist ? .nowPlayingArtistSlide : .nowPlayingArtistPhoto),
                 completionCriteria: .logicallyComplete
             ) {
                 slideOpacity = 1
@@ -629,21 +632,50 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         return (usesDarkPresentation ? Color.white : Color.black).opacity(0.38)
     }
 
+    @ViewBuilder
     private func artistArtwork(active: Slide, outgoing: Slide?, size: CGSize, time: TimeInterval) -> some View {
-        let activeFrame = slideFrame(for: active, size: size, time: time)
-        let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
-        return ZStack {
-            slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
-            Text(verbatim: active.photo.name)
-                .font(.system(size: max(size.width * 0.42, size.height * 0.24), weight: .black))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(artistNameColor)
-                .blendMode(.overlay)
-                .offset(x: nameOffsetX)
-                .position(x: size.width / 2, y: activeFrame.nameY)
-                .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: activeFrame.nameY)
+        if let outgoing, outgoing.photo.reference != active.photo.reference {
+            ZStack {
+                artistLayer(slide: outgoing, size: size, time: time)
+                artistLayer(slide: active, size: size, time: time)
+                    .opacity(slideOpacity)
+            }
+        } else {
+            let activeFrame = slideFrame(for: active, size: size, time: time)
+            ZStack {
+                slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
+                artistNameOverlay(name: active.photo.name, nameY: activeFrame.nameY, size: size, time: time)
+            }
         }
+    }
+
+    private func artistLayer(slide: Slide, size: CGSize, time: TimeInterval) -> some View {
+        let frame = slideFrame(for: slide, size: size, time: time)
+        return ZStack {
+            positionedImage(slide.photo, viewport: size, frame: frame)
+            artistNameOverlay(
+                name: slide.photo.name,
+                nameY: frame.nameY,
+                size: size,
+                time: max(0, time - slide.startedAt)
+            )
+        }
+    }
+
+    private func artistNameOverlay(name: String, nameY: CGFloat, size: CGSize, time: TimeInterval) -> some View {
+        let fontSize = max(size.width * 0.42, size.height * 0.24)
+        let wrappedName = name.split(whereSeparator: \.isWhitespace).joined(separator: "\n")
+        let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
+        return Text(verbatim: wrappedName)
+            .font(.system(size: fontSize, weight: .black))
+            .multilineTextAlignment(.center)
+            .lineSpacing(-fontSize * 0.18)
+            .fixedSize(horizontal: true, vertical: true)
+            .foregroundStyle(artistNameColor)
+            .blendMode(.overlay)
+            .offset(x: nameOffsetX)
+            .position(x: size.width / 2, y: nameY)
+            .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: nameY)
     }
 
     private func lowerBackdropScrim(usesFade: Bool) -> some View {

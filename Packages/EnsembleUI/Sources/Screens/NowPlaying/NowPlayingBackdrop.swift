@@ -112,13 +112,7 @@ public struct NowPlayingBackdrop: View {
         #else
         switch settingsManager.nowPlayingBackdropMode {
         case .color, .visualizer:
-            if #available(iOS 18, macOS 15, *) {
-                NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop, reduceMotion: reduceMotion) {
-                    artworkBackdrop
-                }
-            } else {
-                artworkBackdrop
-            }
+            colorBackdrop(animates: animatesBackdrop)
         case .artist:
             NowPlayingArtistBackdrop(
                 viewModel: viewModel,
@@ -128,13 +122,24 @@ public struct NowPlayingBackdrop: View {
                 usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
             ) {
-                artworkBackdrop.overlay { artworkReadabilityWash }
+                colorBackdrop(animates: animatesBackdrop && artistPhoto == nil)
+                    .overlay { artworkReadabilityWash }
             }
         }
         #endif
     }
 
     #if !os(tvOS)
+    @ViewBuilder
+    private func colorBackdrop(animates: Bool) -> some View {
+        if #available(iOS 18, macOS 15, *) {
+            NowPlayingColorBackdrop(source: colorSource, animates: animates, reduceMotion: reduceMotion) {
+                artworkBackdrop
+            }
+        } else {
+            artworkBackdrop
+        }
+    }
     private var visualizerBackdrop: some View {
         let usesFade = reduceTransparency || powerStateMonitor.isLowPowerMode
         return ZStack {
