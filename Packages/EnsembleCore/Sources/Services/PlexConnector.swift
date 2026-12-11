@@ -1173,6 +1173,10 @@ public func getStreamURL(
         try await apiClient.getArtistBackdrop(artistKey: artistKey)
     }
 
+    func getArtistArtworkPaths(artistKey: String, limit: Int = 6) async -> [String] {
+        await apiClient.getArtistArtworkPaths(artistKey: artistKey, limit: limit)
+    }
+
     public func getArtistTracks(artistKey: String) async throws -> [Track] {
         let plexTracks = try await apiClient.getArtistTracks(artistKey: artistKey)
         return plexTracks.map { Track(from: $0, sourceKey: sourceIdentifier.compositeKey) }

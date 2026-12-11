@@ -764,7 +764,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
-        listeningSync: ListeningSyncService? = nil
+        listeningSync: ListeningSyncService? = nil,
+        settingsManager: SettingsManager? = nil
     ) {
         self.init(
             syncCoordinator: syncCoordinator,
@@ -777,7 +778,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             libraryChanges: libraryChanges,
             toastCenter: toastCenter,
             listeningHistoryRepository: listeningHistoryRepository,
-            listeningSync: listeningSync
+            listeningSync: listeningSync,
+            settingsManager: settingsManager
         )
     }
 
@@ -792,7 +794,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
-        listeningSync: ListeningSyncService? = nil
+        listeningSync: ListeningSyncService? = nil,
+        settingsManager: SettingsManager? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.toastCenter = toastCenter
@@ -808,10 +811,13 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         prefetchController = PlaybackPrefetchController(artifactCache: artifactCache)
         smartMixAnalysisService = SmartMixAnalysisService()
         nowPlayingBridge = PlaybackNowPlayingBridge(artworkLoader: artworkLoader, libraryChanges: libraryChanges)
-        #if DEBUG && os(iOS)
-        if #available(iOS 26.0, *), ProcessInfo.processInfo.arguments.contains("-EnsembleLockScreenAnimatedArtwork") {
-            nowPlayingBridge.animatedArtworkSpike = LockScreenAnimatedArtworkSpike(
-                artworkLoader: artworkLoader, syncCoordinator: syncCoordinator
+        #if os(iOS)
+        if #available(iOS 26.0, *), let settingsManager {
+            nowPlayingBridge.animatedArtworkController = LockScreenAnimatedArtworkController(
+                artworkLoader: artworkLoader,
+                syncCoordinator: syncCoordinator,
+                settingsManager: settingsManager,
+                libraryChanges: libraryChanges
             )
         }
         #endif

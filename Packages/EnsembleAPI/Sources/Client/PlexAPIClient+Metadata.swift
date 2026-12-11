@@ -27,6 +27,43 @@ extension PlexAPIClient {
         return (metadata.title, path)
     }
 
+    public func getArtistArtworkPaths(artistKey: String, limit: Int = 6) async -> [String] {
+        struct ArtOption: Codable, Sendable {
+            let key: String?
+            let thumb: String?
+            let selected: Bool?
+        }
+
+        var paths: [String] = []
+        var seen = Set<String>()
+
+        func append(_ raw: String?) {
+            guard paths.count < limit, let raw, raw.hasPrefix("/"), seen.insert(raw).inserted else { return }
+            paths.append(raw)
+        }
+
+        if let metadata = try? await getMetadata(PlexHubMetadata.self, ratingKey: artistKey),
+            metadata.type == "artist", metadata.ratingKey == artistKey
+        {
+            append(metadata.art)
+            append(metadata.thumb)
+        }
+
+        for endpoint in ["arts", "posters"] where paths.count < limit {
+            guard let data = try? await serverRequest(path: "/library/metadata/\(artistKey)/\(endpoint)"),
+                let container = try? JSONDecoder().decode(PlexMediaContainer<ArtOption>.self, from: data)
+            else {
+                continue
+            }
+            let sorted = container.mediaContainer.items.sorted { ($0.selected ?? false) && !($1.selected ?? false) }
+            for option in sorted {
+                append(option.thumb ?? option.key)
+            }
+        }
+
+        return paths
+    }
+
     /// Get one album using the authoritative single-item metadata endpoint.
     public func getAlbum(albumKey: String) async throws -> PlexAlbum? {
         try await getMetadata(PlexAlbum.self, ratingKey: albumKey)

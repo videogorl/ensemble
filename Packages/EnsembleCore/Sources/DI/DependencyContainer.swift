@@ -575,7 +575,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 libraryChanges: core.libraryChanges,
                 toastCenter: core.toastCenter,
                 listeningHistoryRepository: core.listeningHistoryRepository,
-                listeningSync: core.cloudSyncService.listeningSync
+                listeningSync: core.cloudSyncService.listeningSync,
+                settingsManager: core.settingsManager
             )
         }
         let cacheManager = MainActor.assumeIsolated {

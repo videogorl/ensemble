@@ -196,8 +196,8 @@ final class PlaybackNowPlayingBridge {
     private var artworkTask: Task<Void, Never>?
     private var artworkRequestKey: String?
     private var artwork: MPMediaItemArtwork?
-    #if DEBUG && os(iOS)
-    var animatedArtworkSpike: LockScreenAnimatedArtworkSpike?
+    #if os(iOS)
+    var animatedArtworkController: LockScreenAnimatedArtworkController?
     #endif
     private var artworkRecoveryObserver: StreamSubscription?
     private var artworkCacheResetObserver: StreamSubscription?
@@ -379,8 +379,8 @@ final class PlaybackNowPlayingBridge {
             state: state,
             artwork: artworkForMetadata
         )
-        #if DEBUG && os(iOS)
-        animatedArtworkSpike?.update(track: track, cover: artworkForMetadata, info: &info) { [weak self] in
+        #if os(iOS)
+        animatedArtworkController?.update(track: track, cover: artworkForMetadata, info: &info) { [weak self] in
             guard let self, let state = self.currentState?() ?? self.lastPublishedState else { return }
             self.lastPublishedState = nil
             self.updateNowPlayingInfo(state)
@@ -434,8 +434,8 @@ final class PlaybackNowPlayingBridge {
 
     func clearNowPlayingInfo() {
         cancelArtworkLoad(clearArtwork: true)
-        #if DEBUG && os(iOS)
-        animatedArtworkSpike?.clear()
+        #if os(iOS)
+        animatedArtworkController?.clear()
         #endif
         guard let nowPlayingCenter else { return }
         nowPlayingCenter.nowPlayingInfo = nil
