@@ -1042,6 +1042,7 @@ public struct SearchView: View {
                 tracks: tracks,
                 configuration: NativeTrackListConfiguration(
                     managesOwnScrolling: expanded,
+                    bottomContentInset: expanded ? TrackListLayoutMetrics.miniPlayerBottomSpacing : 0,
                     currentTrackId: currentTrackId,
                     availabilityGeneration: availabilityGeneration,
                     activeDownloadTrackIdentities: activeDownloadTrackIdentities,
