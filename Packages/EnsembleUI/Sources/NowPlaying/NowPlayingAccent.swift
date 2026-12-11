@@ -17,8 +17,18 @@ final class NowPlayingAccentState {
     var color = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
     var hasAccent = false
     var duration: TimeInterval = 0
+    @ObservationIgnored private var isSeeded = false
+
+    func seedIfNeeded(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
+        guard !isSeeded else { return }
+        isSeeded = true
+        _color = color
+        _hasAccent = hasAccent
+        _duration = duration
+    }
 
     func update(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
+        isSeeded = true
         if self.color != color { self.color = color }
         if self.hasAccent != hasAccent { self.hasAccent = hasAccent }
         if self.duration != duration { self.duration = duration }
@@ -93,7 +103,10 @@ struct NowPlayingAccent: ViewModifier {
             increasedContrast: increasedContrast
         )
 
-        content
+        accentState.seedIfNeeded(color: target.color, hasAccent: target.hasAccent, duration: target.duration)
+
+        return
+            content
             .environment(\.nowPlayingUsesBackdropPicker, playback != nil)
             .environment(\.nowPlayingUsesVisualizerBackdrop, usesVisualizer)
             .environment(\.nowPlayingAccentState, accentState)
