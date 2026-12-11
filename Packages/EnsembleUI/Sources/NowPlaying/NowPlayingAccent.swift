@@ -102,12 +102,7 @@ enum NowPlayingAccentContrast {
     static func resolve(_ swatches: [ArtworkPalette.RGB], dark: Bool) -> ArtworkPalette.RGB {
         let neutral = dark ? 1.0 : 0.004
         let fallback = ArtworkPalette.RGB(red: neutral, green: neutral, blue: neutral)
-        func vividness(_ swatch: ArtworkPalette.RGB) -> Double {
-            let peak = max(swatch.red, swatch.green, swatch.blue)
-            return peak >= 0.20 ? peak - min(swatch.red, swatch.green, swatch.blue) : 0
-        }
-        guard let swatch = swatches.max(by: { vividness($0) < vividness($1) }), vividness(swatch) >= 0.12
-        else { return fallback }
+        guard let swatch = selectSwatch(from: swatches) else { return fallback }
 
         let red = linear(swatch.red)
         let green = linear(swatch.green)
@@ -125,6 +120,41 @@ enum NowPlayingAccentContrast {
             green: green + (neutral - green) * mix,
             blue: blue + (neutral - blue) * mix
         )
+    }
+
+    private static func selectSwatch(from swatches: [ArtworkPalette.RGB]) -> ArtworkPalette.RGB? {
+        guard let dominant = swatches.first else { return nil }
+        guard let mostVivid = swatches.max(by: { vividness($0) < vividness($1) }), vividness(mostVivid) >= 0.12
+        else { return nil }
+        guard swatches.count > 1 else { return mostVivid }
+
+        let vivid = swatches.filter { chroma($0) >= 0.15 }
+        let distant = vivid.max { distanceSquared($0, dominant) < distanceSquared($1, dominant) }
+        if let distant, distanceSquared(distant, dominant) >= 0.16 {
+            return distant
+        }
+        let opposite = ArtworkPalette.RGB(
+            red: 1 - dominant.red, green: 1 - dominant.green, blue: 1 - dominant.blue
+        )
+        return chroma(opposite) >= 0.15
+            ? opposite
+            : ArtworkPalette.RGB(red: 0.12, green: 0.75, blue: 0.86)
+    }
+
+    private static func vividness(_ swatch: ArtworkPalette.RGB) -> Double {
+        let peak = max(swatch.red, swatch.green, swatch.blue)
+        return peak >= 0.20 ? peak - min(swatch.red, swatch.green, swatch.blue) : 0
+    }
+
+    private static func chroma(_ swatch: ArtworkPalette.RGB) -> Double {
+        max(swatch.red, swatch.green, swatch.blue) - min(swatch.red, swatch.green, swatch.blue)
+    }
+
+    private static func distanceSquared(_ lhs: ArtworkPalette.RGB, _ rhs: ArtworkPalette.RGB) -> Double {
+        let dr = lhs.red - rhs.red
+        let dg = lhs.green - rhs.green
+        let db = lhs.blue - rhs.blue
+        return dr * dr + dg * dg + db * db
     }
 
     static func linear(_ channel: Double) -> Double {

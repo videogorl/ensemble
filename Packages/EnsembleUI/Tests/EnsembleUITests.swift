@@ -199,6 +199,18 @@ final class EnsembleUITests: XCTestCase {
                 )
                 XCTAssertNotEqual(color, fallback)
             }
+
+            let dominant = ArtworkPalette.RGB(red: 0.92, green: 0.35, blue: 0.12)
+            let nearby = ArtworkPalette.RGB(red: 0.88, green: 0.42, blue: 0.16)
+            let distant = ArtworkPalette.RGB(red: 0.10, green: 0.72, blue: 0.90)
+            XCTAssertEqual(
+                NowPlayingAccentContrast.resolve([dominant, nearby, distant], dark: dark),
+                NowPlayingAccentContrast.resolve([distant], dark: dark)
+            )
+
+            let opposite = NowPlayingAccentContrast.resolve([dominant, nearby], dark: dark)
+            XCTAssertGreaterThan(opposite.blue, opposite.red)
+            XCTAssertNotEqual(opposite, fallback)
         }
     }
 
