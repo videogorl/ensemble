@@ -44,7 +44,7 @@ enum LockScreenAnimatedArtworkVariant: String, CaseIterable, Sendable {
 }
 
 final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
-    static let styleVersion = "v3-moody"
+    static let styleVersion = "v4-npv-shadow"
     static let visualizerFPS: Int32 = 24
     static let visualizerDurationSeconds = 10
     static let ambientFPS: Int32 = 20
@@ -85,6 +85,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         let albumPrimary: RGB
         let artistPrimary: RGB
         let userAccent: RGB
+        let shadowTint: RGB
         let deepBackground: RGB
         let tileAccentDark: RGB
         let tileAccentBright: RGB
@@ -176,7 +177,12 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         var overlays: [LockScreenAnimatedArtworkVariant: CIImage] = [:]
         for variant in variants {
-            overlays[variant] = try makeOverlay(cover: spec.cover, variant: variant, vignetteTint: vignetteTint)
+            overlays[variant] = try makeOverlay(
+                cover: spec.cover,
+                variant: variant,
+                shadowTint: palette.shadowTint,
+                vignetteTint: vignetteTint
+            )
         }
         return PreparedScene(content: content, palette: palette, overlays: overlays)
     }
@@ -659,6 +665,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     private func makeOverlay(
         cover: CGImage,
         variant: LockScreenAnimatedArtworkVariant,
+        shadowTint: RGB,
         vignetteTint: RGB
     ) throws -> CIImage {
         let size = CGSize(width: variant.width, height: variant.height)
@@ -708,14 +715,25 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                 width: side,
                 height: side
             )
-            let cornerRadius = side * 0.055
+            let ptScale = side / 340
+            let cornerRadius = 20 * ptScale
             let coverPath = UIBezierPath(roundedRect: coverRect, cornerRadius: cornerRadius)
 
             cg.saveGState()
             cg.setShadow(
-                offset: CGSize(width: 0, height: 14),
-                blur: 32,
-                color: UIColor.black.withAlphaComponent(0.52).cgColor
+                offset: CGSize(width: 0, height: 18 * ptScale),
+                blur: 80 * ptScale,
+                color: shadowTint.uiColor.withAlphaComponent(0.35).cgColor
+            )
+            UIColor.black.setFill()
+            coverPath.fill()
+            cg.restoreGState()
+
+            cg.saveGState()
+            cg.setShadow(
+                offset: CGSize(width: 0, height: 3 * ptScale),
+                blur: 12 * ptScale,
+                color: UIColor.black.withAlphaComponent(0.20).cgColor
             )
             UIColor.black.setFill()
             coverPath.fill()
@@ -726,10 +744,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             cg.clip()
             UIImage(cgImage: cover).draw(in: coverRect)
             cg.restoreGState()
-
-            UIColor.white.withAlphaComponent(0.18).setStroke()
-            coverPath.lineWidth = 1.5
-            coverPath.stroke()
         }
 
         guard let cgImage = rendered.cgImage else { throw RenderError.overlay }
@@ -769,10 +783,15 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             userWeight: artistSwatches.isEmpty ? 0.45 : 0.16
         )
 
+        let shadowTint =
+            albumSwatches.first.map { RGB(r: $0.red, g: $0.green, b: $0.blue) }
+            ?? RGB(r: 0, g: 0, b: 0)
+
         return MorphPalette(
             albumPrimary: albumPrimary,
             artistPrimary: artistPrimary,
             userAccent: userRGB,
+            shadowTint: shadowTint,
             deepBackground: midpoint.scaled(by: 0.22),
             tileAccentDark: albumPrimary.scaled(by: 0.42),
             tileAccentBright: artistPrimary.blended(with: userRGB, weight: 0.35).scaled(by: 0.78),
