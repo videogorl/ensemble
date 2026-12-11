@@ -558,10 +558,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             }
             .modifier(NowPlayingDrawerBlur(viewModel: viewModel, isActive: !reduceTransparency && activeSlide != nil))
 
-            if activeSlide != nil {
-                lowerBackdropScrim(usesFade: usesFade)
-                    .transition(.opacity)
-            }
+            lowerBackdropScrim(usesFade: usesFade)
+                .opacity(activeSlide != nil ? 1 : 0)
         }
         .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide != nil)
         .onChange(of: isRunning, initial: true) { _, isRunning in
