@@ -82,9 +82,7 @@ public struct NowPlayingBackdrop: View {
             background
             #if !os(tvOS)
             if settingsManager.nowPlayingBackdropMode != .artist {
-                usesDarkPresentation
-                    ? Color.black.opacity(NowPlayingAccentContrast.darkWashOpacity)
-                    : Color.white.opacity(NowPlayingAccentContrast.lightWashOpacity)
+                artworkReadabilityWash
             }
             #endif
             auroraOverlay
@@ -110,19 +108,24 @@ public struct NowPlayingBackdrop: View {
             }
         case .artist:
             NowPlayingArtistBackdrop(
-                viewModel: viewModel,
                 animates: animatesBackdrop,
                 reduceMotion: reduceMotion,
                 usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
             ) {
-                artworkBackdrop
+                artworkBackdrop.overlay { artworkReadabilityWash }
             }
         }
         #endif
     }
 
     #if !os(tvOS)
+    private var artworkReadabilityWash: Color {
+        usesDarkPresentation
+            ? Color.black.opacity(NowPlayingAccentContrast.darkWashOpacity)
+            : Color.white.opacity(NowPlayingAccentContrast.lightWashOpacity)
+    }
+
     private var colorSource: NowPlayingColorSource {
         if let palette = artworkProjection.artworkPalette, !palette.colors.isEmpty {
             return .palette(palette)

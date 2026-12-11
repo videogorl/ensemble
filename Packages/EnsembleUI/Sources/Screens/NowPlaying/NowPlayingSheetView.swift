@@ -34,6 +34,7 @@ public struct NowPlayingSheetView: View {
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
                 .padding(coverInsets)
         }
+        .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
         .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
         .modifier(NowPlayingVisualizerColorScheme(playbackProjection: viewModel.playbackProjection))
         #if os(iOS)

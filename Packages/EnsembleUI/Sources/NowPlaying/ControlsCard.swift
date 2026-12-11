@@ -18,6 +18,7 @@ struct ControlsCard: View, Animatable {
     @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
 
     var animatableData: CGFloat {
         get { drawerProgress }
@@ -81,7 +82,7 @@ struct ControlsCard: View, Animatable {
 
     private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
         let scale = artworkScale + (1 - artworkScale) * compactness
-        let usesArtistBackdrop = dependencies.settingsManager.nowPlayingBackdropMode == .artist
+        let showsArtistPhoto = dependencies.settingsManager.nowPlayingBackdropMode == .artist && artistPhoto != nil
         return Color.clear
             .frame(width: size, height: size)
             .overlay {
@@ -89,7 +90,7 @@ struct ControlsCard: View, Animatable {
                     let source = presentationMotion?.source
                     let target = geometry.frame(in: .named(NowPlayingCoverSpace.presentation))
                     let closed = 1 - (presentationMotion?.progress ?? 1)
-                    let opacity = usesArtistBackdrop ? max(compactness, 1 - (1 - closed) / 0.7) : 1
+                    let opacity = showsArtistPhoto ? max(compactness, 1 - (1 - closed) / 0.7) : 1
                     let travel = presentationMotion?.surfaceTravel ?? 0
                     let appearanceScale = source.map { scale + ($0.width / max(1, size) - scale) * closed } ?? scale
                     let radius = ArtworkCornerRadius.square(for: size)
@@ -121,14 +122,14 @@ struct ControlsCard: View, Animatable {
                             y: source.map { ($0.midY - target.midY - travel) * closed } ?? 0
                         )
                         .opacity(Double(opacity * (source == nil ? 1 - closed : 1)))
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: usesArtistBackdrop)
+                        .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: showsArtistPhoto)
                 }
             }
             .allowsHitTesting(
-                !usesArtistBackdrop && compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false
+                !showsArtistPhoto && compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false
             )
             .accessibilityHidden(
-                usesArtistBackdrop || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
+                showsArtistPhoto || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
     }
 
     private var artworkScale: CGFloat {

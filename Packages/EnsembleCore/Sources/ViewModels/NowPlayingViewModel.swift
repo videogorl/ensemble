@@ -837,14 +837,15 @@ public final class NowPlayingViewModel {
         public let name: String
         let request: ArtworkRequest
 
-        fileprivate init?(name: String, path: String?, reference: ArtistBackdropReference) {
-            guard let path, !path.isEmpty else { return nil }
+        fileprivate init?(name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference) {
+            let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
+            guard let path = paths.first else { return nil }
             self.name = name
             request = ArtworkRequest(
                 path: path,
                 sourceKey: reference.sourceKey,
                 ratingKey: reference.artistID,
-                fallbackPath: nil,
+                fallbackPath: paths.dropFirst().first(where: { $0 != path }),
                 fallbackRatingKey: nil,
                 identity: nil,
                 fallbackIdentity: nil,
@@ -870,8 +871,11 @@ public final class NowPlayingViewModel {
         let backdrop: ArtistBackdrop?
         if let stored = try? await libraryRepository.fetchArtist(
             ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
-        ) {
-            backdrop = ArtistBackdrop(name: stored.name, path: stored.artPath, reference: reference)
+        ),
+            let local = ArtistBackdrop(
+                name: stored.name, path: stored.artPath, thumb: stored.thumbPath, reference: reference)
+        {
+            backdrop = local
         } else if !Task.isCancelled,
             let remote = try? await syncCoordinator.getArtistBackdrop(
                 artistId: reference.artistID, sourceKey: reference.sourceKey

@@ -34,6 +34,7 @@ public struct ExternalDisplayNowPlayingView: View {
             }
         }
         .ignoresSafeArea()
+        .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
         .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
         .environment(\.colorScheme, .dark)
         .environment(dependencies.navigationCoordinator)

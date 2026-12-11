@@ -22,7 +22,7 @@ extension PlexAPIClient {
     public func getArtistBackdrop(artistKey: String) async throws -> (name: String, path: String)? {
         guard let metadata = try await getMetadata(PlexHubMetadata.self, ratingKey: artistKey),
             metadata.type == "artist", metadata.ratingKey == artistKey,
-            let path = metadata.art, !path.isEmpty
+            let path = [metadata.art, metadata.thumb].compactMap({ $0 }).first(where: { !$0.isEmpty })
         else { return nil }
         return (metadata.title, path)
     }
