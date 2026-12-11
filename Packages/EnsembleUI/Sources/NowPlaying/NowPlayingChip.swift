@@ -10,26 +10,38 @@ struct NowPlayingChip: View {
     let action: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.self) private var environment
+    #if !os(tvOS)
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    #endif
     @ScaledMetric(relativeTo: .footnote) private var textBase: CGFloat = 13
 
     var body: some View {
         let accent = EnsembleDesign.Color.accent
+        let activeLabel = accent.nowPlayingLabelColor(in: environment)
+        #if !os(tvOS)
+        let inactiveIcon = hasAccent ? accent : EnsembleDesign.Color.primaryText.opacity(0.85)
+        #else
+        let inactiveIcon = EnsembleDesign.Color.primaryText.opacity(0.85)
+        #endif
         Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: textBase * m.scale, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(
-                    isOn ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText.opacity(0.85)
-                )
-                .padding(.horizontal, 10 * m.scale)
-                .frame(height: m.chipHeight)
-                .background(
-                    isOn ? accent : EnsembleDesign.Color.primaryText.opacity(0.1),
-                    in: Capsule()
-                )
-                .frame(height: m.chipRowHeight)
-                .contentShape(Rectangle())
+            Label {
+                Text(title)
+                    .foregroundStyle(isOn ? activeLabel : EnsembleDesign.Color.primaryText.opacity(0.85))
+            } icon: {
+                Image(systemName: symbol)
+                    .foregroundStyle(isOn ? activeLabel : inactiveIcon)
+            }
+            .font(.system(size: textBase * m.scale, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10 * m.scale)
+            .frame(height: m.chipHeight)
+            .background(
+                isOn ? accent : EnsembleDesign.Color.primaryText.opacity(0.1),
+                in: Capsule()
+            )
+            .frame(height: m.chipRowHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)

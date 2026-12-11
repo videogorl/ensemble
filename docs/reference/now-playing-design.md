@@ -133,8 +133,8 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 |---|---|
 | Open and close | The artwork springs between the mini player and its Now Playing slot. The backdrop and controls fade inside one continuous rounded clip. The matching mini-player surfaces exchange visibility at the handoff. Artist mode fades the cover during the flight. |
 | Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
-| Track artwork | The last resolved image stays in place while the next loads, then the artwork cuts as the backdrop cross-fades. |
-| Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
+| Track artwork | The last resolved image stays in place while the next loads, then the foreground artwork cuts while the blurred backdrop dissolves over 1.1 s with a mid-transition blur swell (Reduce Motion uses a short 0.25 s fade without blur swell). |
+| Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both inside the same spring transaction (response 0.55, damping 0.7) so shadow size and opacity bounce with the cover. Scale only, so nothing around it moves. |
 | Drawer | The horizontal pull eases the layout and backdrop blur. The hero title fades in place early, and the compact title fades in after the artwork docks. On release the spring takes the finger's velocity. |
 | Play/pause glyph | Symbol replacement has its own short animation. The press scale and the symbol transition use separate modifiers. |
 
@@ -164,16 +164,9 @@ The Backdrop picker in Now Playing settings offers four modes:
 - **Color.** A `MeshGradient` built from five colors sampled from the artwork, favoring saturated colors and distinct hues, drifting slowly.
   Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
   and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio.
-- **Artwork** (default). Blurred artwork.
-- **Artist.** The Plex artist's background art (`art`, then `thumb`) fills the screen and pans within bounds.
-  Vision centers the main face in the upper part of the screen when it finds one. The album cover stays in
-  the hero until the photo loads, then the photo and cover cross-fade over 0.7 s. The lower photo is blurred
-  behind the track details and controls. The cover stays visible in the compact drawer header.
-- **Visualizer.** The full-screen Metal visualizer follows the music using the selected Battery, Bars, or Waves
-  style. The cover fades out of the hero and remains in the compact drawer header. Progressive material blur
-  softens the visualizer behind the playback controls. Controls ease between the renderer’s CPU palette colors
-  in Bars and Waves, with the same contrast adjustment as the artwork-derived accent. Battery keeps the
-  artwork-derived accent. The Visualizer shortcut selects this mode and returns to Artwork when switched off.
+- **Artwork** (default). Blurred artwork that retains the outgoing blur while the next renders and dissolves across tracks over 1.1 s with a mid-transition blur swell (short fade in Reduce Motion).
+- **Artist.** The Plex artist's background art (`art`, then `thumb`) fills the screen with slow Ken Burns motion (24 s per sweep, paused when playback pauses, a drawer opens, or Now Playing is hidden; static in Reduce Motion). When Vision detects a face, the photo frames it in the upper band and slowly zooms in toward and back out from it; with no face detected, it starts centered at plain aspect-fill and pans back and forth along the overflowing (longest) edge. An oversized single-line artist name watermark drifts in the opposite direction behind the lower scrim and avoids detected faces. The album cover stays in the hero until the photo loads, then the photo and cover cross-fade over 0.7 s. A progressive lower blur and contrast scrim behind the title block and controls guarantees legibility even on light photos. The cover stays visible in the compact drawer header.
+- **Visualizer.** The full-screen Metal visualizer follows the music using the selected Battery, Bars, or Waves style, with Bars and Waves filling roughly three quarters of the screen height even on quiet tracks. The cover fades out of the hero and remains in the compact drawer header. Progressive material blur softens the visualizer behind the playback controls. Controls ease toward the renderer's live CPU-derived dominant color (from the same uniforms and palette phase the shader uses) for all three styles including Battery, published at ~3 Hz and passed through the contrast adjustment. The Visualizer shortcut selects this mode and returns to Artwork when switched off.
 
 Queue, Lyrics and Info blur the Artist photo up to 50 pt as they open. Artwork, Color, Visualizer and the Artist
 cover fallback use a material blur that strengthens with drawer progress. Reduce Transparency uses a tint during
@@ -185,9 +178,8 @@ also glows over Artwork, Color and Artist. Artwork and Color give that glow a co
 uses the original glow color.
 
 Artwork and Color use a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
-Active chips, transport toggles and bar actions use the same accent. Solid active chips and bar buttons pick a
-black or white label with at least 4.5:1 contrast. The accent holds while the next palette loads and follows
-the backdrop's cross-fade, with a neutral fallback for muted artwork. Liquid Glass (iOS and macOS 26+) appears on
+All Now Playing control glyphs—scrubber waveform, transport buttons, bottom bar navigation circles, capsule slots and ⋯, inactive drawer chip icons, and compact/wide close controls—take this accent color (glyphs only; clear Liquid Glass and neutral chip backgrounds stay untinted). Active states remain distinguishable via solid accent fills with contrast-selected labels on open drawer buttons and active chips, filled symbols on active capsule toggles, and an accent indicator dot under active Repeat/Shuffle toggles. When artwork yields no usable accent, the neutral fallback preserves today's monochrome look. The accent holds while the next palette loads and follows
+the backdrop's cross-fade. Liquid Glass (iOS and macOS 26+) appears on
 the inactive `Circle` buttons and the `Capsule` in one `GlassEffectContainer`. Older systems use the existing material fallback in
 `EnsembleDesign`. Content, chips and the transport are never glass. Transport glyphs are plain SF Symbols. Every
 tappable target is at least 44 × 44 pt on iPhone and iPad. Text uses Dynamic Type styles, multiplied by `scale`;

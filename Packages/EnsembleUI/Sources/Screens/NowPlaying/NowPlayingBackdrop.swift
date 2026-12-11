@@ -23,6 +23,7 @@ public struct NowPlayingBackdrop: View {
     @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
     @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
     @Environment(\.nowPlayingUsesVisualizerBackdrop) private var usesVisualizerBackdrop
+    @Environment(\.nowPlayingVisualizerColorSink) private var visualizerColorSink
     @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
     static let colorCrossfadeDuration: TimeInterval = 4
     #endif
@@ -133,7 +134,8 @@ public struct NowPlayingBackdrop: View {
             }
         case .artist:
             NowPlayingArtistBackdrop(
-                animates: animatesBackdrop && viewModel.drawer == nil,
+                animates: animatesBackdrop && playbackProjection.isPlaying && viewModel.drawer == nil
+                    && (presentationMotion?.isVisible ?? true),
                 reduceMotion: reduceMotion,
                 usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
@@ -148,7 +150,10 @@ public struct NowPlayingBackdrop: View {
     private var visualizerBackdrop: some View {
         let usesFade = reduceTransparency || powerStateMonitor.isLowPowerMode
         return ZStack {
-            NowPlayingVisualizerBackdrop(isPlaying: isLive && playbackProjection.isPlaying)
+            NowPlayingVisualizerBackdrop(
+                isPlaying: isLive && playbackProjection.isPlaying,
+                onDominantColorChange: visualizerColorSink.map { sink in { sink.publish($0) } }
+            )
             ZStack {
                 if !usesFade { Rectangle().fill(.ultraThinMaterial) }
                 Color.black.opacity(usesFade ? 0.76 : 0.12)

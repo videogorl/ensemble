@@ -263,11 +263,14 @@ public final class NowPlayingArtworkProjection {
 
     func resolveArtwork(_ resolved: ArtworkResolvedImage, for track: Track) {
         guard state.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
+        let cachedBlurredArtwork =
+            ArtworkBlurRenderer.memoryCachedBlurredImage(forStableKey: resolved.blurCacheKey)
+            ?? ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
         state = State(
             currentTrack: track,
             artworkIdentityKey: resolved.identityKey,
             artworkImage: resolved.image,
-            blurredArtworkImage: nil,
+            blurredArtworkImage: cachedBlurredArtwork ?? state.blurredArtworkImage,
             artworkPalette: ArtworkPalette.cached(for: resolved.blurCacheKey),
             isLoading: false
         )

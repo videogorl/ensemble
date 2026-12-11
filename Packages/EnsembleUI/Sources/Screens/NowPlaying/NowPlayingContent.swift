@@ -8,6 +8,7 @@ struct NowPlayingContent: View {
     let dismissAction: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
 
     var body: some View {
         GeometryReader { geometry in
@@ -44,7 +45,11 @@ struct NowPlayingContent: View {
     private var dismissPill: some View {
         #if os(iOS)
         Capsule()
-            .fill(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity))
+            .fill(
+                hasAccent
+                    ? EnsembleDesign.Color.accent.opacity(0.40)
+                    : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity)
+            )
             .frame(
                 width: EnsembleScaffold.NowPlaying.dismissPillWidth,
                 height: EnsembleScaffold.NowPlaying.dismissPillHeight
@@ -87,7 +92,9 @@ struct NowPlayingContent: View {
     private var closeIcon: some View {
         Image(systemName: EnsembleDesign.Icon.closeCircle)
             .font(.system(size: EnsembleDesign.Spacing.xl))
-            .foregroundColor(EnsembleDesign.Color.secondaryText)
+            .foregroundStyle(
+                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.secondaryText
+            )
             .frame(minWidth: 44, minHeight: 44)
     }
 

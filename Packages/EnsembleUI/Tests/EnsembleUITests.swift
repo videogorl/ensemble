@@ -196,6 +196,68 @@ final class EnsembleUITests: XCTestCase {
         }
     }
 
+    func testVisualizerDominantColorTracksLivePhaseAndEnergy() {
+        let batteryStart = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 0, time: 0, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        let batteryLater = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 0, time: 10, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        let batteryVariant = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 2, time: 0, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        XCTAssertNotEqual(batteryStart, batteryLater)
+        XCTAssertNotEqual(batteryStart, batteryVariant)
+
+        let barsQuiet = VisualizerMetalRenderer.dominantColor(
+            style: .bars, variant: 0, time: 0, level: 0.1, bass: 0.1, barEnergy: 0.1, accent: .pink
+        )
+        let barsLoud = VisualizerMetalRenderer.dominantColor(
+            style: .bars, variant: 0, time: 0, level: 0.9, bass: 0.8, barEnergy: 0.95, accent: .pink
+        )
+        XCTAssertGreaterThan(
+            barsLoud.red + barsLoud.green + barsLoud.blue, barsQuiet.red + barsQuiet.green + barsQuiet.blue)
+
+        let wavesQuiet = VisualizerMetalRenderer.dominantColor(
+            style: .waves, variant: 0, time: 0, level: 0.1, bass: 0.0, barEnergy: 0, accent: .blue
+        )
+        let wavesLoud = VisualizerMetalRenderer.dominantColor(
+            style: .waves, variant: 0, time: 0, level: 0.95, bass: 0.9, barEnergy: 0, accent: .blue
+        )
+        XCTAssertGreaterThan(
+            wavesLoud.red + wavesLoud.green + wavesLoud.blue, wavesQuiet.red + wavesQuiet.green + wavesQuiet.blue)
+    }
+
+    func testArtistBackdropFramePansLongestEdgeWithoutFaceAndZoomsTowardFace() {
+        let viewport = CGSize(width: 390, height: 844)
+        let landscape = CGSize(width: 1920, height: 1080)
+
+        let start = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 0, reduceMotion: false
+        )
+        let quarter = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 12, reduceMotion: false
+        )
+        XCTAssertEqual(start.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(start.offset.width, 0, accuracy: 0.001)
+        XCTAssertLessThan(quarter.offset.width, 0)
+        XCTAssertGreaterThan(quarter.nameOffsetX, 0)
+
+        let faceStart = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 0, reduceMotion: false
+        )
+        let facePeak = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: false
+        )
+        let faceStatic = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: true
+        )
+        XCTAssertGreaterThan(facePeak.scale, faceStart.scale)
+        XCTAssertEqual(faceStatic.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(faceStatic.nameOffsetX, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)
+    }
+
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
         let wide = NowPlayingMetrics(paneWidth: 520, height: 900)
         let narrow = NowPlayingMetrics(paneWidth: 300, height: 900)
@@ -2109,10 +2171,11 @@ final class EnsembleUITests: XCTestCase {
         }
         cancelledTask.cancel()
         let cancelledPoint = await cancelledTask.value
-        XCTAssertEqual(cancelledPoint, ArtistPhotoFocus.defaultPoint)
-        XCTAssertNil(ArtistPhotoFocus.cachedPoint(forKey: key))
+        XCTAssertNil(cancelledPoint)
+        XCTAssertFalse(ArtistPhotoFocus.hasCachedEntry(forKey: key))
 
         let resolvedPoint = await ArtistPhotoFocus.resolve(firstImage, key: key)
+        XCTAssertTrue(ArtistPhotoFocus.hasCachedEntry(forKey: key))
         XCTAssertEqual(ArtistPhotoFocus.cachedPoint(forKey: key), resolvedPoint)
 
         let cachedTask = Task {

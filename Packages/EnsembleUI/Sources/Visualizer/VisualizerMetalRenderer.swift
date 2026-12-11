@@ -77,6 +77,12 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private var peakVelocity = [Float](repeating: 0, count: barCount)
     private var isDrawing = false
     private var hasDrawn = false
+    private var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
+    private var lastPublishedColor: ArtworkPalette.RGB?
+    private var lastColorPublishTime: Double = -.infinity
+    private var lastPublishedStyle: VisualizerStyle?
+    private var lastPublishedVariant: UInt32?
+    private static let colorPublishInterval: Double = 0.3
 
     init(feed: LiveAudioFeed) {
         analyzer = LiveAudioAnalyzer(feed: feed)
@@ -127,7 +133,15 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         return view
     }
 
-    func update(view: MTKView, style: VisualizerStyle, accentColor: Color, framesPerSecond: Int, isPaused: Bool) {
+    func update(
+        view: MTKView,
+        style: VisualizerStyle,
+        accentColor: Color,
+        framesPerSecond: Int,
+        isPaused: Bool,
+        onDominantColorChange: ((ArtworkPalette.RGB) -> Void)? = nil
+    ) {
+        self.onDominantColorChange = onDominantColorChange
         let styleChanged = style != self.style
         if styleChanged {
             self.style = style
@@ -236,10 +250,15 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         let spectrum = analyzer.spectrum
 
         let bandsPerBar = spectrum.count / Self.barCount
+        var barSum: Float = 0
+        var barPeak: Float = 0
         for index in 0..<Self.barCount {
             let start = index * bandsPerBar
             let target = spectrum[start..<(start + bandsPerBar)].max() ?? 0
-            bars[index] = max(target, bars[index] - 1.6 * deltaTime)
+            let boosted = pow(max(0, min(1, target)), 0.65)
+            bars[index] = max(boosted, bars[index] - 1.5 * deltaTime)
+            barSum += bars[index]
+            barPeak = max(barPeak, bars[index])
 
             if bars[index] >= peaks[index] {
                 peaks[index] = bars[index]
@@ -265,6 +284,36 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
             : 0
         applyMotion()
         applyPalette()
+
+        let barEnergy = 0.55 * (barSum / Float(Self.barCount)) + 0.45 * barPeak
+        publishDominantColorIfNeeded(now: now, barEnergy: barEnergy)
+    }
+
+    private func publishDominantColorIfNeeded(now: Double, barEnergy: Float) {
+        guard let onDominantColorChange else { return }
+        let modeChanged = lastPublishedStyle != style || lastPublishedVariant != uniforms.variant
+        guard modeChanged || now - lastColorPublishTime >= Self.colorPublishInterval else { return }
+        let next = Self.dominantColor(
+            style: style,
+            variant: uniforms.variant,
+            time: uniforms.time,
+            level: uniforms.level,
+            bass: uniforms.bass,
+            barEnergy: barEnergy,
+            accentRGBA: accent
+        )
+        let changedEnough =
+            lastPublishedColor.map { previous in
+                abs(previous.red - next.red) >= 0.015
+                    || abs(previous.green - next.green) >= 0.015
+                    || abs(previous.blue - next.blue) >= 0.015
+            } ?? true
+        guard modeChanged || changedEnough else { return }
+        lastPublishedStyle = style
+        lastPublishedVariant = uniforms.variant
+        lastPublishedColor = next
+        lastColorPublishTime = now
+        onDominantColorChange(next)
     }
 
     private func applyMotion() {
@@ -282,7 +331,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
             uniforms.zoom = 0.988 - uniforms.bass * 0.02
             uniforms.rotation = 0.018
         case (.waves, _):
-            uniforms.decay = 0.93
+            uniforms.decay = 0.974
             uniforms.zoom = 1
             uniforms.rotation = 0
         case (.bars, _):
@@ -299,11 +348,76 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         uniforms.colorHigh = palette.high
     }
 
-    static func accentSamples(for style: VisualizerStyle, accent: Color) -> [ArtworkPalette.RGB] {
-        guard let palette = palette(for: style, accent: resolvedRGBA(accent)) else { return [] }
-        return [palette.mid, palette.high].map {
-            ArtworkPalette.RGB(red: Double($0.x), green: Double($0.y), blue: Double($0.z))
+    static func dominantColor(
+        style: VisualizerStyle,
+        variant: UInt32 = 0,
+        time: Float = 0,
+        level: Float = 0.35,
+        bass: Float = 0.2,
+        barEnergy: Float = 0.45,
+        accent: Color
+    ) -> ArtworkPalette.RGB {
+        dominantColor(
+            style: style,
+            variant: variant,
+            time: time,
+            level: level,
+            bass: bass,
+            barEnergy: barEnergy,
+            accentRGBA: resolvedRGBA(accent)
+        )
+    }
+
+    static func dominantColor(
+        style: VisualizerStyle,
+        variant: UInt32,
+        time: Float,
+        level: Float,
+        bass: Float,
+        barEnergy: Float,
+        accentRGBA: SIMD4<Float>
+    ) -> ArtworkPalette.RGB {
+        if style == .battery {
+            let phase: SIMD3<Float> =
+                switch variant % UInt32(batteryVariantCount) {
+                case 0: SIMD3(0.0, 0.33, 0.67)
+                case 1: SIMD3(0.05, 0.15, 0.3)
+                default: SIMD3(0.5, 0.25, 0.0)
+                }
+            let intensity = min(1, max(0, 0.38 + 0.42 * level + 0.12 * bass))
+            let t = intensity * 0.9 + time * 0.04
+            let angle = Float(2 * Double.pi) * (SIMD3(repeating: t) + phase)
+            return ArtworkPalette.RGB(
+                red: Double(0.5 + 0.5 * cos(angle.x)),
+                green: Double(0.5 + 0.5 * cos(angle.y)),
+                blue: Double(0.5 + 0.5 * cos(angle.z))
+            )
         }
+        guard let palette = palette(for: style, accent: accentRGBA) else {
+            return ArtworkPalette.RGB(
+                red: Double(min(1, max(0, accentRGBA.x))),
+                green: Double(min(1, max(0, accentRGBA.y))),
+                blue: Double(min(1, max(0, accentRGBA.z)))
+            )
+        }
+        let intensity: Float =
+            style == .bars
+            ? min(1, max(0.32, 0.34 + 0.58 * barEnergy))
+            : min(1, max(0.32, 0.36 + 0.50 * level + 0.14 * bass))
+        let low = SIMD3(palette.low.x, palette.low.y, palette.low.z)
+        let mid = SIMD3(palette.mid.x, palette.mid.y, palette.mid.z)
+        let high = SIMD3(palette.high.x, palette.high.y, palette.high.z)
+        let color: SIMD3<Float>
+        if intensity < 0.6 {
+            color = low + (mid - low) * (intensity / 0.6)
+        } else {
+            color = mid + (high - mid) * min(1, (intensity - 0.6) / 0.4)
+        }
+        return ArtworkPalette.RGB(
+            red: Double(min(1, max(0, color.x))),
+            green: Double(min(1, max(0, color.y))),
+            blue: Double(min(1, max(0, color.z)))
+        )
     }
 
     private static func palette(for style: VisualizerStyle, accent: SIMD4<Float>) -> Palette? {
@@ -433,15 +547,22 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
             float slot = uv.x * float(u.barCount);
             uint index = min(uint(slot), u.barCount - 1);
             float within = fract(slot);
-            if (within < 0.12 || within > 0.88) {
-                return float4(0.0);
+            const float maxHeight = 0.84;
+            float barLevel = max(bars[index], 0.08);
+            float top = barLevel * maxHeight;
+            float peak = max(peaks[index], 0.08) * maxHeight + 0.012;
+            float inBar = within >= 0.10 && within <= 0.90 ? 1.0 : 0.0;
+            float body = 0.0;
+            if (height <= top) {
+                float progress = height / max(top, 0.001);
+                body = mix(0.28, 0.82, progress) * inBar;
+            } else {
+                float above = height - top;
+                body = exp(-above * 4.2) * (0.28 + 0.34 * barLevel) * mix(0.45, 1.0, inBar);
             }
-            const float maxHeight = 0.6;
-            float top = bars[index] * maxHeight;
-            float peak = peaks[index] * maxHeight + 0.012;
-            // Bodies stay in the darker half of the palette; only peak caps are bright.
-            float value = height <= top ? 0.12 + 0.48 * (height / maxHeight) : 0.0;
-            if (abs(height - peak) < 0.005) {
+            float ambient = exp(-height * 2.2) * (0.14 + 0.18 * u.level);
+            float value = max(body, ambient);
+            if (inBar > 0.5 && abs(height - peak) < 0.006) {
                 value = 1.0;
             }
             return float4(value, 0.0, 0.0, 1.0);
@@ -452,10 +573,9 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         float2 q = float2(c * p.x - s * p.y, s * p.x + c * p.y) / u.zoom;
         float history;
         if (u.style == 2) {
-            // Drift upward and spread sideways so the trail reads as mist.
-            q.y += 2.5 * pixel;
+            q.y += 0.0055;
             float2 previousUV = q / float2(aspect, 1.0) + 0.5;
-            float2 dx = float2(1.5 / max(u.fieldSize.x, 1.0), 0.0);
+            float2 dx = float2(1.8 / max(u.fieldSize.x, 1.0), 0.0);
             history = 0.5 * previous.sample(fieldSampler, previousUV).r
                 + 0.25 * previous.sample(fieldSampler, previousUV - dx).r
                 + 0.25 * previous.sample(fieldSampler, previousUV + dx).r;
@@ -468,10 +588,14 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         float thickness = (1.5 + 3.0 * u.level) * pixel;
         float line;
         if (u.style == 2) {
-            float y = sampleWave(wave, u.waveformLength, uv.x) * 0.3;
-            line = glowLine(abs(p.y - 0.12 - y), thickness);
+            float waveBoost = mix(1.8, 1.0, u.level);
+            float idleRipple = sin(uv.x * 9.42477 + u.time * 0.9) * 0.025;
+            float y = sampleWave(wave, u.waveformLength, uv.x) * 0.30 * waveBoost + idleRipple;
+            float waveThickness = (3.0 + 4.5 * u.level) * pixel;
+            float ribbon = glowLine(abs(p.y - 0.24 - y), waveThickness);
+            float harmonic = glowLine(abs(p.y - 0.24 + y * 0.55), waveThickness * 1.4) * 0.55;
+            line = max(ribbon, harmonic);
         } else if (u.variant == 0) {
-            // A ring whose radius follows the waveform, mirrored so the seam closes.
             float angle = atan2(p.y, p.x) / (2.0 * M_PI_F) + 0.5;
             float radius = 0.17 + 0.06 * u.bass + sampleWave(wave, u.waveformLength, abs(angle * 2.0 - 1.0)) * 0.12;
             line = glowLine(abs(length(p) - radius), thickness);
@@ -483,7 +607,8 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
             line = glowLine(abs(abs(p.x) - (0.1 + 0.05 * u.bass + x)), thickness);
         }
 
-        float value = max(history, line * (0.75 + 0.5 * u.level));
+        float gain = u.style == 2 ? (0.90 + 0.30 * u.level) : (0.75 + 0.5 * u.level);
+        float value = max(history, line * gain);
         return float4(value, 0.0, 0.0, 1.0);
     }
 

@@ -17,8 +17,13 @@ public extension View {
 }
 
 extension View {
-    func elevation(from: EnsembleDesign.Elevation, to: EnsembleDesign.Elevation, progress: Double) -> some View {
-        modifier(AnimatedElevation(from: from, to: to, progress: progress))
+    func elevation(
+        from: EnsembleDesign.Elevation,
+        to: EnsembleDesign.Elevation,
+        progress: Double,
+        opacity: Double = 1
+    ) -> some View {
+        modifier(AnimatedElevation(from: from, to: to, progress: progress, opacity: opacity))
     }
 }
 
@@ -26,6 +31,7 @@ private struct AnimatedElevation: ViewModifier, Animatable {
     let from: EnsembleDesign.Elevation
     let to: EnsembleDesign.Elevation
     var progress: Double
+    let opacity: Double
     @Environment(\.self) private var environment
 
     var animatableData: Double {
@@ -42,20 +48,22 @@ private struct AnimatedElevation: ViewModifier, Animatable {
     private func interpolate(
         _ from: EnsembleDesign.Elevation.Shadow, _ to: EnsembleDesign.Elevation.Shadow
     ) -> EnsembleDesign.Elevation.Shadow {
-        if progress <= 0 { return from }
-        if progress >= 1 { return to }
+        guard opacity > 0 else {
+            return .init(color: .clear, radius: 0, y: 0)
+        }
         func blend(_ a: Double, _ b: Double) -> Double { a + (b - a) * progress }
+        func clampUnit(_ value: Double) -> Double { min(1, max(0, value)) }
         let start = from.color.resolve(in: environment)
         let end = to.color.resolve(in: environment)
         return .init(
             color: Color(
                 .sRGBLinear,
-                red: blend(Double(start.linearRed), Double(end.linearRed)),
-                green: blend(Double(start.linearGreen), Double(end.linearGreen)),
-                blue: blend(Double(start.linearBlue), Double(end.linearBlue)),
-                opacity: blend(Double(start.opacity), Double(end.opacity))
+                red: clampUnit(blend(Double(start.linearRed), Double(end.linearRed))),
+                green: clampUnit(blend(Double(start.linearGreen), Double(end.linearGreen))),
+                blue: clampUnit(blend(Double(start.linearBlue), Double(end.linearBlue))),
+                opacity: clampUnit(blend(Double(start.opacity), Double(end.opacity))) * clampUnit(opacity)
             ),
-            radius: blend(from.radius, to.radius),
+            radius: max(0, blend(from.radius, to.radius)),
             y: blend(from.y, to.y)
         )
     }

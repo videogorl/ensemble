@@ -26,7 +26,7 @@ struct NowPlayingPlaybackGroup: View {
         }
         .disabled(!playbackProjection.hasCurrentTrack)
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
-        .foregroundStyle(EnsembleDesign.Color.primaryText)
+        .foregroundStyle(EnsembleDesign.Color.accent)
         .chromelessMediaControlButton()
     }
 
@@ -88,7 +88,19 @@ struct NowPlayingPlaybackGroup: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(isActive ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
+                .foregroundStyle(
+                    isActive
+                        ? EnsembleDesign.Color.accent
+                        : EnsembleDesign.Color.accent.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+                )
+                .overlay(alignment: .bottom) {
+                    if isActive {
+                        Circle()
+                            .fill(EnsembleDesign.Color.accent)
+                            .frame(width: 4, height: 4)
+                            .offset(y: 7)
+                    }
+                }
                 .frame(minWidth: 44, minHeight: 44, alignment: alignment)
                 .contentShape(Rectangle())
         }
@@ -103,7 +115,7 @@ struct NowPlayingPlaybackGroup: View {
             ZStack {
                 if showLoadingIndicator {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: EnsembleDesign.Color.primaryText))
+                        .progressViewStyle(CircularProgressViewStyle(tint: EnsembleDesign.Color.accent))
                         .scaleEffect(EnsembleScaffold.NowPlaying.loadingIndicatorScale)
                 } else {
                     Image(systemName: shouldShowPauseIcon ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)

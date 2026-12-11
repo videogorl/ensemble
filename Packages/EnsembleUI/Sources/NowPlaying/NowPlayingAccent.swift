@@ -2,9 +2,21 @@
 import EnsembleCore
 import SwiftUI
 
+@MainActor
+final class NowPlayingVisualizerColorSink {
+    var onColor: ((ArtworkPalette.RGB) -> Void)?
+
+    func publish(_ color: ArtworkPalette.RGB) {
+        onColor?(color)
+    }
+}
+
 extension EnvironmentValues {
     @Entry var nowPlayingUsesBackdropPicker = false
     @Entry var nowPlayingUsesVisualizerBackdrop = false
+    @Entry var nowPlayingHasAccent = false
+    @Entry var nowPlayingAccentColor: Color? = nil
+    @Entry var nowPlayingVisualizerColorSink: NowPlayingVisualizerColorSink? = nil
 }
 
 struct NowPlayingAccent: ViewModifier {
@@ -12,34 +24,38 @@ struct NowPlayingAccent: ViewModifier {
     var playback: NowPlayingPlaybackProjection?
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedPalette: ArtworkPalette?
-    @State private var alternateVisualizerSample = false
-    private static let visualizerSampleInterval: TimeInterval = 8
-    private static let visualizerSampleStart = Date.now
+    @State private var visualizerColor: ArtworkPalette.RGB?
+    @State private var visualizerColorSink = NowPlayingVisualizerColorSink()
+    private static let visualizerAccentDuration: TimeInterval = 0.65
 
     func body(content: Content) -> some View {
         let palette = artwork.artworkPalette ?? (artwork.isPreparingBackdrop ? retainedPalette : nil)
         let settings = dependencies.settingsManager
         let mode = settings.nowPlayingBackdropMode
         let usesVisualizer = mode == .visualizer && NowPlayingVisualizer.supports(track: playback?.currentTrack)
-        let samples =
-            usesVisualizer
-            ? VisualizerMetalRenderer.accentSamples(for: settings.visualizerStyle, accent: settings.accentColor.color)
-            : []
-        let canCycleVisualizer =
-            samples.count > 1 && playback?.isPlaying == true && !reduceMotion
-            && !dependencies.powerStateMonitor.isLowPowerMode
-        let cyclesVisualizer = canCycleVisualizer && scenePhase == .active
         let dark = usesVisualizer || colorScheme == .dark
-        let sample = canCycleVisualizer && alternateVisualizerSample ? samples.last : samples.first
-        let swatches = sample.map { [$0] } ?? palette?.colors ?? []
+        let swatches: [ArtworkPalette.RGB] =
+            if usesVisualizer {
+                [
+                    visualizerColor
+                        ?? VisualizerMetalRenderer.dominantColor(
+                            style: settings.visualizerStyle,
+                            accent: settings.accentColor.color
+                        )
+                ]
+            } else {
+                palette?.colors ?? []
+            }
+        let fallback = NowPlayingAccentContrast.resolve([], dark: dark)
         let accent = NowPlayingAccentContrast.resolve(swatches, dark: dark)
-        let duration =
-            mode == .color || usesVisualizer
-            ? NowPlayingBackdrop.colorCrossfadeDuration
-            : BlurredArtworkBackground.imageChangeDuration
+        let hasAccent = accent != fallback
+        let duration: TimeInterval =
+            usesVisualizer
+            ? Self.visualizerAccentDuration
+            : (mode == .color
+                ? NowPlayingBackdrop.colorCrossfadeDuration : BlurredArtworkBackground.imageChangeDuration)
 
         content
             .animation(reduceMotion ? nil : .easeInOut(duration: duration)) {
@@ -47,25 +63,22 @@ struct NowPlayingAccent: ViewModifier {
             }
             .environment(\.nowPlayingUsesBackdropPicker, playback != nil)
             .environment(\.nowPlayingUsesVisualizerBackdrop, usesVisualizer)
+            .environment(\.nowPlayingHasAccent, hasAccent)
+            .environment(\.nowPlayingVisualizerColorSink, usesVisualizer ? visualizerColorSink : nil)
             .environment(\.colorScheme, usesVisualizer ? .dark : colorScheme)
-            .background {
-                if cyclesVisualizer {
-                    TimelineView(.periodic(from: Self.visualizerSampleStart, by: Self.visualizerSampleInterval)) {
-                        frame in
-                        Color.clear.onChange(of: frame.date, initial: true) {
-                            let elapsed = frame.date.timeIntervalSince(Self.visualizerSampleStart)
-                            alternateVisualizerSample = Int(elapsed / Self.visualizerSampleInterval).isMultiple(of: 2)
-                        }
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            .onChange(of: usesVisualizer, initial: true) { _, isActive in
+                visualizerColorSink.onColor = { color in
+                    if visualizerColor != color { visualizerColor = color }
                 }
+                if !isActive { visualizerColor = nil }
+            }
+            .onChange(of: settings.visualizerStyle) {
+                visualizerColor = nil
             }
             .onChange(of: palette, initial: true) { _, palette in
                 retainedPalette = palette
             }
     }
-
 }
 
 @Animatable
@@ -75,7 +88,10 @@ private struct NowPlayingAccentColor: ViewModifier {
     var blue: Double
 
     func body(content: Content) -> some View {
-        content.accentColor(Color(.sRGBLinear, red: red, green: green, blue: blue))
+        let color = Color(.sRGBLinear, red: red, green: green, blue: blue)
+        content
+            .accentColor(color)
+            .environment(\.nowPlayingAccentColor, color)
     }
 }
 

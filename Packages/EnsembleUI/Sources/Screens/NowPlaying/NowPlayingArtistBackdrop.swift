@@ -7,7 +7,7 @@ struct NowPlayingArtistPhoto {
     let reference: NowPlayingViewModel.ArtistBackdropReference
     let name: String
     let image: PlatformImage
-    let focalPoint: CGPoint
+    let focalPoint: CGPoint?
 }
 
 extension EnvironmentValues {
@@ -67,11 +67,10 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 @MainActor
 enum ArtistPhotoFocus {
     private final class CachedFocus {
-        let point: CGPoint
-        init(_ point: CGPoint) { self.point = point }
+        let point: CGPoint?
+        init(_ point: CGPoint?) { self.point = point }
     }
 
-    static let defaultPoint = CGPoint(x: 0.5, y: 0.2)
     private static let cache: NSCache<NSString, CachedFocus> = {
         let cache = NSCache<NSString, CachedFocus>()
         cache.countLimit = 12
@@ -82,10 +81,14 @@ enum ArtistPhotoFocus {
         cache.object(forKey: key as NSString)?.point
     }
 
-    static func resolve(_ image: PlatformImage, key: String) async -> CGPoint {
+    static func hasCachedEntry(forKey key: String) -> Bool {
+        cache.object(forKey: key as NSString) != nil
+    }
+
+    static func resolve(_ image: PlatformImage, key: String) async -> CGPoint? {
         let cacheKey = key as NSString
         if let cached = cache.object(forKey: cacheKey) { return cached.point }
-        guard !Task.isCancelled else { return defaultPoint }
+        guard !Task.isCancelled else { return nil }
         #if os(macOS)
         let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let orientation = CGImagePropertyOrientation.up
@@ -104,7 +107,7 @@ enum ArtistPhotoFocus {
             @unknown default: .up
             }
         #endif
-        guard let pixels else { return defaultPoint }
+        guard let pixels else { return nil }
         let request = VNDetectFaceRectanglesRequest()
         let task = Task.detached(priority: .userInitiated) { () -> CGRect? in
             guard !Task.isCancelled else { return nil }
@@ -121,10 +124,84 @@ enum ArtistPhotoFocus {
             task.cancel()
             request.cancel()
         }
-        guard !Task.isCancelled else { return defaultPoint }
-        let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) } ?? defaultPoint
+        guard !Task.isCancelled else { return nil }
+        let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }
         cache.setObject(CachedFocus(focalPoint), forKey: cacheKey)
         return focalPoint
+    }
+}
+
+struct ArtistBackdropFrame: Equatable {
+    let baseSize: CGSize
+    let scale: CGFloat
+    let offset: CGSize
+    let nameOffsetX: CGFloat
+    let nameY: CGFloat
+
+    static let sweepDuration: TimeInterval = 24
+
+    static func compute(
+        imageSize: CGSize,
+        viewport: CGSize,
+        focalPoint: CGPoint?,
+        time: TimeInterval,
+        reduceMotion: Bool
+    ) -> Self {
+        let fill = max(viewport.width / max(1, imageSize.width), viewport.height / max(1, imageSize.height))
+        let baseWidth = max(viewport.width, imageSize.width * fill)
+        let baseHeight = max(viewport.height, imageSize.height * fill)
+        let baseSize = CGSize(width: baseWidth, height: baseHeight)
+        let phase = time * .pi / sweepDuration
+        let nameTravel = viewport.width * 0.22
+
+        if let focalPoint {
+            let zoomProgress = reduceMotion ? 0 : (1 - cos(phase)) / 2
+            let scale = 1 + 0.24 * zoomProgress
+            let width = baseWidth * scale
+            let height = baseHeight * scale
+            let maxX = max(0, (width - viewport.width) / 2)
+            let maxY = max(0, (height - viewport.height) / 2)
+            let dx = clamp(-(focalPoint.x - 0.5) * width, min: -maxX, max: maxX)
+            let dy = clamp(viewport.height * -0.16 - (focalPoint.y - 0.5) * height, min: -maxY, max: maxY)
+            let faceScreenY = viewport.height / 2 + dy + (focalPoint.y - 0.5) * height
+            let nameY = faceScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
+            let nameOffsetX = reduceMotion ? 0 : sin(phase) * nameTravel
+            return Self(
+                baseSize: baseSize,
+                scale: scale,
+                offset: CGSize(width: dx, height: dy),
+                nameOffsetX: nameOffsetX,
+                nameY: nameY
+            )
+        }
+
+        let overflowX = baseWidth - viewport.width
+        let overflowY = baseHeight - viewport.height
+        let pansHorizontally =
+            abs(overflowX - overflowY) > 1 ? overflowX > overflowY : imageSize.width >= imageSize.height
+        let wave = reduceMotion ? 0 : sin(phase)
+        let scale: CGFloat
+        let offset: CGSize
+        if pansHorizontally {
+            scale = max(1, (viewport.width * 1.14) / max(1, baseWidth))
+            let maxX = max(0, (baseWidth * scale - viewport.width) / 2)
+            offset = CGSize(width: -wave * maxX, height: 0)
+        } else {
+            scale = max(1, (viewport.height * 1.14) / max(1, baseHeight))
+            let maxY = max(0, (baseHeight * scale - viewport.height) / 2)
+            offset = CGSize(width: 0, height: -wave * maxY)
+        }
+        return Self(
+            baseSize: baseSize,
+            scale: scale,
+            offset: offset,
+            nameOffsetX: wave * nameTravel,
+            nameY: viewport.height * 0.44
+        )
+    }
+
+    private static func clamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
+        Swift.min(upper, Swift.max(lower, value))
     }
 }
 
@@ -141,24 +218,22 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
 
     var body: some View {
         let isRunning = animates && photo != nil
+        let photoID = photo.map { ObjectIdentifier($0.image) }
         ZStack {
             fallback
             GeometryReader { geometry in
-                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isRunning)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !isRunning)) { context in
                     let time = clock.time(at: context.date, isRunning: isRunning)
-                    let progress = reduceMotion ? 0.5 : (1 - cos(time * .pi / 48)) / 2
                     ZStack {
                         if let photo {
-                            artistArtwork(photo, size: geometry.size, progress: progress)
+                            artistArtwork(photo, size: geometry.size, time: time)
                                 .id(ObjectIdentifier(photo.image))
                                 .transition(.opacity)
                         }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
-                    .animation(
-                        reduceMotion ? nil : .nowPlayingArtistPhoto, value: photo.map { ObjectIdentifier($0.image) }
-                    )
+                    .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: photoID)
                     .onChange(of: time, initial: true) { _, time in
                         clock.recordFrame(at: time)
                     }
@@ -168,50 +243,58 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         .onChange(of: isRunning, initial: true) { _, isRunning in
             clock.setRunning(isRunning)
         }
+        .onChange(of: photoID) {
+            clock.reset(isRunning: isRunning)
+        }
     }
 
-    private func artistArtwork(_ photo: NowPlayingArtistPhoto, size: CGSize, progress: Double) -> some View {
-        let image = positionedImage(photo, viewport: size, progress: progress)
+    private func artistArtwork(_ photo: NowPlayingArtistPhoto, size: CGSize, time: TimeInterval) -> some View {
+        let frame = ArtistBackdropFrame.compute(
+            imageSize: photo.image.size,
+            viewport: size,
+            focalPoint: photo.focalPoint,
+            time: time,
+            reduceMotion: reduceMotion
+        )
+        let image = positionedImage(photo, viewport: size, frame: frame)
         let usesFade = reduceTransparency || dependencies.powerStateMonitor.isLowPowerMode
         return ZStack {
             image
+            Text(verbatim: photo.name)
+                .font(.system(size: max(size.width * 0.42, size.height * 0.24), weight: .black))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.24))
+                .offset(x: frame.nameOffsetX)
+                .position(x: size.width / 2, y: frame.nameY)
             if !usesFade {
                 image.blur(radius: 30, opaque: true)
                     .mask { NowPlayingLowerBackdropMask() }
             }
-            wash.opacity(usesFade ? 0.92 : 0.38)
-                .mask { NowPlayingLowerBackdropMask() }
-
-            RadialGradient(
-                colors: [wash.opacity(0.08), wash.opacity(0.30)],
-                center: .center,
-                startRadius: 0,
-                endRadius: max(size.width, size.height) * 0.72
+            LinearGradient(
+                stops: [
+                    .init(color: wash.opacity(0.30), location: 0),
+                    .init(color: .clear, location: 0.14),
+                    .init(color: .clear, location: 0.36),
+                    .init(color: wash.opacity(usesFade ? 0.72 : 0.56), location: 0.56),
+                    .init(color: wash.opacity(usesFade ? 0.90 : 0.78), location: 0.76),
+                    .init(color: wash.opacity(usesFade ? 0.94 : 0.84), location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
             )
-            Text(verbatim: photo.name)
-                .font(.system(size: min(size.width * 0.26, size.height * 0.27), weight: .black))
-                .lineLimit(2)
-                .minimumScaleFactor(0.3)
-                .multilineTextAlignment(.center)
-                .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.32))
-                .padding(.horizontal, 16)
         }
     }
 
-    private func positionedImage(_ photo: NowPlayingArtistPhoto, viewport: CGSize, progress: Double) -> some View {
-        let original = photo.image.size
-        let fill = max(viewport.width / max(1, original.width), viewport.height / max(1, original.height))
-        let scale = fill * (1.08 + 0.12 * progress)
-        let width = max(viewport.width, scale * original.width)
-        let height = max(viewport.height, scale * original.height)
-        let left = viewport.width * (0.5 + (progress - 0.5) * 0.06) - photo.focalPoint.x * width
-        let top = viewport.height * (0.34 + (0.5 - progress) * 0.04) - photo.focalPoint.y * height
-        return ResolvedArtworkImageView(image: photo.image)
-            .frame(width: width, height: height)
-            .position(
-                x: width / 2 + max(viewport.width - width, min(left, 0)),
-                y: height / 2 + max(viewport.height - height, min(top, 0))
-            )
+    private func positionedImage(
+        _ photo: NowPlayingArtistPhoto, viewport: CGSize, frame: ArtistBackdropFrame
+    ) -> some View {
+        ResolvedArtworkImageView(image: photo.image)
+            .frame(width: frame.baseSize.width, height: frame.baseSize.height)
+            .scaleEffect(frame.scale)
+            .offset(frame.offset)
+            .frame(width: viewport.width, height: viewport.height)
+            .clipped()
     }
 }
 

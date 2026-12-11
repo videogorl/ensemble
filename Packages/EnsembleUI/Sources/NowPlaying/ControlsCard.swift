@@ -81,8 +81,12 @@ struct ControlsCard: View, Animatable {
     }
 
     private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
-        let scale = artworkScale + (1 - artworkScale) * compactness
+        let isPaused = playbackProjection.playbackState == .paused
+        let pauseScale: CGFloat = !reduceMotion && isPaused ? 0.86 : 1
+        let scale = pauseScale + (1 - pauseScale) * compactness
         let hidesHeroArtwork = artistPhoto != nil || usesVisualizerBackdrop
+        let playPauseAnimation: Animation =
+            reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
         return Color.clear
             .frame(width: size, height: size)
             .overlay {
@@ -99,23 +103,20 @@ struct ControlsCard: View, Animatable {
                             radius + (ArtworkCornerRadius.square(for: $0.width) * size / max(1, $0.width) - radius)
                                 * closed
                         } ?? radius
+                    let showsElevation = closed < 0.92 && !EnsembleDesign.Performance.prefersReducedVisualEffects
+                    let elevationProgress = Double(isPaused ? 0 : 1) * Double(1 - compactness)
 
                     artwork
                         .frame(width: size, height: size)
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .animation(
-                            reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
-                        ) { view in
-                            view
-                                .if(closed < 0.92 && !EnsembleDesign.Performance.prefersReducedVisualEffects) {
-                                    $0.elevation(
-                                        from: .resting,
-                                        to: .lifted(tint: artworkShadowColor),
-                                        progress: playbackProjection.isPlaying ? 1 : 0
-                                    )
-                                }
-                                .scaleEffect(scale)
-                        }
+                        .elevation(
+                            from: .resting,
+                            to: .lifted(tint: artworkShadowColor),
+                            progress: elevationProgress,
+                            opacity: showsElevation ? 1 : 0
+                        )
+                        .scaleEffect(scale)
+                        .animation(playPauseAnimation, value: isPaused)
                         .scaleEffect(appearanceScale / scale)
                         .offset(
                             x: source.map { x + ($0.midX - target.midX - x) * closed } ?? x,
@@ -130,10 +131,6 @@ struct ControlsCard: View, Animatable {
             )
             .accessibilityHidden(
                 hidesHeroArtwork || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
-    }
-
-    private var artworkScale: CGFloat {
-        !reduceMotion && playbackProjection.playbackState == .paused ? 0.86 : 1
     }
 
     private var artworkShadowColor: Color {

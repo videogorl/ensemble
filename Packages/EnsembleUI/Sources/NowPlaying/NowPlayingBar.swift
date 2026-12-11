@@ -15,6 +15,8 @@ struct NowPlayingBar: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.self) private var environment
@@ -162,7 +164,9 @@ struct NowPlayingBar: View {
             Image(systemName: symbol)
                 .font(.system(size: m.barGlyph, weight: .semibold))
                 .foregroundStyle(
-                    isActive ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText
+                    isActive
+                        ? accent.nowPlayingLabelColor(in: environment)
+                        : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
                 )
                 .frame(width: m.barButton, height: m.barButton)
                 .contentShape(Circle())
@@ -222,18 +226,25 @@ struct NowPlayingBar: View {
         )
     }
 
+    private var inactiveCapsuleForeground: Color {
+        hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
+    }
+
     @ViewBuilder
     private func secondaryActionButton(_ action: NowPlayingSecondaryAction) -> some View {
         if action == .airPlay {
-            AirPlayButton()
-                .accessibilityLabel("AirPlay")
+            AirPlayButton(
+                tintColor: hasAccent ? nowPlayingAccentColor?.opacity(0.82) : nil,
+                activeTintColor: hasAccent ? nowPlayingAccentColor : nil
+            )
+            .accessibilityLabel("AirPlay")
         } else {
             Button {
                 perform(action)
             } label: {
                 Image(systemName: icon(for: action))
                     .font(.system(size: m.barGlyph, weight: .semibold))
-                    .foregroundStyle(isActive(action) ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
+                    .foregroundStyle(isActive(action) ? EnsembleDesign.Color.accent : inactiveCapsuleForeground)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
             }
@@ -307,7 +318,7 @@ struct NowPlayingBar: View {
         } label: {
             Image(systemName: EnsembleDesign.Icon.more)
                 .font(.system(size: m.barGlyph, weight: .semibold))
-                .foregroundStyle(EnsembleDesign.Color.primaryText)
+                .foregroundStyle(inactiveCapsuleForeground)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }

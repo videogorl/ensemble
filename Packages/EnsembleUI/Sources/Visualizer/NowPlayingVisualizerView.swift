@@ -28,6 +28,7 @@ struct NowPlayingVisualizerBackdrop: View {
     let isPlaying: Bool
     var dimOpacity = EnsembleScaffold.NowPlaying.visualizerDimOpacity
     var accentColor: Color?
+    var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     @Environment(DependencyContainer.self) private var dependencies
 
@@ -40,7 +41,8 @@ struct NowPlayingVisualizerBackdrop: View {
                 style: dependencies.settingsManager.visualizerStyle,
                 isPlaying: isPlaying,
                 isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
-                accentColor: accentColor ?? dependencies.settingsManager.accentColor.color
+                accentColor: accentColor ?? dependencies.settingsManager.accentColor.color,
+                onDominantColorChange: onDominantColorChange
             )
 
             Color.black.opacity(dimOpacity)
@@ -56,6 +58,7 @@ struct NowPlayingVisualizerView: View {
     let isPlaying: Bool
     let isLowPowerMode: Bool
     let accentColor: Color
+    var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var readerID = UUID()
@@ -69,7 +72,8 @@ struct NowPlayingVisualizerView: View {
             style: style,
             accentColor: accentColor,
             framesPerSecond: isLowPowerMode ? 30 : 60,
-            isPaused: !isPlaying || scenePhase != .active
+            isPaused: !isPlaying || scenePhase != .active,
+            onDominantColorChange: onDominantColorChange
         )
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -99,6 +103,7 @@ private struct Surface: UIViewRepresentable {
     let accentColor: Color
     let framesPerSecond: Int
     let isPaused: Bool
+    let onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     func makeCoordinator() -> VisualizerMetalRenderer {
         VisualizerMetalRenderer(feed: feed)
@@ -114,7 +119,8 @@ private struct Surface: UIViewRepresentable {
             style: style,
             accentColor: accentColor,
             framesPerSecond: framesPerSecond,
-            isPaused: isPaused
+            isPaused: isPaused,
+            onDominantColorChange: onDominantColorChange
         )
     }
 }
@@ -125,6 +131,7 @@ private struct Surface: NSViewRepresentable {
     let accentColor: Color
     let framesPerSecond: Int
     let isPaused: Bool
+    let onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     func makeCoordinator() -> VisualizerMetalRenderer {
         VisualizerMetalRenderer(feed: feed)
@@ -140,7 +147,8 @@ private struct Surface: NSViewRepresentable {
             style: style,
             accentColor: accentColor,
             framesPerSecond: framesPerSecond,
-            isPaused: isPaused
+            isPaused: isPaused,
+            onDominantColorChange: onDominantColorChange
         )
     }
 }

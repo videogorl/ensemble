@@ -11,6 +11,7 @@ struct PlaybackScrubber: View {
     let track: Track?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     let seekToProgress: (Double) -> Void
 
     @State private var isDragging = false
@@ -193,7 +194,7 @@ struct PlaybackScrubber: View {
         let waveform = WaveformView(
             progress: isDragging ? localProgress : playbackProgress,
             bufferedProgress: bufferedProgress,
-            color: EnsembleDesign.Color.primaryText,
+            color: nowPlayingAccentColor ?? EnsembleDesign.Color.primaryText,
             heights: waveformHeights
         )
         .frame(width: width)

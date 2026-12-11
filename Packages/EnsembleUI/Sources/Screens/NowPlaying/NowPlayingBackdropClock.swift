@@ -12,6 +12,12 @@ final class NowPlayingBackdropClock {
         resumedAt = isRunning ? .now : nil
     }
 
+    func reset(isRunning: Bool) {
+        timeAtResume = 0
+        renderedTime = 0
+        resumedAt = isRunning ? .now : nil
+    }
+
     func time(at date: Date, isRunning: Bool) -> TimeInterval {
         guard isRunning, let resumedAt else { return renderedTime }
         return timeAtResume + max(0, date.timeIntervalSince(resumedAt))
