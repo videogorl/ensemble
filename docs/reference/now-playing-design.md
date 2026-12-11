@@ -55,9 +55,10 @@ hidden and the stored format stays compatible. On narrow panes, buttons that exc
 remain available in ⋯.
 
 - **Customize…** appears near the top of ⋯ and opens the Now Playing settings in a sheet over the player.
-- ⋯ includes every available action, including pinned actions and the Favorite toggle. Add to Recent Playlist
-  uses a clock icon. The History chip uses a list icon.
-- Playlist actions sit with Save Queue as Playlist and Clear Queue. Clear Queue appears only in the Queue drawer.
+- ⋯ includes every available action except Visualizer (which lives in the Backdrop picker and optional pinned slots),
+  including pinned actions, with Add to Library grouped with the playlist actions and the Favorite toggles at the
+  end of the menu. Add to Recent Playlist uses a clock icon. The History chip uses a list icon.
+- Playlist actions sit with Add to Library, Save Queue as Playlist, and Clear Queue. Clear Queue appears only in the Queue drawer.
 - **Share** offers Ensemble Link, Streaming Link, and Audio File as available. Streaming Link uses the song.link
   lookup to share a URL that works across music services.
 - Play counts and other stats stay in library views.
@@ -159,25 +160,22 @@ Manual scrolling keeps lines sharp until the lyrics recenter.
 
 ## Backdrop
 
-The Backdrop picker in Now Playing settings offers four modes:
+The Backdrop picker in Now Playing settings offers three modes (stored or synced `"artwork"` and unknown values resolve to Color):
 
-- **Color.** A `MeshGradient` built from five colors sampled from the artwork, favoring saturated colors and distinct hues, drifting slowly.
-  Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
-  and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio.
-- **Artwork** (default). Blurred artwork that retains the outgoing blur while the next renders and dissolves across tracks over 1.1 s with a mid-transition blur swell (short fade in Reduce Motion).
-- **Artist.** Cycles through up to 6 artist photos (for Plex, `art`, `thumb`, and read-only `/arts` and `/posters` via the shared `artistArtworkCandidates` path; for Apple Music, available artist artwork) with slow Ken Burns motion (24 s per slide, 1.5 s cross-fade between photos of the same artist; paused when playback pauses, a drawer opens, or Now Playing is hidden; static first photo in Reduce Motion). Photos load lazily one ahead with at most current and next decoded in memory, skipping tiny images and visual duplicates, and falling back to the single photo if the list fails. When Vision detects a face, the photo frames it in the upper band and slowly zooms in toward and back out from it; with no face detected, it starts centered at plain aspect-fill and pans back and forth along the overflowing (longest) edge. An oversized single-line artist name watermark persists across photo changes, drifting in the opposite direction behind the lower scrim and avoiding detected faces. Changing artists resets the slideshow without flashing the previous artist's photo. The album cover stays in the hero until the first photo loads, then the photo and cover cross-fade over 0.7 s. A progressive lower blur and contrast scrim behind the title block and controls guarantees legibility even on light photos. The cover stays visible in the compact drawer header.
-- **Visualizer.** The full-screen Metal visualizer follows the music using the selected Battery, Bars, or Waves style, with Bars and Waves filling roughly three quarters of the screen height even on quiet tracks. The cover fades out of the hero and remains in the compact drawer header. Progressive material blur softens the visualizer behind the playback controls. Controls ease toward the renderer's live CPU-derived dominant color (from the same uniforms and palette phase the shader uses) for all three styles including Battery, published at ~1 Hz and passed through the contrast adjustment. The Visualizer shortcut selects this mode and returns to Artwork when switched off.
+- **Color** (default). A 4×4 `MeshGradient` built from five colors sampled from the artwork (`ArtworkPalette`), favoring saturated colors and distinct hues, with a subtle looping move and intra-palette morph shared with the Lock Screen renderer (`NowPlayingColorMesh`).
+  Following Zune's Now Playing lighting, each control point follows its own looping path (40 s in Now Playing, 24 s on the Lock Screen) with a gentle organic harmonic and subtle swatch morph, staying static under Reduce Motion and Low Power Mode. Colors cross-fade to the next artwork's palette over 4 s. It reads no audio. Older OS versions and tracks without a palette fall back to blurred artwork.
+- **Artist.** Cycles through up to 6 artist photos (for Plex, `art`, `thumb`, and read-only `/arts` and `/posters` via the shared `artistArtworkCandidates` path; for Apple Music, available artist artwork) with slow Ken Burns motion (24 s per slide, 1.5 s cross-fade between photos of the same artist; paused when playback pauses, a drawer opens, or Now Playing is hidden; static first photo in Reduce Motion). Photos load lazily one ahead with at most current and next decoded in memory, skipping tiny images and visual duplicates, and falling back to the single photo if the list fails. When Vision detects a face, the photo frames it in the upper band and slowly zooms in toward and back out from it; with no face detected, it starts centered at plain aspect-fill and pans back and forth along the overflowing (longest) edge. An oversized single-line artist name sits over the photo with `.blendMode(.overlay)`, tinted with the Now Playing accent color (neutral fallback when no accent is available), drifting in the opposite direction beneath the lower scrim and avoiding detected faces. Changing artists resets the slideshow without flashing the previous artist's photo. The album cover stays in the hero until the first photo loads, then the photo and cover cross-fade over 0.7 s. A progressive lower blur and contrast scrim behind the title block and controls guarantees legibility even on light photos. The cover stays visible in the compact drawer header. On the Lock Screen, the tilted artist tile wall drifts linearly in one direction, looping seamlessly every 24 s.
+- **Visualizer.** The full-screen Metal visualizer follows the music using the selected Battery, Bars, or Waves style, with Bars and Waves filling roughly three quarters of the screen height even on quiet tracks. The cover fades out of the hero and remains in the compact drawer header. Progressive material blur softens the visualizer behind the playback controls. Controls ease toward the renderer's live CPU-derived dominant color (from the same uniforms and palette phase the shader uses) for all three styles including Battery, published at ~1 Hz and passed through the contrast adjustment. A pinned Visualizer slot selects this mode and returns to Color when switched off.
 
-Queue, Lyrics and Info blur the Artist photo up to 50 pt as they open. Artwork, Color, Visualizer and the Artist
+Queue, Lyrics and Info blur the Artist photo (including its overlay name) up to 50 pt as they open. Color, Visualizer and the Artist
 cover fallback use a material blur that strengthens with drawer progress. Reduce Transparency uses a tint during
 drawer motion. Artist and Visualizer use a lower fade in Reduce Transparency or Low Power Mode.
 
-The existing Ambient Effects settings still serve the root, StageFlow, external display and Apple TV. The Backdrop
+The existing Ambient Effects settings still serve the root, StageFlow, external display and Apple TV (Apple TV keeps its blurred artwork backdrop). The Backdrop
 picker controls the Metal visualizer on the phone, tablet and Mac Now Playing surface. If Aurora is enabled, it
-also glows over Artwork, Color and Artist. Artwork and Color give that glow a contrasting palette color. Artist
-uses the original glow color.
+also glows over Color and Artist using the same Now Playing accent color as the controls.
 
-Artwork and Color use a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
+Color uses a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
 All Now Playing control glyphs—scrubber waveform, transport buttons, bottom bar navigation circles, capsule slots and ⋯, inactive drawer chip icons, and top close/grabber chrome—take this accent color (glyphs only; clear Liquid Glass and neutral chip backgrounds stay untinted). Active states remain distinguishable via solid accent fills with contrast-selected labels on open drawer buttons and active chips, filled symbols on active capsule toggles, and a low-opacity circular backdrop behind full-opacity glyphs on enabled Repeat/Shuffle toggles. When artwork yields no usable accent, the neutral fallback preserves today's monochrome look. The accent holds while the next palette loads and follows
 the backdrop's cross-fade. Liquid Glass (iOS and macOS 26+) appears on
 the inactive `Circle` buttons and the `Capsule` in one `GlassEffectContainer`. Older systems use the existing material fallback in
