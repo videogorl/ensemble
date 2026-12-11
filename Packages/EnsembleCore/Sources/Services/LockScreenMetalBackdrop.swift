@@ -418,21 +418,21 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
                     float path = float(i);
                     float angle = u.progress * 6.2831853 + path * 1.24;
                     if (moveX) {
-                        pos.x += cos(angle) * (0.12 + path * 0.002);
+                        pos.x += cos(angle) * (0.075 + path * 0.0015);
                     }
                     if (moveY) {
-                        pos.y += sin(angle) * (0.14 - path * 0.002);
+                        pos.y += sin(angle) * (0.085 - path * 0.0015);
                     }
                 }
                 float2 delta = uv - pos;
                 float d2 = dot(delta, delta);
-                float w = exp(-d2 * 10.5);
+                float w = exp(-d2 * 9.5);
                 sum += palette[colorIndices[i]].rgb * w;
                 weightSum += w;
             }
 
             float3 color = sum / max(weightSum, 0.0001);
-            color *= 0.72;
+            color *= 0.64;
             return float4(color, 1.0);
         }
         """
