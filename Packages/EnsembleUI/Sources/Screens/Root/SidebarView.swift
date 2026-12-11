@@ -577,7 +577,7 @@ public struct SidebarView: View {
                     sidebarLibraryRow("Favorites", systemImage: EnsembleDesign.Icon.favoriteFilled, tab: .favorites)
                     sidebarLibraryRow("Stats", systemImage: EnsembleDesign.Icon.stats, tab: .stats)
                     Label("Hidden", systemImage: "eye.slash")
-                        .tag(SidebarSelection.hidden)
+                        .sidebarRowSelection(.hidden, selected: selection)
                         .sidebarAccessibilityAction { selectSidebar(.hidden) }
                 }
 
@@ -689,7 +689,7 @@ public struct SidebarView: View {
             .accessibilityAction {
                 selectSidebar(.library(tab))
             }
-            .tag(SidebarSelection.library(tab))
+            .sidebarRowSelection(.library(tab), selected: selection)
     }
 
     /// Collapsible sidebar section using native Section(isExpanded:).
@@ -1124,7 +1124,10 @@ public struct SidebarView: View {
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .tag(SidebarSelection.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
+            .sidebarRowSelection(
+                .pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
@@ -1145,7 +1148,10 @@ public struct SidebarView: View {
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .tag(SidebarSelection.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
+            .sidebarRowSelection(
+                .pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
@@ -1160,7 +1166,10 @@ public struct SidebarView: View {
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .tag(SidebarSelection.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
+            .sidebarRowSelection(
+                .pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
@@ -1182,7 +1191,10 @@ public struct SidebarView: View {
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .tag(SidebarSelection.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
+            .sidebarRowSelection(
+                .pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
@@ -1197,7 +1209,10 @@ public struct SidebarView: View {
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
-            .tag(SidebarSelection.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
+            .sidebarRowSelection(
+                .pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(id: pinnedItem.id, sourceKey: pinnedItem.sourceCompositeKey, type: pinnedItem.type))
             }
@@ -1222,11 +1237,10 @@ public struct SidebarView: View {
                 .frame(width: artworkDimension, height: artworkDimension)
                 .clipShape(RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: artworkDimension), style: .continuous))
             }
-            .tag(SidebarSelection.pin(
-                id: pinnedItems[0].id,
-                sourceKey: pinnedItems[0].sourceCompositeKey,
-                type: pinnedItems[0].type
-            ))
+            .sidebarRowSelection(
+                .pin(id: pinnedItems[0].id, sourceKey: pinnedItems[0].sourceCompositeKey, type: pinnedItems[0].type),
+                selected: selection
+            )
             .sidebarAccessibilityAction {
                 selectSidebar(.pin(
                     id: pinnedItems[0].id,
@@ -1471,7 +1485,7 @@ public struct SidebarView: View {
                 .frame(width: EnsembleScaffold.Sidebar.artworkDimension, height: EnsembleScaffold.Sidebar.artworkDimension)
                 .accessibilityLabel("Shared Playlist")
             }
-            .tag(SidebarSelection.cloudPlaylist(id: cloudID))
+            .sidebarRowSelection(.cloudPlaylist(id: cloudID), selected: selection)
             .accessibilityIdentifier("sidebar.cloudPlaylist.\(playlist.playlistID)")
             .sidebarAccessibilityAction { selectSidebar(.cloudPlaylist(id: cloudID)) }
             .contextMenu {
@@ -1489,13 +1503,17 @@ public struct SidebarView: View {
             }
         } else if playlist.isMerged {
             sidebarPlaylistDropDestination(artworkLabel, playlist: playlist)
-                .tag(SidebarSelection.mergedPlaylist(title: playlist.title, isSmart: playlist.isSmart))
+                .sidebarRowSelection(
+                    .mergedPlaylist(title: playlist.title, isSmart: playlist.isSmart), selected: selection
+                )
                 .sidebarAccessibilityAction {
                     selectSidebar(.mergedPlaylist(title: playlist.title, isSmart: playlist.isSmart))
                 }
         } else {
             sidebarPlaylistDropDestination(artworkLabel, playlist: playlist)
-                .tag(SidebarSelection.playlist(id: playlist.playlistID, sourceKey: playlist.sourceKey))
+                .sidebarRowSelection(
+                    .playlist(id: playlist.playlistID, sourceKey: playlist.sourceKey), selected: selection
+                )
                 .sidebarAccessibilityAction {
                     selectSidebar(.playlist(id: playlist.playlistID, sourceKey: playlist.sourceKey))
                 }
@@ -1526,6 +1544,16 @@ public struct SidebarView: View {
 }
 
 private extension View {
+    @ViewBuilder
+    func sidebarRowSelection(_ row: SidebarSelection, selected: SidebarSelection?) -> some View {
+        #if os(macOS)
+        tag(row)
+            .modifier(MacSidebarSelection(isSelected: selected == row))
+        #else
+        tag(row)
+        #endif
+    }
+
     func sidebarAccessibilityAction(_ action: @escaping () -> Void) -> some View {
         accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
@@ -1536,6 +1564,49 @@ private extension View {
 }
 
 #if os(macOS)
+private struct MacSidebarSelection: ViewModifier {
+    let isSelected: Bool
+    @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.self) private var environment
+
+    private var fill: Color? {
+        guard isSelected, environment.appearsActive, dependencies.settingsManager.appAccentSource != .system else {
+            return nil
+        }
+        return environment.appAccentColor
+    }
+
+    func body(content: Content) -> some View {
+        let fill = fill
+        let margin = EnsembleDesign.Spacing.sm
+        let verticalPadding = EnsembleDesign.Spacing.xs
+        content
+            .foregroundStyle(fill.map { AnyShapeStyle(labelColor(on: $0)) } ?? AnyShapeStyle(.foreground))
+            .padding(.horizontal, EnsembleDesign.Spacing.md)
+            .padding(.vertical, verticalPadding)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: EnsembleScaffold.Sidebar.artworkDimension + 2 * verticalPadding,
+                alignment: .leading
+            )
+            .background {
+                if let fill {
+                    RoundedRectangle(cornerRadius: EnsembleScaffold.BrowseSelection.cornerRadius)
+                        .fill(fill)
+                        .padding(.vertical, -1)
+                        .padding(.horizontal, -EnsembleDesign.Spacing.lg)
+                }
+            }
+            .listRowInsets(EdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin))
+    }
+
+    private func labelColor(on color: Color) -> Color {
+        let resolved = color.resolve(in: environment)
+        let luminance = 0.2126 * resolved.linearRed + 0.7152 * resolved.linearGreen + 0.0722 * resolved.linearBlue
+        return luminance > 0.179 ? .black : .white
+    }
+}
+
 private extension View {
     @ViewBuilder
     func hardTopScrollEdge() -> some View {
