@@ -23,14 +23,18 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
                 let blendsColors = !reduceMotion && transition.isBlending
                 TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !animates && !blendsColors)) { context in
                     let time = clock.time(at: context.date, isRunning: animates)
-                    let colors = (blendsColors ? transition.colors(at: context.date) : transition.target).map {
-                        $0.color()
-                    }
+                    let basePalette = blendsColors ? transition.colors(at: context.date) : transition.target
+                    let phase = reduceMotion ? 0 : NowPlayingColorMesh.phase(at: time)
+                    let meshColors = NowPlayingColorMesh.colors(
+                        from: basePalette,
+                        atPhase: phase,
+                        morphs: !reduceMotion
+                    ).map { $0.color() }
                     MeshGradient(
-                        width: 4,
-                        height: 4,
-                        points: Self.points(at: reduceMotion ? 0 : time),
-                        colors: Self.colorIndices.map { colors[$0] }
+                        width: NowPlayingColorMesh.gridSize,
+                        height: NowPlayingColorMesh.gridSize,
+                        points: NowPlayingColorMesh.points(atPhase: phase, animates: !reduceMotion),
+                        colors: meshColors
                     )
                     .onChange(of: time, initial: true) { _, time in
                         clock.recordFrame(at: time)
@@ -68,33 +72,6 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
         }
     }
 
-    private static var colorIndices: [Int] { [0, 1, 1, 0, 2, 1, 3, 3, 2, 4, 0, 3, 0, 4, 4, 0] }
-
-    private static func points(at time: TimeInterval) -> [SIMD2<Float>] {
-        let elapsed = time.truncatingRemainder(dividingBy: 50)
-        return (0..<16).map { index in
-            let row = index / 4
-            let column = index % 4
-            let position = SIMD2(Float(column) / 3, Float(row) / 3)
-            let canMoveHorizontally = column > 0 && column < 3
-            let canMoveVertically = row > 0 && row < 3
-            guard canMoveHorizontally || canMoveVertically else { return position }
-
-            let path = Double(index)
-            let quarter = elapsed / 12.5 + path * 0.79
-            let waypoint = floor(quarter)
-            let eased = smoothstep(quarter - waypoint)
-            let angle = (waypoint + eased) * .pi / 2
-            let x = canMoveHorizontally ? Float(cos(angle)) * (0.10 + Float(path) * 0.002) : 0
-            let y = canMoveVertically ? Float(sin(angle)) * (0.13 - Float(path) * 0.002) : 0
-            return position + SIMD2(x, y)
-        }
-    }
-
-    private static func smoothstep(_ progress: Double) -> Double {
-        progress * progress * (3 - 2 * progress)
-    }
-
     private struct PaletteTransition {
         var origin: [ArtworkPalette.RGB]
         let target: [ArtworkPalette.RGB]
@@ -107,7 +84,7 @@ struct NowPlayingColorBackdrop<Fallback: View>: View {
         func colors(at date: Date) -> [ArtworkPalette.RGB] {
             let progress = min(1, max(0, date.timeIntervalSince(start) / Self.duration))
             guard progress < 1, isBlending else { return target }
-            let blend = NowPlayingColorBackdrop.smoothstep(progress)
+            let blend = NowPlayingColorMesh.smoothstep(progress)
             return zip(origin, target).map { from, to in
                 ArtworkPalette.RGB(
                     red: from.red + (to.red - from.red) * blend,

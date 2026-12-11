@@ -164,16 +164,14 @@ final class LockScreenAnimatedArtworkController {
             var artistPhoto: CGImage?
             var tileImages: [CGImage] = []
 
-            if mode != .visualizer {
-                let candidateLimit = mode == .artist ? 8 : 2
+            if mode == .artist {
                 let candidateRequests = await syncCoordinator.lockScreenArtworkCandidates(
                     artistId: artistRatingKey,
                     sourceKey: source,
                     excludingAlbumId: albumRatingKey,
-                    limit: candidateLimit
+                    limit: 8
                 )
-                let targetImageCount = mode == .artist ? 6 : 1
-                for request in candidateRequests where tileImages.count < targetImageCount {
+                for request in candidateRequests where tileImages.count < 6 {
                     guard !Task.isCancelled else { return }
                     if case .resolved(let result) = await artworkLoader.resolve(request, policy: .transient),
                         let cgImage = result.image.cgImage
@@ -181,11 +179,7 @@ final class LockScreenAnimatedArtworkController {
                         if artistPhoto == nil {
                             artistPhoto = cgImage
                         }
-                        if mode == .artist {
-                            tileImages.append(cgImage)
-                        } else {
-                            break
-                        }
+                        tileImages.append(cgImage)
                     }
                 }
             }

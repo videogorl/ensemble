@@ -44,7 +44,7 @@ enum LockScreenAnimatedArtworkVariant: String, CaseIterable, Sendable {
 }
 
 final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
-    static let styleVersion = "v4-npv-shadow"
+    static let styleVersion = "v5-npv-color-mesh"
     static let visualizerFPS: Int32 = 24
     static let visualizerDurationSeconds = 10
     static let ambientFPS: Int32 = 20
@@ -89,8 +89,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         let deepBackground: RGB
         let tileAccentDark: RGB
         let tileAccentBright: RGB
-        let albumMesh: [SIMD4<Float>]
-        let artistMesh: [SIMD4<Float>]
+        let albumPalette: [ArtworkPalette.RGB]
     }
 
     enum SceneContent: @unchecked Sendable {
@@ -312,8 +311,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                 let session = metalBackdrop.makeColorMeshSession(
                     width: variant.width,
                     height: variant.height,
-                    albumColors: scene.palette.albumMesh,
-                    artistColors: scene.palette.artistMesh
+                    palette: scene.palette.albumPalette
                 )
             else { return .none }
             return .colorMesh(session)
@@ -428,11 +426,10 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         case (.artistTileWall(let sheet), _):
             let tile = CIFilter.affineTile()
             tile.inputImage = sheet
-            let driftX = cos(phase) * 74
-            let driftY = sin(phase) * 26
+            let driftX = -progress * Self.sheetSide
             tile.transform = CGAffineTransform(translationX: bounds.midX, y: bounds.midY)
                 .rotated(by: Self.tiltRadians)
-                .translatedBy(x: driftX, y: driftY)
+                .translatedBy(x: driftX, y: 0)
             let tiled = (tile.outputImage ?? sheet).cropped(to: bounds)
             let washColor = morphedAccent.blended(with: scene.palette.userAccent, weight: 0.25).scaled(by: 0.48)
             let wash = CIImage(color: washColor.ciColor(alpha: 0.36)).cropped(to: bounds)
@@ -773,14 +770,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         )
         let midpoint = albumPrimary.blended(with: artistPrimary, weight: 0.5)
 
-        let albumMesh = Self.normalizedMeshSwatches(from: albumSwatches, fallback: albumPrimary, userAccent: userRGB)
-        let artistMesh = Self.normalizedMeshSwatches(
-            from: artistSwatches.isEmpty ? albumSwatches : artistSwatches,
-            fallback: artistPrimary,
-            userAccent: userRGB,
-            userWeight: artistSwatches.isEmpty ? 0.45 : 0.16
-        )
-
         let shadowTint =
             albumSwatches.first.map { RGB(r: $0.red, g: $0.green, b: $0.blue) }
             ?? RGB(r: 0, g: 0, b: 0)
@@ -793,8 +782,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             deepBackground: midpoint.scaled(by: 0.22),
             tileAccentDark: albumPrimary.scaled(by: 0.42),
             tileAccentBright: artistPrimary.blended(with: userRGB, weight: 0.35).scaled(by: 0.78),
-            albumMesh: albumMesh,
-            artistMesh: artistMesh
+            albumPalette: albumSwatches
         )
     }
 
@@ -812,33 +800,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         }
         let sampled = RGB(r: vivid.red, g: vivid.green, b: vivid.blue)
         return sampled.blended(with: fallback, weight: userBlend)
-    }
-
-    private static func normalizedMeshSwatches(
-        from swatches: [ArtworkPalette.RGB],
-        fallback: RGB,
-        userAccent: RGB,
-        userWeight: CGFloat = 0.16
-    ) -> [SIMD4<Float>] {
-        var resolved = swatches.map {
-            RGB(r: $0.red, g: $0.green, b: $0.blue).blended(with: userAccent, weight: userWeight)
-        }
-        if resolved.isEmpty {
-            resolved = [
-                fallback.scaled(by: 0.28),
-                fallback.scaled(by: 0.55),
-                fallback,
-                fallback.blended(with: userAccent, weight: 0.5),
-                userAccent.scaled(by: 0.85),
-            ]
-        }
-        while resolved.count < 5 {
-            let seed = resolved[resolved.count % max(1, swatches.count)]
-            resolved.append(seed.blended(with: userAccent, weight: 0.35))
-        }
-        return Array(resolved.prefix(5))
-            .sorted { $0.luminance < $1.luminance }
-            .map(\.simd4)
     }
 
     private static func rgb(for accent: AppAccentColor) -> RGB {

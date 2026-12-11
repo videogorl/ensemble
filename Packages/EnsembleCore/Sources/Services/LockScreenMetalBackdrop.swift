@@ -5,17 +5,8 @@ import Metal
 import simd
 
 final class LockScreenMetalBackdrop: @unchecked Sendable {
-    private struct ColorMeshUniforms {
-        var progress: Float = 0
-        var pad0: Float = 0
-        var pad1: Float = 0
-        var pad2: Float = 0
-        var c0: SIMD4<Float> = .zero
-        var c1: SIMD4<Float> = .zero
-        var c2: SIMD4<Float> = .zero
-        var c3: SIMD4<Float> = .zero
-        var c4: SIMD4<Float> = .zero
-    }
+    private static let colorMeshSegments = 48
+    private static let colorMeshVertexCount = colorMeshSegments * colorMeshSegments * 6
 
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
@@ -75,15 +66,13 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
     final class ColorMeshSession: @unchecked Sendable {
         private let backdrop: LockScreenMetalBackdrop
         private let texture: MTLTexture
-        private let albumColors: [SIMD4<Float>]
-        private let artistColors: [SIMD4<Float>]
+        private let palette: [ArtworkPalette.RGB]
 
         init?(
             backdrop: LockScreenMetalBackdrop,
             width: Int,
             height: Int,
-            albumColors: [SIMD4<Float>],
-            artistColors: [SIMD4<Float>]
+            palette: [ArtworkPalette.RGB]
         ) {
             let desc = MTLTextureDescriptor.texture2DDescriptor(
                 pixelFormat: .bgra8Unorm,
@@ -96,25 +85,15 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             guard let texture = backdrop.device.makeTexture(descriptor: desc) else { return nil }
             self.backdrop = backdrop
             self.texture = texture
-            self.albumColors = albumColors
-            self.artistColors = artistColors
+            self.palette = palette
         }
 
         func renderFrame(progress: Float) -> CIImage? {
-            let morph = (1 - cos(progress * 2 * .pi)) * 0.5
-            func color(_ index: Int) -> SIMD4<Float> {
-                let a = albumColors[index % albumColors.count]
-                let b = artistColors[index % artistColors.count]
-                return a + (b - a) * morph
+            let phase = Double(progress)
+            let points = NowPlayingColorMesh.points(atPhase: phase)
+            let colors = NowPlayingColorMesh.colors(from: palette, atPhase: phase).map {
+                SIMD4<Float>(Float($0.red), Float($0.green), Float($0.blue), 1)
             }
-            var uniforms = ColorMeshUniforms(
-                progress: progress,
-                c0: color(0),
-                c1: color(1),
-                c2: color(2),
-                c3: color(3),
-                c4: color(4)
-            )
             guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else { return nil }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = texture
@@ -122,8 +101,11 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             pass.colorAttachments[0].storeAction = .store
             if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
                 encoder.setRenderPipelineState(backdrop.colorMeshPipeline)
-                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ColorMeshUniforms>.stride, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
+                colors.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
+                encoder.drawPrimitives(
+                    type: .triangle, vertexStart: 0, vertexCount: LockScreenMetalBackdrop.colorMeshVertexCount
+                )
                 encoder.endEncoding()
             }
             commandBuffer.commit()
@@ -338,15 +320,13 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
     func makeColorMeshSession(
         width: Int,
         height: Int,
-        albumColors: [SIMD4<Float>],
-        artistColors: [SIMD4<Float>]
+        palette: [ArtworkPalette.RGB]
     ) -> ColorMeshSession? {
         ColorMeshSession(
             backdrop: self,
             width: width,
             height: height,
-            albumColors: albumColors,
-            artistColors: artistColors
+            palette: palette
         )
     }
 
@@ -375,65 +355,72 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
 
         struct MeshVertexOut {
             float4 position [[position]];
-            float2 uv;
+            float4 color;
         };
 
-        struct ColorMeshUniforms {
-            float progress;
-            float pad0;
-            float pad1;
-            float pad2;
-            float4 c0;
-            float4 c1;
-            float4 c2;
-            float4 c3;
-            float4 c4;
-        };
+        static float2 hermite1D(float2 v0, float2 v1, float2 v2, float2 v3, uint seg, float t) {
+            float2 m0 = v1 - v0;
+            float2 m1 = 0.5 * (v2 - v0);
+            float2 m2 = 0.5 * (v3 - v1);
+            float2 m3 = v3 - v2;
+            float2 p0 = seg == 0 ? v0 : (seg == 1 ? v1 : v2);
+            float2 p1 = seg == 0 ? v1 : (seg == 1 ? v2 : v3);
+            float2 t0 = seg == 0 ? m0 : (seg == 1 ? m1 : m2);
+            float2 t1 = seg == 0 ? m1 : (seg == 1 ? m2 : m3);
+            float t2 = t * t;
+            float t3 = t2 * t;
+            return (2.0 * t3 - 3.0 * t2 + 1.0) * p0
+                + (t3 - 2.0 * t2 + t) * t0
+                + (-2.0 * t3 + 3.0 * t2) * p1
+                + (t3 - t2) * t1;
+        }
 
-        vertex MeshVertexOut lockScreenMeshVertex(uint vertexID [[vertex_id]]) {
-            const float2 positions[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };
+        vertex MeshVertexOut lockScreenMeshVertex(
+            uint vertexID [[vertex_id]],
+            constant float2 *points [[buffer(0)]],
+            constant float4 *colors [[buffer(1)]]
+        ) {
+            const uint segments = 48;
+            const uint2 cornerOffsets[6] = {
+                uint2(0, 0), uint2(1, 0), uint2(0, 1),
+                uint2(1, 0), uint2(1, 1), uint2(0, 1)
+            };
+            uint quad = vertexID / 6;
+            uint2 offset = cornerOffsets[vertexID % 6];
+            uint qx = quad % segments;
+            uint qy = quad / segments;
+
+            float u = float(qx + offset.x) / float(segments);
+            float v = float(qy + offset.y) / float(segments);
+
+            float fx = u * 3.0;
+            float fy = v * 3.0;
+            uint ix = min(uint(fx), 2u);
+            uint iy = min(uint(fy), 2u);
+            float s = fx - float(ix);
+            float t = fy - float(iy);
+
+            float2 r0 = hermite1D(points[0], points[1], points[2], points[3], ix, s);
+            float2 r1 = hermite1D(points[4], points[5], points[6], points[7], ix, s);
+            float2 r2 = hermite1D(points[8], points[9], points[10], points[11], ix, s);
+            float2 r3 = hermite1D(points[12], points[13], points[14], points[15], ix, s);
+            float2 pos = hermite1D(r0, r1, r2, r3, iy, t);
+
+            float sx = s * s * (3.0 - 2.0 * s);
+            float sy = t * t * (3.0 - 2.0 * t);
+            uint base = iy * 4 + ix;
+            float4 top = mix(colors[base], colors[base + 1], sx);
+            float4 bottom = mix(colors[base + 4], colors[base + 5], sx);
+            float4 col = mix(top, bottom, sy);
+
             MeshVertexOut out;
-            out.position = float4(positions[vertexID], 0.0, 1.0);
-            out.uv = positions[vertexID] * float2(0.5, -0.5) + 0.5;
+            out.position = float4(pos.x * 2.0 - 1.0, 1.0 - pos.y * 2.0, 0.0, 1.0);
+            out.color = col;
             return out;
         }
 
-        fragment float4 lockScreenColorMesh(
-            MeshVertexOut in [[stage_in]],
-            constant ColorMeshUniforms &u [[buffer(0)]]
-        ) {
-            const uint colorIndices[16] = { 0, 1, 1, 0, 2, 1, 3, 3, 2, 4, 0, 3, 0, 4, 4, 0 };
-            float4 palette[5] = { u.c0, u.c1, u.c2, u.c3, u.c4 };
-            float2 uv = in.uv;
-            float3 sum = float3(0.0);
-            float weightSum = 0.0;
-
-            for (uint i = 0; i < 16; ++i) {
-                uint row = i / 4;
-                uint col = i % 4;
-                float2 pos = float2(float(col) / 3.0, float(row) / 3.0);
-                bool moveX = col > 0 && col < 3;
-                bool moveY = row > 0 && row < 3;
-                if (moveX || moveY) {
-                    float path = float(i);
-                    float angle = u.progress * 6.2831853 + path * 1.24;
-                    if (moveX) {
-                        pos.x += cos(angle) * (0.075 + path * 0.0015);
-                    }
-                    if (moveY) {
-                        pos.y += sin(angle) * (0.085 - path * 0.0015);
-                    }
-                }
-                float2 delta = uv - pos;
-                float d2 = dot(delta, delta);
-                float w = exp(-d2 * 9.5);
-                sum += palette[colorIndices[i]].rgb * w;
-                weightSum += w;
-            }
-
-            float3 color = sum / max(weightSum, 0.0001);
-            color *= 0.64;
-            return float4(color, 1.0);
+        fragment float4 lockScreenColorMesh(MeshVertexOut in [[stage_in]]) {
+            return float4(in.color.rgb * 0.55, 1.0);
         }
         """
 }
