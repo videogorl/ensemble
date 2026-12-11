@@ -296,7 +296,7 @@ public final class NetworkMonitor {
     private func debounceStateUpdate(state: NetworkState, isConstrained: Bool = false) {
         debounceTask?.cancel()
 
-        if isMonitoring && !hasReceivedLivePath {
+        if isMonitoring && !hasReceivedLivePath, case .online = state {
             applyLivePath(state, isConstrained: isConstrained)
             return
         }

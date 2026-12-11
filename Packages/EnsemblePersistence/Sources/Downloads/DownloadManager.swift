@@ -47,7 +47,9 @@ public struct DownloadFileStamp: Codable, Equatable, Sendable {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
         var stamps: [String: Self] = [:]
         for file in files where !file.lastPathComponent.contains(".installing-") && file.pathExtension != "freq" {
-            stamps[file.lastPathComponent] = try Self(at: file)
+            if let stamp = try? Self(at: file) {
+                stamps[file.lastPathComponent] = stamp
+            }
         }
         return stamps
     }

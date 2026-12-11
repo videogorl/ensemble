@@ -512,7 +512,7 @@ public final class SystemMediaIntegrationService {
 
             let previousIndex = await siriMediaIndexStore.loadIndexUnbounded()
             try RefreshExecution.checkCancellation()
-            let revision = libraryChanges?.playlistCandidateRevision
+            let revision = libraryChanges?.catalogIndexRevision
             let hiddenMedia = HiddenMediaStore.shared.snapshot
             let refreshedIndex: SiriMediaIndex
             if let revision, revision == indexedRevision, hiddenMedia == indexedHiddenMedia, let previousIndex {

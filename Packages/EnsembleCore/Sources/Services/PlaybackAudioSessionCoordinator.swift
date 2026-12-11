@@ -168,9 +168,9 @@ final class PlaybackAudioSessionCoordinator {
     }
 
     @MainActor
-    func activateIfNeeded() throws {
+    func activateIfNeeded(force: Bool = false) throws {
         #if !os(macOS)
-        guard !activeForPlayback else { return }
+        if !force && activeForPlayback { return }
         try sessionProvider().setActive(true)
         activeForPlayback = true
         #endif

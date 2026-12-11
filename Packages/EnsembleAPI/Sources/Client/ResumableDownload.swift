@@ -155,6 +155,7 @@ public enum ResumableDownload {
                 var iterator = delegate.headers.stream.makeAsyncIterator()
                 guard let response = try await iterator.next() else {
                     task.cancel()
+                    try Task.checkCancellation()
                     throw URLError(.badServerResponse)
                 }
                 return (task, response, delegate.body.stream)

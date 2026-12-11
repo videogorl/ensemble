@@ -323,10 +323,10 @@ public final class LibraryViewModel {
         subscriptions.append(
             combineLatest(browseChanges, syncActivity)
                 .debounce(for: .seconds(1))
-                .filter { !$0.1 }
-                .map { $0.0 }
-                .removeDuplicates()
-                .observe(self) { model, change in
+                .observe(self) { model, update in
+                    let (change, isSyncing) = update
+                    let libraryIsEmpty = model.tracks.isEmpty && model.albums.isEmpty
+                    guard !isSyncing || libraryIsEmpty else { return }
                     guard change != model.lastMappedChange else { return }
                     await model.loadLibrary()
                 })

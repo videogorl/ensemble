@@ -1518,7 +1518,7 @@ extension PlaybackService {
             // The queue's own category first: something else (the Stats reel) may have changed it while paused.
             ensureAudioSessionConfigured(mixWithOthers: false)
             // Ensure session is active before resuming
-        try? audioSessionCoordinator.activateIfNeeded()
+        try? audioSessionCoordinator.activateIfNeeded(force: true)
         #endif
 
         // A stale paused stream restarts at the same position instead of resuming
