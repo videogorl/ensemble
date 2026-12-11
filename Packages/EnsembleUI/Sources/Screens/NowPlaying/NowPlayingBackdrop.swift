@@ -189,7 +189,6 @@ public struct NowPlayingBackdrop: View {
                 playbackService: dependencies.playbackService,
                 consumer: consumer,
                 accentColor: accentColor,
-                glowColor: auroraGlowColor,
                 isLowPowerMode: powerStateMonitor.isLowPowerMode,
                 expandsBeyondBounds: extendsIntoSafeArea,
                 activeContentMaxWidth: activeContentMaxWidth
@@ -199,15 +198,6 @@ public struct NowPlayingBackdrop: View {
             .modifier(NowPlayingDrawerOpacity(viewModel: viewModel))
             #endif
         }
-    }
-
-    private var auroraGlowColor: Color? {
-        #if os(tvOS)
-        nil
-        #else
-        guard settingsManager.nowPlayingBackdropMode != .artist else { return nil }
-        return NowPlayingAuroraColor.resolve(artworkProjection.artworkPalette, dark: usesDarkPresentation)
-        #endif
     }
 
     private var accentColor: Color {
@@ -274,40 +264,6 @@ private struct NowPlayingDrawerOpacity: ViewModifier {
 
     func body(content: Content) -> some View {
         content.opacity(1 - 0.45 * viewModel.drawerProgress)
-    }
-}
-
-enum NowPlayingAuroraColor {
-    static func resolve(_ palette: ArtworkPalette?, dark: Bool) -> Color {
-        let dominant = palette?.dominant.map(rgb) ?? SIMD3(repeating: 0.5)
-        let vivid = palette?.colors.map(rgb).filter { chroma($0) >= 0.15 } ?? []
-        let distant = vivid.max { distance($0, dominant) < distance($1, dominant) }
-        let opposite = 1 - dominant
-        let fallback = chroma(opposite) >= 0.15 ? opposite : SIMD3(0.12, 0.75, 0.86)
-        let swatch = distant.flatMap { distance($0, dominant) >= 0.16 ? $0 : nil } ?? fallback
-        let wash = dark ? NowPlayingAccentContrast.darkWashOpacity : NowPlayingAccentContrast.lightWashOpacity
-        let backdrop = dark ? dominant * (1 - wash) : dominant * (1 - wash) + wash
-        let endpoint = dark ? 0.96 : 0.06
-        let target = luma(backdrop) + (dark ? 0.32 : -0.32)
-        let level = luma(swatch)
-        let blend = dark ? level < target : level > target
-        let tint = blend ? swatch + (endpoint - swatch) * ((target - level) / (endpoint - level)) : swatch
-        return Color(red: tint.x, green: tint.y, blue: tint.z)
-    }
-
-    private static func rgb(_ color: ArtworkPalette.RGB) -> SIMD3<Double> {
-        SIMD3(color.red, color.green, color.blue)
-    }
-
-    private static func chroma(_ color: SIMD3<Double>) -> Double { color.max() - color.min() }
-
-    private static func distance(_ lhs: SIMD3<Double>, _ rhs: SIMD3<Double>) -> Double {
-        let delta = lhs - rhs
-        return delta.x * delta.x + delta.y * delta.y + delta.z * delta.z
-    }
-
-    private static func luma(_ color: SIMD3<Double>) -> Double {
-        0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z
     }
 }
 

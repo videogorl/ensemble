@@ -42,7 +42,6 @@ public struct AuroraVisualizationView: View {
         playbackService: PlaybackServiceProtocol,
         consumer: VisualizationConsumer,
         accentColor: Color,
-        glowColor: Color? = nil,
         isPaused: Bool = false,
         isLowPowerMode: Bool = false,
         expandsBeyondBounds: Bool = true,
@@ -56,9 +55,9 @@ public struct AuroraVisualizationView: View {
         self.playbackService = playbackService
         self.consumer = consumer
         #if os(macOS)
-        self.accentColor = glowColor ?? .accentColor
+        self.accentColor = .accentColor
         #else
-        self.accentColor = glowColor ?? accentColor
+        self.accentColor = accentColor
         #endif
         self.isPaused = isPaused
         self.isLowPowerMode = isLowPowerMode
