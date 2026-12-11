@@ -16,10 +16,8 @@ struct NowPlayingBar: View {
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
     @Environment(\.nowPlayingHasAccent) private var hasAccent
-    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.self) private var environment
     @GestureState private var isPullingDrawer = false
     @State private var airPlayPresentation = AirPlayPresentationController()
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -157,20 +155,13 @@ struct NowPlayingBar: View {
 
     private func navigationButton(_ card: NowPlayingDrawer, symbol: String, label: String) -> some View {
         let isActive = viewModel.drawer == card
-        let accent = EnsembleDesign.Color.accent
         return Button {
             viewModel.toggleDrawer(card, reduceMotion: reduceMotion)
         } label: {
-            Image(systemName: symbol)
-                .font(.system(size: m.barGlyph, weight: .semibold))
-                .foregroundStyle(
-                    isActive
-                        ? accent.nowPlayingLabelColor(in: environment)
-                        : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
-                )
+            NowPlayingNavigationGlyph(symbol: symbol, size: m.barGlyph, isActive: isActive)
                 .frame(width: m.barButton, height: m.barButton)
                 .contentShape(Circle())
-                .barGlass(Circle(), fill: isActive ? accent : nil)
+                .barGlass(Circle(), fill: isActive ? EnsembleDesign.Color.accent : nil)
         }
         .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
@@ -187,8 +178,17 @@ struct NowPlayingBar: View {
                 secondaryActionButton(action)
                     .frame(width: m.capsuleItemWidth, height: m.barButton)
             }
-            overflowMenu
-                .frame(width: m.capsuleItemWidth, height: m.barButton)
+            NowPlayingOverflowMenu(
+                viewModel: viewModel,
+                foldedActions: foldedActions,
+                recentPlaylistTitle: recentPlaylistTitle,
+                lastPlaylistQuickTarget: lastPlaylistQuickTarget,
+                glyphSize: m.barGlyph,
+                airPlayPresentation: airPlayPresentation,
+                playlistActionRequest: $playlistActionRequest,
+                showingCustomizeSheet: $showingCustomizeSheet
+            )
+            .frame(width: m.capsuleItemWidth, height: m.barButton)
         }
         .padding(.horizontal, 4)
         .frame(height: m.barButton)
@@ -233,11 +233,7 @@ struct NowPlayingBar: View {
     @ViewBuilder
     private func secondaryActionButton(_ action: NowPlayingSecondaryAction) -> some View {
         if action == .airPlay {
-            AirPlayButton(
-                tintColor: hasAccent ? nowPlayingAccentColor?.opacity(0.82) : nil,
-                activeTintColor: hasAccent ? nowPlayingAccentColor : nil
-            )
-            .accessibilityLabel("AirPlay")
+            NowPlayingAirPlayBarButton()
         } else {
             Button {
                 perform(action)
@@ -277,7 +273,152 @@ struct NowPlayingBar: View {
         }
     }
 
-    private var overflowMenu: some View {
+    private func perform(_ action: NowPlayingSecondaryAction) {
+        if action == .visualizer {
+            guard isAvailable(action) else { return }
+            visualizerSelection.wrappedValue.toggle()
+            return
+        }
+        Self.performSecondaryAction(
+            action,
+            isAvailable: isAvailable(action),
+            viewModel: viewModel,
+            deps: deps,
+            navigationCoordinator: navigationCoordinator,
+            dismissNowPlaying: dismissNowPlaying,
+            dismiss: dismiss,
+            reduceMotion: reduceMotion,
+            airPlayPresentation: airPlayPresentation,
+            lastPlaylistQuickTarget: lastPlaylistQuickTarget,
+            playlistActionRequest: $playlistActionRequest,
+            showingCustomizeSheet: $showingCustomizeSheet
+        )
+    }
+
+    static func performSecondaryAction(
+        _ action: NowPlayingSecondaryAction,
+        isAvailable: Bool,
+        viewModel: NowPlayingViewModel,
+        deps: DependencyContainer,
+        navigationCoordinator: NavigationCoordinator,
+        dismissNowPlaying: (() -> Void)?,
+        dismiss: DismissAction,
+        reduceMotion: Bool,
+        airPlayPresentation: AirPlayPresentationController,
+        lastPlaylistQuickTarget: Playlist?,
+        playlistActionRequest: Binding<PlaylistActionPresentationRequest?>,
+        showingCustomizeSheet: Binding<Bool>
+    ) {
+        guard isAvailable else { return }
+        if action == .airPlay {
+            airPlayPresentation.present()
+            return
+        }
+        if action == .customize {
+            showingCustomizeSheet.wrappedValue = true
+            return
+        }
+        guard let track = viewModel.playbackProjection.currentTrack else { return }
+        func open(_ destination: NavigationCoordinator.Destination) {
+            navigationCoordinator.navigateFromNowPlaying(to: destination)
+            if let dismissNowPlaying {
+                dismissNowPlaying()
+            } else {
+                dismiss()
+            }
+        }
+        switch action {
+        case .airPlay, .customize, .visualizer: break
+        case .favorite: viewModel.toggleRating()
+        case .addToPlaylist:
+            playlistActionRequest.wrappedValue = PlaylistActionPresentationHost.request(
+                for: [track], title: "Add to Playlist"
+            )
+        case .addToRecentPlaylist:
+            PlaylistActionPresentationHost.addToRecentPlaylist(
+                [track], target: lastPlaylistQuickTarget, nowPlayingVM: viewModel)
+        case .addToLibrary: Task { await viewModel.addTrackToLibrary(track) }
+        case .goToAlbum:
+            if let destination = NavigationCoordinator.Destination.album(for: track) { open(destination) }
+        case .goToArtist:
+            if let artistId = track.artistRatingKey {
+                open(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
+            }
+        case .shareEnsembleLink: ShareActions.shareEnsembleLink(track, deps: deps)
+        case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
+        case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
+        case .info: viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
+        }
+    }
+}
+
+private struct NowPlayingNavigationGlyph: View {
+    let symbol: String
+    let size: CGFloat
+    let isActive: Bool
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        let accent = EnsembleDesign.Color.accent
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(
+                isActive
+                    ? accent.nowPlayingLabelColor(in: environment)
+                    : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
+            )
+    }
+}
+
+private struct NowPlayingAirPlayBarButton: View {
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+
+    var body: some View {
+        AirPlayButton(
+            tintColor: hasAccent ? nowPlayingAccentColor?.opacity(0.82) : nil,
+            activeTintColor: hasAccent ? nowPlayingAccentColor : nil
+        )
+        .accessibilityLabel("AirPlay")
+    }
+}
+
+private struct NowPlayingOverflowMenu: View {
+    let viewModel: NowPlayingViewModel
+    let foldedActions: [NowPlayingSecondaryAction]
+    let recentPlaylistTitle: String?
+    let lastPlaylistQuickTarget: Playlist?
+    let glyphSize: CGFloat
+    let airPlayPresentation: AirPlayPresentationController
+    @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
+    @Binding var showingCustomizeSheet: Bool
+    @Environment(DependencyContainer.self) private var deps
+    @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+
+    private var playbackProjection: NowPlayingPlaybackProjection { viewModel.playbackProjection }
+    private var ratingProjection: NowPlayingRatingProjection { viewModel.ratingProjection }
+
+    var body: some View {
+        #if os(iOS)
+        menu
+            .accentColor(nil)
+            .environment(\.nowPlayingAccentColor, nil)
+            .overlay {
+                glyph
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        #else
+        menu
+        #endif
+    }
+
+    private var menu: some View {
         Menu {
             ForEach(NowPlayingSecondaryMenuSection.allCases) { section in
                 let actions = section.actions(folded: foldedActions)
@@ -316,11 +457,13 @@ struct NowPlayingBar: View {
                 }
             }
         } label: {
-            Image(systemName: EnsembleDesign.Icon.more)
-                .font(.system(size: m.barGlyph, weight: .semibold))
-                .foregroundStyle(inactiveCapsuleForeground)
+            #if os(iOS)
+            Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
+            #else
+            glyph
+            #endif
         }
         .menuOrder(.fixed)
         .nowPlayingBarButtonStyle()
@@ -328,19 +471,43 @@ struct NowPlayingBar: View {
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
     }
 
+    private var glyph: some View {
+        Image(systemName: EnsembleDesign.Icon.more)
+            .font(.system(size: glyphSize, weight: .semibold))
+            .foregroundStyle(
+                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+    }
+
+    private func isAvailable(_ action: NowPlayingSecondaryAction) -> Bool {
+        action.isAvailable(
+            for: playbackProjection.currentTrack,
+            isFavorited: ratingProjection.currentRating != .unrated,
+            canAddToLibrary: playbackProjection.currentTrack.map(viewModel.canAddTrackToLibrary) ?? false,
+            hasRecentPlaylist: recentPlaylistTitle != nil
+        )
+    }
+
     private func overflowRow(_ action: NowPlayingSecondaryAction) -> some View {
-        Group {
-            if action == .visualizer {
-                Toggle(isOn: visualizerSelection) {
-                    menuLabel(action)
-                }
-            } else {
-                Button {
-                    perform(action)
-                } label: {
-                    menuLabel(action)
-                }
-            }
+        Button {
+            NowPlayingBar.performSecondaryAction(
+                action,
+                isAvailable: isAvailable(action),
+                viewModel: viewModel,
+                deps: deps,
+                navigationCoordinator: navigationCoordinator,
+                dismissNowPlaying: dismissNowPlaying,
+                dismiss: dismiss,
+                reduceMotion: reduceMotion,
+                airPlayPresentation: airPlayPresentation,
+                lastPlaylistQuickTarget: lastPlaylistQuickTarget,
+                playlistActionRequest: $playlistActionRequest,
+                showingCustomizeSheet: $showingCustomizeSheet
+            )
+        } label: {
+            menuLabel(action)
         }
         .disabled(!isAvailable(action))
     }
@@ -361,49 +528,6 @@ struct NowPlayingBar: View {
         case .shareLink: Label("Streaming Link", systemImage: action.systemImage)
         case .shareAudioFile: Label("Audio File", systemImage: action.systemImage)
         default: Label(action.title, systemImage: action.systemImage)
-        }
-    }
-
-    private func perform(_ action: NowPlayingSecondaryAction) {
-        guard isAvailable(action) else { return }
-        if action == .airPlay {
-            airPlayPresentation.present()
-            return
-        }
-        if action == .customize {
-            showingCustomizeSheet = true
-            return
-        }
-        guard let track = playbackProjection.currentTrack else { return }
-        switch action {
-        case .airPlay, .customize: break
-        case .favorite: viewModel.toggleRating()
-        case .addToPlaylist:
-            playlistActionRequest = PlaylistActionPresentationHost.request(for: [track], title: "Add to Playlist")
-        case .addToRecentPlaylist:
-            PlaylistActionPresentationHost.addToRecentPlaylist(
-                [track], target: lastPlaylistQuickTarget, nowPlayingVM: viewModel)
-        case .addToLibrary: Task { await viewModel.addTrackToLibrary(track) }
-        case .goToAlbum:
-            if let destination = NavigationCoordinator.Destination.album(for: track) { open(destination) }
-        case .goToArtist:
-            if let artistId = track.artistRatingKey {
-                open(.artist(id: artistId, sourceKey: track.sourceCompositeKey))
-            }
-        case .shareEnsembleLink: ShareActions.shareEnsembleLink(track, deps: deps)
-        case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
-        case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
-        case .visualizer: visualizerSelection.wrappedValue.toggle()
-        case .info: viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
-        }
-    }
-
-    private func open(_ destination: NavigationCoordinator.Destination) {
-        navigationCoordinator.navigateFromNowPlaying(to: destination)
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
         }
     }
 }

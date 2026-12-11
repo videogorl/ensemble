@@ -21,11 +21,14 @@ final class EnsembleUITests: XCTestCase {
 
     func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
-        let folded: [NowPlayingSecondaryAction] = [.info, .shareLink, .addToPlaylist, .addToRecentPlaylist]
+        let folded: [NowPlayingSecondaryAction] = [
+            .info, .shareLink, .addToLibrary, .addToPlaylist, .addToRecentPlaylist, .favorite, .visualizer,
+        ]
         let actions = sections.flatMap { $0.actions(folded: folded) }
-        let expected = Set(NowPlayingSecondaryAction.allCases)
+        let expected = Set(NowPlayingSecondaryAction.allCases).subtracting([.visualizer])
 
         XCTAssertEqual(actions.first, .customize)
+        XCTAssertEqual(actions.last, .favorite)
         XCTAssertEqual(Set(actions), expected)
         XCTAssertEqual(actions.count, expected.count)
         XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded), [.info])
@@ -34,7 +37,10 @@ final class EnsembleUITests: XCTestCase {
             [.shareEnsembleLink, .shareLink, .shareAudioFile])
         XCTAssertEqual(
             NowPlayingSecondaryMenuSection.playlistsAndQueue.actions(folded: folded),
-            [.addToPlaylist, .addToRecentPlaylist])
+            [.addToLibrary, .addToPlaylist, .addToRecentPlaylist])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.favorite.actions(folded: folded),
+            [.favorite])
     }
 
     func testMediaDetailSourceLabelsUseProviderOrLibraryAndServer() {
