@@ -126,8 +126,8 @@ struct NowPlayingBar: View {
             .onEnded { value in
                 guard let pull = viewModel.drawerPull, pull.drawer == drawer else { return }
                 let opens = pull.progress >= 1.0 / 3.0
-                let remaining = (opens ? 1 : 0) - pull.progress
-                let speed = direction * value.velocity.width / distance
+                let remaining = (opens ? 1 : 0) - nowPlayingDrawerEase(pull.progress)
+                let speed = direction * value.velocity.width / distance * 6 * pull.progress * (1 - pull.progress)
                 let velocity = abs(remaining) > 0.01 ? min(max(speed / remaining, -8), 8) : 0
                 withAnimation(.nowPlayingDrawer(reduceMotion: reduceMotion, velocity: velocity)) {
                     viewModel.finishDrawerPull(open: opens)

@@ -23,6 +23,14 @@ public struct NowPlayingSheetView: View {
             )
             .opacity(motion?.backdropOpacity ?? 1)
 
+            #if os(iOS)
+            Color.clear
+                .contentShape(Rectangle())
+                .modifier(NowPlayingDismissDrag())
+                .accessibilityHidden(true)
+                .allowsHitTesting(motion?.isVisible == true)
+            #endif
+
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
                 .padding(coverInsets)
         }

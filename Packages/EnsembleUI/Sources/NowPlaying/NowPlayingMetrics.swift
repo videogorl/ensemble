@@ -162,8 +162,9 @@ extension View {
         #if os(iOS) || os(macOS)
         if #available(iOS 26.0, macOS 26.0, *) {
             scrollEdgeEffectStyle(.soft, for: .all)
+                .nowPlayingDrawerScrollFade()
         } else {
-            self
+            nowPlayingDrawerScrollFade()
         }
         #else
         self

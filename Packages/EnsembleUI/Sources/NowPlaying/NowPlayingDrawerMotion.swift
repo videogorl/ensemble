@@ -27,13 +27,20 @@ extension View {
 #if !os(tvOS)
 extension NowPlayingViewModel {
     var displayedDrawer: NowPlayingDrawer? { drawerPull?.drawer ?? drawer }
-    var drawerProgress: CGFloat { drawer == nil ? drawerPull?.progress ?? 0 : 1 }
+    var drawerProgress: CGFloat { drawer == nil ? drawerRevealProgress : 1 }
+    var drawerRevealProgress: CGFloat {
+        drawerPull.map { nowPlayingDrawerEase($0.progress) } ?? (drawer == nil ? 0 : 1)
+    }
 
     func toggleDrawer(_ target: NowPlayingDrawer, reduceMotion: Bool) {
         withAnimation(.nowPlayingDrawer(reduceMotion: reduceMotion)) {
             setDrawer(drawer == target ? nil : target)
         }
     }
+}
+
+func nowPlayingDrawerEase(_ progress: Double) -> Double {
+    progress * progress * (3 - 2 * progress)
 }
 
 extension Animation {

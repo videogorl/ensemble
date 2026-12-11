@@ -3,7 +3,7 @@ import EnsembleCore
 import EnsembleDesignTokens
 import SwiftUI
 
-struct ControlsCard: View {
+struct ControlsCard: View, Animatable {
     let viewModel: NowPlayingViewModel
     var drawerProgress: CGFloat
     var onDismissDrawer: (() -> Void)?
@@ -19,6 +19,11 @@ struct ControlsCard: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
 
+    var animatableData: CGFloat {
+        get { drawerProgress }
+        set { drawerProgress = newValue }
+    }
+
     init(
         viewModel: NowPlayingViewModel,
         drawerProgress: CGFloat = 0,
@@ -33,30 +38,28 @@ struct ControlsCard: View {
 
     var body: some View {
         let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
+        let progress = min(max(drawerProgress, 0), 1)
+        let artworkProgress = min(progress / 0.8, 1)
         ZStack(alignment: .topLeading) {
             if reduceMotion {
                 heroArtwork(size: m.artwork, compactness: 0, x: direction * (m.column - m.artwork) / 2)
                     .offset(y: m.artworkTop)
-                    .opacity(1 - drawerProgress)
+                    .opacity(1 - artworkProgress)
                 heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
-                    .opacity(drawerProgress)
-                heroTitle.offset(y: m.artworkAreaHeight)
-                compactHeader
+                    .opacity(artworkProgress)
             } else {
                 let compactSize = NowPlayingMetrics.compactArtwork
-                let size = m.artwork + (compactSize - m.artwork) * drawerProgress
-                let artworkX = direction * (m.column - m.artwork) / 2 * (1 - drawerProgress)
+                let size = m.artwork + (compactSize - m.artwork) * artworkProgress
+                let artworkX = direction * (m.column - m.artwork) / 2 * (1 - artworkProgress)
 
-                heroArtwork(size: size, compactness: drawerProgress, x: artworkX)
-                    .offset(y: m.artworkTop * (1 - drawerProgress))
-                heroTitle
-                    .offset(
-                        x: direction * (compactSize + 12) * drawerProgress,
-                        y: m.artworkAreaHeight * (1 - drawerProgress)
-                    )
-                compactHeader
-                    .offset(x: -direction * (compactSize + 12) * (1 - drawerProgress))
+                heroArtwork(size: size, compactness: artworkProgress, x: artworkX)
+                    .offset(y: m.artworkTop * (1 - artworkProgress))
             }
+            heroTitle
+                .offset(y: m.artworkAreaHeight)
+                .opacity(max(0, 1 - progress / 0.3))
+            compactHeader
+                .opacity(max(0, (progress - 0.8) / 0.2))
         }
         .frame(width: m.column, height: m.heroHeight, alignment: .topLeading)
     }
@@ -65,17 +68,15 @@ struct ControlsCard: View {
         titleBlock
             .frame(height: m.titleRowHeight)
             .nowPlayingPresentationControls()
-            .opacity(1 - drawerProgress)
-            .allowsHitTesting(drawerProgress == 0)
+            .allowsHitTesting(drawerProgress <= 0)
             .accessibilityHidden(drawerProgress > 0)
     }
 
     private var compactHeader: some View {
         NowPlayingCompactHeader(viewModel: viewModel) { onDismissDrawer?() }
-            .opacity(drawerProgress)
             .nowPlayingPresentationControls()
-            .allowsHitTesting(onDismissDrawer != nil)
-            .accessibilityHidden(onDismissDrawer == nil)
+            .allowsHitTesting(onDismissDrawer != nil && drawerProgress >= 1)
+            .accessibilityHidden(onDismissDrawer == nil || drawerProgress < 1)
     }
 
     private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
@@ -101,12 +102,19 @@ struct ControlsCard: View {
                     artwork
                         .frame(width: size, height: size)
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .if(closed < 0.92 && !EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-                            view.elevation(playbackProjection.isPlaying ? .lifted(tint: artworkShadowColor) : .resting)
-                        }
                         .animation(
                             reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
-                        ) { $0.scaleEffect(scale) }
+                        ) { view in
+                            view
+                                .if(closed < 0.92 && !EnsembleDesign.Performance.prefersReducedVisualEffects) {
+                                    $0.elevation(
+                                        from: .resting,
+                                        to: .lifted(tint: artworkShadowColor),
+                                        progress: playbackProjection.isPlaying ? 1 : 0
+                                    )
+                                }
+                                .scaleEffect(scale)
+                        }
                         .scaleEffect(appearanceScale / scale)
                         .offset(
                             x: source.map { x + ($0.midX - target.midX - x) * closed } ?? x,

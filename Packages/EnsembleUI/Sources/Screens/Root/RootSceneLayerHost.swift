@@ -131,6 +131,15 @@ struct RootSceneLayerHost<Content: View>: View {
                 .onChange(of: isNowPlayingPresented, initial: true) {
                     if isNowPlayingPresented && !coverPresented && !isClosingCover { setCoverPresented(true) }
                 }
+                .background {
+                    if isClosingCover && coverPresented {
+                        TimelineView(.animation) { frame in
+                            Color.clear.onChange(of: frame.date) { setCoverPresented(false) }
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
                 #endif
             }
         }
@@ -230,7 +239,11 @@ struct RootSceneLayerHost<Content: View>: View {
     private func closeCover() {
         guard !isNowPlayingPresented else { return }
         isClosingCover = true
-        setCoverPresented(false)
+        if artworkHandoff.morphOwnsMiniPlayer {
+            artworkHandoff.morphOwnsMiniPlayer = false
+        } else {
+            setCoverPresented(false)
+        }
     }
 
     private func coverDidDismiss() {

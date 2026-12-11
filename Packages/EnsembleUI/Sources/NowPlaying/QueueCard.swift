@@ -15,7 +15,7 @@ struct QueueCard: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
-    @Environment(\.nowPlayingMetrics) private var metrics
+    private let contentInset: CGFloat
 
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
@@ -26,15 +26,16 @@ struct QueueCard: View {
     private let queueDisplayLimit = 50
     private static let historyIcon = "list.bullet.rectangle"
 
-    init(viewModel: NowPlayingViewModel) {
+    init(viewModel: NowPlayingViewModel, contentInset: CGFloat) {
         self.viewModel = viewModel
         self.playbackProjection = viewModel.playbackProjection
         self.queueProjection = viewModel.queueProjection
+        self.contentInset = contentInset
     }
 
     var body: some View {
         queueListView
-            .nowPlayingDrawerChips { chips }
+            .nowPlayingDrawerChips { chips.padding(.horizontal, contentInset) }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: viewModel)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .recentPlaylistTargetObservation(
@@ -89,7 +90,7 @@ struct QueueCard: View {
                         hiddenQueueItemCount: hiddenQueueItemCount,
                         history: queueProjection.playbackHistory,
                         showHistory: queueProjection.showHistory,
-                    topContentInset: metrics.chipRowHeight,
+                    rowContentInset: contentInset,
                         onItemTap: { _, absoluteIndex in
                             viewModel.playFromQueue(at: capturedCurrentIndex + 1 + absoluteIndex)
                         },
@@ -100,7 +101,6 @@ struct QueueCard: View {
                     onRemoveFromQueue: viewModel.removeUpcomingQueueItem,
                     swipeLayout: deps.settingsManager.trackSwipeLayout,
                     onDrawerDismiss: dismissDrawer,
-
                     playlistRemoval: { viewModel.playlistRemoval(for: $0, track: $1) },
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1
@@ -112,8 +112,7 @@ struct QueueCard: View {
                             )
                         }
                     )
-                .padding(.leading, -TrackListLayoutMetrics.queueHorizontalGutter)
-                .ignoresSafeArea(.container, edges: .top)
+                .nowPlayingDrawerScrollFade()
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator

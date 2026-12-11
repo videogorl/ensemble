@@ -18,7 +18,7 @@ struct NowPlayingCompactLayout: View {
                 artworkTopExtension: artworkTopExtension
             )
             NowPlayingControlsStack(viewModel: viewModel) {
-                hero(metrics: m)
+                hero(metrics: m, paneWidth: geometry.size.width)
             } bar: {
                 NowPlayingBar(viewModel: viewModel, supportsDrawerPull: true)
             }
@@ -38,10 +38,10 @@ struct NowPlayingCompactLayout: View {
         #endif
     }
 
-    private func hero(metrics: NowPlayingMetrics) -> some View {
+    private func hero(metrics: NowPlayingMetrics, paneWidth: CGFloat) -> some View {
         let drawer = viewModel.displayedDrawer
         let progress = viewModel.drawerProgress
-        let detailProgress = viewModel.drawerPull.map { CGFloat($0.progress) } ?? progress
+        let detailProgress = viewModel.drawerRevealProgress
         let drawerIsOpen = viewModel.drawer != nil && viewModel.drawerPull == nil
         let headerHeight = NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
         let drawerHeight = max(
@@ -50,13 +50,15 @@ struct NowPlayingCompactLayout: View {
 
         return ZStack(alignment: .top) {
             if let drawer {
+                let width = drawerWidth(drawer, column: metrics.column, paneWidth: paneWidth)
                 NowPlayingDetailPanel(
                     viewModel: viewModel,
                     drawer: drawer,
-                    isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode
+                    isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
+                    queueContentInset: max(0, (width - metrics.column) / 2)
                 )
                 .environment(\.nowPlayingDismissDrawer, dismissDrawer)
-                .frame(width: metrics.column, height: drawerHeight, alignment: .top)
+                .frame(width: width, height: drawerHeight, alignment: .top)
                 .offset(y: reduceMotion ? 0 : (1 - detailProgress) * drawerHeight)
                 .opacity(detailProgress)
                 .transition(reduceMotion ? .opacity : .offset(y: drawerHeight).combined(with: .opacity))
@@ -77,6 +79,13 @@ struct NowPlayingCompactLayout: View {
             .modifier(NowPlayingDismissDrag())
             #endif
         }
+    }
+
+    private func drawerWidth(_ drawer: NowPlayingDrawer, column: CGFloat, paneWidth: CGFloat) -> CGFloat {
+        #if os(iOS)
+        if drawer == .queue { return paneWidth }
+        #endif
+        return column
     }
 
     private func dismissDrawer() {

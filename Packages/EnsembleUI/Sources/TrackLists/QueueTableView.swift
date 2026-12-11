@@ -78,7 +78,7 @@ final class QueueItemCell: UITableViewCell {
         self.autoplayWidthConstraint = widthConstraint
         
         NSLayoutConstraint.activate([
-            artworkImageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
+            artworkImageView.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             artworkImageView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             artworkImageView.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension),
             artworkImageView.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension),
@@ -97,7 +97,9 @@ final class QueueItemCell: UITableViewCell {
             autoplayIndicator.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueGeneratedBadgeDimension),
             widthConstraint,
             
-            contextMenuButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
+            contextMenuButton.trailingAnchor.constraint(
+                equalTo: contentView.layoutMarginsGuide.trailingAnchor,
+                constant: -TrackListLayoutMetrics.rowTightAccessoryGap),
             contextMenuButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             contextMenuButton.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension),
             contextMenuButton.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.queueDragHandleDimension)
@@ -158,8 +160,8 @@ private final class QueueMoreItemsCell: UITableViewCell {
         contentView.addSubview(moreLabel)
 
         NSLayoutConstraint.activate([
-            moreLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
-            moreLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -TrackListLayoutMetrics.queueHorizontalGutter),
+            moreLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            moreLabel.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             moreLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor)
         ])
     }
@@ -182,7 +184,7 @@ public struct QueueTableView: UIViewRepresentable {
     let hiddenQueueItemCount: Int
     let history: [QueueItem]
     let showHistory: Bool
-    let topContentInset: CGFloat
+    let rowContentInset: CGFloat
     let onItemTap: (QueueItem, Int) -> Void
     let onHistoryTap: (QueueItem, Int) -> Void  // Called when tapping a history item (item, historyIndex)
     let interactionModel: TrackRowInteractionModel
@@ -199,7 +201,7 @@ public struct QueueTableView: UIViewRepresentable {
         hiddenQueueItemCount: Int,
         history: [QueueItem],
         showHistory: Bool,
-        topContentInset: CGFloat,
+        rowContentInset: CGFloat,
         onItemTap: @escaping (QueueItem, Int) -> Void,
         onHistoryTap: @escaping (QueueItem, Int) -> Void,
         interactionModel: TrackRowInteractionModel,
@@ -214,7 +216,7 @@ public struct QueueTableView: UIViewRepresentable {
         self.hiddenQueueItemCount = hiddenQueueItemCount
         self.history = history
         self.showHistory = showHistory
-        self.topContentInset = topContentInset
+        self.rowContentInset = rowContentInset
         self.onItemTap = onItemTap
         self.onHistoryTap = onHistoryTap
         self.interactionModel = interactionModel
@@ -235,12 +237,6 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.register(QueueItemCell.self, forCellReuseIdentifier: "QueueItemCell")
         tableView.register(QueueMoreItemsCell.self, forCellReuseIdentifier: "QueueMoreItemsCell")
         tableView.separatorStyle = .singleLine
-        tableView.separatorInset = UIEdgeInsets(
-            top: 0,
-            left: TrackListLayoutMetrics.queueHorizontalGutter,
-            bottom: 0,
-            right: TrackListLayoutMetrics.queueHorizontalGutter
-        )
         tableView.separatorColor = TrackListLayoutMetrics.nativeSeparatorColor
         tableView.backgroundColor = .clear
         tableView.isScrollEnabled = true // Table manages its own scrolling
@@ -249,9 +245,6 @@ public struct QueueTableView: UIViewRepresentable {
             context.coordinator, action: #selector(Coordinator.handleDrawerPan(_:))
         )
         tableView.contentInsetAdjustmentBehavior = .never
-        tableView.contentInset.top = topContentInset
-        tableView.verticalScrollIndicatorInsets.top = topContentInset
-        tableView.contentOffset.y = -topContentInset
         if #available(iOS 26.0, *) {
             tableView.topEdgeEffect.style = .soft
             tableView.bottomEdgeEffect.style = .soft
@@ -262,6 +255,12 @@ public struct QueueTableView: UIViewRepresentable {
     }
     
     public func updateUIView(_ tableView: UITableView, context: Context) {
+        let margins = NSDirectionalEdgeInsets(top: 0, leading: rowContentInset, bottom: 0, trailing: rowContentInset)
+        if tableView.directionalLayoutMargins.leading != rowContentInset {
+            tableView.directionalLayoutMargins = margins
+            tableView.separatorInset = UIEdgeInsets(top: 0, left: rowContentInset, bottom: 0, right: rowContentInset)
+            for cell in tableView.visibleCells { cell.contentView.directionalLayoutMargins = margins }
+        }
         // Rows are queue items, so duplicates of one track stay distinct. Added,
         // removed or moved rows reload the table.
         let dataChanged: Bool
@@ -492,11 +491,13 @@ public struct QueueTableView: UIViewRepresentable {
             }
             if case let .more(hiddenCount) = section.type {
                 let cell = tableView.dequeueReusableCell(withIdentifier: "QueueMoreItemsCell", for: indexPath) as! QueueMoreItemsCell
+                cell.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
                 cell.configure(hiddenCount: hiddenCount)
                 return cell
             }
 
             let cell = tableView.dequeueReusableCell(withIdentifier: "QueueItemCell", for: indexPath) as! QueueItemCell
+            cell.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
             configure(cell, at: indexPath)
             return cell
         }
@@ -540,10 +541,10 @@ public struct QueueTableView: UIViewRepresentable {
             
             NSLayoutConstraint.activate([
                 label.leadingAnchor.constraint(
-                    equalTo: headerView.leadingAnchor, constant: TrackListLayoutMetrics.queueHorizontalGutter),
+                    equalTo: headerView.leadingAnchor, constant: tableView.directionalLayoutMargins.leading),
                 label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
                 label.trailingAnchor.constraint(
-                    equalTo: headerView.trailingAnchor, constant: -TrackListLayoutMetrics.rowHorizontalPadding),
+                    equalTo: headerView.trailingAnchor, constant: -tableView.directionalLayoutMargins.trailing),
             ])
             
             return headerView
@@ -648,9 +649,73 @@ public struct QueueTableView: UIViewRepresentable {
                 return nil
             }
             
-            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak tableView] _ in
+            let preview: UIContextMenuContentPreviewProvider = { [weak self, weak tableView] in
+                guard let tableView, let content = self?.previewContent(for: item.id, in: tableView) else { return nil }
+                return self?.opaquePreview(for: content, title: item.track.title)
+            }
+            return UIContextMenuConfiguration(identifier: item.id as NSString, previewProvider: preview) {
+                [weak self, weak tableView] _ in
                 self?.contextMenu(forItemId: item.id) { tableView?.contextMenuInteraction }
             }
+        }
+
+        public func tableView(
+            _ tableView: UITableView,
+            previewForHighlightingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            contextMenuPreview(in: tableView, configuration: configuration)
+        }
+
+        public func tableView(
+            _ tableView: UITableView,
+            previewForDismissingContextMenuWithConfiguration configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            contextMenuPreview(in: tableView, configuration: configuration)
+        }
+
+        private func contextMenuPreview(
+            in tableView: UITableView, configuration: UIContextMenuConfiguration
+        ) -> UITargetedPreview? {
+            guard let id = configuration.identifier as? String,
+                let content = previewContent(for: id, in: tableView)
+            else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.visiblePath = UIBezierPath(roundedRect: previewBounds(for: content), cornerRadius: 14)
+            parameters.backgroundColor = .systemBackground
+            return UITargetedPreview(view: content, parameters: parameters)
+        }
+
+        private func previewContent(for id: String, in tableView: UITableView) -> UIView? {
+            guard let indexPath = tableView.indexPathsForVisibleRows?.first(where: { item(at: $0)?.id == id }) else {
+                return nil
+            }
+            return tableView.cellForRow(at: indexPath)?.contentView
+        }
+
+        private func previewBounds(for content: UIView) -> CGRect {
+            let inset = max(0, content.directionalLayoutMargins.leading - TrackListLayoutMetrics.rowHorizontalPadding)
+            return content.bounds.insetBy(dx: inset, dy: 1)
+        }
+
+        private func opaquePreview(for content: UIView, title: String) -> UIViewController? {
+            let bounds = previewBounds(for: content)
+            guard !bounds.isEmpty else { return nil }
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = true
+            let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { context in
+                let graphics = context.cgContext
+                graphics.setFillColor(UIColor.systemBackground.resolvedColor(with: content.traitCollection).cgColor)
+                graphics.fill(CGRect(origin: .zero, size: bounds.size))
+                graphics.translateBy(x: -bounds.minX, y: -bounds.minY)
+                content.layer.render(in: graphics)
+            }
+            let imageView = UIImageView(image: image)
+            imageView.isAccessibilityElement = true
+            imageView.accessibilityLabel = title
+            let controller = UIViewController()
+            controller.view = imageView
+            controller.preferredContentSize = bounds.size
+            return controller
         }
 
         /// Builds the menu for a row from the current queue, so it stays correct after local reorders.

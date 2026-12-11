@@ -19,7 +19,7 @@ struct NowPlayingWideLayout: View {
             let drawerWidth = max(0, available - m.controlsWidth)
             let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
             let progress = viewModel.drawerProgress
-            let detailProgress = viewModel.drawerPull.map { CGFloat($0.progress) } ?? progress
+            let detailProgress = viewModel.drawerRevealProgress
 
             HStack(spacing: 0) {
                 NowPlayingControlsStack(viewModel: viewModel) {
