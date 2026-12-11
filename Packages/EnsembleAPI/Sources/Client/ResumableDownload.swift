@@ -59,20 +59,20 @@ public enum ResumableDownload {
             rangedRequest.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
             rangedRequest.setValue(partial.etag, forHTTPHeaderField: "If-Range")
         }
-        var (bytes, response) = try await session.bytes(for: rangedRequest)
-        if (response as? HTTPURLResponse)?.statusCode == 416, offset > 0 {
-            bytes.task.cancel()
+        var transfer = try await Transfer.start(rangedRequest, session: session)
+        if transfer.response.statusCode == 416, offset > 0 {
+            transfer.task.cancel()
             try? FileManager.default.removeItem(at: partialURL)
             try? FileManager.default.removeItem(at: metadataURL)
             partial = nil
             offset = 0
             rangedRequest.setValue(nil, forHTTPHeaderField: "Range")
             rangedRequest.setValue(nil, forHTTPHeaderField: "If-Range")
-            (bytes, response) = try await session.bytes(for: rangedRequest)
+            transfer = try await Transfer.start(rangedRequest, session: session)
         }
-        let transferTask = bytes.task
+        let transferTask = transfer.task
         defer { transferTask.cancel() }
-        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        let response = transfer.response
         guard response.statusCode == 200 || response.statusCode == 206 else {
             throw PlexAPIError.httpError(statusCode: response.statusCode)
         }
@@ -105,24 +105,18 @@ public enum ResumableDownload {
         var received = offset
         do {
             try await withTaskCancellationHandler {
-                var buffer = Data()
                 var lastProgress = Date.distantPast
-                for try await byte in bytes {
+                for try await chunk in transfer.chunks {
                     try Task.checkCancellation()
-                    buffer.append(byte)
-                    if buffer.count >= 65_536 {
-                        try handle.write(contentsOf: buffer)
-                        received += Int64(buffer.count)
-                        buffer.removeAll(keepingCapacity: true)
-                        if Date().timeIntervalSince(lastProgress) >= 1 {
-                            await progress(received, length)
-                            lastProgress = Date()
-                        }
+                    try handle.write(contentsOf: chunk)
+                    received += Int64(chunk.count)
+                    transferTask.resume()
+                    if Date().timeIntervalSince(lastProgress) >= 1 {
+                        await progress(received, length)
+                        lastProgress = Date()
                     }
                 }
                 try Task.checkCancellation()
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
                 if length > 0, received != length {
                     EnsembleLogger.debug("Download transfer length mismatch received=\(received) expected=\(length)")
                     throw URLError(.networkConnectionLost)
@@ -143,6 +137,54 @@ public enum ResumableDownload {
                 try? FileManager.default.removeItem(at: metadataURL)
             }
             throw error
+        }
+    }
+
+    private final class Transfer: NSObject, URLSessionDataDelegate {
+        private let headers = AsyncThrowingStream<HTTPURLResponse, Error>.makeStream()
+        private let body = AsyncThrowingStream<Data, Error>.makeStream()
+
+        static func start(_ request: URLRequest, session: URLSession) async throws
+            -> (task: URLSessionDataTask, response: HTTPURLResponse, chunks: AsyncThrowingStream<Data, Error>)
+        {
+            let delegate = Transfer()
+            let task = session.dataTask(with: request)
+            task.delegate = delegate
+            return try await withTaskCancellationHandler {
+                task.resume()
+                var iterator = delegate.headers.stream.makeAsyncIterator()
+                guard let response = try await iterator.next() else {
+                    task.cancel()
+                    throw URLError(.badServerResponse)
+                }
+                return (task, response, delegate.body.stream)
+            } onCancel: {
+                task.cancel()
+            }
+        }
+
+        func urlSession(
+            _: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let http = response as? HTTPURLResponse else {
+                headers.continuation.finish(throwing: URLError(.badServerResponse))
+                completionHandler(.cancel)
+                return
+            }
+            headers.continuation.yield(http)
+            headers.continuation.finish()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            dataTask.suspend()
+            body.continuation.yield(data)
+        }
+
+        func urlSession(_: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            headers.continuation.finish(throwing: error)
+            body.continuation.finish(throwing: error)
         }
     }
 

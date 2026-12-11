@@ -37,7 +37,7 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
                 loadAndPlay: { source, track, generation, _ in
-                    loadedURL.set(source.fileURL)
+                    loadedURL.set(source.source.fileURL)
                     loadedTrackID.set(track.id)
                     loadedGeneration.set(generation)
                     return true

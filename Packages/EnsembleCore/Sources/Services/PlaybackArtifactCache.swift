@@ -59,6 +59,48 @@ final class PlaybackArtifactCache: @unchecked Sendable {
     let directory: URL
     let byteBudget: Int64
     private let fileManager: FileManager
+
+    struct Index: Sendable {
+        private struct Key: Hashable {
+            let identity: String
+            let fingerprint: String
+            let quality: String
+            let direct: Bool
+        }
+
+        private var entries: [Key: PlaybackArtifactManifest] = [:]
+
+        mutating func insert(_ manifest: PlaybackArtifactManifest) {
+            let key = manifest.key
+            guard key.isCompleteTrack, manifest.isServable else { return }
+            let lookup = Key(
+                identity: key.trackIdentity, fingerprint: key.sourceFingerprint,
+                quality: key.requestedQuality, direct: key.delivery == .direct)
+            if let previous = entries[lookup], previous.lastAccessedAt > manifest.lastAccessedAt { return }
+            entries[lookup] = manifest
+        }
+
+        func match(_ identity: String, _ fingerprint: String, _ quality: String, _ requireDirect: Bool)
+            -> PlaybackArtifactManifest?
+        {
+            let direct = entries[Key(identity: identity, fingerprint: fingerprint, quality: quality, direct: true)]
+            guard !requireDirect,
+                let transcode = entries[
+                    Key(identity: identity, fingerprint: fingerprint, quality: quality, direct: false)]
+            else { return direct }
+            if let direct, direct.lastAccessedAt > transcode.lastAccessedAt { return direct }
+            return transcode
+        }
+
+        func match(_ track: Track, quality: StreamingQuality) -> PlaybackArtifactManifest? {
+            guard !entries.isEmpty else { return nil }
+            return match(
+                track.playbackIdentity, PlaybackArtifactKey.sourceFingerprint(for: track),
+                quality.rawValue, quality == .original)
+        }
+    }
+
+    private var index: Index?
     private var cachedManifests: [String: PlaybackArtifactManifest]?
 
     init(
@@ -94,6 +136,31 @@ final class PlaybackArtifactCache: @unchecked Sendable {
         try? FileManager.default.removeItem(at: url)
     }
 
+    func snapshot() -> Index {
+        Self.fileLock.withLock { indexLocked() }
+    }
+
+    private func indexLocked() -> Index {
+        if let index { return index }
+        guard let manifests = loadValidManifestsLocked() else { return Index() }
+        var result = Index()
+        for manifest in manifests { result.insert(manifest) }
+        index = result
+        return result
+    }
+
+    private func validatedMatchLocked(
+        _ identity: String, _ fingerprint: String, _ quality: String, _ requireDirect: Bool
+    ) -> PlaybackArtifactManifest? {
+        guard let match = indexLocked().match(identity, fingerprint, quality, requireDirect) else { return nil }
+        let fileURL = directory.appendingPathComponent(match.fileName)
+        guard (try? fileSize(at: fileURL)) == match.byteCount else {
+            removeArtifactLocked(fileURL: fileURL)
+            return nil
+        }
+        return match
+    }
+
     func completedArtifact(
         trackIdentity: String,
         sourceFingerprint: String,
@@ -102,28 +169,11 @@ final class PlaybackArtifactCache: @unchecked Sendable {
     ) -> URL? {
         Self.fileLock.lock()
         defer { Self.fileLock.unlock() }
-        guard let manifests = loadValidManifestsLocked() else { return nil }
-
-        guard var match = manifests
-            .filter({ manifest in
-                manifest.key.trackIdentity == trackIdentity
-                    && manifest.key.sourceFingerprint == sourceFingerprint
-                    && manifest.key.requestedQuality == requestedQuality
-                    && manifest.key.isCompleteTrack
-                    && (!requireDirect || manifest.key.delivery == .direct)
-                    && manifest.isServable
-            })
-            .max(by: { $0.lastAccessedAt < $1.lastAccessedAt })
+        guard var match = validatedMatchLocked(trackIdentity, sourceFingerprint, requestedQuality, requireDirect)
         else { return nil }
-
-        let fileURL = directory.appendingPathComponent(match.fileName)
-        guard (try? fileSize(at: fileURL)) == match.byteCount else {
-            removeArtifactLocked(fileURL: fileURL)
-            return nil
-        }
         match.lastAccessedAt = Date()
         try? writeManifestLocked(match)
-        return fileURL
+        return directory.appendingPathComponent(match.fileName)
     }
 
     func hasCompletedArtifact(
@@ -134,20 +184,7 @@ final class PlaybackArtifactCache: @unchecked Sendable {
     ) -> Bool {
         Self.fileLock.lock()
         defer { Self.fileLock.unlock() }
-        guard let match = loadValidManifestsLocked()?.first(where: { manifest in
-            manifest.key.trackIdentity == trackIdentity
-                && manifest.key.sourceFingerprint == sourceFingerprint
-                && manifest.key.requestedQuality == requestedQuality
-                && manifest.key.isCompleteTrack
-                && (!requireDirect || manifest.key.delivery == .direct)
-                && manifest.isServable
-        }) else { return false }
-        let fileURL = directory.appendingPathComponent(match.fileName)
-        guard (try? fileSize(at: fileURL)) == match.byteCount else {
-            removeArtifactLocked(fileURL: fileURL)
-            return false
-        }
-        return true
+        return validatedMatchLocked(trackIdentity, sourceFingerprint, requestedQuality, requireDirect) != nil
     }
 
     @discardableResult
@@ -272,7 +309,13 @@ final class PlaybackArtifactCache: @unchecked Sendable {
     private func writeManifestLocked(_ manifest: PlaybackArtifactManifest) throws {
         let data = try JSONEncoder().encode(manifest)
         try data.write(to: manifestURL(forFileName: manifest.fileName), options: .atomic)
+        if let previous = cachedManifests?[manifest.fileName],
+            previous.key != manifest.key || previous.isServable != manifest.isServable
+        {
+            index = nil
+        }
         cachedManifests?[manifest.fileName] = manifest
+        index?.insert(manifest)
     }
 
     private func manifestURL(forFileName fileName: String) -> URL {
@@ -282,7 +325,7 @@ final class PlaybackArtifactCache: @unchecked Sendable {
     private func removeArtifactLocked(fileURL: URL) {
         try? fileManager.removeItem(at: fileURL)
         try? fileManager.removeItem(at: manifestURL(forFileName: fileURL.lastPathComponent))
-        cachedManifests?.removeValue(forKey: fileURL.lastPathComponent)
+        if cachedManifests?.removeValue(forKey: fileURL.lastPathComponent) != nil { index = nil }
     }
 
     private func ensureDirectory() throws {

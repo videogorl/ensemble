@@ -8,6 +8,8 @@ public final class HubOrderManager {
     public static let yourStatsID = "local.yourWeek"
 
     private let userDefaults: UserDefaults
+    private let lock = NSRecursiveLock()
+    private var orders: [String: [String]?] = [:]
     
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
@@ -26,31 +28,37 @@ public final class HubOrderManager {
     public func saveOrder(_ hubIds: [String], for sourceKey: String) {
         let key = orderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Save order key=\(key) count=\(hubIds.count)")
-        userDefaults.set(hubIds, forKey: key)
+        store(hubIds, forKey: key)
     }
 
     /// Save the default (server) order for a specific source
     public func saveDefaultOrder(_ hubIds: [String], for sourceKey: String) {
         let key = defaultOrderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Save default order key=\(key) count=\(hubIds.count)")
-        userDefaults.set(hubIds, forKey: key)
+        store(hubIds, forKey: key)
     }
     
     /// Load the saved order for a specific source
     public func loadOrder(for sourceKey: String) -> [String]? {
-        let key = orderKey(for: sourceKey)
-        let order = userDefaults.array(forKey: key) as? [String]
-        EnsembleLogger.debug("[HubOrder] Load order key=\(key) count=\(order?.count ?? 0)")
-        return order
+        load(orderKey(for: sourceKey))
     }
 
-    private func loadDefaultOrder(for sourceKey: String) -> [String]? {
-        let key = defaultOrderKey(for: sourceKey)
-        let order = userDefaults.array(forKey: key) as? [String]
-        EnsembleLogger.debug("[HubOrder] Load default order key=\(key) count=\(order?.count ?? 0)")
-        return order
+    private func load(_ key: String) -> [String]? {
+        lock.withLock {
+            if let cached = orders[key] { return cached }
+            let order = userDefaults.stringArray(forKey: key)
+            orders.updateValue(order, forKey: key)
+            return order
+        }
     }
-    
+
+    private func store(_ order: [String]?, forKey key: String) {
+        lock.withLock {
+            orders.updateValue(order, forKey: key)
+            userDefaults.set(order, forKey: key)
+        }
+    }
+
     /// Apply saved order to fetched hubs
     /// - Returns: Hubs reordered according to saved order, with any new hubs appended at the end
     public func applyOrder(to hubs: [Hub], for sourceKey: String) -> [Hub] {
@@ -105,7 +113,7 @@ public final class HubOrderManager {
     /// Apply the default (server) order to the current hubs
     /// - Returns: Hubs reordered according to the stored default order
     public func applyDefaultOrder(to hubs: [Hub], for sourceKey: String) -> [Hub] {
-        guard let defaultOrder = loadDefaultOrder(for: sourceKey) else {
+        guard let defaultOrder = load(defaultOrderKey(for: sourceKey)) else {
             return hubs
         }
 
@@ -158,6 +166,6 @@ public final class HubOrderManager {
     public func resetOrder(for sourceKey: String) {
         let key = orderKey(for: sourceKey)
         EnsembleLogger.debug("[HubOrder] Reset order key=\(key)")
-        userDefaults.removeObject(forKey: key)
+        store(nil, forKey: key)
     }
 }

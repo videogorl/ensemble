@@ -8,9 +8,8 @@ struct DirectDownloadBusy: Error {}
 /// Owns stream-decision, resolution-task, and prepared-stream state so
 /// PlaybackService can delegate transport concerns without owning Plex endpoint details.
 final class PlaybackTransportCoordinator {
-    /// How long a seek on an original waits for its download before taking an offset transcode.
-    /// Thirty seconds, like the stream recovery window: a 50 MB WAV takes about 14 s on the iPhone SE over Wi-Fi.
-    var seekWaitLimit: TimeInterval = 30
+    var seekWaitLimit: TimeInterval = 1.5
+
     struct Dependencies {
         let networkState: @Sendable () async -> NetworkState
         let preparedLocalPlaybackURL: @Sendable (String) -> URL
@@ -504,7 +503,9 @@ final class PlaybackTransportCoordinator {
     /// The download's verified file, or nil when it is still running after `limit` seconds. The download
     /// itself is left running either way.
     private func finishedFile(of download: StreamingAudioPipeline, within limit: TimeInterval) async throws -> URL? {
-        try await withThrowingTaskGroup(of: URL?.self) { group in
+        let limit = download.seekWaitBudget(limit: limit)
+        guard limit > 0 else { return nil }
+        return try await withThrowingTaskGroup(of: URL?.self) { group in
             group.addTask { try await download.downloadedFile() }
             group.addTask {
                 try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))

@@ -93,52 +93,54 @@ public final class TrackAvailabilityResolver {
 
     // MARK: - Resolve
 
-    /// Determine the current availability of a track.
-    /// - Parameter track: The track to check. Must have `sourceCompositeKey` set.
-    public func availability(for track: Track) -> TrackAvailability {
-        guard track.isLibraryAvailable else {
-            return .unavailableLibraryNotSynced
-        }
+    @MainActor
+    final class QueueSnapshot {
+        private var streamingBySource: [String?: TrackAvailability] = [:]
+        lazy var quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        lazy var artifacts = PlaybackArtifactCache.shared.snapshot()
 
-        let quality = StreamingQuality(
-            rawValue: AudioQualityPreference.storedStreamingQuality()
-        ) ?? .high
-        let hasLocalMedia = track.isDownloaded || artifactCache.hasCompletedArtifact(
+        func streaming(for track: Track, resolver: TrackAvailabilityResolver) -> TrackAvailability {
+            let source = track.sourceCompositeKey
+            if let value = streamingBySource[source] { return value }
+            let value = resolver.streamingAvailability(for: track)
+            streamingBySource[source] = value
+            return value
+        }
+    }
+
+    @TaskLocal static var queueSnapshot: QueueSnapshot?
+
+    public func availability(for track: Track) -> TrackAvailability {
+        guard track.isLibraryAvailable else { return .unavailableLibraryNotSynced }
+        let snapshot = Self.queueSnapshot
+        let streaming = snapshot?.streaming(for: track, resolver: self) ?? streamingAvailability(for: track)
+        guard streaming != .available else { return .available }
+        let local: TrackAvailability = streaming == .unavailableNetworkOffline ? .availableDownloadedOnly : .available
+        if track.isDownloaded { return local }
+        if let snapshot {
+            return snapshot.artifacts.match(track, quality: snapshot.quality) != nil ? local : streaming
+        }
+        let quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        return artifactCache.hasCompletedArtifact(
             trackIdentity: track.playbackIdentity,
             sourceFingerprint: PlaybackArtifactKey.sourceFingerprint(for: track),
             requestedQuality: quality.rawValue,
             requireDirect: quality == .original
-        )
+        ) ? local : streaming
+    }
 
-        if hasLocalMedia {
-            if networkMonitor.isConnected {
-                return .available
-            } else {
-                return .availableDownloadedOnly
-            }
-        }
-
-        // Not downloaded — check device connectivity first
-        guard networkMonitor.isConnected else {
-            return .unavailableNetworkOffline
-        }
-
-        if !track.isAppleMusic,
-           case .online(.cellular) = networkMonitor.networkState,
-           !AudioQualityPreference.storedAllowStreamingOnCellular()
+    private func streamingAvailability(for track: Track) -> TrackAvailability {
+        guard networkMonitor.isConnected else { return .unavailableNetworkOffline }
+        if case .online(.cellular) = networkMonitor.networkState, !track.isAppleMusic,
+            !AudioQualityPreference.storedAllowStreamingOnCellular()
         {
             return .unavailableCellularStreamingDisabled
         }
-
-        // Device is online — check per-server health
-        let serverKey = extractServerKey(from: track.sourceCompositeKey)
-        if let serverKey,
-           serverHealthChecker.serverStates[serverKey] == .offline
+        if let serverKey = extractServerKey(from: track.sourceCompositeKey),
+            serverHealthChecker.serverStates[serverKey] == .offline
         {
-            let reason = serverHealthChecker.serverFailureReasons[serverKey] ?? .offline
-            return .unavailableServerOffline(reason: reason)
+            return .unavailableServerOffline(reason: serverHealthChecker.serverFailureReasons[serverKey] ?? .offline)
         }
-
         return .available
     }
 

@@ -1801,7 +1801,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             isDescriptionExpanded ? "expanded" : "collapsed",
             headerArtworkLoadKey,
             resolvedHeaderBlurCacheKey ?? "",
-            artworkImage == nil ? "placeholder" : "artwork",
+            artworkImage.map { String(describing: ObjectIdentifier($0)) } ?? "placeholder",
             playableTracks.isEmpty ? "disabled" : "enabled"
         ].joined(separator: "|")
     }

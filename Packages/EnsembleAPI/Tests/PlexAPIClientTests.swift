@@ -412,6 +412,48 @@ final class PlexAPIClientTests: XCTestCase {
 
     /// A forced transcode turns off PMS's direct streaming, so a compatible original cannot come
     /// back as its own bytes ("copy" or a direct part), at offset zero or from a seek offset.
+    func testOriginalReusesOnlyMatchingPartMetadata() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = PlexAPIClient(
+            connection: PlexServerConnection(
+                url: "https://example.com", token: "test", identifier: "server", name: "Server"),
+            keychain: TestKeychain(), urlSession: session
+        )
+        let part = "/library/parts/1/123/file.flac"
+        var paths: [String] = []
+        PlexAPIClientURLProtocol.install { request in
+            paths.append(request.url?.path ?? "")
+            if request.url?.path == "/library/metadata/42" {
+                return (
+                    200,
+                    Data(
+                        #"{"MediaContainer":{"Metadata":[{"ratingKey":"42","key":"/library/metadata/42","title":"Song","Media":[{"audioCodec":"flac","container":"flac","Part":[{"key":"\#(part)"}]}]}]}}"#
+                            .utf8)
+                )
+            }
+            return (
+                200, Data(#"{"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"decision":"transcode"}]}]}]}}"#.utf8)
+            )
+        }
+        for key in [part, part, "/library/parts/1/456/file.flac"] {
+            let decision = try await client.makeStreamDecision(
+                ratingKey: "42", trackStreamKey: key, quality: .original, metadataDurationSeconds: 123
+            )
+            switch decision {
+            case let .directStream(actual):
+                XCTAssertEqual(actual, part)
+                XCTAssertEqual(key, part)
+            case .progressiveTranscode:
+                XCTAssertNotEqual(key, part)
+            }
+        }
+        XCTAssertEqual(
+            paths, ["/library/metadata/42", "/library/metadata/42", "/music/:/transcode/universal/decision"])
+    }
+
     func testForcedTranscodeDecisionNeverReturnsTheOriginal() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
