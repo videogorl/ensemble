@@ -120,7 +120,18 @@ public struct ArtworkIdentity: Sendable, Codable, Equatable {
     }
 }
 
+public struct LocalArtworkMatch: Sendable {
+    public let url: URL
+    public let satisfiesRequest: Bool
+
+    public init(url: URL, satisfiesRequest: Bool) {
+        self.url = url
+        self.satisfiesRequest = satisfiesRequest
+    }
+}
+
 public protocol ArtworkDownloadManagerProtocol: Sendable {
+    func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch?
     func getLocalArtworkPath(ratingKey: String, type: ArtworkType, sourceCompositeKey: String?, sourcePath: String?, dateModifiedSeconds: Int?) async throws -> String?
     func getStaleLocalArtworkPath(ratingKey: String, type: ArtworkType, sourceCompositeKey: String?) async throws -> String?
     func localArtworkExists(
@@ -144,6 +155,30 @@ public protocol ArtworkDownloadManagerProtocol: Sendable {
 }
 
 public extension ArtworkDownloadManagerProtocol {
+    func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch? {
+        let current = try? await getLocalArtworkPath(
+            ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: identity.sourceCompositeKey,
+            sourcePath: identity.sourcePath, dateModifiedSeconds: identity.dateModifiedSeconds
+        )
+        let path: String
+        if let current {
+            path = current
+        } else if allowStale,
+            let stale = try? await getStaleLocalArtworkPath(
+                ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: identity.sourceCompositeKey
+            )
+        {
+            path = stale
+        } else {
+            return nil
+        }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard let dimension = ArtworkFileInspector.minimumDimension(at: url) else { return nil }
+        return LocalArtworkMatch(
+            url: url, satisfiesRequest: current != nil && dimension >= (identity.requestedPixelDimension ?? 0)
+        )
+    }
+
     func hasArtwork(forSourceCompositeKey sourceCompositeKey: String) throws -> Bool { true }
 
     func localArtworkExists(for album: CDAlbum, minimumPixelDimension: Int? = nil) async -> Bool {
@@ -236,17 +271,18 @@ public enum ArtworkFileInspector {
 
     /// Returns true when the file exists and, when requested, meets a minimum width or height.
     public static func fileExists(at url: URL, minimumPixelDimension: Int? = nil) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-            return false
-        }
+        guard let dimension = minimumDimension(at: url) else { return false }
+        return dimension >= (minimumPixelDimension ?? 0)
+    }
 
-        let width = properties[kCGImagePropertyPixelWidth] as? Int ?? 0
-        let height = properties[kCGImagePropertyPixelHeight] as? Int ?? 0
-        guard width > 0, height > 0 else { return false }
-        guard let minimumPixelDimension, minimumPixelDimension > 0 else { return true }
-        return min(width, height) >= minimumPixelDimension
+    fileprivate static func minimumDimension(at url: URL) -> Int? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int,
+            let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width > 0, height > 0
+        else { return nil }
+        return min(width, height)
     }
 }
 
@@ -398,32 +434,38 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
         dateModifiedSeconds: Int?,
         minimumPixelDimension: Int?
     ) async -> Bool {
-        guard let localPath = try? await getLocalArtworkPath(
-            ratingKey: ratingKey,
-            type: type,
-            sourceCompositeKey: sourceCompositeKey,
-            sourcePath: sourcePath,
-            dateModifiedSeconds: dateModifiedSeconds
-        ) else {
-            return false
-        }
+        let identity = ArtworkIdentity(
+            ratingKey: ratingKey, type: type, sourcePath: sourcePath, dateModifiedSeconds: dateModifiedSeconds,
+            requestedPixelDimension: minimumPixelDimension, sourceCompositeKey: sourceCompositeKey
+        )
+        return await localArtwork(for: identity, allowStale: false)?.satisfiesRequest == true
+    }
 
-        if ArtworkFileInspector.fileExists(
-            atPath: localPath,
-            minimumPixelDimension: minimumPixelDimension
-        ) {
-            return true
+    public func localArtwork(for identity: ArtworkIdentity, allowStale: Bool) async -> LocalArtworkMatch? {
+        guard let sourceKey = identity.sourceCompositeKey else { return nil }
+        let url = Self.artworkFileURL(
+            ratingKey: identity.ratingKey, type: identity.type,
+            sourceCompositeKey: sourceKey, in: storageDirectory
+        )
+        return Self.withFileLock {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            guard let dimension = ArtworkFileInspector.minimumDimension(at: url) else {
+                Self.deleteArtworkAndIdentity(at: url)
+                return nil
+            }
+            let stored = Self.readIdentity(for: url)
+            if let stored {
+                guard stored.ratingKey == identity.ratingKey, stored.type == identity.type,
+                    stored.matches(sourceCompositeKey: sourceKey)
+                else { return nil }
+            }
+            let current = stored?.matchesAsset(identity) ?? true
+            guard current || allowStale else { return nil }
+            let sufficient =
+                dimension >= (identity.requestedPixelDimension ?? 0)
+                || stored?.satisfiesAttemptedPixelDimension(identity.requestedPixelDimension) == true
+            return LocalArtworkMatch(url: url, satisfiesRequest: current && sufficient)
         }
-
-        let localURL = URL(fileURLWithPath: localPath)
-        guard let storedIdentity = Self.readIdentity(for: localURL),
-              storedIdentity.matches(
-                sourcePath: sourcePath,
-                dateModifiedSeconds: dateModifiedSeconds
-              ) else {
-            return false
-        }
-        return storedIdentity.satisfiesAttemptedPixelDimension(minimumPixelDimension)
     }
 
     // MARK: - Private Download Methods

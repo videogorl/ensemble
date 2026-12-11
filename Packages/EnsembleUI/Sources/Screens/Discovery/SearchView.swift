@@ -922,7 +922,18 @@ public struct SearchView: View {
 
     // MARK: - Search Results View
 
+    @ViewBuilder
     private var searchResultsView: some View {
+        if resultSection == .songs {
+            songsResultsSection
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundScrollActivity()
+        } else {
+            mixedOrExpandedResults
+        }
+    }
+
+    private var mixedOrExpandedResults: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.sectionSpacing) {
                 ForEach(resultSection.map { [$0] } ?? viewModel.orderedSections, id: \.self) { section in
@@ -1006,18 +1017,15 @@ public struct SearchView: View {
 
         case .songs:
             if !viewModel.trackResults.isEmpty {
-                #if os(iOS)
-                    songsResultsSection
-                #else
-                    songsResultsSection
-                #endif
+                songsResultsSection
             }
         }
     }
 
     private var songsResultsSection: some View {
         let tracks = limitedTrackResults
-        let height: CGFloat = tracks.isEmpty ? 0 : CGFloat(tracks.count) * TrackListLayoutMetrics.defaultRowHeight
+        let expanded = resultSection == .songs
+        let height: CGFloat? = expanded ? nil : CGFloat(tracks.count) * TrackListLayoutMetrics.defaultRowHeight
 
         return VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.md) {
             if resultSection == nil {
@@ -1030,11 +1038,10 @@ public struct SearchView: View {
                 .padding(.horizontal)
             }
 
-            // Sized to its rows inside the results scroll view.
             TrackListHost(
                 tracks: tracks,
                 configuration: NativeTrackListConfiguration(
-                    managesOwnScrolling: false,
+                    managesOwnScrolling: expanded,
                     currentTrackId: currentTrackId,
                     availabilityGeneration: availabilityGeneration,
                     activeDownloadTrackIdentities: activeDownloadTrackIdentities,
@@ -1153,9 +1160,9 @@ public struct SearchView: View {
                 .padding(.horizontal)
             }
 
-            VStack(spacing: EnsembleDesign.Spacing.none) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    content(item)
+            LazyVStack(spacing: EnsembleDesign.Spacing.none) {
+                ForEach(items.indices, id: \.self) { index in
+                    content(items[index])
 
                     if index < items.count - 1 {
                         Divider()

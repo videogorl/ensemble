@@ -605,6 +605,31 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         return mutation
     }
 
+    func testBackgroundPlaylistReadKeepsDuplicateMembershipsAroundUnavailableTrack() async throws {
+        let stack = CoreDataStack.inMemory()
+        let playlist = makePlaylist()
+        let track = makeTrack(id: "repeat")
+        let row = makeCachedPlaylist(
+            playlist, tracks: [track, makeTrack(id: "missing"), makeTrack(id: "last")],
+            includesPlaylistItemIDs: true, context: stack.viewContext
+        )
+        let memberships = row.playlistItemsArray
+        memberships[1].trackRatingKey = "missing"
+        memberships[1].track = nil
+        memberships[2].track = memberships[0].track
+        try stack.viewContext.save()
+        let sync = makeSyncCoordinator()
+        let model = PlaylistDetailViewModel(
+            playlist: playlist, playlistRepository: PlaylistRepository(coreDataStack: stack),
+            syncCoordinator: sync, mutationCoordinator: makeMutationCoordinator(syncCoordinator: sync)
+        )
+        await model.loadTracks()
+        XCTAssertEqual(model.tracks.map(\.id), ["repeat", "missing", "repeat"])
+        XCTAssertEqual(model.tracks.map(\.isLibraryAvailable), [true, false, true])
+        XCTAssertTrue(model.hasUnavailableTracks)
+        XCTAssertEqual(Set(model.filteredRowIDs ?? []).count, 3)
+    }
+
     func testDeletePlaylistSuccessReturnsTrue() async {
         let provider = makeRecordingPlaylistProvider()
         let syncCoordinator = makeSyncCoordinator(providers: [provider])
@@ -761,7 +786,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.displayPlaylists.count, count)
     }
 
-    func testPlaylistViewModelPersistentSeedFiltersAuthoritativeAppleButPreservesUnresolvedPlex() {
+    func testPlaylistViewModelPersistentSeedFiltersAuthoritativeAppleButPreservesUnresolvedPlex() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()
         let syncCoordinator = makeSyncCoordinator()
         let coreDataStack = CoreDataStack.inMemory()
@@ -786,6 +811,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         _ = makeCachedPlaylist(applePlaylist, tracks: [], context: coreDataStack.viewContext)
         _ = makeCachedPlaylist(plexPlaylist, tracks: [], context: coreDataStack.viewContext)
 
+        try coreDataStack.viewContext.save()
         let unfilteredViewModel = PlaylistViewModel(
             playlistRepository: playlistRepository,
             syncCoordinator: syncCoordinator,
@@ -795,6 +821,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
 
         unfilteredViewModel.start()
+        await unfilteredViewModel.loadPlaylistsIfNeeded()
         XCTAssertEqual(unfilteredViewModel.playlists.map(\.id).sorted(), ["apple", "plex"])
 
         let viewModel = PlaylistViewModel(
@@ -807,6 +834,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
 
         viewModel.start()
+        await viewModel.loadPlaylistsIfNeeded()
 
         XCTAssertFalse(accountManager.sourceConfigurationSnapshot.isAuthoritative)
         XCTAssertEqual(accountManager.sourceConfigurationSnapshot.authoritativeSourceTypes, [.appleMusic])
@@ -1736,7 +1764,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertFalse(secondViewModel.isShowingStaleSnapshot)
     }
 
-    func testPlaylistViewModelSeedsInitialInstanceFromPersistentCache() {
+    func testPlaylistViewModelSeedsInitialInstanceFromPersistentCache() async throws {
         PlaylistViewModel.resetLastGoodSnapshotForTesting()
         let syncCoordinator = makeSyncCoordinator()
         let coreDataStack = CoreDataStack.inMemory()
@@ -1744,6 +1772,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         let playlist = makePlaylist(id: "playlist-a", title: "Road")
         _ = makeCachedPlaylist(playlist, tracks: [], context: coreDataStack.viewContext)
 
+        try coreDataStack.viewContext.save()
         let viewModel = PlaylistViewModel(
             playlistRepository: playlistRepository,
             syncCoordinator: syncCoordinator,
@@ -1752,6 +1781,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
 
         viewModel.start()
+        await viewModel.loadPlaylistsIfNeeded()
 
         XCTAssertEqual(viewModel.playlists.map(\.id), ["playlist-a"])
         XCTAssertEqual(viewModel.displayPlaylists.map(\.primaryPlaylist.id), ["playlist-a"])
@@ -1830,18 +1860,20 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertTrue(secondViewModel.filteredTracks.isEmpty)
     }
 
-    func testFavoritesViewModelSeedsInitialInstanceFromPersistentCache() {
+    func testFavoritesViewModelSeedsInitialInstanceFromPersistentCache() async throws {
         FavoritesViewModel.resetLastGoodSnapshotForTesting()
         let coreDataStack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: coreDataStack)
         _ = makeCachedFavoriteTrack(id: "track-a", title: "Favorite A", context: coreDataStack.viewContext)
 
+        try coreDataStack.viewContext.save()
         let viewModel = FavoritesViewModel(
             libraryRepository: libraryRepository,
             accountManager: AccountManager(keychain: TestKeychain())
         )
 
         viewModel.start()
+        await waitUntil { viewModel.hasLoadedTracks }
 
         XCTAssertEqual(viewModel.tracks.map(\.id), ["track-a"])
         XCTAssertEqual(viewModel.filteredTracks.map(\.id), ["track-a"])
@@ -1879,6 +1911,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         )
         hiddenMediaStore.setHidden(true, identity: hiddenIdentity)
 
+        try coreDataStack.viewContext.save()
         let viewModel = FavoritesViewModel(
             libraryRepository: libraryRepository,
             accountManager: AccountManager(keychain: TestKeychain()),
@@ -1886,6 +1919,7 @@ final class PlaylistDetailViewModelTests: XCTestCase {
             hiddenMediaStore: hiddenMediaStore
         )
         viewModel.start()
+        await waitUntil { viewModel.hasLoadedTracks }
 
         XCTAssertEqual(viewModel.tracks.map(\.id), [visibleTrack.ratingKey])
 
