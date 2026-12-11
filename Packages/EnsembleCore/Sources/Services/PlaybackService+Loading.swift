@@ -371,7 +371,7 @@ extension PlaybackService {
                 await MainActor.run { removeCachedPlayerItem(for: trackIdentity) }
                 transportCoordinator.evict(trackId: trackIdentity, includeDecision: true, cancelTask: true)
                 do {
-                    try await syncCoordinator.refreshConnection()
+                    try await transportCoordinator.refreshConnection(for: request.track)
                 } catch {
                     guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error) else {
                         endTrackTransitionBackgroundTask(for: requestGeneration)
@@ -529,13 +529,14 @@ extension PlaybackService {
 
         if forceConnectionRefresh, track.localFilePath == nil {
             do {
-                try await syncCoordinator.refreshConnection()
+                try await transportCoordinator.refreshConnection(for: track)
             } catch {
+                guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error) else { return }
                 EnsembleLogger.debug("⚠️ Failed to refresh connection before retry (\(reason)): \(error.localizedDescription)")
             }
         }
 
-        guard currentRetryBinding == binding else { return }
+        guard !Task.isCancelled, currentRetryBinding == binding else { return }
         await playCurrentQueueItem(
             forcingFreshItem: true,
             seekTo: recoveryTime,
@@ -583,7 +584,7 @@ extension PlaybackService {
         // Force a connection refresh to find a working endpoint
         transportCoordinator.evict(trackId: track.playbackIdentity, includeDecision: true, cancelTask: true)
         do {
-            try await syncCoordinator.refreshConnection()
+            try await transportCoordinator.refreshConnection(for: track)
         } catch {
             guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error),
                   generation == sessionGeneration else { return }

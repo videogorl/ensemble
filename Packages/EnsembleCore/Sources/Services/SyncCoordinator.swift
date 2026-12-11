@@ -1654,10 +1654,6 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Perform appropriate sync on app startup based on staleness
-    /// - If last full sync > 24 hours: full sync
-    /// - If last sync > 1 hour: incremental sync
-    /// - Otherwise: skip (data is fresh enough)
     public func performStartupSync() async {
         if hasPendingBackgroundRefresh {
             EnsembleLogger.info("Resuming background refresh handoff on launch")
@@ -1665,9 +1661,7 @@ public final class SyncCoordinator {
             lastStartupSyncCompletion = Date()
             return
         }
-        await invalidatePlexReconciliationCursors()
-        let registrations = configuredSourceProviderRegistrations
-        await performStartupSync(registrations: registrations)
+        await performStartupSync(registrations: configuredSourceProviderRegistrations)
     }
 
     private func invalidatePlexReconciliationCursors() async {
@@ -1769,30 +1763,9 @@ public final class SyncCoordinator {
         return serverHealthChecker.getServerFailureReason(accountId: identity.accountId, serverId: identity.serverId)?.userMessage
     }
 
-    /// Proactively refreshes Plex server connections across configured accounts.
-    /// Playback retry paths use this to recover from transient connection failures.
-    public func refreshConnection(forServerKey serverKey: String? = nil) async throws {
-        if let serverKey {
-            let key = serverKey.hasPrefix("plex:") ? serverKey : "plex:\(serverKey)"
-            let client = try accountManager.requireAPIClient(sourceKey: key)
-            _ = try await client.refreshConnection()
-            return
-        }
-        var refreshed = false
-        var lastError: Error?
-        for account in accountManager.plexAccounts {
-            for server in account.servers {
-                guard let client = accountManager.makeAPIClient(accountId: account.id, serverId: server.id) else { continue }
-                do {
-                    _ = try await client.refreshConnection()
-                    refreshed = true
-                } catch {
-                    if PlexErrorClassification.classify(error) == .cancelled { throw error }
-                    lastError = error
-                }
-            }
-        }
-        if !refreshed { throw lastError ?? PlexAPIError.noServerSelected }
+    public func refreshConnection(forServerKey serverKey: String) async throws {
+        let client = try accountManager.requireAPIClient(sourceKey: serverKey)
+        _ = try await client.refreshConnection()
     }
 
     /// Get the stream URL for a track, routing to the correct provider

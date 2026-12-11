@@ -713,11 +713,11 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
                 }
                 return try await self.syncCoordinator.assembleStreamResolution(for: track, from: decision)
             },
-            refreshConnection: { [weak self] in
+            refreshConnection: { [weak self] serverKey in
                 guard let self else {
                     throw PlaybackError.unknown(NSError(domain: "PlaybackService", code: -1))
                 }
-                try await self.syncCoordinator.refreshConnection()
+                try await self.syncCoordinator.refreshConnection(forServerKey: serverKey)
             },
             shouldRetryStreamURLRequest: { [weak self] error in
                 self?.shouldRetryStreamURLRequest(after: error) ?? false

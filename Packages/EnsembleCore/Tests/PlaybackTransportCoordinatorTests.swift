@@ -214,7 +214,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         ))
                     }
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             ),
@@ -264,7 +264,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                 serverFailureMessage: { _ in nil },
                 makeStreamDecision: { _, _, _, _ in XCTFail("should not request stream decision"); throw PlexAPIError.invalidURL },
                 assembleStreamResolution: { _, _ in XCTFail("should not assemble resolution"); throw PlexAPIError.invalidURL },
-                refreshConnection: { XCTFail("should not refresh connection") },
+                refreshConnection: { _ in XCTFail("should not refresh connection") },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             ),
@@ -303,7 +303,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                 serverFailureMessage: { _ in nil },
                 makeStreamDecision: { _, _, _, _ in XCTFail("should not request stream decision"); throw PlexAPIError.invalidURL },
                 assembleStreamResolution: { _, _ in XCTFail("should not assemble resolution"); throw PlexAPIError.invalidURL },
-                refreshConnection: { XCTFail("should not refresh connection") },
+                refreshConnection: { _ in XCTFail("should not refresh connection") },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             ),
@@ -351,7 +351,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         return .directStream(partKey: "/library/parts/quality/file.mp3")
                     },
                     assembleStreamResolution: { _, _ in .directStream(remoteURL) },
-                    refreshConnection: {},
+                    refreshConnection: { _ in },
                     shouldRetryStreamURLRequest: { _ in false },
                     mapToPlaybackError: { .unknown($0) }
                 ),
@@ -408,7 +408,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         XCTFail("should not assemble resolution")
                         throw PlexAPIError.invalidURL
                     },
-                    refreshConnection: { XCTFail("should not refresh connection") },
+                    refreshConnection: { _ in XCTFail("should not refresh connection") },
                     shouldRetryStreamURLRequest: { _ in false },
                     mapToPlaybackError: { .unknown($0) }
                 ),
@@ -457,7 +457,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                 serverFailureMessage: { _ in nil },
                 makeStreamDecision: { _, _, _, _ in .directStream(partKey: "/library/parts/direct/file.mp3") },
                 assembleStreamResolution: { _, _ in .directStream(remoteURL) },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             )
@@ -480,7 +480,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
     func testSupersededStreamDecisionRetriesOnceUnlessTheTaskIsCancelled() async throws {
         for cancelsTask in [false, true] {
             let track = Track(id: "track-superseded", key: "/library/metadata/superseded", title: "Superseded",
-                duration: 180, sourceCompositeKey: "plex:test")
+                duration: 180, sourceCompositeKey: "plex:acct:srv1:music")
             let remoteURL = try XCTUnwrap(URL(string: "https://example.test/library/parts/direct/file.mp3"))
             let decisions = LockedCounter()
             let refreshes = LockedCounter()
@@ -499,7 +499,10 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         return .directStream(partKey: "/library/parts/direct/file.mp3")
                     },
                     assembleStreamResolution: { _, _ in .directStream(remoteURL) },
-                    refreshConnection: { _ = refreshes.increment() },
+                    refreshConnection: { serverKey in
+                        XCTAssertEqual(serverKey, "plex:acct:srv1")
+                        _ = refreshes.increment()
+                    },
                     shouldRetryStreamURLRequest: { _ in false },
                     mapToPlaybackError: { .unknown($0) }
                 )
@@ -508,10 +511,11 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
             let resolution = Task { try await coordinator.resolvePlaybackSource(for: track) }
             if cancelsTask {
                 do { _ = try await resolution.value; XCTFail("A cancelled task must not resolve") } catch {}
-                XCTAssertEqual(refreshes.increment(), 1, "A cancelled task must not refresh and retry")
+                XCTAssertEqual(refreshes.value, 0, "A cancelled task must not refresh and retry")
             } else {
                 guard case .directHTTP = try await resolution.value else { return XCTFail("expected directHTTP") }
-                XCTAssertEqual(decisions.increment(), 3, "One superseded decision, then one retry")
+                XCTAssertEqual(refreshes.value, 1, "Only the failed server should refresh once")
+                XCTAssertEqual(decisions.value, 2, "One superseded decision, then one retry")
             }
         }
     }
@@ -550,7 +554,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         metadataDuration: track.duration
                     ))
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             )
@@ -607,7 +611,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                         startTime: transcode.startTime
                     ))
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             )
@@ -665,7 +669,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                     try Data(repeating: 0x42, count: 512).write(to: url)
                     return .downloadedFile(url)
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             )
@@ -719,7 +723,7 @@ final class PlaybackTransportCoordinatorTests: XCTestCase {
                     try Data(repeating: 0x43, count: 512).write(to: url)
                     return .downloadedFile(url)
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             )
@@ -994,7 +998,7 @@ private struct DirectRig {
                 assembleStreamResolution: { track, _ in
                     .directStream(try XCTUnwrap(URL(string: "https://pms.test/library/parts/\(track.id)/file.mp3")))
                 },
-                refreshConnection: {},
+                refreshConnection: { _ in },
                 shouldRetryStreamURLRequest: { _ in false },
                 mapToPlaybackError: { .unknown($0) }
             ),

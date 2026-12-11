@@ -356,7 +356,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
                             }
                         }
                     },
-                    refreshConnection: {},
+                    refreshConnection: { _ in },
                     shouldRetryStreamURLRequest: { _ in false },
                     mapToPlaybackError: { .unknown($0) }
                 ),

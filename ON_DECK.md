@@ -1077,44 +1077,11 @@ Evidence: TVAutomation.swift:201-214 has production use, but AppleMusicConnector
 
 Evidence: BackgroundRefreshCoordinator.swift:30,108-119 permits foreground resume while a background handoff is active. Impact: overlapping refresh work can duplicate or cancel sync. Next: add an overlap test and serialize only the shared handoff.
 
-## Confirmed: every cold launch removes the Plex library cursors, about 9 s of sync work (2026-11-11)
+## Suspected: repeated offline target reconciliation at startup (2026-11-11)
 
-- Evidence: `SyncCoordinator.performStartupSync` calls `invalidatePlexReconciliationCursors` (`SyncCoordinator.swift`
-  near `:1527`, `:1532`), forcing a full re-read of 5 sources: `14:30:03.093` to `14:30:11.928`, 8.8 s on the 16 Pro.
-  `performStartupSync(registrations:)` already forces a full sync when the last one is over 24 h old.
-- Impact: battery and heat on every foreground cold launch; also network use.
-- Next step: trace why the invalidation was added (git blame, `ON_DECK.md` "A Plex library cursor vanishes ..."),
-  then relax it to once per 24 h with the stamp stored beside the cursor. Needs the owner's approval: it changes
-  the "authoritative pass every launch" rule. Not changed.
-
-## Confirmed: the download healing scan re-reads the same files on every foreground (2026-11-11)
-
-- Evidence: `downloadTruncationScan completed=331 ... elapsedMs=887` plus `downloadHealing ... elapsedMs=1216`, with
-  `truncated=0 artworkMisses=0`, at 14:30:17, 14:34:17, 14:35:40, 14:36:52 (`OfflineDownloadService.swift:1938`,
-  `:2114-2125`, `:1645-1655`). `AVAudioFile(forReading:)` runs on every file each pass.
-- Impact: 0.9 to 1.2 s of file I/O per foreground (2.8 to 3.7 s on a cold cache).
-- Next step: a per-file verified stamp (path, size, mtime) rescanning only changed or new files, with a full scan
-  after an app-version change. Risk: corruption with unchanged size and mtime is missed.
-
-## Suspected: two health passes at launch, 1.5 s apart (2026-11-11)
-
-- Evidence: `Startup health checks complete in 1.49s` at 14:30:02.907, then `account_inventory_refresh force=true`
-  `Health refresh complete in 1.46s` at 14:30:04.369. Call site of the forced refresh not traced.
-- Impact: about 1.5 s of probes to 3 servers, once per launch.
-- Next step: find the caller of the forced refresh and skip it when the early pass finished under about 10 s ago.
-
-## Confirmed: the library map is built three times in one startup (2026-11-11)
-
-- Evidence: `libraryMap generation=1,2,3` at 11:41:27, 11:41:31, 11:41:34 (4.6, 2.0, 1.6 s); one build at 14:30.
-- Impact: CPU and heat during startup sync. Scene-only; no effect on background launches.
-- Next step: coalesce rebuild requests made during startup sync into one rebuild after it ends. The 21,654-track map
-  itself needs its own design (paged or per section).
-
-## Suspected: Siri index rebuilds with `changed=false` and repeated offline target reconciliation (2026-11-11)
-
-- Evidence: `siriIndexRebuild ... changed=false` 6 of 8 times (146 to 322 ms); 23 offline reconciliation lines in 9 s.
-- Impact: low, 0.15 to 0.3 s each.
-- Next step: skip the rebuild when no source committed since the last one. Low priority.
+- Evidence: 23 offline reconciliation log entries in 9 seconds during startup.
+- Impact: reconciling the same target repeatedly could add work during startup sync.
+- Next step: compare target keys and committed changes across those calls to distinguish duplicate work from distinct targets.
 
 ## Suspected: leaving the scene stops network monitoring even while audio plays (2026-11-11)
 

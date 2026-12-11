@@ -205,7 +205,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         XCTAssertNotNil(coordinator.lastStartupSyncCompletion)
     }
 
-    func testStartupSyncWaitsForHealthChecksAndInvalidatesPlexReconciliationCursors() async throws {
+    func testStartupSyncWaitsForHealthChecksAndKeepsFreshPlexReconciliationCursors() async throws {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let syncCursorRepository = SyncCursorRepository(coreDataStack: stack)
@@ -266,10 +266,11 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             accountName: "tester"
         )
         try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: sourceKey)
+        let fullSync = Date(timeIntervalSinceNow: -3600)
         try await syncCursorRepository.recordFullSync(
             scopeKey: sourceKey,
             scopeType: .library,
-            at: Date()
+            at: fullSync
         )
 
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
@@ -294,8 +295,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             scopeKey: sourceKey,
             scopeType: .library
         )
-        // The pass after the invalidation owes a complete inventory and records only its own date.
-        XCTAssertNil(cursor?.lastInventorySyncAt)
-        XCTAssertNil(cursor?.lastFullSyncAt)
+        XCTAssertEqual(cursor?.lastInventorySyncAt, fullSync)
+        XCTAssertEqual(cursor?.lastFullSyncAt, fullSync)
     }
 }
