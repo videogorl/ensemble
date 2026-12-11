@@ -153,8 +153,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             } else {
                 content = .artistTileWall(sheet: try makeTileSheet(spec: spec, palette: palette))
             }
-        case .artwork:
-            content = .blurredArtwork(blurredCover: try makeBlurredCover(spec.cover))
         case .color:
             if metalBackdrop != nil {
                 content = .colorMesh

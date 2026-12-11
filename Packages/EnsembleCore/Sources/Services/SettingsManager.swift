@@ -3,13 +3,12 @@ import EnsembleSupport
 import SwiftUI
 
 public enum NowPlayingBackdropMode: String, CaseIterable, Sendable {
-    case artwork
     case color
     case artist
     case visualizer
 
     static func storedValue(_ value: String?) -> Self {
-        value.flatMap(Self.init(rawValue:)) ?? .artwork
+        value.flatMap(Self.init(rawValue:)) ?? .color
     }
 }
 

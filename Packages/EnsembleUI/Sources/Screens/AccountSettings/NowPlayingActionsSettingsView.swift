@@ -53,7 +53,6 @@ public struct NowPlayingActionsSettingsView: View {
         return SettingsSection("Appearance", footer: backdropDescription) {
             SettingsRow {
                 Picker("Backdrop", selection: $settings.nowPlayingBackdropMode) {
-                    Text("Artwork").tag(NowPlayingBackdropMode.artwork)
                     Text("Color").tag(NowPlayingBackdropMode.color)
                     Text("Artist").tag(NowPlayingBackdropMode.artist)
                     Text("Visualizer").tag(NowPlayingBackdropMode.visualizer)
@@ -76,13 +75,11 @@ public struct NowPlayingActionsSettingsView: View {
 
     private var backdropDescription: String {
         switch settingsManager.nowPlayingBackdropMode {
-        case .artwork:
-            return "Blurs the current cover art."
         case .color:
             if #available(iOS 18, macOS 15, *) {
                 return "Gently moves colors sampled from the current cover art."
             }
-            return "Uses Artwork on this device."
+            return "Uses blurred cover art on this device."
         case .artist:
             return "Gently pans across the artist’s photo when available."
         case .visualizer:

@@ -24,7 +24,7 @@ final class CloudSyncCoordinator {
     private var kvsSyncSubscriptions: [StreamSubscription] = []
     private var lastSyncedAccentColor: String = AppAccentColor.blue.rawValue
     private var lastSyncedNowPlayingLayout: NowPlayingSecondaryLayout = .default
-    private var lastSyncedNowPlayingBackdrop: NowPlayingBackdropMode = .artwork
+    private var lastSyncedNowPlayingBackdrop: NowPlayingBackdropMode = .color
     private var lastSyncedSwipeLayout: TrackSwipeLayout = .default
     private var lastSyncedMergingPreferences = EnsembleMergingPreferences.default
 
@@ -281,7 +281,7 @@ final class CloudSyncCoordinator {
 
         kvsSyncService.onRemoteNowPlayingBackdropChanged = { [weak self] value in
             guard let self, syncToggles.isFeatureEnabled(.nowPlayingBackdrop) else { return }
-            guard let mode = NowPlayingBackdropMode(rawValue: value) else { return }
+            let mode = NowPlayingBackdropMode.storedValue(value)
             self.lastSyncedNowPlayingBackdrop = mode
             syncToggles.recordFeatureActivity(
                 for: .nowPlayingBackdrop,
@@ -994,12 +994,13 @@ final class CloudSyncCoordinator {
     }
 
     private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
-        guard key != EnsembleKVSKey.nowPlayingBackdrop || NowPlayingBackdropMode(rawValue: payload) != nil else {
-            return true
-        }
+        let normalizedPayload =
+            key == EnsembleKVSKey.nowPlayingBackdrop
+            ? NowPlayingBackdropMode.storedValue(payload).rawValue
+            : payload
         EnsembleLogger.info("Sync bootstrap: copying the key-value \(label) into CloudKit after \(reason)")
         // If another device's record arrived meanwhile, the zone keeps it and that is what applies.
-        applyRemoteSetting(await cloudSyncService.seedSetting(payload, for: key), for: key)
+        applyRemoteSetting(await cloudSyncService.seedSetting(normalizedPayload, for: key), for: key)
         return true
     }
 

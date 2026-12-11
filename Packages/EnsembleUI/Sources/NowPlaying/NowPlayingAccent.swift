@@ -54,8 +54,8 @@ struct NowPlayingAccent: ViewModifier {
         let duration: TimeInterval =
             usesVisualizer
             ? Self.visualizerAccentDuration
-            : (mode == .color
-                ? NowPlayingBackdrop.colorCrossfadeDuration : BlurredArtworkBackground.imageChangeDuration)
+            : (mode == .artist
+                ? BlurredArtworkBackground.imageChangeDuration : NowPlayingBackdrop.colorCrossfadeDuration)
 
         content
             .animation(reduceMotion ? nil : .easeInOut(duration: duration)) {

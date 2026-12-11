@@ -38,7 +38,7 @@ struct NowPlayingBar: View {
         guard usesBackdropPicker else { return Bindable(settingsManager).visualizerEnabled }
         return Binding(
             get: { settingsManager.nowPlayingBackdropMode == .visualizer },
-            set: { settingsManager.nowPlayingBackdropMode = $0 ? .visualizer : .artwork }
+            set: { settingsManager.nowPlayingBackdropMode = $0 ? .visualizer : .color }
         )
     }
 

@@ -68,7 +68,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         let fixture = makeFixture()
         defer { fixture.cleanup() }
         let key = KVSSyncService.KVSKey.nowPlayingBackdrop
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artwork)
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
 
         for mode in NowPlayingBackdropMode.allCases {
             fixture.store.values[key] = mode.rawValue
@@ -78,21 +78,26 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         }
     }
 
-    func testUnknownSyncedBackdropKeepsVisualizer() async {
+    func testLegacyArtworkAndUnknownBackdropResolveToColor() async {
         let fixture = makeFixture()
         defer { fixture.cleanup() }
         let key = KVSSyncService.KVSKey.nowPlayingBackdrop
         fixture.settings.nowPlayingBackdropMode = .visualizer
-        fixture.store.values[key] = "futureBackdrop"
+        fixture.store.values[key] = "artwork"
         _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .visualizer)
-        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .visualizer)
-        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingBackdrop), .idle)
-        fixture.kvs.onRemoteNowPlayingBackdropChanged?("anotherFutureBackdrop")
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .visualizer)
-        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .visualizer)
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingBackdrop), .appliedRemote)
+
+        fixture.settings.nowPlayingBackdropMode = .visualizer
+        fixture.kvs.onRemoteNowPlayingBackdropChanged?("futureBackdrop")
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+
+        UserDefaults.standard.set("artwork", forKey: "nowPlayingBackdropMode")
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
         UserDefaults.standard.set("futureBackdrop", forKey: "nowPlayingBackdropMode")
-        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artwork)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
     }
 
     private struct Fixture {

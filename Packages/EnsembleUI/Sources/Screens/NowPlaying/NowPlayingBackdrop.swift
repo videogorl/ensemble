@@ -111,9 +111,7 @@ public struct NowPlayingBackdrop: View {
         readabilityOverlay
         #else
         switch settingsManager.nowPlayingBackdropMode {
-        case .artwork, .visualizer:
-            artworkBackdrop
-        case .color:
+        case .color, .visualizer:
             if #available(iOS 18, macOS 15, *) {
                 NowPlayingColorBackdrop(source: colorSource, animates: animatesBackdrop, reduceMotion: reduceMotion) {
                     artworkBackdrop
