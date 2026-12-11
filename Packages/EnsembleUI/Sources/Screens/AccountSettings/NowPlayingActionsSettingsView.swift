@@ -99,7 +99,7 @@ public struct NowPlayingActionsSettingsView: View {
             SettingsSection(
                 "Lock Screen",
                 footer:
-                    "Generates a looping animated tile wall on demand for supported libraries and caches it locally. Pauses automatically in Low Power Mode."
+                    "Matches your Now Playing backdrop on the Lock Screen for supported libraries, generated on demand and cached locally. Pauses automatically in Low Power Mode."
             ) {
                 SettingsRow {
                     Toggle("Animated Lock Screen Artwork", isOn: $settings.lockScreenAnimatedArtworkEnabled)

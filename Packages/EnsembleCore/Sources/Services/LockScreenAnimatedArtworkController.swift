@@ -21,6 +21,8 @@ final class LockScreenAnimatedArtworkController {
     private var cacheResetObserver: StreamSubscription?
     private var isSettingEnabled: Bool
     private var userAccent: AppAccentColor
+    private var backdropMode: NowPlayingBackdropMode
+    private var visualizerStyle: VisualizerStyle
     private var onChange: (() -> Void)?
 
     @MainActor
@@ -34,6 +36,8 @@ final class LockScreenAnimatedArtworkController {
         self.syncCoordinator = syncCoordinator
         isSettingEnabled = settingsManager.lockScreenAnimatedArtworkEnabled
         userAccent = settingsManager.accentColor
+        backdropMode = settingsManager.nowPlayingBackdropMode
+        visualizerStyle = settingsManager.visualizerStyle
 
         let snapshots = settingsManager.snapshots()
         settingsTask = Task { @MainActor [weak self] in
@@ -43,9 +47,13 @@ final class LockScreenAnimatedArtworkController {
                 guard
                     snapshot.lockScreenAnimatedArtworkEnabled != self.isSettingEnabled
                         || nextAccent != self.userAccent
+                        || snapshot.nowPlayingBackdropMode != self.backdropMode
+                        || snapshot.visualizerStyle != self.visualizerStyle
                 else { continue }
                 self.isSettingEnabled = snapshot.lockScreenAnimatedArtworkEnabled
                 self.userAccent = nextAccent
+                self.backdropMode = snapshot.nowPlayingBackdropMode
+                self.visualizerStyle = snapshot.visualizerStyle
                 self.clear()
                 self.onChange?()
             }
@@ -114,13 +122,17 @@ final class LockScreenAnimatedArtworkController {
         }
 
         let accent = userAccent
+        let mode = backdropMode
+        let style = visualizerStyle
         let artistKey = track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
         let albumKey = track.albumRatingKey ?? track.albumName ?? track.id
         let artworkID = Self.makeArtworkID(
             source: source,
             artist: artistKey,
             album: albumKey,
-            accent: accent
+            accent: accent,
+            mode: mode,
+            visualizerStyle: style
         )
 
         if artworkID == activeArtworkID {
@@ -130,7 +142,7 @@ final class LockScreenAnimatedArtworkController {
                 let reused = publishedTrackID != nil
                 publishedTrackID = track.id
                 EnsembleLogger.info(
-                    "[LockScreenArtwork] Published track=\(track.id) title=\"\(track.title)\" artworkID=\(artworkID) variants=\(variants.map(\.rawValue)) reused=\(reused)"
+                    "[LockScreenArtwork] Published track=\(track.id) title=\"\(track.title)\" mode=\(mode.rawValue) artworkID=\(artworkID) variants=\(variants.map(\.rawValue)) reused=\(reused)"
                 )
             }
             return
@@ -149,27 +161,43 @@ final class LockScreenAnimatedArtworkController {
         let syncCoordinator = self.syncCoordinator
 
         prepareTask = Task { @MainActor [weak self] in
-            let candidateRequests = await syncCoordinator.lockScreenArtworkCandidates(
-                artistId: artistRatingKey,
-                sourceKey: source,
-                excludingAlbumId: albumRatingKey
-            )
-
+            var artistPhoto: CGImage?
             var tileImages: [CGImage] = []
-            for request in candidateRequests where tileImages.count < 6 {
-                guard !Task.isCancelled else { return }
-                if case .resolved(let result) = await artworkLoader.resolve(request, policy: .transient),
-                    let cgImage = result.image.cgImage
-                {
-                    tileImages.append(cgImage)
+
+            if mode != .visualizer {
+                let candidateLimit = mode == .artist ? 8 : 2
+                let candidateRequests = await syncCoordinator.lockScreenArtworkCandidates(
+                    artistId: artistRatingKey,
+                    sourceKey: source,
+                    excludingAlbumId: albumRatingKey,
+                    limit: candidateLimit
+                )
+                let targetImageCount = mode == .artist ? 6 : 1
+                for request in candidateRequests where tileImages.count < targetImageCount {
+                    guard !Task.isCancelled else { return }
+                    if case .resolved(let result) = await artworkLoader.resolve(request, policy: .transient),
+                        let cgImage = result.image.cgImage
+                    {
+                        if artistPhoto == nil {
+                            artistPhoto = cgImage
+                        }
+                        if mode == .artist {
+                            tileImages.append(cgImage)
+                        } else {
+                            break
+                        }
+                    }
                 }
             }
             guard !Task.isCancelled else { return }
 
             let spec = LockScreenAnimatedArtworkSpec(
                 artworkID: artworkID,
+                mode: mode,
+                visualizerStyle: style,
                 artistName: artistName,
                 cover: coverImage,
+                artistPhoto: artistPhoto,
                 tileImages: tileImages,
                 userAccent: accent
             )
@@ -215,8 +243,9 @@ final class LockScreenAnimatedArtworkController {
 
                 guard !attachments.isEmpty else { return }
                 self.activeAttachments = attachments
+                let styleTag = mode == .visualizer ? " style=\(style.rawValue)" : ""
                 EnsembleLogger.info(
-                    "[LockScreenArtwork] Ready artworkID=\(artworkID) tiles=\(tileImages.count) variants=\(variants.map(\.rawValue)) accent=\(accent.rawValue)"
+                    "[LockScreenArtwork] Ready artworkID=\(artworkID) mode=\(mode.rawValue)\(styleTag) artistPhoto=\(artistPhoto != nil) tiles=\(tileImages.count) variants=\(variants.map(\.rawValue)) accent=\(accent.rawValue)"
                 )
                 didUpdate()
             } catch {
@@ -230,9 +259,13 @@ final class LockScreenAnimatedArtworkController {
         source: String,
         artist: String,
         album: String,
-        accent: AppAccentColor
+        accent: AppAccentColor,
+        mode: NowPlayingBackdropMode,
+        visualizerStyle: VisualizerStyle
     ) -> String {
-        let input = "\(LockScreenAnimatedArtworkRenderer.styleVersion)|\(source)|\(artist)|\(album)|\(accent.rawValue)"
+        let stylePart = mode == .visualizer ? "|\(visualizerStyle.rawValue)" : ""
+        let input =
+            "\(LockScreenAnimatedArtworkRenderer.styleVersion)|\(mode.rawValue)\(stylePart)|\(source)|\(artist)|\(album)|\(accent.rawValue)"
         return SHA256.hash(data: Data(input.utf8))
             .prefix(16)
             .map { String(format: "%02x", $0) }
