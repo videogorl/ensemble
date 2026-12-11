@@ -186,18 +186,24 @@ final class EnsembleUITests: XCTestCase {
             .init(red: 0.15, green: 0.02, blue: 0.01),
         ]
 
+        func contrastRatio(_ color: ArtworkPalette.RGB, against background: Double) -> Double {
+            let luminance = 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
+            return (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05)
+        }
+
         for dark in [false, true] {
             let limit = dark ? 1 - NowPlayingAccentContrast.darkWashOpacity : NowPlayingAccentContrast.lightWashOpacity
             let background = NowPlayingAccentContrast.linear(limit)
             let fallback = NowPlayingAccentContrast.resolve([], dark: dark)
             XCTAssertEqual(NowPlayingAccentContrast.resolve(neutral, dark: dark), fallback)
-            for swatch in saturated {
-                let color = NowPlayingAccentContrast.resolve([swatch], dark: dark)
-                let luminance = 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
-                XCTAssertGreaterThanOrEqual(
-                    (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05), 3
-                )
-                XCTAssertNotEqual(color, fallback)
+            for (increasedContrast, minimumRatio) in [(false, 2.19), (true, 3.09)] {
+                for swatch in saturated {
+                    let color = NowPlayingAccentContrast.resolve(
+                        [swatch], dark: dark, increasedContrast: increasedContrast
+                    )
+                    XCTAssertGreaterThanOrEqual(contrastRatio(color, against: background), minimumRatio)
+                    XCTAssertNotEqual(color, fallback)
+                }
             }
 
             let dominant = ArtworkPalette.RGB(red: 0.92, green: 0.35, blue: 0.12)
@@ -212,6 +218,40 @@ final class EnsembleUITests: XCTestCase {
             XCTAssertGreaterThan(opposite.blue, opposite.red)
             XCTAssertNotEqual(opposite, fallback)
         }
+
+        let darkBlue = ArtworkPalette.RGB(red: 0.10, green: 0.25, blue: 0.85)
+        let standardBlue = NowPlayingAccentContrast.resolve([darkBlue], dark: true, increasedContrast: false)
+        let highContrastBlue = NowPlayingAccentContrast.resolve([darkBlue], dark: true, increasedContrast: true)
+        let darkBackground = NowPlayingAccentContrast.linear(1 - NowPlayingAccentContrast.darkWashOpacity)
+        XCTAssertEqual(contrastRatio(standardBlue, against: darkBackground), 2.2, accuracy: 0.02)
+        XCTAssertEqual(contrastRatio(highContrastBlue, against: darkBackground), 3.1, accuracy: 0.02)
+        XCTAssertGreaterThan(
+            0.2126 * highContrastBlue.red + 0.7152 * highContrastBlue.green + 0.0722 * highContrastBlue.blue,
+            0.2126 * standardBlue.red + 0.7152 * standardBlue.green + 0.0722 * standardBlue.blue
+        )
+
+        let sourceLab = NowPlayingAccentContrast.toOklab(
+            NowPlayingAccentContrast.linear(darkBlue.red),
+            NowPlayingAccentContrast.linear(darkBlue.green),
+            NowPlayingAccentContrast.linear(darkBlue.blue)
+        )
+        let resolvedLab = NowPlayingAccentContrast.toOklab(standardBlue.red, standardBlue.green, standardBlue.blue)
+        let sourceHue = atan2(sourceLab.b, sourceLab.a)
+        let resolvedHue = atan2(resolvedLab.b, resolvedLab.a)
+        let hueDelta = abs(atan2(sin(resolvedHue - sourceHue), cos(resolvedHue - sourceHue)))
+        XCTAssertLessThan(hueDelta, 0.02)
+
+        let brightYellow = ArtworkPalette.RGB(red: 0.95, green: 0.90, blue: 0.25)
+        let unchangedDark = NowPlayingAccentContrast.resolve([brightYellow], dark: true, increasedContrast: true)
+        XCTAssertEqual(unchangedDark.red, NowPlayingAccentContrast.linear(brightYellow.red), accuracy: 1e-12)
+        XCTAssertEqual(unchangedDark.green, NowPlayingAccentContrast.linear(brightYellow.green), accuracy: 1e-12)
+        XCTAssertEqual(unchangedDark.blue, NowPlayingAccentContrast.linear(brightYellow.blue), accuracy: 1e-12)
+
+        let deepNavy = ArtworkPalette.RGB(red: 0.08, green: 0.12, blue: 0.40)
+        let unchangedLight = NowPlayingAccentContrast.resolve([deepNavy], dark: false, increasedContrast: true)
+        XCTAssertEqual(unchangedLight.red, NowPlayingAccentContrast.linear(deepNavy.red), accuracy: 1e-12)
+        XCTAssertEqual(unchangedLight.green, NowPlayingAccentContrast.linear(deepNavy.green), accuracy: 1e-12)
+        XCTAssertEqual(unchangedLight.blue, NowPlayingAccentContrast.linear(deepNavy.blue), accuracy: 1e-12)
     }
 
     func testVisualizerDominantColorTracksLivePhaseAndEnergy() {
