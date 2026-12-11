@@ -64,6 +64,59 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         fixture.store.onSynchronize = nil
     }
 
+    func testBackdropModesPersist() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.nowPlayingBackdrop
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
+
+        for mode in NowPlayingBackdropMode.allCases {
+            fixture.store.values[key] = mode.rawValue
+            _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
+            XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, mode)
+            XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, mode)
+        }
+    }
+
+    func testLegacyArtworkAndUnknownBackdropResolveToColor() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.nowPlayingBackdrop
+        fixture.settings.nowPlayingBackdropMode = .visualizer
+        fixture.store.values[key] = "artwork"
+        _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingBackdrop), .appliedRemote)
+
+        fixture.settings.nowPlayingBackdropMode = .visualizer
+        fixture.kvs.onRemoteNowPlayingBackdropChanged?("futureBackdrop")
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .color)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+
+        UserDefaults.standard.set("artwork", forKey: "nowPlayingBackdropMode")
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+        UserDefaults.standard.set("futureBackdrop", forKey: "nowPlayingBackdropMode")
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
+    }
+
+    func testLegacyPinnedVisualizerSlotDropsWithoutResettingOrOverwritingICloud() async throws {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let payload = Data(#"{"slots":["airPlay","visualizer","info","favorite"]}"#.utf8)
+
+        UserDefaults.standard.set(payload, forKey: "nowPlayingSecondaryLayout")
+        let storedLayout = SettingsManager().nowPlayingSecondaryLayout
+        XCTAssertEqual(storedLayout.slots, [.airPlay, nil, .info, .favorite])
+        XCTAssertEqual(Array(storedLayout.visibleSlots), [.airPlay, nil, .info])
+
+        fixture.store.values[KVSSyncService.KVSKey.nowPlayingActions] = payload
+        _ = await fixture.coordinator.bootstrapNowPlayingActions(reason: "legacy visualizer")
+        XCTAssertEqual(fixture.settings.nowPlayingSecondaryLayout.slots, [.airPlay, nil, .info, .favorite])
+        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingActions), .appliedRemote)
+        XCTAssertEqual(fixture.store.data(forKey: KVSSyncService.KVSKey.nowPlayingActions), payload)
+    }
+
     private struct Fixture {
         let store: MemoryKVS
         let kvs: KVSSyncService
@@ -74,7 +127,10 @@ final class NowPlayingActionsSyncTests: XCTestCase {
     }
 
     private func makeFixture() -> Fixture {
-        let keys = ["nowPlayingSecondaryLayout", "sync.masterEnabled", "sync.feature.nowPlayingActions", "plex_auth_migration_version"]
+        let keys = [
+            "nowPlayingSecondaryLayout", "nowPlayingBackdropMode", "sync.masterEnabled",
+            "sync.feature.nowPlayingActions", "sync.feature.nowPlayingBackdrop", "plex_auth_migration_version",
+        ]
         let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
         UserDefaults.standard.set(2, forKey: "plex_auth_migration_version")

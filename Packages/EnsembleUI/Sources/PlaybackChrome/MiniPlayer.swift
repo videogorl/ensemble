@@ -19,6 +19,9 @@ public struct MiniPlayer: View {
     let onTap: () -> Void
 
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    #if os(iOS)
+    @Environment(\.miniPlayerSurfaceFrameChanged) private var surfaceFrameChanged
+    #endif
     @State private var verticalOffset: CGFloat = 0
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
 
@@ -27,12 +30,7 @@ public struct MiniPlayer: View {
     private let waveformColor: Color
     private let horizontalPadding: CGFloat
     private let surfaceStyle: SurfaceStyle
-    private let usesGlassEffectIdentity: Bool
     private let pillCornerRadius: CGFloat = EnsembleScaffold.MiniPlayer.cornerRadius
-
-    private let namespace: Namespace.ID?
-    private let animationID: String?
-    private let materialRole = EnsembleScaffold.MiniPlayer.materialRole
 
     public init(
         viewModel: NowPlayingViewModel,
@@ -41,9 +39,6 @@ public struct MiniPlayer: View {
         waveformColor: Color = .primary,
         horizontalPadding: CGFloat? = nil,
         surfaceStyle: SurfaceStyle = .automatic,
-        usesGlassEffectIdentity: Bool = true,
-        namespace: Namespace.ID? = nil,
-        animationID: String? = nil,
         onTap: @escaping () -> Void
     ) {
         self.viewModel = viewModel
@@ -56,25 +51,27 @@ public struct MiniPlayer: View {
                 : EnsembleScaffold.MiniPlayer.inlineHorizontalPadding
         )
         self.surfaceStyle = surfaceStyle
-        self.usesGlassEffectIdentity = usesGlassEffectIdentity
-        self.namespace = namespace
-        self.animationID = animationID
         self.onTap = onTap
     }
 
     public var body: some View {
         // Branch on OS version for surface treatment, then apply shared interaction modifiers.
-        Group {
-            if surfaceStyle == .automatic, #available(iOS 26, macOS 26, *) {
-                // Native Liquid Glass — the real material, handles blur/lighting/elevation itself.
-                liquidGlassPillContent
-            } else {
-                // iOS 15–25 fallback: low-cost system material stack.
-                stableMaterialPillContent
-            }
-        }
+        pillContent
+            .frame(maxWidth: .infinity)
+            .modifier(MiniPlayerSurface(style: surfaceStyle, cornerRadius: pillCornerRadius))
         .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
-        .onTapGesture(perform: onTap)
+        #if os(iOS)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { frame in
+            surfaceFrameChanged?(frame.isEmpty ? nil : frame, showsWaveform)
+        }
+        #endif
+        .background {
+            Color.clear
+                .contentShape(RoundedRectangle(cornerRadius: pillCornerRadius))
+                .onTapGesture(perform: onTap)
+        }
         .modifier(
             MiniPlayerSwipeModifier(
                 animation: .spring(),
@@ -134,36 +131,6 @@ public struct MiniPlayer: View {
 
     // MARK: - Pill Content
 
-    @available(iOS 26, macOS 26, *)
-    @ViewBuilder
-    private var liquidGlassPillContent: some View {
-        let glassContent = pillContent
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .glassEffect(in: .rect(cornerRadius: pillCornerRadius))
-
-        if usesGlassEffectIdentity {
-            glassContent
-                .ifLet(namespace, animationID) { view, ns, id in
-                    view.glassEffectID("mini-player-glass-\(id)", in: ns)
-                }
-        } else {
-            glassContent
-        }
-    }
-
-    private var stableMaterialPillContent: some View {
-        pillContent
-            .frame(maxWidth: .infinity)
-            .background(MiniPlayerBackground(pillCornerRadius: pillCornerRadius))
-            .clipShape(RoundedRectangle(cornerRadius: pillCornerRadius, style: .continuous))
-            .shadow(
-                color: materialRole.shadowColor,
-                radius: materialRole.shadowRadius,
-                y: materialRole.shadowY
-            )
-    }
-
     /// Composed of scoped sub-views so observation stays local.
     /// The parent body (above) doesn't re-evaluate when NVM publishes.
     private var pillContent: some View {
@@ -173,8 +140,6 @@ public struct MiniPlayer: View {
             viewModel: viewModel,
             showsWaveform: showsWaveform,
             waveformColor: waveformColor,
-            namespace: namespace,
-            animationID: animationID,
             onOpen: onTap
         )
     }
@@ -186,15 +151,14 @@ public struct MiniPlayer: View {
 /// the "Nothing Playing" empty state. Owns @ObservedObject so only this slice
 /// re-renders on NVM changes — the parent MiniPlayer body (gestures, background,
 /// context menu) stays untouched.
-private struct MiniPlayerTrackInfo: View {
+struct MiniPlayerTrackInfo: View {
     let playbackProjection: NowPlayingPlaybackProjection
     let artworkProjection: NowPlayingArtworkProjection
     let viewModel: NowPlayingViewModel
     let showsWaveform: Bool
     let waveformColor: Color
-    let namespace: Namespace.ID?
-    let animationID: String?
     let onOpen: () -> Void
+    var showsArtwork = true
 
     @State private var dragOffset: CGFloat = 0
     @State private var opacity: Double = 1.0
@@ -223,7 +187,7 @@ private struct MiniPlayerTrackInfo: View {
             } else {
                 // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                    emptyTrackInfoLane
+                    openNowPlayingButton { emptyTrackInfoLane }
 
                     Spacer()
 
@@ -247,13 +211,7 @@ private struct MiniPlayerTrackInfo: View {
 
     private var emptyTrackInfoLane: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous)
-                .fill(EnsembleDesign.Color.placeholderArtwork)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .overlay(
-                    Image(systemName: EnsembleDesign.Icon.musicNote)
-                        .foregroundColor(EnsembleDesign.Color.mutedPrimaryText)
-                )
+            trackArtwork(image: nil)
 
             Text("Nothing Playing")
                 .font(EnsembleDesign.Typography.miniPlayerTitle)
@@ -332,22 +290,26 @@ private struct MiniPlayerTrackInfo: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Show Now Playing")
+            .accessibilityAction { onOpen() }
             .accessibilityIdentifier("miniPlayer.open")
+    }
+
+    private func trackArtwork(image: PlatformImage?) -> some View {
+        let artwork = ResolvedArtworkImageView(image: image)
+            .frame(width: artworkDimension, height: artworkDimension)
+            .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
+            .opacity(showsArtwork ? 1 : 0)
+
+        #if os(iOS)
+        return artwork.modifier(MiniPlayerArtworkSource())
+        #else
+        return artwork
+        #endif
     }
 
     private func trackInfoLane(for track: Track) -> some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            // Artwork
-            ZStack {
-                ResolvedArtworkImageView(image: artworkProjection.artworkImage)
-                .frame(width: artworkDimension, height: artworkDimension)
-                .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: artworkCornerRadius, style: .continuous))
-                .ifLet(namespace, animationID) { view, ns, id in
-                    view.matchedGeometryEffect(id: id, in: ns, isSource: true)
-                }
-            }
-            .frame(width: artworkDimension, height: artworkDimension)
+            trackArtwork(image: artworkProjection.artworkImage)
 
             // Track info (swipable)
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {
@@ -506,4 +468,23 @@ private struct MiniPlayerControls: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 }
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var miniPlayerArtworkFrameChanged: ((CGRect?) -> Void)? = nil
+    @Entry var miniPlayerSurfaceFrameChanged: ((CGRect?, Bool) -> Void)? = nil
+}
+
+private struct MiniPlayerArtworkSource: ViewModifier {
+    @Environment(\.miniPlayerArtworkFrameChanged) private var frameChanged
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .global)
+            } action: { frame in
+                frameChanged?(frame.isEmpty ? nil : frame)
+            }
+    }
+}
+#endif
 #endif

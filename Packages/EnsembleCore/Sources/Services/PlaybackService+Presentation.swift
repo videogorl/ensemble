@@ -159,12 +159,27 @@ extension PlaybackService {
         Self.resolvedPresentationTime(
             rawTime: rawTime,
             playbackState: playbackState,
-            effectiveLatency: effectivePresentationLatency
+            effectiveLatency: effectivePresentationLatency * max(1, scanRate ?? 1)
         )
+    }
+
+    func refreshScanStatus() {
+        let status: PlaybackScanStatus?
+        #if os(iOS) || os(tvOS)
+        if currentTrack?.isAppleMusic == true {
+            status = appleMusicPlaybackController?.scanStatus
+        } else {
+            status = audioEngine?.scanStatus
+        }
+        #else
+        status = audioEngine?.scanStatus
+        #endif
+        if snapshot.scanStatus != status { snapshot.scanStatus = status }
     }
 
     func updatePlaybackTimes(rawTime: TimeInterval) {
         guard rawTime.isFinite else { return }
+        refreshScanStatus()
         if rawTime < currentTime { playbackTimelineRevision &+= 1 }
         let clampedRawTime = max(0, rawTime)
         currentTime = clampedRawTime
@@ -252,6 +267,13 @@ extension PlaybackService {
     /// Stops the live visualizer feed while the app is backgrounded.
     public func setVisualizerBackgrounded(_ backgrounded: Bool) {
         liveBands.setBackgrounded(backgrounded)
+        #if os(iOS)
+        if backgrounded {
+            nowPlayingBridge.animatedArtworkController?.handleAppEnteredBackground()
+        } else {
+            nowPlayingBridge.animatedArtworkController?.handleAppBecameActive()
+        }
+        #endif
     }
 
     public func setVisualizationConsumer(_ consumer: VisualizationConsumer, id: UUID, isVisible: Bool) {

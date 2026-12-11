@@ -244,6 +244,7 @@ extension PlaybackService {
     /// change of the loaded item. Events and async work from older sessions are stale.
     @discardableResult
     func beginSession() -> UInt64 {
+        endScanning()
         sessionGeneration &+= 1
         return sessionGeneration
     }
@@ -367,7 +368,12 @@ extension PlaybackService {
             streamRecovery = nil
             healthRetriedItemID = nil
         }
-        if position < previousTime { updateNowPlayingInfo() }
+        let scanRate = self.scanRate
+        let rate = playbackState == .playing ? scanRate ?? 1 : 0
+        let publishedRate = nowPlayingBridge.publishedPlaybackRate ?? rate
+        if position < previousTime || scanRate == 0 || publishedRate != rate {
+            updateNowPlayingInfo()
+        }
         // Only the native engine schedules successors; MusicKit queues its own.
         if engine == .native { scheduleGaplessIfNeeded() }
         updateEndTransitionLease(shouldHold: Self.shouldPrepareEndTransitionLease(
@@ -835,6 +841,7 @@ extension PlaybackService {
     @MainActor
     public func play(tracks: [Track], startingAt index: Int, context: PlaybackStartContext) async {
         guard !tracks.isEmpty, tracks.indices.contains(index), isCurrentPlaybackRequest(context) else { return }
+        endScanning()
         if context.request == nil { beginPlaybackRequest() }
         listeningRecorder?.context = ListeningRecorder.Context(context)
         playbackPreparationCount += 1
@@ -999,6 +1006,7 @@ extension PlaybackService {
 
     public func shufflePlay(tracks: [Track], context: PlaybackStartContext) async {
         guard !tracks.isEmpty, isCurrentPlaybackRequest(context) else { return }
+        endScanning()
         if context.request == nil { beginPlaybackRequest() }
         listeningRecorder?.context = ListeningRecorder.Context(context)
 
@@ -1337,6 +1345,7 @@ extension PlaybackService {
 
     @MainActor
     func pauseInternally(source: PlaybackHandoffCoordinator.CommandSource) {
+        endScanning()
         // Anyone else pausing (a remote command, the user) takes the queue's pause for themselves.
         if !isPausingForExternalPreview { releaseExternalPreview() }
         let outcome = handoffCoordinator.handle(
@@ -1661,8 +1670,40 @@ extension PlaybackService {
     }
 
     @MainActor
+    @discardableResult
+    public func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        guard playbackState == .playing, let currentTrack else { return false }
+        #if os(iOS) || os(tvOS)
+        if currentTrack.isAppleMusic {
+            let started = appleMusicPlaybackController?.beginScanning(direction) ?? false
+            refreshScanStatus()
+            return started
+        }
+        #endif
+        guard let audioEngine, audioEngine.currentTrackId == currentTrack.playbackIdentity,
+            audioEngine.beginScanning(direction)
+        else { return false }
+        updatePlaybackTimes(rawTime: audioEngine.currentTimeSubject.value.time)
+        updateNowPlayingInfo()
+        return true
+    }
+
+    public func endScanning() {
+        #if os(iOS) || os(tvOS)
+        appleMusicPlaybackController?.endScanning()
+        #endif
+        let engineEnded = audioEngine?.endScanning() ?? false
+        refreshScanStatus()
+        guard engineEnded, let audioEngine else { return }
+        if audioEngine.currentTrackId == currentTrack?.playbackIdentity {
+            updatePlaybackTimes(rawTime: audioEngine.currentTimeSubject.value.time)
+            updateNowPlayingInfo()
+        }
+    }
+
     public func seek(to time: TimeInterval) {
         guard time.isFinite else { return }
+        endScanning()
         releaseExternalPreview()
         audioEngine?.cancelSmartMixTransition(continueIncoming: audioEngine?.hasPromotedSmartMixTransition == true)
         let effectiveDur = duration

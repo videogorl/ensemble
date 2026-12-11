@@ -277,6 +277,20 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         _ request: ArtworkRequest,
         policy: ArtworkResolutionPolicy
     ) async -> ArtworkImageResolutionOutcome {
+        if policy == .transient {
+            guard
+                let url = await artworkURLAsync(
+                    for: request.path, sourceKey: request.sourceKey, ratingKey: request.ratingKey,
+                    size: request.tier.rawValue, usesPersistentCache: false
+                )
+            else {
+                return .unavailable(.noArtworkURL)
+            }
+            guard let resolved = await image(at: url, for: request, policy: policy) else {
+                return .unavailable(.imageLoadFailed(url))
+            }
+            return .resolved(resolved)
+        }
         if let cached = synchronouslyCachedImage(for: request) {
             return .resolved(cached)
         }
@@ -375,12 +389,23 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         return nil
     }
 
-    private func image(at url: URL, for request: ArtworkRequest) async -> ArtworkResolvedImage? {
-        let imageRequest = ArtworkImageRequest.resized(
+    private func image(
+        at url: URL,
+        for request: ArtworkRequest,
+        policy: ArtworkResolutionPolicy = .allowRemote
+    ) async -> ArtworkResolvedImage? {
+        let dimension = request.tier.rawValue
+        let isTransient = policy == .transient
+        var imageRequest = ArtworkImageRequest.resized(
             url: url,
-            size: request.tier.rawValue,
+            size: CGSize(width: dimension, height: dimension),
+            unit: isTransient ? .pixels : .points,
+            contentMode: isTransient ? .aspectFit : .aspectFill,
             priority: request.priority.nukePriority
         )
+        if isTransient {
+            imageRequest.options.formUnion([.disableMemoryCacheWrites, .disableDiskCacheWrites])
+        }
         let image: PlatformImage?
         if let cached = ImagePipeline.shared.cache.cachedImage(for: imageRequest)?.image {
             image = cached
@@ -645,7 +670,8 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         ratingKey: String? = nil,
         fallbackPath: String? = nil,
         fallbackRatingKey: String? = nil,
-        size: Int = 300
+        size: Int = 300,
+        usesPersistentCache: Bool = true
     ) async -> URL? {
         // Cap size to avoid excessive memory usage while still serving retina detail headers.
         let cappedSize = min(size, Self.maximumArtworkRequestDimension)
@@ -661,7 +687,8 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         // Prefer local cache when it can satisfy this request. Undersized persistent
         // artwork is allowed as offline fallback, but should not block an online
         // detail surface from fetching and replacing a better image.
-        if let localURL = await localCachedArtworkURL(
+        if usesPersistentCache,
+            let localURL = await localCachedArtworkURL(
             ratingKey: lookup.ratingKey,
             sourceCompositeKey: sourceKey,
             path: lookup.path,
@@ -697,7 +724,8 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         // rather than building a URL that will time out
         let serverUnavailable = !isOffline && !serverAvailable
         if isOffline || serverUnavailable {
-            if let localURL = await localCachedArtworkURL(
+            if usesPersistentCache,
+                let localURL = await localCachedArtworkURL(
                 ratingKey: lookup.ratingKey,
                 sourceCompositeKey: sourceKey,
                 path: lookup.path,
@@ -741,7 +769,8 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         }
 
         // Network URL resolution failed — fall back to local cache if available
-        if let localURL = await localCachedArtworkURL(
+        if usesPersistentCache,
+            let localURL = await localCachedArtworkURL(
             ratingKey: lookup.ratingKey,
             sourceCompositeKey: sourceKey,
             path: lookup.path,

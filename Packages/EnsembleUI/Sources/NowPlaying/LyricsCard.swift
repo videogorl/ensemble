@@ -4,7 +4,6 @@ import SwiftUI
 
 struct LyricsCard: View {
     let viewModel: NowPlayingViewModel
-    let presence: NowPlayingCardPresence
 
     /// When true, disables progressive blur on lyrics lines to reduce GPU work
     let isLowPowerMode: Bool
@@ -18,47 +17,38 @@ struct LyricsCard: View {
     @State private var lyricsScrollTargetIndex: Int?
     @State private var instrumentalProgress: Double?
     @State private var isUserDrivenLyricsScrollActive = false
-    @State private var lyricsScrollPhaseResetToken = 0
+    @State private var isLyricsScrollInProgress = false
     @State private var lyricsRecenterRequestToken = 0
 
-    init(viewModel: NowPlayingViewModel, presence: NowPlayingCardPresence = .active, isLowPowerMode: Bool = false) {
+    init(viewModel: NowPlayingViewModel, isLowPowerMode: Bool = false) {
         self.viewModel = viewModel
-        self.presence = presence
         self.isLowPowerMode = isLowPowerMode
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            chips
-            contentView
-        }
+        contentView
+            .nowPlayingDrawerChips {
+                if viewModel.hasChordLyrics || viewModel.isInstrumentalModeSupported {
+                    chips
+                }
+            }
         .onAppear {
             syncLyricsSnapshot()
         }
-        .onChange(of: presence) { _, newPresence in
-            guard newPresence.rendersContent else {
-                isUserDrivenLyricsScrollActive = false
-                return
-            }
-            syncLyricsSnapshot()
-        }
-        .task(id: lyricsScrollPhaseResetToken) {
-            guard isUserDrivenLyricsScrollActive else { return }
+            .task(id: isUserDrivenLyricsScrollActive && !isLyricsScrollInProgress) {
+                guard !isLyricsScrollInProgress, isUserDrivenLyricsScrollActive else { return }
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard !Task.isCancelled else { return }
             isUserDrivenLyricsScrollActive = false
             lyricsRecenterRequestToken &+= 1
         }
         .onReceive(viewModel.currentLyricsLineIndexPublisher) { index in
-            guard presence.isActive else { return }
             if index != currentLyricsLineIndex { currentLyricsLineIndex = index }
         }
         .onReceive(viewModel.lyricsScrollTargetIndexPublisher) { index in
-            guard presence.isActive else { return }
             if index != lyricsScrollTargetIndex { lyricsScrollTargetIndex = index }
         }
         .onReceive(viewModel.instrumentalProgressPublisher) { progress in
-            guard presence.isActive else { return }
             if progress != instrumentalProgress { instrumentalProgress = progress }
         }
     }
@@ -89,54 +79,27 @@ struct LyricsCard: View {
 
     // MARK: - Content
 
-    private var shouldRenderContent: Bool {
-        presence.rendersContent
-    }
-
-    private var usesReducedVisualEffects: Bool {
-        EnsembleDesign.Performance.prefersReducedVisualEffects
-    }
-
     @ViewBuilder
     private var contentView: some View {
-        if shouldRenderContent {
-            if let message = viewModel.currentTrack?.sourceCapabilities.lyricsUnavailableMessage {
-                VStack(spacing: EnsembleDesign.Spacing.md) {
-                    Image(systemName: EnsembleDesign.Icon.lyricsUnavailable)
-                        .font(.largeTitle)
-                    Text(message)
-                        .multilineTextAlignment(.center)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-                .padding()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                switch viewModel.lyricsState {
+        if let message = viewModel.currentTrack?.sourceCapabilities.lyricsUnavailableMessage {
+            VStack(spacing: EnsembleDesign.Spacing.md) {
+                Image(systemName: EnsembleDesign.Icon.lyricsUnavailable)
+                    .font(.largeTitle)
+                Text(message)
+                    .multilineTextAlignment(.center)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            switch viewModel.lyricsState {
             case .loading:
-                loadingView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-
+                loadingView.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .notAvailable:
-                notAvailableView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-
+                notAvailableView.frame(maxWidth: .infinity, maxHeight: .infinity)
             case .available(let lyrics):
                 lyricsScrollView(lyrics: lyrics)
-                    .if(!usesReducedVisualEffects) { view in
-                        view.mask(fadeMask)
-                    }
-                }
             }
-        } else {
-            // Lightweight placeholder for pages more than one swipe away.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -283,7 +246,7 @@ struct LyricsCard: View {
             // Scroll to active lyric — animate for natural progression, snap for seeks.
             // nil target means "before first lyric" — scroll to top (index 0 or intro).
             .onChange(of: lyricsScrollTargetIndex) { newIndex in
-                guard lyrics.isTimed else { return }
+                guard lyrics.isTimed, !isUserDrivenLyricsScrollActive else { return }
 
                 // Determine scroll destination: active line, or intro dot if before lyrics
                 let scrollTarget: AnyHashable
@@ -337,38 +300,16 @@ struct LyricsCard: View {
         }
     }
 
-    @ViewBuilder
     private func observedLyricsScrollView<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let scrollView = ScrollView(showsIndicators: false) {
+        ScrollView(showsIndicators: false) {
             content()
         }
-
-        if #available(iOS 18.0, macOS 15.0, *) {
-            scrollView
-                .onScrollPhaseChange { _, newPhase in
-                    handleLyricsScrollPhaseChange(newPhase)
-                }
-        } else {
-            scrollView
-        }
-    }
-
-    @available(iOS 18.0, macOS 15.0, *)
-    private func handleLyricsScrollPhaseChange(_ phase: ScrollPhase) {
-        let isUserDrivenScroll = phase == .tracking
-            || phase == .interacting
-            || phase == .decelerating
-        handleLyricsScrollPhaseChange(isUserDrivenScroll: isUserDrivenScroll)
-    }
-
-    private func handleLyricsScrollPhaseChange(isUserDrivenScroll: Bool) {
-        guard presence.isActive else { return }
-
-        if isUserDrivenScroll {
-            isUserDrivenLyricsScrollActive = true
-            lyricsScrollPhaseResetToken &+= 1
+        .nowPlayingSoftScrollEdges()
+        .nowPlayingDrawerScrollDismiss { scrolling in
+            isLyricsScrollInProgress = scrolling
+            if scrolling { isUserDrivenLyricsScrollActive = true }
         }
     }
 
@@ -392,13 +333,14 @@ struct LyricsCard: View {
                 isNextActive: isNextActive,
                 opacity: opacity
             )
+            .blur(radius: blur)
+            .animation(.easeInOut(duration: EnsembleDesign.Animation.standardDuration), value: blur)
         } else {
             // Use Equatable wrapper so SwiftUI skips re-rendering lines whose params
             // haven't changed — reduces N re-renders per tick to ~2 (old + new active line)
             EquatableView(content: LyricsLineView(
                 text: line.text,
                 isActive: isActive,
-                isTimed: isTimed,
                 opacity: opacity,
                 blur: blur
             ))
@@ -489,15 +431,13 @@ struct LyricsCard: View {
     /// Disabled when native scroll-phase observation is unavailable so user scrolling stays readable.
     private func lineBlurRadius(index: Int, isTimed: Bool) -> CGFloat {
         guard isTimed,
-              supportsProgressiveLyricsBlur,
-              !isLowPowerMode,
-              !usesReducedVisualEffects,
-              !isUserDrivenLyricsScrollActive else { return 0 }
+            supportsProgressiveLyricsBlur,
+            !isLowPowerMode,
+            !EnsembleDesign.Performance.prefersReducedVisualEffects,
+            !isUserDrivenLyricsScrollActive
+        else { return 0 }
 
-        // Use active line index, fall back to scroll target during instrumental gaps
-        let center = currentLyricsLineIndex
-            ?? lyricsScrollTargetIndex
-        guard let center else { return 0 }
+        let center = currentLyricsLineIndex ?? lyricsScrollTargetIndex ?? 0
 
         let distance = abs(index - center)
         guard distance > EnsembleScaffold.NowPlaying.lyricBlurStartDistance else { return 0 }
@@ -531,36 +471,6 @@ struct LyricsCard: View {
     private func isCurrentGap(afterIndex index: Int) -> Bool {
         guard let scrollTarget = lyricsScrollTargetIndex else { return false }
         return scrollTarget == index
-    }
-
-    /// Fade mask matching QueueCard style — gradual top and bottom fades
-    private var fadeMask: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Top fade (gradual)
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.topOpaqueLocation)
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.topHeight)
-
-            // Middle: full opacity
-            Rectangle().fill(Color.black)
-
-            // Bottom fade (gradual)
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.bottomOpaqueLocation),
-                    .init(color: .clear, location: 1)
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.bottomHeight)
-        }
     }
 }
 
@@ -798,7 +708,6 @@ private extension String {
 private struct LyricsLineView: View, Equatable {
     let text: String
     let isActive: Bool
-    let isTimed: Bool
     let opacity: Double
     let blur: CGFloat
 
@@ -808,7 +717,6 @@ private struct LyricsLineView: View, Equatable {
             .fontWeight(.medium)
             .foregroundColor(EnsembleDesign.Color.primaryText)
             .opacity(opacity)
-            .scaleEffect(isActive && isTimed ? EnsembleScaffold.NowPlaying.lyricActiveScale : 1.0, anchor: .leading)
             .blur(radius: blur)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)

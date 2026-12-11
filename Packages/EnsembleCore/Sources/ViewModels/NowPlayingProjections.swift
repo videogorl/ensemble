@@ -12,6 +12,8 @@ public final class NowPlayingPlaybackProjection {
         didSet { durationSubject.send(duration) }
     }
     public private(set) var isCurrentTrackPlayable = false
+    public private(set) var playbackUnavailableReason: String?
+    public private(set) var scanStatus: PlaybackScanStatus?
     public private(set) var isShuffleEnabled = false
     public private(set) var repeatMode: RepeatMode = .off
     public private(set) var isSmartMixTransitionActive = false
@@ -90,9 +92,15 @@ public final class NowPlayingPlaybackProjection {
         duration = sanitized
     }
 
-    func updatePlaybackAvailability(_ isPlayable: Bool) {
-        guard isCurrentTrackPlayable != isPlayable else { return }
-        isCurrentTrackPlayable = isPlayable
+    func updatePlaybackAvailability(_ availability: TrackAvailability?) {
+        let isPlayable = availability?.canPlay ?? false
+        if isCurrentTrackPlayable != isPlayable { isCurrentTrackPlayable = isPlayable }
+        let reason = availability?.userMessage
+        if playbackUnavailableReason != reason { playbackUnavailableReason = reason }
+    }
+
+    func updateScanStatus(_ status: PlaybackScanStatus?) {
+        if scanStatus != status { scanStatus = status }
     }
 
     func updateShuffle(_ isEnabled: Bool) {
@@ -205,6 +213,7 @@ public final class NowPlayingArtworkProjection {
         public let artworkIdentityKey: String?
         public let artworkImage: PlatformImage?
         public let blurredArtworkImage: PlatformImage?
+        public let artworkPalette: ArtworkPalette?
         public let isLoading: Bool
     }
 
@@ -213,12 +222,18 @@ public final class NowPlayingArtworkProjection {
         artworkIdentityKey: nil,
         artworkImage: nil,
         blurredArtworkImage: nil,
+        artworkPalette: nil,
         isLoading: false
     )
 
     public var currentTrack: Track? { state.currentTrack }
     public var artworkImage: PlatformImage? { state.artworkImage }
     public var blurredArtworkImage: PlatformImage? { state.blurredArtworkImage }
+    public var artworkPalette: ArtworkPalette? { state.artworkPalette }
+
+    public var isPreparingBackdrop: Bool {
+        state.isLoading || (state.artworkImage != nil && state.artworkPalette == nil)
+    }
 
     @discardableResult
     func beginLoading(
@@ -233,11 +248,14 @@ public final class NowPlayingArtworkProjection {
                 ?? ArtworkBlurRenderer.cachedBlurredImage(for: $0.image)
         }
         let needsLoad = !keepsResolvedArtwork && cached == nil
+        let keepsDisplayedArtwork = keepsResolvedArtwork || needsLoad
         state = State(
             currentTrack: track,
             artworkIdentityKey: cached?.identityKey ?? (keepsResolvedArtwork ? state.artworkIdentityKey : nil),
-            artworkImage: cached?.image ?? (keepsResolvedArtwork ? state.artworkImage : nil),
-            blurredArtworkImage: cachedBlurredArtwork ?? (keepsResolvedArtwork ? state.blurredArtworkImage : nil),
+            artworkImage: cached?.image ?? (keepsDisplayedArtwork ? state.artworkImage : nil),
+            blurredArtworkImage: cachedBlurredArtwork ?? (keepsDisplayedArtwork ? state.blurredArtworkImage : nil),
+            artworkPalette: cached.flatMap { ArtworkPalette.cached(for: $0.blurCacheKey) }
+                ?? (keepsDisplayedArtwork ? state.artworkPalette : nil),
             isLoading: needsLoad
         )
         return needsLoad
@@ -245,27 +263,32 @@ public final class NowPlayingArtworkProjection {
 
     func resolveArtwork(_ resolved: ArtworkResolvedImage, for track: Track) {
         guard state.currentTrack?.sourceScopedID == track.sourceScopedID else { return }
+        let cachedBlurredArtwork =
+            ArtworkBlurRenderer.memoryCachedBlurredImage(forStableKey: resolved.blurCacheKey)
+            ?? ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
         state = State(
             currentTrack: track,
             artworkIdentityKey: resolved.identityKey,
             artworkImage: resolved.image,
-            blurredArtworkImage: nil,
+            blurredArtworkImage: cachedBlurredArtwork ?? state.blurredArtworkImage,
+            artworkPalette: ArtworkPalette.cached(for: resolved.blurCacheKey),
             isLoading: false
         )
     }
 
-    func resolveBlurredArtwork(
+    func resolveBackdrop(
         _ image: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
+        palette: ArtworkPalette,
+        artwork: ArtworkResolvedImage,
+        didFinishBlur: Bool = false
     ) {
-        guard state.currentTrack?.sourceScopedID == trackIdentity,
-              state.artworkIdentityKey == identityKey else { return }
+        guard state.artworkIdentityKey == artwork.identityKey, state.artworkImage === artwork.image else { return }
         state = State(
             currentTrack: state.currentTrack,
             artworkIdentityKey: state.artworkIdentityKey,
             artworkImage: state.artworkImage,
-            blurredArtworkImage: image,
+            blurredArtworkImage: didFinishBlur ? image : (image ?? state.blurredArtworkImage),
+            artworkPalette: palette,
             isLoading: false
         )
     }
@@ -276,7 +299,8 @@ public final class NowPlayingArtworkProjection {
             artworkIdentityKey: nil,
             artworkImage: nil,
             blurredArtworkImage: nil,
-            isLoading: track != nil
+            artworkPalette: nil,
+            isLoading: false
         )
     }
 }

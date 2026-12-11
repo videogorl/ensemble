@@ -433,6 +433,7 @@ extension PlaybackService {
 
     @MainActor
     public func next() {
+        endScanning()
         guard !queue.isEmpty else { return }
         beginPlaybackRequest()
 
@@ -557,6 +558,7 @@ extension PlaybackService {
 
     @MainActor
     public func previous() {
+        endScanning()
         if !queue.isEmpty { beginPlaybackRequest() }
         cancelStreamRecovery()
         applyPendingShuffleReorder()
@@ -872,6 +874,7 @@ extension PlaybackService {
     }
 
     public func clearQueue() {
+        endScanning()
         releaseExternalPreview()
         queueController.clearUpcoming(
             queue: &queue,
@@ -1284,6 +1287,7 @@ extension PlaybackService {
             return
         }
 
+        endScanning()
         if context.request == nil { beginPlaybackRequest() }
 
         // Create queue items as continuePlaying and shuffle

@@ -84,10 +84,18 @@ public final class AirPlayPresentationController {
 public struct AirPlayButton: UIViewRepresentable {
     @Environment(DependencyContainer.self) private var dependencies
     private let presentation: AirPlayPresentationController?
+    private let tintColor: Color?
+    private let activeTintColor: Color?
 
     /// Pass a controller only to the card's persistent picker, not to additional visible buttons.
-    public init(presentation: AirPlayPresentationController? = nil) {
+    public init(
+        presentation: AirPlayPresentationController? = nil,
+        tintColor: Color? = nil,
+        activeTintColor: Color? = nil
+    ) {
         self.presentation = presentation
+        self.tintColor = tintColor
+        self.activeTintColor = activeTintColor
     }
 
     public func makeUIView(context: Context) -> UIView {
@@ -123,33 +131,52 @@ public struct AirPlayButton: UIViewRepresentable {
     }
 
     private func updateLook(_ view: AVRoutePickerView) {
-        view.tintColor = UIColor.label.withAlphaComponent(0.7)
-        let accentColor = dependencies.settingsManager.accentColor.color
-        view.activeTintColor = UIColor(accentColor)
+        view.tintColor = tintColor.map { UIColor($0) } ?? UIColor.label.withAlphaComponent(0.7)
+        let resolvedActive = activeTintColor ?? dependencies.settingsManager.accentColor.color
+        view.activeTintColor = UIColor(resolvedActive)
     }
 }
 #elseif os(macOS)
 public struct AirPlayButton: NSViewRepresentable {
     private let presentation: AirPlayPresentationController?
+    private let tintColor: Color?
+    private let activeTintColor: Color?
 
-    public init(presentation: AirPlayPresentationController? = nil) {
+    public init(
+        presentation: AirPlayPresentationController? = nil,
+        tintColor: Color? = nil,
+        activeTintColor: Color? = nil
+    ) {
         self.presentation = presentation
+        self.tintColor = tintColor
+        self.activeTintColor = activeTintColor
     }
 
     public func makeNSView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.isRoutePickerButtonBordered = false
+        updateLook(picker)
         presentation?.register(picker)
         return picker
     }
 
     public func updateNSView(_ nsView: AVRoutePickerView, context: Context) {
+        updateLook(nsView)
         presentation?.register(nsView)
+    }
+
+    private func updateLook(_ picker: AVRoutePickerView) {
+        picker.setRoutePickerButtonColor(tintColor.map { NSColor($0) }, for: .normal)
+        picker.setRoutePickerButtonColor(activeTintColor.map { NSColor($0) }, for: .active)
     }
 }
 #else
 public struct AirPlayButton: View {
-    public init(presentation: AirPlayPresentationController? = nil) {}
+    public init(
+        presentation: AirPlayPresentationController? = nil,
+        tintColor: Color? = nil,
+        activeTintColor: Color? = nil
+    ) {}
     public var body: some View { EmptyView() }
 }
 #endif

@@ -17,11 +17,18 @@ public struct BlurredArtworkBackground: View {
     let animatesImageChanges: Bool
     let allowsLiveBlurRender: Bool
     let fadesInDelayedImages: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cachedBlurredImage: PlatformImage?
     @State private var cachedBlurredImageIdentity: String?
     @State private var renderedArtworkOpacity: Double
     @State private var sourceStartedWithoutRenderableImage: Bool
     @State private var preparedBlurSourceIdentity: String?
+    @State private var displayedImage: PlatformImage?
+    @State private var previousImage: PlatformImage?
+    @State private var transitionProgress: Double = 1
+    @State private var transitionStartBlur: CGFloat = 0
+    @State private var transitionStartedAt: Date?
+    @State private var transitionGeneration = 0
 
     public init(
         image: PlatformImage?,
@@ -62,6 +69,7 @@ public struct BlurredArtworkBackground: View {
         self._renderedArtworkOpacity = State(initialValue: initialCachedImage == nil && fadesInDelayedImages ? 0 : 1)
         self._sourceStartedWithoutRenderableImage = State(initialValue: initialCachedImage == nil)
         self._preparedBlurSourceIdentity = State(initialValue: sourceIdentity)
+        self._displayedImage = State(initialValue: initialCachedImage)
     }
     
     public var body: some View {
@@ -74,9 +82,13 @@ public struct BlurredArtworkBackground: View {
         }
         .onAppear {
             updateRenderedArtworkOpacityForCurrentSource()
+            syncDisplayedImage(animate: false)
         }
         .onChange(of: blurSourceIdentity) { _ in
             updateRenderedArtworkOpacityForCurrentSource()
+        }
+        .onChange(of: currentDisplayImage.map(ObjectIdentifier.init)) {
+            syncDisplayedImage(animate: animatesImageChanges)
         }
         .task(id: blurSourceIdentity) {
             await updateCachedBlurredImage()
@@ -86,37 +98,19 @@ public struct BlurredArtworkBackground: View {
     private var content: some View {
         GeometryReader { geometry in
             ZStack {
-                // Guard against zero-sized geometry during layout/animation passes.
-                // Artwork blur is always bitmap-backed: either supplied by the caller
-                // or generated once through ArtworkBlurRenderer and cached.
-                let displayImage = currentDisplayImage
+                if let activeImage = displayedImage ?? currentDisplayImage,
+                    geometry.size.width > 0, geometry.size.height > 0
+                {
+                    BlurredArtworkCrossfade(
+                        previousImage: previousImage,
+                        activeImage: activeImage,
+                        size: geometry.size,
+                        opacity: opacity * renderedArtworkOpacity,
+                        progress: transitionProgress,
+                        peakBlur: reduceMotion ? 0 : Self.transitionBlurPeak,
+                        startBlur: reduceMotion ? 0 : transitionStartBlur
+                    )
 
-                if let displayImage = displayImage, geometry.size.width > 0, geometry.size.height > 0 {
-                    #if os(macOS)
-                    Image(nsImage: displayImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .opacity(opacity * renderedArtworkOpacity)
-                        .optionalArtworkTransition(
-                            id: image.map(ObjectIdentifier.init),
-                            isEnabled: animatesImageChanges
-                        )
-                    #else
-                    Image(uiImage: displayImage)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .opacity(opacity * renderedArtworkOpacity)
-                        .optionalArtworkTransition(
-                            id: image.map(ObjectIdentifier.init),
-                            isEnabled: animatesImageChanges
-                        )
-                    #endif
-
-                    // Dimming gradient to ensure controls are visible
                     LinearGradient(
                         stops: [
                             .init(color: overlayColor.opacity(topDimming), location: 0),
@@ -146,6 +140,63 @@ public struct BlurredArtworkBackground: View {
     private var cachedStableBlurredImage: PlatformImage? {
         guard let preBlurredCacheKey else { return nil }
         return ArtworkBlurRenderer.cachedBlurredImage(forStableKey: preBlurredCacheKey)
+    }
+
+    static let imageChangeDuration = 1.1
+    private static let reduceMotionChangeDuration = 0.25
+    private static let transitionBlurPeak: CGFloat = 24
+
+    @MainActor
+    private func syncDisplayedImage(animate: Bool) {
+        let next = currentDisplayImage
+        guard next !== displayedImage else { return }
+        guard let next else {
+            transitionGeneration &+= 1
+            previousImage = nil
+            displayedImage = nil
+            transitionProgress = 1
+            transitionStartBlur = 0
+            transitionStartedAt = nil
+            return
+        }
+        guard animate, let outgoing = displayedImage else {
+            transitionGeneration &+= 1
+            previousImage = nil
+            displayedImage = next
+            transitionProgress = 1
+            transitionStartBlur = 0
+            transitionStartedAt = nil
+            return
+        }
+        let duration = reduceMotion ? Self.reduceMotionChangeDuration : Self.imageChangeDuration
+        let elapsedFraction: Double
+        if let startedAt = transitionStartedAt, previousImage != nil {
+            elapsedFraction = min(1, max(0, Date.now.timeIntervalSince(startedAt) / duration))
+        } else {
+            elapsedFraction = 1
+        }
+        let retainedPrevious = elapsedFraction < 0.5 ? (previousImage ?? outgoing) : outgoing
+        let carryBlur: CGFloat =
+            reduceMotion || elapsedFraction >= 1 ? 0 : sin(elapsedFraction * .pi) * Self.transitionBlurPeak
+
+        transitionGeneration &+= 1
+        let generation = transitionGeneration
+        withTransaction(Transaction(animation: nil)) {
+            previousImage = retainedPrevious
+            displayedImage = next
+            transitionStartBlur = carryBlur
+            transitionStartedAt = Date.now
+            transitionProgress = 0
+        }
+        withAnimation(.easeInOut(duration: duration), completionCriteria: .logicallyComplete) {
+            transitionProgress = 1
+        } completion: {
+            if transitionGeneration == generation {
+                previousImage = nil
+                transitionStartBlur = 0
+                transitionStartedAt = nil
+            }
+        }
     }
 
     private var currentDisplayImage: PlatformImage? {
@@ -316,15 +367,46 @@ private struct SendablePlatformImage: @unchecked Sendable {
     }
 }
 
-private extension View {
-    @ViewBuilder
-    func optionalArtworkTransition(id: ObjectIdentifier?, isEnabled: Bool) -> some View {
-        if isEnabled {
-            self
-                .id(id)
-                .transition(.opacity)
-        } else {
-            self
+@Animatable
+private struct BlurredArtworkCrossfade: View {
+    @AnimatableIgnored let previousImage: PlatformImage?
+    @AnimatableIgnored let activeImage: PlatformImage
+    @AnimatableIgnored let size: CGSize
+    @AnimatableIgnored let opacity: Double
+    var progress: Double
+    @AnimatableIgnored let peakBlur: CGFloat
+    @AnimatableIgnored let startBlur: CGFloat
+
+    var body: some View {
+        let clamped = min(1, max(0, progress))
+        let extraBlur =
+            previousImage != nil && peakBlur > 0
+            ? min(peakBlur, startBlur * (1 - clamped) + sin(clamped * .pi) * peakBlur)
+            : 0
+        ZStack {
+            if let previousImage {
+                platformImage(previousImage)
+                    .opacity(opacity)
+            }
+            platformImage(activeImage)
+                .opacity(opacity * (previousImage != nil ? clamped : 1))
         }
+        .blur(radius: extraBlur, opaque: true)
+    }
+
+    private func platformImage(_ image: PlatformImage) -> some View {
+        #if os(macOS)
+        Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        #else
+        Image(uiImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        #endif
     }
 }

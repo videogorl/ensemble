@@ -25,7 +25,7 @@ struct FavoriteArtworkFeedbackModifier: ViewModifier {
                             Image(systemName: "heart.fill")
                                 .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.34, weight: .bold))
                                 .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.3), radius: 8, y: 3)
+                                .elevation(.raised)
                                 .scaleEffect(scale)
                                 .opacity(opacity)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)

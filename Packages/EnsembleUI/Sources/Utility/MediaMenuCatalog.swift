@@ -42,6 +42,15 @@ enum MediaMenuContext: Equatable {
             return false
         }
     }
+
+    var showsInfoSections: Bool {
+        switch self {
+        case .nowPlayingControls, .queue, .history:
+            return false
+        case .library, .detail, .search, .pinned, .sidebar, .miniPlayer, .playlistTrack, .stageFlow:
+            return true
+        }
+    }
 }
 
 /// The supported media item families for shared menu policy.

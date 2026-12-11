@@ -20,13 +20,14 @@ public struct MainTabView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(DependencyContainer.self) private var deps
     @Environment(\.isViewportNowPlayingPresented) private var isViewportNowPlayingPresented
+    @Environment(\.isNowPlayingCoverRequested) private var isNowPlayingCoverRequested
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.appAccentColor) private var appAccentColor
     @State private var didSetInitialTab = false
     // Settings fields copied out of the one `AppSettings` value, so an unrelated
     // settings change does not re-render the root.
     @State private var enabledTabs: [TabItem]
-    @State private var accentColor: AppAccentColor
     @State private var auroraVisualizationEnabled: Bool
     @State private var tabInteractionGeneration = 0
     @State private var tabBarBottomClearance: CGFloat = 0
@@ -56,7 +57,6 @@ public struct MainTabView: View {
         self.viewModels = viewModels
         let settings = viewModels.dependencies.settingsManager
         _enabledTabs = State(initialValue: settings.enabledTabs)
-        _accentColor = State(initialValue: settings.accentColor)
         _auroraVisualizationEnabled = State(initialValue: settings.auroraVisualizationEnabled)
     }
 
@@ -253,11 +253,6 @@ public struct MainTabView: View {
             syncVisibleTabs(for: latestTabs)
         }
 
-        let latestAccentColor = settingsManager.accentColor
-        if latestAccentColor != accentColor {
-            accentColor = latestAccentColor
-        }
-
         let latestAuroraEnabled = settingsManager.auroraVisualizationEnabled
         if latestAuroraEnabled != auroraVisualizationEnabled {
             auroraVisualizationEnabled = latestAuroraEnabled
@@ -317,14 +312,13 @@ public struct MainTabView: View {
                 selectedRootTab == tab &&
                 auroraVisualizationEnabled &&
                 nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false &&
-                !isShowingNowPlaying &&
+                !isShowingNowPlaying && !isNowPlayingCoverRequested &&
                 !rootChromeSuppressed &&
                 navigationCoordinator.activeAuxiliaryPresentation == nil {
                 AuroraVisualizationView(
                     playbackService: deps.playbackService,
                     consumer: .phoneOverlay,
-                    accentColor: accentColor.color,
-                    isPaused: isShowingNowPlaying,
+                    accentColor: appAccentColor ?? .accentColor,
                     isLowPowerMode: powerStateMonitor.isLowPowerMode
                 )
                 .ignoresSafeArea(.all)

@@ -56,8 +56,24 @@ public struct ProfileView: View {
             .accessibilityIdentifier("settings.profileAndSources")
         }
 
-        SettingsSection("Appearance", footer: "Shown behind Now Playing. Apple Music songs don't show Aurora or visualizers.") {
+        SettingsSection(
+            "Appearance",
+            footer:
+                "Aurora also appears over Artwork, Color, and Artist in Now Playing. Live effects require a supported source."
+        ) {
+            #if !os(tvOS)
+            appAccentSourceRow
+            #endif
             accentColorRow
+            SettingsNavigationRow {
+                NowPlayingActionsSettingsView()
+            } label: {
+                EnsembleUtilityRowLabel(
+                    iconSystemName: EnsembleDesign.Icon.trackActionsCircle,
+                    title: "Now Playing",
+                    iconColor: EnsembleDesign.Color.primaryText
+                )
+            }
             nowPlayingBackgroundRow
         }
 
@@ -147,6 +163,23 @@ public struct ProfileView: View {
 
     // MARK: - Appearance
 
+    #if !os(tvOS)
+    private var appAccentSourceRow: some View {
+        @Bindable var settings = settingsManager
+        return SettingsRow {
+            Picker("App color follows…", selection: $settings.appAccentSource) {
+                #if os(macOS)
+                Text("System").tag(AppAccentSource.system)
+                #endif
+                Text("Chosen Color").tag(AppAccentSource.chosenColor)
+                Text("Now Playing").tag(AppAccentSource.nowPlaying)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.appAccentSource")
+        }
+    }
+    #endif
+
     private var accentColorRow: some View {
         SettingsRow {
             HStack(spacing: 0) {
@@ -227,7 +260,7 @@ public struct ProfileView: View {
             Picker(selection: nowPlayingBackground) {
                 Text("Artwork").tag(NowPlayingBackground.artwork)
                 Text("Aurora").tag(NowPlayingBackground.aurora)
-                Section("Visualizer") {
+                Section("Spectrum") {
                     ForEach(VisualizerStyle.allCases) { style in
                         Text(style.title).tag(NowPlayingBackground.visualizer(style))
                     }
@@ -235,7 +268,7 @@ public struct ProfileView: View {
             } label: {
                 EnsembleUtilityRowLabel(
                     iconSystemName: EnsembleDesign.Icon.aurora,
-                    title: "Background",
+                    title: "Ambient Effects",
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }

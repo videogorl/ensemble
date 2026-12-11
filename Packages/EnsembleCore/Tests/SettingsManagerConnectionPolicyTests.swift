@@ -44,6 +44,20 @@ final class SettingsManagerConnectionPolicyTests: XCTestCase {
         XCTAssertFalse(manager.demoModeEnabled)
     }
 
+    func testAppAccentSourceDefaultsToChosenColorAndPersistsSeparately() throws {
+        let suite = "ensemble.tests.appAccentSource.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("green", forKey: accentColorKey)
+        let manager = SettingsManager(defaults: defaults)
+        XCTAssertEqual(manager.appAccentSource, .chosenColor)
+
+        manager.appAccentSource = .nowPlaying
+        let reloaded = SettingsManager(defaults: defaults)
+        XCTAssertEqual(reloaded.appAccentSource, .nowPlaying)
+        XCTAssertEqual(reloaded.accentColor, .green)
+    }
+
     func testTabsSavedBeforeStatsExistedStillDecodeAndStatsStaysInMore() {
         UserDefaults.standard.set(Data(#"["Home","Songs","Playlists","Search"]"#.utf8), forKey: enabledTabsKey)
 

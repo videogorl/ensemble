@@ -25,7 +25,7 @@ public struct RootView: View {
     @State private var artistDetailArtworkContinuity = ArtistDetailArtworkContinuityStore()
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
     @State private var isNowPlayingPresented = false
-    @State private var finishNowPlayingSheetInteraction: (@MainActor () -> Void)?
+    @State private var finishNowPlayingCoverInteraction: (@MainActor () -> Void)?
     @State private var sidebarSelection: SidebarSelection? = .library(.home)
     @State private var browseRootReset: TabItem?
     @State private var rootSidebarChromeRegistration: RootSidebarChromeRegistration = .absent
@@ -34,8 +34,6 @@ public struct RootView: View {
     @State private var hasAppliedAutomationNetworkState = false
     @State private var hasAppliedAutomationLaunchRoute = false
     @State private var hasAppliedAutomationPlaylistRefresh = false
-    @Namespace private var playerNamespace
-    private let artworkAnimationID = "nowPlayingArtwork"
 
     private var showsRootAurora: Bool {
         #if os(iOS)
@@ -62,17 +60,21 @@ public struct RootView: View {
         RootSceneLayerHost(
             nowPlayingVM: nowPlayingVM,
             playbackService: dependencies.playbackService,
-            accentColor: settingsManager.accentColor.color,
             isAuroraEnabled: settingsManager.auroraVisualizationEnabled && showsRootAurora && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false,
             isLowPowerMode: powerStateMonitor.isLowPowerMode,
-            isNowPlayingPresented: isNowPlayingPresented,
+            isNowPlayingPresented: $isNowPlayingPresented,
             isSoftwareKeyboardVisible: isSoftwareKeyboardVisible,
             sidebarChromeRegistration: rootSidebarChromeRegistration,
             supportsViewportNowPlayingPresentation: supportsViewportNowPlayingPresentation,
-            namespace: playerNamespace,
-            animationID: artworkAnimationID,
             presentNowPlaying: presentNowPlayingFromMiniPlayer,
-            dismissNowPlaying: dismissNowPlaying
+            dismissNowPlaying: dismissNowPlaying,
+            onCoverAppear: {
+                if isNowPlayingPresented { endNowPlayingCoverInteraction() }
+            },
+            onCoverDismiss: {
+                if !isNowPlayingPresented { endNowPlayingCoverInteraction() }
+                completeNowPlayingDismissal()
+            }
         ) {
             mainContentView
         }
@@ -98,13 +100,21 @@ public struct RootView: View {
         } message: {
             Text("This will replace the songs you added to the current queue.")
         }
-        .environment(\.isViewportNowPlayingPresented, isNowPlayingPresented)
+        .environment(\.isViewportNowPlayingPresented, supportsViewportNowPlayingPresentation && isNowPlayingPresented)
+        .environment(\.isNowPlayingCoverRequested, !supportsViewportNowPlayingPresentation && isNowPlayingPresented)
         .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
         .environment(\.isSoftwareKeyboardVisible, isSoftwareKeyboardVisible)
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)
         .environment(\.artistDetailArtworkContinuity, artistDetailArtworkContinuity)
         .environment(navigationCoordinator)
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
+        .modifier(
+            NowPlayingAccent(
+                artwork: nowPlayingVM.artworkProjection,
+                playback: nowPlayingVM.playbackProjection,
+                isAppRoot: true
+            )
+        )
         .transaction { transaction in
             guard AutomationLaunchOptions.current.disableAnimations else { return }
             transaction.animation = nil
@@ -190,18 +200,7 @@ public struct RootView: View {
             }
         }
         #endif
-        .rootNowPlayingPresentation(
-            isPresented: $isNowPlayingPresented,
-            onDismiss: {
-                if !isNowPlayingPresented { endNowPlayingSheetInteraction() }
-                completeNowPlayingDismissal()
-            }
-        ) {
-            nowPlayingPresentationContent.onAppear {
-                if isNowPlayingPresented { endNowPlayingSheetInteraction() }
-            }
-        }
-        .onDisappear(perform: endNowPlayingSheetInteraction)
+        .onDisappear(perform: endNowPlayingCoverInteraction)
         .task {
             screenModels.library.start()
             screenModels.home.start()
@@ -401,16 +400,6 @@ public struct RootView: View {
         #endif
     }
 
-    private var nowPlayingPresentationContent: some View {
-        NowPlayingSheetView(
-            viewModel: nowPlayingVM,
-            dismissAction: dismissNowPlaying
-        )
-        .accentColor(settingsManager.accentColor.color)
-        .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
-        .environment(navigationCoordinator)
-    }
-
     private func presentNowPlayingFromMiniPlayer() {
         setNowPlayingPresented(true)
     }
@@ -424,21 +413,22 @@ public struct RootView: View {
                 isNowPlayingPresented = presented
             } completion: {
                 finish()
+                if !presented && !isNowPlayingPresented {
+                    completeNowPlayingDismissal()
+                }
             }
         } else {
-            let cancelsUnattachedSheet = !presented && finishNowPlayingSheetInteraction != nil
-            endNowPlayingSheetInteraction()
-            if !cancelsUnattachedSheet { finishNowPlayingSheetInteraction = finish }
-            withAnimation(animation) {
-                isNowPlayingPresented = presented
-            }
-            if cancelsUnattachedSheet { finish() }
+            let cancelsUnattachedCover = !presented && finishNowPlayingCoverInteraction != nil
+            endNowPlayingCoverInteraction()
+            if !cancelsUnattachedCover { finishNowPlayingCoverInteraction = finish }
+            isNowPlayingPresented = presented
+            if cancelsUnattachedCover { finish() }
         }
     }
 
-    private func endNowPlayingSheetInteraction() {
-        let finish = finishNowPlayingSheetInteraction
-        finishNowPlayingSheetInteraction = nil
+    private func endNowPlayingCoverInteraction() {
+        let finish = finishNowPlayingCoverInteraction
+        finishNowPlayingCoverInteraction = nil
         finish?()
     }
 
@@ -457,11 +447,7 @@ public struct RootView: View {
             viewModel.toggleAutoplay()
         }
         if let page = request.page {
-            viewModel.currentPage = page.rawValue
-            if let card = NowPlayingDetailCard(page) {
-                viewModel.detailCard = card
-                viewModel.isDetailVisible = true
-            }
+            viewModel.setDrawer(NowPlayingDrawer(page))
             if !isNowPlayingPresented {
                 presentNowPlayingFromMiniPlayer()
             }
@@ -528,9 +514,6 @@ public struct RootView: View {
 
     private func dismissNowPlaying() {
         setNowPlayingPresented(false)
-        if supportsViewportNowPlayingPresentation {
-            completeNowPlayingDismissal()
-        }
     }
 
     private func syncSidebarSelection(to tab: TabItem) {

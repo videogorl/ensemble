@@ -2021,6 +2021,102 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtist(artistKey: artistId, name: name)
     }
 
+    func getArtistBackdrop(artistId: String, sourceKey: String) async throws -> (name: String, path: String)? {
+        let connector =
+            providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider as? PlexConnector
+        return try await connector?.getArtistBackdrop(artistKey: artistId)
+    }
+
+    func artistArtworkCandidates(
+        artistId: String,
+        sourceKey: String,
+        tier: ArtworkRequest.Tier,
+        limit: Int = 6
+    ) async -> (name: String?, requests: [ArtworkRequest]) {
+        guard !artistId.isEmpty else { return (nil, []) }
+        var requests: [ArtworkRequest] = []
+        var seenPaths = Set<String>()
+        var artistName: String?
+
+        func append(path: String?) {
+            guard requests.count < limit,
+                let path, !path.isEmpty,
+                seenPaths.insert(path).inserted
+            else { return }
+            requests.append(
+                ArtworkRequest(
+                    path: path,
+                    sourceKey: sourceKey,
+                    ratingKey: artistId,
+                    fallbackPath: nil,
+                    fallbackRatingKey: nil,
+                    identity: nil,
+                    fallbackIdentity: nil,
+                    tier: tier,
+                    priority: .normal
+                )
+            )
+        }
+
+        if let artist = try? await libraryRepository.fetchArtist(ratingKey: artistId, sourceCompositeKey: sourceKey) {
+            artistName = artist.name
+            append(path: artist.artPath)
+            append(path: artist.thumbPath)
+        }
+
+        if let connector = providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
+            as? PlexConnector
+        {
+            for path in await connector.getArtistArtworkPaths(artistKey: artistId, limit: limit) {
+                append(path: path)
+            }
+        }
+
+        return (artistName, requests)
+    }
+
+    func lockScreenArtworkCandidates(
+        artistId: String?,
+        sourceKey: String,
+        excludingAlbumId: String?,
+        limit: Int = 8
+    ) async -> [ArtworkRequest] {
+        guard let artistId, !artistId.isEmpty else { return [] }
+        var requests = await artistArtworkCandidates(
+            artistId: artistId,
+            sourceKey: sourceKey,
+            tier: .standard,
+            limit: limit
+        ).requests
+        var seenPaths = Set(requests.compactMap(\.path))
+
+        if requests.count < limit,
+            let albums = try? await libraryRepository.fetchAlbums(forArtist: artistId, sourceCompositeKey: sourceKey)
+        {
+            for album in albums where album.ratingKey != excludingAlbumId {
+                guard requests.count < limit,
+                    let path = album.thumbPath, !path.isEmpty,
+                    seenPaths.insert(path).inserted
+                else { continue }
+                requests.append(
+                    ArtworkRequest(
+                        path: path,
+                        sourceKey: sourceKey,
+                        ratingKey: album.ratingKey,
+                        fallbackPath: nil,
+                        fallbackRatingKey: nil,
+                        identity: nil,
+                        fallbackIdentity: nil,
+                        tier: .standard,
+                        priority: .normal
+                    )
+                )
+            }
+        }
+
+        return requests
+    }
+
     /// Get albums for an artist from the music source
     public func getArtistAlbums(artistId: String, sourceKey: String) async throws -> [Album] {
         let detailProvider = try providerResolver.requireCapability(

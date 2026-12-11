@@ -240,7 +240,7 @@ enum NativeMediaTableActionBuilder {
                 onRemoveFromPlaylist: onRemoveFromPlaylist,
                 onRemoveFromQueue: onRemoveFromQueue
             ),
-            infoSections: resolvedActions.infoSections
+            infoSections: context.showsInfoSections ? resolvedActions.infoSections : []
         )
     }
 }
@@ -282,7 +282,7 @@ enum NativeMediaTableActionBuilder {
                 onRemoveFromPlaylist: onRemoveFromPlaylist,
                 onRemoveFromQueue: onRemoveFromQueue
             ),
-            infoSections: resolvedActions.infoSections
+            infoSections: context.showsInfoSections ? resolvedActions.infoSections : []
         )
     }
 }

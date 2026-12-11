@@ -1,17 +1,17 @@
 #if !os(tvOS)
+import Combine
 import EnsembleCore
 import SwiftUI
 
 public struct ExternalDisplayNowPlayingView: View {
-    @Bindable var viewModel: NowPlayingViewModel
+    @State private var viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
-    private var settingsManager: SettingsManager { dependencies.settingsManager }
     @State private var sourceActionPresenter = MediaSourceActionPresenter()
 
     private static let reference = CGSize(width: 1024, height: 768)
 
     public init(viewModel: NowPlayingViewModel) {
-        self.viewModel = viewModel
+        _viewModel = State(initialValue: viewModel)
     }
 
     public var body: some View {
@@ -34,10 +34,13 @@ public struct ExternalDisplayNowPlayingView: View {
             }
         }
         .ignoresSafeArea()
+        .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
+        .environment(\.colorScheme, .dark)
         .environment(dependencies.navigationCoordinator)
         .environment(sourceActionPresenter)
-        .accentColor(settingsManager.accentColor.color)
         .preferredColorScheme(.dark)
+        .onReceive(dependencies.$activeNowPlayingViewModel.compactMap { $0 }) { viewModel = $0 }
     }
 }
 #endif

@@ -34,10 +34,6 @@ private enum StageFlowChromeMetrics {
     static let detailPanelCornerRadius: CGFloat = 24
     static let detailPanelStrokeOpacity = 0.08
     static let detailPanelStrokeWidth: CGFloat = 1
-    static let detailPanelShadowOpacity = 0.26
-    static let detailPanelShadowRadius: CGFloat = 18
-    static let detailPanelShadowX = -EnsembleDesign.Spacing.chipVertical
-    static let detailPanelShadowY = EnsembleDesign.Spacing.sm
     static let detailPanelZIndex: Double = 150
     static let closeButtonFontSize = EnsembleDesign.Spacing.md
     static let closeButtonForegroundOpacity = 0.8
@@ -288,12 +284,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
                             lineWidth: StageFlowChromeMetrics.detailPanelStrokeWidth
                         )
                 )
-                .shadow(
-                    color: .black.opacity(StageFlowChromeMetrics.detailPanelShadowOpacity),
-                    radius: StageFlowChromeMetrics.detailPanelShadowRadius,
-                    x: StageFlowChromeMetrics.detailPanelShadowX,
-                    y: StageFlowChromeMetrics.detailPanelShadowY
-                )
+                .elevation(.raised)
 
             HStack(spacing: EnsembleDesign.Spacing.none) {
                 itemView(item)

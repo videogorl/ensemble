@@ -24,6 +24,7 @@ final class CloudSyncCoordinator {
     private var kvsSyncSubscriptions: [StreamSubscription] = []
     private var lastSyncedAccentColor: String = AppAccentColor.blue.rawValue
     private var lastSyncedNowPlayingLayout: NowPlayingSecondaryLayout = .default
+    private var lastSyncedNowPlayingBackdrop: NowPlayingBackdropMode = .color
     private var lastSyncedSwipeLayout: TrackSwipeLayout = .default
     private var lastSyncedMergingPreferences = EnsembleMergingPreferences.default
 
@@ -63,6 +64,7 @@ final class CloudSyncCoordinator {
         self.syncCoordinator = syncCoordinator
         lastSyncedAccentColor = settingsManager.accentColorName
         lastSyncedNowPlayingLayout = settingsManager.nowPlayingSecondaryLayout
+        lastSyncedNowPlayingBackdrop = settingsManager.nowPlayingBackdropMode
         lastSyncedSwipeLayout = settingsManager.trackSwipeLayout
         lastSyncedMergingPreferences = settingsManager.mergingPreferences
         lastSyncedPinsData = pinManager.exportPinsData()
@@ -164,6 +166,7 @@ final class CloudSyncCoordinator {
         case EnsembleKVSKey.accentColor: return .accentColor
         case EnsembleKVSKey.swipeLayout: return .swipeActions
         case EnsembleKVSKey.nowPlayingActions: return .nowPlayingActions
+        case EnsembleKVSKey.nowPlayingBackdrop: return .nowPlayingBackdrop
         case EnsembleKVSKey.pins: return .pins
         case EnsembleKVSKey.libraryFlags: return .libraries
         case EnsembleKVSKey.mergingPreferences: return .merging
@@ -180,6 +183,7 @@ final class CloudSyncCoordinator {
         case EnsembleKVSKey.accentColor: kvsSyncService.onRemoteAccentColorChanged?(payload)
         case EnsembleKVSKey.swipeLayout: kvsSyncService.onRemoteSwipeLayoutChanged?(data)
         case EnsembleKVSKey.nowPlayingActions: kvsSyncService.onRemoteNowPlayingActionsChanged?(data)
+        case EnsembleKVSKey.nowPlayingBackdrop: kvsSyncService.onRemoteNowPlayingBackdropChanged?(payload)
         case EnsembleKVSKey.pins: kvsSyncService.onRemotePinsChanged?(data)
         case EnsembleKVSKey.libraryFlags: kvsSyncService.onRemoteLibraryFlagsChanged?(data)
         case EnsembleKVSKey.mergingPreferences: kvsSyncService.onRemoteMergingPreferencesChanged?(data)
@@ -192,7 +196,7 @@ final class CloudSyncCoordinator {
     private func pushSetting(_ payload: String, for key: String, seed: Bool = false) {
         if !PlatformCapabilities.syncsViaICloudKeychainAndKVS {
             // No key-value store on this platform.
-        } else if key == EnsembleKVSKey.accentColor {
+        } else if Self.settingUsesStringInKVS(key) {
             kvsSyncService.pushString(payload, forKey: key)
         } else {
             kvsSyncService.pushData(Data(payload.utf8), forKey: key)
@@ -275,6 +279,20 @@ final class CloudSyncCoordinator {
             settings.nowPlayingSecondaryLayout = layout
         }
 
+        kvsSyncService.onRemoteNowPlayingBackdropChanged = { [weak self] value in
+            guard let self, syncToggles.isFeatureEnabled(.nowPlayingBackdrop) else { return }
+            let mode = NowPlayingBackdropMode.storedValue(value)
+            self.lastSyncedNowPlayingBackdrop = mode
+            syncToggles.recordFeatureActivity(
+                for: .nowPlayingBackdrop,
+                state: .appliedRemote,
+                direction: .pulledFromICloud,
+                detail: "Pulled the Now Playing backdrop from iCloud."
+            )
+            guard settings.nowPlayingBackdropMode != mode else { return }
+            settings.nowPlayingBackdropMode = mode
+        }
+
         kvsSyncService.onRemoteMergingPreferencesChanged = { [weak self] data in
             guard let self else { return }
             guard syncToggles.isFeatureEnabled(.merging) else { return }
@@ -336,6 +354,20 @@ final class CloudSyncCoordinator {
                             coordinator.pushSetting(data, for: EnsembleKVSKey.nowPlayingActions)
                         }
                     }
+                }
+
+                if syncToggles.isFeatureEnabled(.nowPlayingBackdrop),
+                    settings.nowPlayingBackdropMode != coordinator.lastSyncedNowPlayingBackdrop
+                {
+                    coordinator.lastSyncedNowPlayingBackdrop = settings.nowPlayingBackdropMode
+                    syncToggles.recordFeatureActivity(
+                        for: .nowPlayingBackdrop,
+                        state: .seededLocal,
+                        direction: .pushedFromThisDevice,
+                        detail: "Pushed the Now Playing backdrop from this device."
+                    )
+                    coordinator.pushSetting(
+                        settings.nowPlayingBackdropMode.rawValue, for: EnsembleKVSKey.nowPlayingBackdrop)
                 }
 
                 guard syncToggles.isFeatureEnabled(.merging) else { return }
@@ -782,6 +814,8 @@ final class CloudSyncCoordinator {
             return await bootstrapAccentColor(reason: reason)
         case .nowPlayingActions:
             return await bootstrapNowPlayingActions(reason: reason)
+        case .nowPlayingBackdrop:
+            return await bootstrapNowPlayingBackdrop(reason: reason)
         case .swipeActions:
             return await bootstrapSwipeActions(reason: reason)
         case .merging:
@@ -884,8 +918,12 @@ final class CloudSyncCoordinator {
         return keyValuePayload.map(SettingBootstrapAction.seedFromKeyValue) ?? .seedLocal
     }
 
+    private static func settingUsesStringInKVS(_ key: String) -> Bool {
+        key == EnsembleKVSKey.accentColor || key == EnsembleKVSKey.nowPlayingBackdrop
+    }
+
     private func keyValuePayload(for key: String) -> String? {
-        if key == EnsembleKVSKey.accentColor {
+        if Self.settingUsesStringInKVS(key) {
             return kvsSyncService.pullString(forKey: key)
         }
         return kvsSyncService.pullData(forKey: key).map { String(decoding: $0, as: UTF8.self) }
@@ -956,9 +994,13 @@ final class CloudSyncCoordinator {
     }
 
     private func seedFromKeyValue(_ payload: String, key: String, label: String, reason: String) async -> Bool {
+        let normalizedPayload =
+            key == EnsembleKVSKey.nowPlayingBackdrop
+            ? NowPlayingBackdropMode.storedValue(payload).rawValue
+            : payload
         EnsembleLogger.info("Sync bootstrap: copying the key-value \(label) into CloudKit after \(reason)")
         // If another device's record arrived meanwhile, the zone keeps it and that is what applies.
-        applyRemoteSetting(await cloudSyncService.seedSetting(payload, for: key), for: key)
+        applyRemoteSetting(await cloudSyncService.seedSetting(normalizedPayload, for: key), for: key)
         return true
     }
 
@@ -1039,6 +1081,36 @@ final class CloudSyncCoordinator {
                     detail: "Pushed swipe actions from this device."
                 )
                 pushSetting(data, for: EnsembleKVSKey.swipeLayout, seed: true)
+                return true
+            }
+        )
+    }
+
+    func bootstrapNowPlayingBackdrop(reason: String) async -> Bool {
+        defer {
+            if syncSettingsManager.featureState(for: .nowPlayingBackdrop) == .bootstrapping {
+                syncSettingsManager.setFeatureState(.idle, for: .nowPlayingBackdrop)
+            }
+        }
+        return await bootstrapSetting(
+            .nowPlayingBackdrop,
+            key: EnsembleKVSKey.nowPlayingBackdrop,
+            reason: reason,
+            label: "Now Playing backdrop",
+            seedLocal: {
+                guard syncSettingsManager.isFeatureEnabled(.nowPlayingBackdrop) else {
+                    syncSettingsManager.setFeatureState(.idle, for: .nowPlayingBackdrop)
+                    return true
+                }
+                lastSyncedNowPlayingBackdrop = settingsManager.nowPlayingBackdropMode
+                syncSettingsManager.recordFeatureActivity(
+                    for: .nowPlayingBackdrop,
+                    state: .seededLocal,
+                    direction: .pushedFromThisDevice,
+                    detail: "Pushed the Now Playing backdrop from this device."
+                )
+                pushSetting(
+                    settingsManager.nowPlayingBackdropMode.rawValue, for: EnsembleKVSKey.nowPlayingBackdrop, seed: true)
                 return true
             }
         )

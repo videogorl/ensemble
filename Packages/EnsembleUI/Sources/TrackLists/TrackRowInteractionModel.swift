@@ -342,6 +342,7 @@ extension TrackRowInteractionModel {
         navigationCoordinator: NavigationCoordinator? = nil,
         includeAlbumNavigation: Bool = true,
         includeArtistNavigation: Bool = true,
+        includeMenuInfo: Bool = true,
         onNavigate: ((NavigationCoordinator.Destination) -> Void)? = nil,
         recentPlaylistTitle: String?,
         playlistOrigins: PlaylistQueueOrigins = PlaylistQueueOrigins(),
@@ -377,7 +378,7 @@ extension TrackRowInteractionModel {
             goToArtist = nil
         }
 
-        return TrackRowInteractionModel(
+        let model = TrackRowInteractionModel(
             onStartTrackRadio: { nowPlayingVM.startTrackRadio($0) },
             onShuffleFromTrack: { nowPlayingVM.shuffleFromTrack($0, in: $1, playlistOrigins: playlistOrigins) },
             onPlayNext: { track in
@@ -447,7 +448,7 @@ extension TrackRowInteractionModel {
                 }
             }
         )
-        .withMenuInfo(deps: deps)
+        return includeMenuInfo ? model.withMenuInfo(deps: deps) : model
     }
 
     /// Adds the Stats and Sources sections to the rows' context menus.

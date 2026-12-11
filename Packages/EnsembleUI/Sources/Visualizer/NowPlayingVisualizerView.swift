@@ -6,9 +6,11 @@ import SwiftUI
 enum NowPlayingVisualizer {
     @MainActor
     static func isShowing(settings: SettingsManager, track: Track?) -> Bool {
-        settings.visualizerEnabled
-            && track?.sourceCapabilities.supportsWaveform == true
-            && isRendererAvailable
+        settings.visualizerEnabled && supports(track: track)
+    }
+
+    static func supports(track: Track?) -> Bool {
+        track?.sourceCapabilities.supportsWaveform == true && isRendererAvailable
     }
 
     private static var isRendererAvailable: Bool {
@@ -20,26 +22,13 @@ enum NowPlayingVisualizer {
     }
 }
 
-/// Keeps Now Playing text legible over the dark visualizer in light mode.
-struct NowPlayingVisualizerColorScheme: ViewModifier {
-    let playbackProjection: NowPlayingPlaybackProjection
-    @Environment(DependencyContainer.self) private var dependencies
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let showsVisualizer = NowPlayingVisualizer.isShowing(
-            settings: dependencies.settingsManager,
-            track: playbackProjection.currentTrack
-        )
-        content.environment(\.colorScheme, showsVisualizer ? .dark : colorScheme)
-    }
-}
-
 /// The visualizer over black, dimmed so text and controls stay legible: Now Playing's and
 /// StageFlow's backdrop while the visualizer is on.
 struct NowPlayingVisualizerBackdrop: View {
     let isPlaying: Bool
     var dimOpacity = EnsembleScaffold.NowPlaying.visualizerDimOpacity
+    var accentColor: Color?
+    var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     @Environment(DependencyContainer.self) private var dependencies
 
@@ -52,7 +41,8 @@ struct NowPlayingVisualizerBackdrop: View {
                 style: dependencies.settingsManager.visualizerStyle,
                 isPlaying: isPlaying,
                 isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
-                accentColor: dependencies.settingsManager.accentColor.color
+                accentColor: accentColor ?? dependencies.settingsManager.accentColor.color,
+                onDominantColorChange: onDominantColorChange
             )
 
             Color.black.opacity(dimOpacity)
@@ -68,6 +58,7 @@ struct NowPlayingVisualizerView: View {
     let isPlaying: Bool
     let isLowPowerMode: Bool
     let accentColor: Color
+    var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var readerID = UUID()
@@ -81,7 +72,8 @@ struct NowPlayingVisualizerView: View {
             style: style,
             accentColor: accentColor,
             framesPerSecond: isLowPowerMode ? 30 : 60,
-            isPaused: !isPlaying || scenePhase != .active
+            isPaused: !isPlaying || scenePhase != .active,
+            onDominantColorChange: onDominantColorChange
         )
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -111,6 +103,7 @@ private struct Surface: UIViewRepresentable {
     let accentColor: Color
     let framesPerSecond: Int
     let isPaused: Bool
+    let onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     func makeCoordinator() -> VisualizerMetalRenderer {
         VisualizerMetalRenderer(feed: feed)
@@ -126,7 +119,8 @@ private struct Surface: UIViewRepresentable {
             style: style,
             accentColor: accentColor,
             framesPerSecond: framesPerSecond,
-            isPaused: isPaused
+            isPaused: isPaused,
+            onDominantColorChange: onDominantColorChange
         )
     }
 }
@@ -137,6 +131,7 @@ private struct Surface: NSViewRepresentable {
     let accentColor: Color
     let framesPerSecond: Int
     let isPaused: Bool
+    let onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
 
     func makeCoordinator() -> VisualizerMetalRenderer {
         VisualizerMetalRenderer(feed: feed)
@@ -152,7 +147,8 @@ private struct Surface: NSViewRepresentable {
             style: style,
             accentColor: accentColor,
             framesPerSecond: framesPerSecond,
-            isPaused: isPaused
+            isPaused: isPaused,
+            onDominantColorChange: onDominantColorChange
         )
     }
 }

@@ -39,6 +39,7 @@ struct EnsembleApp: App {
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MacDockMenuAppDelegate.self) private var macDockMenuDelegate
+    @State private var nowPlayingAccent = NowPlayingAccentState()
     #endif
 
     @Environment(\.scenePhase) private var scenePhase
@@ -71,6 +72,9 @@ struct EnsembleApp: App {
     var body: some Scene {
         WindowGroup {
             sceneContent
+                #if os(macOS)
+            .environment(nowPlayingAccent)
+                #endif
                 .installGlobalToastWindow(toastCenter: AppRoot.container.toastCenter)
                 // After the toast installer, so its window host also gets the container.
                 .environment(AppRoot.container)
@@ -190,6 +194,7 @@ struct EnsembleApp: App {
         #if os(macOS)
         Window("Settings", id: NavigationCoordinator.AuxiliaryPresentation.profile.windowID) {
             ProfilePresentationContainer()
+                .environment(nowPlayingAccent)
                 .environment(AppRoot.container)
                 .environment(AppRoot.container.navigationCoordinator)
                 .ensembleAuxiliaryWindowFrame(.profile)
@@ -202,6 +207,7 @@ struct EnsembleApp: App {
 
         Window("Downloads", id: NavigationCoordinator.AuxiliaryPresentation.downloads.windowID) {
             DownloadsPresentationContainer(dependencies: AppRoot.container)
+                .environment(nowPlayingAccent)
                 .environment(AppRoot.container)
                 .environment(AppRoot.container.navigationCoordinator)
                 .ensembleAuxiliaryWindowFrame(.downloads)

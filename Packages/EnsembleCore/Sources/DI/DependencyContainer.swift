@@ -79,7 +79,7 @@ public final class DependencyContainer: @unchecked Sendable {
     internal let appBootstrapDiagnostics: AppBootstrapDiagnostics
     /// The main scene's Now Playing model, so the external display and Mac
     /// dock menu act on the same instance.
-    @MainActor public var activeNowPlayingViewModel: NowPlayingViewModel?
+    @MainActor @Published public var activeNowPlayingViewModel: NowPlayingViewModel?
 
     // MARK: - Profile & Cloud Sync
 
@@ -575,7 +575,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 libraryChanges: core.libraryChanges,
                 toastCenter: core.toastCenter,
                 listeningHistoryRepository: core.listeningHistoryRepository,
-                listeningSync: core.cloudSyncService.listeningSync
+                listeningSync: core.cloudSyncService.listeningSync,
+                settingsManager: core.settingsManager
             )
         }
         let cacheManager = MainActor.assumeIsolated {

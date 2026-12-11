@@ -99,16 +99,6 @@ struct PlaybackSettingsView: View {
                         iconColor: EnsembleDesign.Color.primaryText
                     )
                 }
-
-                SettingsNavigationRow {
-                    NowPlayingActionsSettingsView()
-                } label: {
-                    EnsembleUtilityRowLabel(
-                        iconSystemName: EnsembleDesign.Icon.trackActionsCircle,
-                        title: "Now Playing Actions",
-                        iconColor: EnsembleDesign.Color.primaryText
-                    )
-                }
             }
         }
     }

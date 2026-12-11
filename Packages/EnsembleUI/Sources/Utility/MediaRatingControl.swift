@@ -196,7 +196,6 @@ extension MediaRatingControl {
 
 // MARK: - Menus
 
-#if os(iOS)
 extension EnvironmentValues {
     /// Set this on a `List` whose rows have rating menus. SwiftUI doesn't update an open
     /// context menu inside a `List`, so the menu closes instead of showing the old rating.
@@ -220,10 +219,13 @@ struct MediaRatingMenuRow: View {
                 .accessibilityHint(availability.reason ?? "")
             }
         }
+        #if os(iOS)
         .menuActionDismissBehavior(control.keepsMenuOpen && !closesMenuAfterRating ? .disabled : .automatic)
+        #endif
     }
 }
 
+#if os(iOS)
 /// The same choices for the mini player's popover, which isn't a system menu.
 struct MediaRatingPopoverRow: View {
     let control: MediaRatingControl

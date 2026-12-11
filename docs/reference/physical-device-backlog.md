@@ -20,6 +20,43 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Now Playing layout and controls, `feature/now-playing-motion` at `afe2ddd3` or later
+
+- iPhone: Open a track with album metadata and synced lyrics in both appearances. Check the album, title and
+  artist targets, VoiceOver order, lyric wrapping, and scrubber above transport. At an accessibility text size,
+  verify that artwork shrinks and the bar stays within the safe area.
+- On the Now Playing review-fix build, skip between tracks with and without an album. Check that the title
+  opens without a layout jump and the scrubber, transport and bar stay put. Drag the scrubber until the speed
+  changes and check that its height stays fixed. Scroll Queue and check that the rows pass under the chips.
+- With the final critique-fix build, hold Previous and Next on a playing Plex track. Verify that scan status stays
+  in the time row, changes to 4× after a sustained hold, and clears on release. Repeat on an Apple Music track
+  when a signed-in test account is available.
+- iPad: Open the Queue in portrait and landscape. Check that the drawer fits beside the controls when there is
+  room for both panes, and that the bottom bar stays visible when the window height is reduced.
+- On the Now Playing transition hardening build, pull beyond the dismiss threshold and release. The sheet
+  should keep moving down from the release point as the artwork returns to the mini player. Repeat with a
+  short pull and check that the sheet springs back. On a Plex track playing from a playlist, open More
+  Actions and check that Share and Add to Recent Playlist are visible alongside Remove from Playlist.
+- On the round 4 build, starting with `d2ac5df1`, check the iPhone 16 Pro for a single pill and matching artwork
+  during both handoffs. Check the lower Artist backdrop while paused, the photo above it, and the active
+  controls in light and dark. Pull slowly from the grabber, compact header and chips, and check dismissal
+  before release after a long pull. Confirm compact header taps and drawer scrolling still work.
+- On the round 5 build, watch the mini-player handoff and the artwork shadow during play and pause. Pull
+  Queue and Lyrics slowly and scroll or swipe a queue row. Compare Artist framing on two artists, then
+  check drawer blur and Aurora in light and dark, including the Visualizer backdrop.
+- Lock Screen Visualizer background-denial guard, at `ca1cb274` or later: in Visualizer mode, lock the phone
+  and skip to an uncached track (and also lock right after starting a new uncached track while the render is
+  in flight). Confirm no purple or frozen Lock Screen cover is shown or cached, the Lock Screen keeps normal
+  static album artwork while no valid video exists, and returning to the app foreground retries and serves
+  the animated Visualizer cover on the next lock.
+
+### App accent source, `feat(settings): add local app accent source`
+
+- In Settings > Appearance, check that App color follows… is above the swatches and Now Playing is just below
+  them. Choose Now Playing, then skip between Plex tracks with distinct artwork and check the accent in the
+  library. With no track loaded, check that the chosen swatch supplies the accent. Relaunch and check that the
+  source is still Now Playing.
+
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 
 Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the SE, with a Plex server signed in:
@@ -1861,3 +1898,18 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
 - External display (needs an AirPlay receiver or a display adapter): the mirrored Now Playing letterboxes at 4:3 and
   follows the phone's card.
 - Glass fallback below iOS 26 (needs a device on iOS 18 or earlier): the bar and chips draw with materials.
+
+## Now Playing cover and hold-to-scan follow-up (2026-12-10)
+
+- On iPhone, open Add to Playlist from Now Playing and type in its search field. The picker and playback controls
+  stay visible while the keyboard appears. Repeat while playback reaches the end of the queue.
+- On iPhone 16 Pro, open from the mini player while playing and while paused. Check that the artwork travels in
+  both directions and that the controls arrive during the flight. Tap play/pause immediately after opening and
+  check the Previous and Next tap feedback. Drag from the grabber, then release before and past the threshold.
+  Repeat with Reduce Motion enabled and check the cross-fade.
+- Compare normal and open drawer spacing in light and dark mode. Check the compact header tap, More and Share
+  actions, and the lighter album line. During timed lyrics, look for sharp active lyrics and blurred distant lines,
+  including when chords are enabled.
+- On the SE, play a downloaded Plex track and hold Previous for two seconds from the middle of the song. The
+  elapsed time decreases during the hold and resumes advancing on release. Try a quick tap and a hold while
+  paused to confirm both fall back to the normal Previous action.

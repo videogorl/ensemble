@@ -73,11 +73,6 @@ class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
         // AirPlay latency compensation still requires hardware verification.
         AppRoot.container.playbackService.isScreenMirroringActive = true
 
-        // Use the shared NowPlayingViewModel from the main UI so playback state,
-        // lyrics, queue, and panel selection stay in sync automatically.
-        // Falls back to a new instance if the main UI hasn't loaded yet —
-        // the new VM still shows correct playback state via PlaybackService publishers,
-        // only currentPage won't sync (defaults to Queue).
         let viewModel: NowPlayingViewModel
         if let shared = AppRoot.container.activeNowPlayingViewModel {
             viewModel = shared

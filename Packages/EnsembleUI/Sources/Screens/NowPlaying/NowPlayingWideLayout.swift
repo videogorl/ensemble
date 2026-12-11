@@ -4,38 +4,67 @@ import EnsembleDesignTokens
 import SwiftUI
 
 struct NowPlayingWideLayout: View {
-    @Bindable var viewModel: NowPlayingViewModel
+    let viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    private var dynamicType = NowPlayingDynamicType()
 
     var body: some View {
         GeometryReader { geometry in
             let outer = NowPlayingMetrics.outerPadding(forWidth: geometry.size.width)
-            let m = NowPlayingMetrics.wide(in: geometry.size, showsDetail: viewModel.isDetailVisible)
+            let available = max(0, geometry.size.width - outer * 2)
+            let m = NowPlayingMetrics.wide(in: geometry.size, fontSizes: dynamicType.fontSizes)
+            let drawerWidth = max(0, available - m.controlsWidth)
+            let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
+            let progress = viewModel.drawerProgress
+            let detailProgress = viewModel.drawerRevealProgress
+
             HStack(spacing: 0) {
-                if !viewModel.isDetailVisible { Spacer(minLength: 0) }
-                controlsPane
-                    .frame(width: m.controlsWidth)
-                if viewModel.isDetailVisible {
-                    detailPane
-                } else {
-                    Spacer(minLength: 0)
+                NowPlayingControlsStack(viewModel: viewModel) {
+                    ControlsCard(viewModel: viewModel)
+                        #if os(iOS)
+                    .modifier(NowPlayingDismissDrag())
+                        #endif
+                } bar: {
+                    NowPlayingBar(viewModel: viewModel)
                 }
+                .frame(width: m.controlsWidth, height: max(0, geometry.size.height - outer * 2), alignment: .bottom)
+                .modifier(
+                    WideControlsPlacement(
+                        progress: progress,
+                        centeredOffset: direction * drawerWidth / 2,
+                        reduceMotion: reduceMotion
+                    )
+                )
+                .zIndex(1)
+
+                ZStack(alignment: .trailing) {
+                    if let drawer = viewModel.displayedDrawer {
+                        detailPane(drawer)
+                            .opacity(detailProgress)
+                            .offset(x: reduceMotion ? 0 : direction * drawerWidth * (1 - detailProgress))
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .frame(width: drawerWidth)
+                .clipped()
+                .allowsHitTesting(viewModel.drawerPull == nil)
+                .accessibilityHidden(viewModel.drawerPull != nil)
+                .nowPlayingPresentationControls()
             }
+            .frame(width: available, height: max(0, geometry.size.height - outer * 2))
             .padding(outer)
             .environment(\.nowPlayingMetrics, m)
         }
     }
 
-    private var controlsPane: some View {
-        let navigation = viewModel.wideNavigation
-        return WideControlsPane(viewModel: viewModel, navigation: navigation)
-    }
-
-    private var detailPane: some View {
+    private func detailPane(_ drawer: NowPlayingDrawer) -> some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         return NowPlayingDetailPanel(
             viewModel: viewModel,
-            card: viewModel.detailCard,
+            drawer: drawer,
             isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode
         )
         .padding(24)
@@ -45,17 +74,21 @@ struct NowPlayingWideLayout: View {
     }
 }
 
-private struct WideControlsPane: View {
-    let viewModel: NowPlayingViewModel
-    let navigation: NowPlayingCardNavigation
-    @Environment(\.nowPlayingMetrics) private var m
+@Animatable
+private struct WideControlsPlacement: ViewModifier {
+    var progress: CGFloat
+    @AnimatableIgnored var centeredOffset: CGFloat
+    @AnimatableIgnored var reduceMotion: Bool
 
-    var body: some View {
-        VStack(spacing: 0) {
-            ControlsCard(viewModel: viewModel, navigation: navigation)
-            NowPlayingPlaybackGroup(viewModel: viewModel)
-                .padding(.vertical, m.playbackGroupPadding)
-            NowPlayingBar(viewModel: viewModel, navigation: navigation)
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            let isLeading = progress >= 0.5
+            content
+                .offset(x: isLeading ? 0 : centeredOffset)
+                .animation(nil, value: isLeading)
+                .opacity(min(1, abs(progress * 2 - 1)))
+        } else {
+            content.offset(x: centeredOffset * (1 - progress))
         }
     }
 }

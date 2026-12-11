@@ -27,12 +27,16 @@ public final class LibraryChanges {
     private let broadcast = Broadcast<Event>()
     /// Changes that invalidate cached Shared Playlist copies, even before observers receive the event.
     private(set) var playlistCandidateRevision: UInt64 = 0
+    private(set) var artworkCacheRevision: UInt64 = 0
 
     public init() {}
 
     public func send(_ event: Event) {
         if event.invalidatesPlaylistCandidates {
             playlistCandidateRevision &+= 1
+        }
+        if event == .artworkCachesCleared {
+            artworkCacheRevision &+= 1
         }
         broadcast.send(event)
     }

@@ -69,6 +69,8 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertFalse(commandCenter.pause.isEnabled)
         XCTAssertTrue(commandCenter.previousTrack.isEnabled)
         XCTAssertFalse(commandCenter.nextTrack.isEnabled)
+        XCTAssertFalse(commandCenter.seekForward.isEnabled)
+        XCTAssertFalse(commandCenter.seekBackward.isEnabled)
         XCTAssertTrue(commandCenter.like.isActive)
         XCTAssertFalse(commandCenter.dislike.isActive)
         XCTAssertEqual(commandCenter.changeShuffle.currentShuffleType, .items)
@@ -98,6 +100,8 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertTrue(commandCenter.nextTrack.isEnabled)
         XCTAssertTrue(commandCenter.previousTrack.isEnabled)
         XCTAssertTrue(commandCenter.changePlaybackPosition.isEnabled)
+        XCTAssertTrue(commandCenter.seekForward.isEnabled)
+        XCTAssertTrue(commandCenter.seekBackward.isEnabled)
     }
 
     func testLoadingAndBufferingStopSystemClockAndSuppressDuplicates() {
@@ -294,6 +298,34 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Track Two")
         XCTAssertTrue(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork)
         XCTAssertEqual(artworkLoader.requestCount, 0)
+    }
+
+    func testPendingArtworkDoesNotRepublishPreviousCoverWithNewPlaybackTime() async {
+        let nowPlayingCenter = FakeNowPlayingInfoCenter()
+        let bridge = PlaybackNowPlayingBridge(
+            artworkLoader: MockArtworkLoader(),
+            nowPlayingCenter: nowPlayingCenter,
+            commandCenter: FakeRemoteCommandCenter()
+        )
+        let first = makeTrack(id: "first", title: "First", thumbPath: nil, fallbackThumbPath: nil)
+        let second = makeTrack(id: "second", title: "Second", thumbPath: "/thumb/second")
+
+        bridge.updateNowPlayingInfo(makeState(track: first))
+        let firstArtwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        XCTAssertNotNil(firstArtwork)
+
+        bridge.updateNowPlayingInfo(makeState(track: second))
+        bridge.updateNowPlayingInfo(makeState(track: second, currentTime: 5))
+        XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
+        XCTAssertEqual(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Second")
+
+        await waitUntil("fallback artwork") {
+            guard let artwork = nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+            else {
+                return false
+            }
+            return artwork !== firstArtwork
+        }
     }
 
     func testArtworkCompletionDoesNotRestoreStalePlaybackState() async throws {
@@ -648,7 +680,8 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             canSkipBackward: canSkipBackward,
             canSeek: canSeek,
             canToggleShuffle: canToggleShuffle,
-            canCycleRepeatMode: canCycleRepeatMode
+            canCycleRepeatMode: canCycleRepeatMode,
+            canScan: canSeek && playbackState == .playing
         )
     }
 
@@ -660,6 +693,8 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
             next: {},
             previous: {},
             seek: { _ in },
+            beginScanning: { _ in },
+            endScanning: {},
             setRepeatMode: { _ in },
             setShuffleEnabled: { _ in },
             rateLike: { .success },
@@ -844,6 +879,8 @@ private final class FakeRemoteCommandCenter: PlaybackRemoteCommandCenter {
     let nextTrack = FakeRemoteCommand()
     let previousTrack = FakeRemoteCommand()
     let changePlaybackPosition = FakeRemoteCommand()
+    let seekForward = FakeRemoteCommand()
+    let seekBackward = FakeRemoteCommand()
     let changeRepeat = FakeChangeRepeatModeCommand()
     let changeShuffle = FakeChangeShuffleModeCommand()
     let like = FakeFeedbackCommand()
@@ -855,6 +892,8 @@ private final class FakeRemoteCommandCenter: PlaybackRemoteCommandCenter {
     var nextTrackCommand: PlaybackRemoteCommand { nextTrack }
     var previousTrackCommand: PlaybackRemoteCommand { previousTrack }
     var changePlaybackPositionCommand: PlaybackRemoteCommand { changePlaybackPosition }
+    var seekForwardCommand: PlaybackRemoteCommand { seekForward }
+    var seekBackwardCommand: PlaybackRemoteCommand { seekBackward }
     var changeRepeatModeCommand: PlaybackChangeRepeatModeCommand { changeRepeat }
     var changeShuffleModeCommand: PlaybackChangeShuffleModeCommand { changeShuffle }
     var likeCommand: PlaybackFeedbackCommand { like }

@@ -5,10 +5,6 @@ import SwiftUI
 private enum StageFlowItemChromeMetrics {
     static let artworkBorderOpacity = 0.08
     static let artworkBorderWidth: CGFloat = 1
-    static let artworkShadowOpacity = 0.42
-    static let artworkShadowRadius: CGFloat = 18
-    static let artworkShadowX = EnsembleDesign.Spacing.none
-    static let artworkShadowY = EnsembleDesign.Spacing.md
 }
 
 /// Artwork card used by StageFlow surfaces.
@@ -51,12 +47,7 @@ struct StageFlowItemView: View {
                         lineWidth: StageFlowItemChromeMetrics.artworkBorderWidth
                     )
             )
-            .shadow(
-                color: .black.opacity(StageFlowItemChromeMetrics.artworkShadowOpacity),
-                radius: StageFlowItemChromeMetrics.artworkShadowRadius,
-                x: StageFlowItemChromeMetrics.artworkShadowX,
-                y: StageFlowItemChromeMetrics.artworkShadowY
-            )
+        .elevation(.raised)
     }
 }
 

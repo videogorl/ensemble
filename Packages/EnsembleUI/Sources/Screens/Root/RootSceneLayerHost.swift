@@ -11,50 +11,53 @@ import AppKit
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel
     let playbackService: PlaybackServiceProtocol
-    let accentColor: Color
+    @Environment(\.appAccentColor) private var appAccentColor
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
-    let isNowPlayingPresented: Bool
+    @Binding var isNowPlayingPresented: Bool
     let isSoftwareKeyboardVisible: Bool
     let sidebarChromeRegistration: RootSidebarChromeRegistration
     let supportsViewportNowPlayingPresentation: Bool
-    let namespace: Namespace.ID
-    let animationID: String
     let presentNowPlaying: () -> Void
     let dismissNowPlaying: () -> Void
+    let onCoverAppear: () -> Void
+    let onCoverDismiss: () -> Void
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
+    #if os(iOS)
+    @State private var coverPresented = false
+    @State private var isClosingCover = false
+    @State private var artworkHandoff = NowPlayingArtworkHandoff()
+    #endif
 
     init(
         nowPlayingVM: NowPlayingViewModel,
         playbackService: PlaybackServiceProtocol,
-        accentColor: Color,
         isAuroraEnabled: Bool,
         isLowPowerMode: Bool,
-        isNowPlayingPresented: Bool,
+        isNowPlayingPresented: Binding<Bool>,
         isSoftwareKeyboardVisible: Bool,
         sidebarChromeRegistration: RootSidebarChromeRegistration = .absent,
         supportsViewportNowPlayingPresentation: Bool,
-        namespace: Namespace.ID,
-        animationID: String,
         presentNowPlaying: @escaping () -> Void,
         dismissNowPlaying: @escaping () -> Void,
+        onCoverAppear: @escaping () -> Void,
+        onCoverDismiss: @escaping () -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.nowPlayingVM = nowPlayingVM
         self.playbackService = playbackService
-        self.accentColor = accentColor
         self.isAuroraEnabled = isAuroraEnabled
         self.isLowPowerMode = isLowPowerMode
-        self.isNowPlayingPresented = isNowPlayingPresented
+        self._isNowPlayingPresented = isNowPlayingPresented
         self.isSoftwareKeyboardVisible = isSoftwareKeyboardVisible
         self.sidebarChromeRegistration = sidebarChromeRegistration
         self.supportsViewportNowPlayingPresentation = supportsViewportNowPlayingPresentation
-        self.namespace = namespace
-        self.animationID = animationID
         self.presentNowPlaying = presentNowPlaying
         self.dismissNowPlaying = dismissNowPlaying
+        self.onCoverAppear = onCoverAppear
+        self.onCoverDismiss = onCoverDismiss
         self.content = content()
     }
 
@@ -76,7 +79,6 @@ struct RootSceneLayerHost<Content: View>: View {
                         viewModel: nowPlayingVM,
                         dismissAction: dismissNowPlaying
                     )
-                    .accentColor(accentColor)
                     .transition(.opacity)
                     .zIndex(10)
                 }
@@ -96,7 +98,7 @@ struct RootSceneLayerHost<Content: View>: View {
                         AuroraVisualizationView(
                             playbackService: playbackService,
                             consumer: .rootBackdrop,
-                            accentColor: accentColor,
+                            accentColor: appAccentColor ?? .accentColor,
                             isLowPowerMode: isLowPowerMode
                         )
                         // Give the glow the content area, so it never spills over the sidebar.
@@ -106,6 +108,46 @@ struct RootSceneLayerHost<Content: View>: View {
 
                     rootMiniPlayerLayer(layout: layout)
                 }
+                #if os(iOS)
+                .onChange(of: RootMiniPlayerOverlay.width(in: layout) > 0) { _, showsMiniPlayer in
+                    if !showsMiniPlayer {
+                        artworkHandoff.miniFrame = nil
+                        artworkHandoff.miniSurface = nil
+                    }
+                }
+                .fullScreenCover(isPresented: $coverPresented, onDismiss: coverDidDismiss) {
+                    NowPlayingCover(
+                        viewModel: nowPlayingVM,
+                        isRequested: $isNowPlayingPresented,
+                        artworkHandoff: artworkHandoff,
+                        requestDismissal: dismissNowPlaying,
+                        didOpen: onCoverAppear,
+                        didClose: closeCover
+                    )
+                    .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
+                }
+                .onChange(of: isNowPlayingPresented, initial: true) {
+                    if isNowPlayingPresented {
+                        if coverPresented {
+                            isClosingCover = false
+                        } else if !isClosingCover {
+                            setCoverPresented(true)
+                        }
+                    }
+                }
+                .background {
+                    if isClosingCover && coverPresented && !isNowPlayingPresented {
+                        TimelineView(.animation) { frame in
+                            Color.clear.onChange(of: frame.date) {
+                                guard isClosingCover && !isNowPlayingPresented else { return }
+                                setCoverPresented(false)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+                #endif
             }
         }
     }
@@ -141,7 +183,7 @@ struct RootSceneLayerHost<Content: View>: View {
         registration: RootChromeRegistration,
         proxy: GeometryProxy
     ) -> RootChromeLayout {
-        guard !isNowPlayingPresented,
+        guard !isViewportNowPlayingActive,
               !isSoftwareKeyboardVisible else {
             return .hidden
         }
@@ -174,24 +216,67 @@ struct RootSceneLayerHost<Content: View>: View {
             RootMiniPlayerOverlay(
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
-                accentColor: accentColor,
-                namespace: miniPlayerNamespace,
-                animationID: animationID,
                 surfaceStyle: miniPlayerSurfaceStyle,
-                presentNowPlaying: presentNowPlaying
+                presentNowPlaying: openFromMiniPlayer
             )
+            #if os(iOS)
+            .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
+            .environment(\.miniPlayerSurfaceFrameChanged) { frame, showsWaveform in
+                artworkHandoff.miniSurface = frame
+                artworkHandoff.miniShowsWaveform = showsWaveform
+            }
+            .opacity(artworkHandoff.morphOwnsMiniPlayer ? 0 : 1)
+            .allowsHitTesting(!artworkHandoff.morphOwnsMiniPlayer)
+            .accessibilityHidden(artworkHandoff.morphOwnsMiniPlayer)
+            .animation(nil, value: artworkHandoff.morphOwnsMiniPlayer)
+            #endif
             .zIndex(5)
         }
     }
 
-    private var miniPlayerNamespace: Namespace.ID? {
+    private func openFromMiniPlayer() {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            return nil
-        }
+        if !coverPresented { artworkHandoff.openingFrames = artworkHandoff.miniFrames }
         #endif
-        return namespace
+        presentNowPlaying()
     }
+
+    #if os(iOS)
+    private func closeCover() {
+        guard !isNowPlayingPresented else { return }
+        isClosingCover = true
+        if artworkHandoff.morphOwnsMiniPlayer {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                artworkHandoff.morphOwnsMiniPlayer = false
+            }
+        } else {
+            setCoverPresented(false)
+        }
+    }
+
+    private func coverDidDismiss() {
+        let reopen = isClosingCover && isNowPlayingPresented
+        isClosingCover = false
+        artworkHandoff.openingFrames = nil
+        if reopen {
+            setCoverPresented(true)
+        } else {
+            isNowPlayingPresented = false
+            onCoverDismiss()
+        }
+    }
+
+    private func setCoverPresented(_ presented: Bool) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if !presented { artworkHandoff.morphOwnsMiniPlayer = false }
+            coverPresented = presented
+        }
+    }
+    #endif
 
     private var miniPlayerSurfaceStyle: MiniPlayer.SurfaceStyle {
         return .automatic
@@ -219,39 +304,4 @@ struct RootSceneLayerHost<Content: View>: View {
 
 }
 
-extension View {
-    @ViewBuilder
-    func rootNowPlayingPresentation<PresentationContent: View>(
-        isPresented: Binding<Bool>,
-        onDismiss: @escaping () -> Void,
-        @ViewBuilder content: @escaping () -> PresentationContent
-    ) -> some View {
-        #if os(iOS)
-        sheet(isPresented: isPresented, onDismiss: onDismiss) {
-            if #available(iOS 18.0, *) {
-                content()
-                    .presentationSizing(NowPlayingPresentationSizing())
-                    .presentationDetents([.large])
-                    .presentationCompactAdaptation(.sheet)
-            } else {
-                content()
-                    .presentationDetents([.large])
-                    .presentationCompactAdaptation(.sheet)
-            }
-        }
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(iOS)
-@available(iOS 18.0, *)
-private struct NowPlayingPresentationSizing: PresentationSizing {
-    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        // Let the native sheet clamp to the window so wide layouts retain both panels.
-        ProposedViewSize(width: .infinity, height: .infinity)
-    }
-}
-#endif
 #endif

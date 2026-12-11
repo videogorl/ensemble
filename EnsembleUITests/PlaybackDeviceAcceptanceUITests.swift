@@ -92,7 +92,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
     /// A song started from a Plex playlist offers its playlist in a queue row's menu and in Now Playing's
     /// overflow menu, as long as that playlist holds the song once ("Ambient Electric" track 1 must be
     /// unique in it). Both menus are opened and dismissed; nothing is removed from the real playlist.
-    func testQueueAndControlsOfferRemoveFromThePlaylistTheyCameFrom() throws {
+    func testQueueDrawerAndOverflowOfferRemoveFromThePlaylistTheyCameFrom() throws {
         startPlaylist(named: "Ambient Electric", atTrackNumber: 1)
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 30), "Plex track did not start")
         let current = try XCTUnwrap(miniPlayerTrackLabel())
@@ -105,11 +105,15 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
 
         let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
         queueButton.tap()
-        XCTAssertTrue(waitUntil { !queueButton.isSelected }, "Controls were not selected")
+        let queue = app.descendants(matching: .any)["nowPlaying.queue.table"].firstMatch
+        XCTAssertTrue(waitUntil { !queueButton.isSelected && !queue.isHittable }, "Queue drawer stayed open")
         let overflow = app.buttons["nowPlaying.secondary.overflow"].firstMatch
         XCTAssertTrue(overflow.waitForExistence(timeout: 10), "Controls overflow not found")
         overflow.tap()
-        dismissMenu(showing: assertOffersRemoveFromPlaylist(in: "controls overflow menu"))
+        let removal = assertOffersRemoveFromPlaylist(in: "controls overflow menu")
+        XCTAssertTrue(app.buttons["Save Queue as Playlist"].exists)
+        XCTAssertFalse(app.buttons["Clear Queue"].exists)
+        dismissMenu(showing: removal)
     }
 
     private func assertOffersRemoveFromPlaylist(in surface: String) -> XCUIElement {
@@ -220,6 +224,7 @@ final class PlaybackDeviceAcceptanceUITests: XCTestCase {
         let queueButton = app.buttons["nowPlaying.bar.queue"].firstMatch
         XCTAssertTrue(queueButton.waitForExistence(timeout: 5), "Queue button not found")
         if !queueButton.isSelected { queueButton.tap() }
+        XCTAssertTrue(waitUntil { queueButton.isSelected }, "Queue drawer did not open")
         XCTAssertTrue(app.descendants(matching: .any)["nowPlaying.queue.table"].firstMatch.waitForExistence(timeout: 5))
     }
 

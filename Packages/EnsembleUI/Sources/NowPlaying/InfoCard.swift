@@ -7,7 +7,6 @@ struct InfoCard: View {
     private let playbackProjection: NowPlayingPlaybackProjection
     private let lyricsProjection: NowPlayingLyricsProjection
     private var settingsManager: SettingsManager { deps.settingsManager }
-    private let presence: NowPlayingCardPresence
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
@@ -17,20 +16,10 @@ struct InfoCard: View {
     @State private var audioFileInfo: AudioFileInfo?
     @State private var isLoadingMetadata = false
 
-    init(viewModel: NowPlayingViewModel, presence: NowPlayingCardPresence = .active) {
+    init(viewModel: NowPlayingViewModel) {
         self.viewModel = viewModel
         self.playbackProjection = viewModel.playbackProjection
         self.lyricsProjection = viewModel.lyricsProjection
-        self.presence = presence
-    }
-
-    private var shouldRenderContent: Bool {
-        presence.rendersContent
-    }
-
-    private var shouldLoadMetadata: Bool {
-        presence.isActive
-            || (!EnsembleDesign.Performance.prefersReducedVisualEffects && shouldRenderContent)
     }
 
     private var currentTrack: Track? {
@@ -42,35 +31,10 @@ struct InfoCard: View {
     }
 
     var body: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            if shouldRenderContent {
-                contentView
-            } else {
-                // Lightweight placeholder for pages more than one swipe away.
-                Color.clear
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .task(id: shouldLoadMetadata) {
-            guard shouldLoadMetadata else { return }
-            await loadMetadataForCurrentTrack()
-        }
-        .onChange(of: playbackProjection.currentTrack?.playbackIdentity) { _ in
-            guard shouldLoadMetadata else { return }
-            audioFileInfo = nil // Clear stale data immediately
+        contentView.task(id: playbackProjection.currentTrack?.playbackIdentity) {
+            audioFileInfo = nil
             fetchedAlbum = nil
-            Task {
-                await loadMetadataForCurrentTrack()
-            }
-        }
-        .onChange(of: presence) {
-            // Preload metadata when adjacent on capable devices; constrained devices
-            // wait until Info is selected so swipes don't compete with file/library IO.
-            if shouldLoadMetadata, fetchedAlbum == nil {
-                Task {
-                    await loadMetadataForCurrentTrack()
-                }
-            }
+            await loadMetadataForCurrentTrack()
         }
     }
 
@@ -99,9 +63,8 @@ struct InfoCard: View {
             .padding(.top, EnsembleDesign.Spacing.sm)
             .padding(.bottom, EnsembleDesign.Spacing.xxxl)
         }
-        .if(!EnsembleDesign.Performance.prefersReducedVisualEffects) { view in
-            view.mask(fadeMask)
-        }
+        .nowPlayingSoftScrollEdges()
+        .nowPlayingDrawerScrollDismiss()
     }
 
     // MARK: - Track Metadata Section
@@ -323,16 +286,19 @@ struct InfoCard: View {
     @MainActor
     private func loadMetadataForCurrentTrack() async {
         isLoadingMetadata = true
-        defer { isLoadingMetadata = false }
+        defer { if !Task.isCancelled { isLoadingMetadata = false } }
         if currentTrack?.sourceCapabilities.supportsAudioFileInfo == false {
-            fetchedAlbum = await viewModel.fetchAlbumForCurrentTrack()
+            let album = await viewModel.fetchAlbumForCurrentTrack()
+            guard !Task.isCancelled else { return }
+            fetchedAlbum = album
             audioFileInfo = nil
             return
         }
         async let album = viewModel.fetchAlbumForCurrentTrack()
         async let fileInfo = viewModel.fetchAudioFileInfoForCurrentTrack()
-        fetchedAlbum = await album
-        audioFileInfo = await fileInfo
+        let metadata = await (album, fileInfo)
+        guard !Task.isCancelled else { return }
+        (fetchedAlbum, audioFileInfo) = metadata
     }
 
     /// Creates a standard info row with label and value
@@ -578,33 +544,5 @@ struct InfoCard: View {
         }
     }
 
-    /// Fade mask for top and bottom of scrollable content
-    private var fadeMask: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            // Top fade
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.infoTopOpaqueLocation),
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.infoTopHeight)
 
-            // Middle: full opacity
-            Rectangle().fill(Color.black)
-
-            // Bottom fade
-            LinearGradient(
-                gradient: Gradient(stops: [
-                    .init(color: .black, location: EnsembleScaffold.NowPlaying.FadeMask.infoBottomOpaqueLocation),
-                    .init(color: .clear, location: 1),
-                ]),
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: EnsembleScaffold.NowPlaying.FadeMask.infoBottomHeight)
-        }
-    }
 }

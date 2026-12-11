@@ -1818,7 +1818,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             topContent: { EmptyView() },
             artwork: {
                 headerArtwork
-                    .mediaDetailArtworkShadow()
+                    .elevation(.resting)
             },
             metadata: { alignment in
                 headerMetadata(alignment: alignment)

@@ -2,6 +2,16 @@ import EnsembleDomain
 import EnsembleSupport
 import SwiftUI
 
+public enum NowPlayingBackdropMode: String, CaseIterable, Sendable {
+    case color
+    case artist
+    case visualizer
+
+    static func storedValue(_ value: String?) -> Self {
+        value.flatMap(Self.init(rawValue:)) ?? .color
+    }
+}
+
 public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case playNext
     case playLast
@@ -53,7 +63,7 @@ public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifia
 public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case airPlay, favorite, addToPlaylist, addToRecentPlaylist, addToLibrary
     case goToAlbum, goToArtist, shareEnsembleLink, shareLink, shareAudioFile
-    case visualizer, info
+    case info, customize
 
     public var id: String { rawValue }
 
@@ -69,8 +79,8 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareEnsembleLink: return "Share Ensemble Link…"
         case .shareLink: return "Share Link…"
         case .shareAudioFile: return "Share Audio File…"
-        case .visualizer: return "Visualizer"
         case .info: return "Info"
+        case .customize: return "Customize…"
         }
     }
 
@@ -84,8 +94,8 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .goToArtist: return "music.mic"
         case .shareEnsembleLink, .shareLink: return "link"
         case .shareAudioFile: return "square.and.arrow.up"
-        case .visualizer: return "music.note.tv"
         case .info: return "info.circle"
+        case .customize: return "slider.horizontal.3"
         }
     }
 
@@ -95,7 +105,7 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         canAddToLibrary: Bool,
         hasRecentPlaylist: Bool
     ) -> Bool {
-        if self == .airPlay { return true }
+        if self == .airPlay || self == .customize { return true }
         guard let track else { return false }
         switch self {
         case .favorite: return track.actionAvailability(for: .favorite, isFavorited: isFavorited).isAvailable
@@ -105,16 +115,16 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .goToAlbum: return track.albumRatingKey != nil
         case .goToArtist: return track.artistRatingKey != nil
         case .shareAudioFile: return track.sourceCapabilities.supportsAudioFileSharing
-        // Same gate as the aurora: sources like Apple Music give the app no audio to read.
-        case .visualizer: return track.sourceCapabilities.supportsWaveform
         default: return true
         }
     }
 }
 
 public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
-    public static let slotCount = 4
+    public static let slotCount = 3
+    private static let storedSlotCount = 4
     public var slots: [NowPlayingSecondaryAction?]
+    public var visibleSlots: ArraySlice<NowPlayingSecondaryAction?> { slots.prefix(Self.slotCount) }
 
     public init(slots: [NowPlayingSecondaryAction?]) {
         self.slots = slots
@@ -122,7 +132,7 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     }
 
     public static var `default`: Self {
-        Self(slots: [.airPlay, .favorite, .addToPlaylist, nil])
+        Self(slots: [.airPlay, .favorite, .info])
     }
 
     private enum CodingKeys: String, CodingKey { case slots }
@@ -142,8 +152,8 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     }
 
     public mutating func sanitize() {
-        slots = Array(slots.prefix(Self.slotCount))
-        slots.append(contentsOf: repeatElement(nil, count: Self.slotCount - slots.count))
+        slots = Array(slots.prefix(Self.storedSlotCount))
+        slots.append(contentsOf: repeatElement(nil, count: Self.storedSlotCount - slots.count))
         var seen = Set<NowPlayingSecondaryAction>()
         for index in slots.indices {
             if let action = slots[index], !seen.insert(action).inserted {
@@ -156,10 +166,11 @@ public struct NowPlayingSecondaryLayout: Codable, Equatable, Sendable {
     public mutating func setAction(_ action: NowPlayingSecondaryAction?, at index: Int) {
         guard (0..<Self.slotCount).contains(index) else { return }
         sanitize()
-        if let action, let previousIndex = slots.firstIndex(of: action), previousIndex != index {
+        if let action, let previousIndex = visibleSlots.firstIndex(of: action), previousIndex != index {
             slots[previousIndex] = slots[index]
         }
         slots[index] = action
+        sanitize()
     }
 }
 
@@ -407,8 +418,11 @@ public final class SettingsManager {
     }
 
     private static let accentColorKey = "accentColor"
+    private static let appAccentSourceKey = "appAccentSource"
     private static let enabledTabsKey = "enabledTabs"
     private static let nowPlayingSecondaryLayoutKey = "nowPlayingSecondaryLayout"
+    private static let nowPlayingBackdropModeKey = "nowPlayingBackdropMode"
+    private static let lockScreenAnimatedArtworkEnabledKey = "lockScreenAnimatedArtworkEnabled"
     private static let trackSwipeLayoutKey = "trackSwipeLayout"
     private static let songsTableColumnsKey = "songsTableColumns"
     private static let demoModeKey = "demoModeEnabled"
@@ -450,9 +464,24 @@ public final class SettingsManager {
         set { settings.accentColorName = newValue }
     }
 
+    public var appAccentSource: AppAccentSource {
+        get { settings.appAccentSource }
+        set { settings.appAccentSource = newValue }
+    }
+
     public var auroraVisualizationEnabled: Bool {
         get { settings.auroraVisualizationEnabled }
         set { settings.auroraVisualizationEnabled = newValue }
+    }
+
+    public var nowPlayingBackdropMode: NowPlayingBackdropMode {
+        get { settings.nowPlayingBackdropMode }
+        set { settings.nowPlayingBackdropMode = newValue }
+    }
+
+    public var lockScreenAnimatedArtworkEnabled: Bool {
+        get { settings.lockScreenAnimatedArtworkEnabled }
+        set { settings.lockScreenAnimatedArtworkEnabled = newValue }
     }
 
     public var visualizerEnabled: Bool {
@@ -693,11 +722,22 @@ public final class SettingsManager {
     }
 }
 
+public enum AppAccentSource: String, Equatable, Sendable {
+    #if os(macOS)
+    case system
+    #endif
+    case chosenColor
+    case nowPlaying
+}
+
 /// Every persisted setting `SettingsManager` owns.
 public struct AppSettings: Equatable, Sendable {
     public var accentColorName: String
+    public var appAccentSource: AppAccentSource
     public var enabledTabs: [TabItem]
     public var nowPlayingSecondaryLayout: NowPlayingSecondaryLayout
+    public var nowPlayingBackdropMode: NowPlayingBackdropMode
+    public var lockScreenAnimatedArtworkEnabled: Bool
     public var trackSwipeLayout: TrackSwipeLayout
     public var songsTableColumns: [SongsTableColumn]
     public var allowInsecureConnectionsPolicy: AllowInsecureConnectionsPolicy
@@ -736,8 +776,12 @@ extension SettingsManager {
         #endif
         return AppSettings(
             accentColorName: defaults.string(forKey: accentColorKey) ?? "blue",
+            appAccentSource: defaults.string(forKey: appAccentSourceKey)
+                .flatMap(AppAccentSource.init(rawValue:)) ?? .chosenColor,
             enabledTabs: decoded(enabledTabsKey, fallback: [TabItem.home, .songs, .artists, .playlists]),
             nowPlayingSecondaryLayout: decoded(nowPlayingSecondaryLayoutKey, fallback: NowPlayingSecondaryLayout.default),
+            nowPlayingBackdropMode: .storedValue(defaults.string(forKey: nowPlayingBackdropModeKey)),
+            lockScreenAnimatedArtworkEnabled: defaults.bool(forKey: lockScreenAnimatedArtworkEnabledKey),
             trackSwipeLayout: trackSwipeLayout,
             songsTableColumns: columns.isEmpty ? SongsTableColumn.defaultVisibleColumns : columns,
             allowInsecureConnectionsPolicy: defaults.string(forKey: AllowInsecureConnectionsPolicy.defaultsKey)
@@ -767,8 +811,11 @@ extension SettingsManager {
             defaults.set(value(settings[keyPath: keyPath]), forKey: key)
         }
         set(\.accentColorName, accentColorKey) { $0 }
+        set(\.appAccentSource, appAccentSourceKey) { $0.rawValue }
         store(\.enabledTabs, enabledTabsKey)
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
+        set(\.nowPlayingBackdropMode, nowPlayingBackdropModeKey) { $0.rawValue }
+        set(\.lockScreenAnimatedArtworkEnabled, lockScreenAnimatedArtworkEnabledKey) { $0 }
         store(\.trackSwipeLayout, trackSwipeLayoutKey)
         store(\.songsTableColumns, songsTableColumnsKey)
         store(\.insightsLayout, insightsLayoutKey)

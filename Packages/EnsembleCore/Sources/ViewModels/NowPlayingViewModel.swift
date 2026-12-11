@@ -5,7 +5,7 @@ import EnsembleSupport
 import Foundation
 import SwiftUI
 
-public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
+public enum NowPlayingDrawer: String, CaseIterable, Sendable {
     case queue, lyrics, info
 
     public var title: String {
@@ -24,6 +24,11 @@ public enum NowPlayingDetailCard: String, CaseIterable, Sendable {
         case .controls: return nil
         }
     }
+}
+
+public struct NowPlayingDrawerPull: Equatable, Sendable {
+    public let drawer: NowPlayingDrawer
+    public let progress: Double
 }
 
 public struct PlaylistServerOption: Identifiable, Equatable {
@@ -106,10 +111,24 @@ public final class NowPlayingViewModel {
     public var showHistory: Bool = false {
         didSet { queueProjection.updateShowHistory(showHistory) }
     }
-    /// Persists the selected card page (0: Queue, 1: Controls, 2: Lyrics, 3: Info) across sheet dismiss/reopen
-    public var currentPage: Int = 1
-    public var detailCard: NowPlayingDetailCard = .queue
-    public var isDetailVisible = true
+    public private(set) var drawer: NowPlayingDrawer?
+    public private(set) var drawerPull: NowPlayingDrawerPull?
+
+    public func setDrawer(_ drawer: NowPlayingDrawer?) {
+        drawerPull = nil
+        self.drawer = drawer
+    }
+
+    public func updateDrawerPull(for drawer: NowPlayingDrawer, progress: Double) {
+        guard drawer != self.drawer, progress.isFinite else { return }
+        drawerPull = NowPlayingDrawerPull(drawer: drawer, progress: min(max(progress, 0), 1))
+    }
+
+    public func finishDrawerPull(open: Bool) {
+        if open, let drawerPull { drawer = drawerPull.drawer }
+        drawerPull = nil
+    }
+
     public private(set) var isPlaylistMutationInProgress = false
     public private(set) var isQueueReplacementConfirmationPresented = false
     public var lastPlaylistTarget: LastPlaylistTarget?
@@ -231,7 +250,12 @@ public final class NowPlayingViewModel {
 
     // Artwork loading state
     private var artworkLoadTask: Task<Void, Never>?
-    private var blurGenerationTask: Task<Void, Never>?
+    private var backdropPreparationTask: Task<Void, Never>?
+    @ObservationIgnored private let artistBackdrops: NSCache<NSArray, ArtistBackdrop> = {
+        let cache = NSCache<NSArray, ArtistBackdrop>()
+        cache.countLimit = 128
+        return cache
+    }()
     private var currentTrackMetadataRefreshTask: Task<Void, Never>?
     private var currentLoadTrackIdentity: String?
 
@@ -306,6 +330,7 @@ public final class NowPlayingViewModel {
                 model.setIfChanged(\.isAutoplayEnabled, snapshot.isAutoplayEnabled)
                 model.setIfChanged(\.isSmartMixEnabled, snapshot.isSmartMixEnabled)
                 model.playbackProjection.updateSmartMixTransitionActive(snapshot.isSmartMixTransitionActive)
+                model.playbackProjection.updateScanStatus(snapshot.scanStatus)
                 model.setIfChanged(\.autoplayTracks, snapshot.autoplayTracks)
                 model.setIfChanged(\.radioMode, snapshot.radioMode)
                 model.setIfChanged(\.recommendationsExhausted, snapshot.recommendationsExhausted)
@@ -330,7 +355,7 @@ public final class NowPlayingViewModel {
         if let libraryChanges {
             subscriptions.append(libraryChanges.events([.artworkCachesCleared]).observe(self) { model, _ in
                 model.artworkLoadTask?.cancel()
-                model.blurGenerationTask?.cancel()
+                    model.backdropPreparationTask?.cancel()
                 model.artworkProjection.clear(track: model.currentTrack)
                 if let currentTrack = model.currentTrack, model.isArtworkLoadingEnabledForTesting {
                     model.loadArtworkImage(for: currentTrack)
@@ -455,7 +480,7 @@ public final class NowPlayingViewModel {
             loadArtworkImage(for: track)
         } else {
             artworkLoadTask?.cancel()
-            blurGenerationTask?.cancel()
+            backdropPreparationTask?.cancel()
             currentLoadTrackIdentity = nil
             artworkProjection.clear()
         }
@@ -531,7 +556,7 @@ public final class NowPlayingViewModel {
     }
 
     private func publishCurrentTrackAvailability() {
-        playbackProjection.updatePlaybackAvailability(isCurrentTrackPlayable)
+        playbackProjection.updatePlaybackAvailability(currentTrackAvailability)
     }
 
     // MARK: - Lyrics Helpers
@@ -748,13 +773,13 @@ public final class NowPlayingViewModel {
             if let cachedArtwork {
                 artworkLoadTask?.cancel()
                 currentLoadTrackIdentity = trackIdentity
-                dispatchBlurGeneration(for: cachedArtwork, trackIdentity: trackIdentity)
+                prepareBackdrop(for: cachedArtwork)
             }
             return
         }
 
         artworkLoadTask?.cancel()
-        blurGenerationTask?.cancel()
+        backdropPreparationTask?.cancel()
         currentLoadTrackIdentity = trackIdentity
 
         artworkLoadTask = Task { @MainActor in
@@ -766,11 +791,9 @@ public final class NowPlayingViewModel {
 
                 if self.currentLoadTrackIdentity == trackIdentity {
                     self.artworkProjection.resolveArtwork(resolved, for: track)
-                    self.dispatchBlurGeneration(for: resolved, trackIdentity: trackIdentity)
+                    self.prepareBackdrop(for: resolved)
                 }
-            case .unavailable(.imageLoadFailed):
-                return
-            case .unavailable(.noArtworkURL):
+            case .unavailable:
                 guard !Task.isCancelled else { return }
 
                 if self.currentLoadTrackIdentity == trackIdentity {
@@ -780,40 +803,209 @@ public final class NowPlayingViewModel {
         }
     }
 
-    /// Dispatch background pre-rendering of blurred artwork for NP background.
-    /// Avoids live .contrast(2.0) + .saturation(1.9) + .brightness(-0.05) + .blur(80)
-    /// on every SwiftUI body evaluation — saves 4 GPU render passes per body eval.
-    private func dispatchBlurGeneration(for resolved: ArtworkResolvedImage, trackIdentity: String) {
-        blurGenerationTask?.cancel()
+    private func prepareBackdrop(for resolved: ArtworkResolvedImage) {
+        backdropPreparationTask?.cancel()
 
-        blurGenerationTask = Task { [weak self, artworkLoader, foregroundWorkScheduler] in
-            let blurred = await artworkLoader.blurredImage(
-                for: resolved.image,
-                cacheKey: resolved.blurCacheKey,
-                scheduler: foregroundWorkScheduler
-            )
+        backdropPreparationTask = Task { [weak self, foregroundWorkScheduler] in
             guard !Task.isCancelled else { return }
-            self?.applyGeneratedBlurredArtwork(
-                blurred,
-                identityKey: resolved.identityKey,
-                trackIdentity: trackIdentity
+            let palette = await Task.detached(priority: .utility) {
+                ArtworkPalette.resolve(from: resolved.image, key: resolved.blurCacheKey)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(nil, palette: palette, artwork: resolved)
+
+            guard await foregroundWorkScheduler.waitUntilAllowed(.visibleArtworkRetry, policy: .immediate),
+                !Task.isCancelled
+            else { return }
+            let blurred = await Task.detached(priority: .utility) {
+                let image =
+                    ArtworkBlurRenderer.cachedBlurredImage(for: resolved.image)
+                    ?? ArtworkBlurRenderer.blurredImage(from: resolved.image, stableKey: resolved.blurCacheKey)
+                return image.map(SendableArtworkPlatformImage.init)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(
+                blurred?.value,
+                palette: palette,
+                artwork: resolved,
+                didFinishBlur: true
             )
         }
     }
 
-    /// Apply a completed blur render only if it still matches the currently-loaded track.
-    @MainActor
-    private func applyGeneratedBlurredArtwork(
-        _ blurred: PlatformImage?,
-        identityKey: String,
-        trackIdentity: String
-    ) {
-        guard currentLoadTrackIdentity == trackIdentity else { return }
-        artworkProjection.resolveBlurredArtwork(
-            blurred,
-            identityKey: identityKey,
-            trackIdentity: trackIdentity
+    public struct ArtistBackdropReference: Hashable, Sendable {
+        let artistID: String
+        let artistName: String?
+        let sourceKey: String
+    }
+
+    public struct ArtistBackdropItem: Hashable, Sendable {
+        public let cacheKey: String
+        let request: ArtworkRequest
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.cacheKey == rhs.cacheKey
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(cacheKey)
+        }
+    }
+
+    public final class ArtistBackdrop: Sendable {
+        public let name: String
+        public let cacheKey: String
+        public let items: [ArtistBackdropItem]
+        let request: ArtworkRequest
+
+        fileprivate init?(name: String, requests: [ArtworkRequest], sourceKey: String) {
+            var seen = Set<String>()
+            var resolvedItems: [ArtistBackdropItem] = []
+            for req in requests {
+                guard let path = req.path, !path.isEmpty else { continue }
+                let key = "\(sourceKey)|\(path)"
+                if seen.insert(key).inserted {
+                    resolvedItems.append(ArtistBackdropItem(cacheKey: key, request: req))
+                }
+            }
+            guard let first = resolvedItems.first else { return nil }
+            self.name = name
+            self.cacheKey = first.cacheKey
+            self.items = resolvedItems
+            self.request = first.request
+        }
+
+        fileprivate convenience init?(
+            name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference
+        ) {
+            let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
+            guard let first = paths.first else { return nil }
+            let primary = ArtworkRequest(
+                path: first,
+                sourceKey: reference.sourceKey,
+                ratingKey: reference.artistID,
+                fallbackPath: paths.dropFirst().first(where: { $0 != first }),
+                fallbackRatingKey: nil,
+                identity: nil,
+                fallbackIdentity: nil,
+                tier: .hero,
+                priority: .normal
+            )
+            var requests = [primary]
+            if let second = paths.dropFirst().first(where: { $0 != first }) {
+                requests.append(
+                    ArtworkRequest(
+                        path: second,
+                        sourceKey: reference.sourceKey,
+                        ratingKey: reference.artistID,
+                        fallbackPath: nil,
+                        fallbackRatingKey: nil,
+                        identity: nil,
+                        fallbackIdentity: nil,
+                        tier: .hero,
+                        priority: .normal
+                    )
+                )
+            }
+            self.init(name: name, requests: requests, sourceKey: reference.sourceKey)
+        }
+    }
+
+    public var artistBackdropReference: ArtistBackdropReference? {
+        guard let track = playbackProjection.currentTrack,
+            let sourceKey = track.sourceCompositeKey,
+            let sourceType = MediaSourceIdentity.parse(sourceKey)?.sourceType
+        else { return nil }
+        switch sourceType {
+        case .plex:
+            guard let artistID = track.artistRatingKey, !artistID.isEmpty else { return nil }
+            return ArtistBackdropReference(artistID: artistID, artistName: track.artistName, sourceKey: sourceKey)
+        case .appleMusic:
+            let artistID = track.artistRatingKey ?? ""
+            let artistName = track.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !artistID.isEmpty || (artistName?.isEmpty == false) else { return nil }
+            return ArtistBackdropReference(artistID: artistID, artistName: artistName, sourceKey: sourceKey)
+        }
+    }
+
+    public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
+        let cacheKey: NSArray = [
+            reference.sourceKey,
+            reference.artistID,
+            reference.artistName ?? "",
+            libraryChanges?.artworkCacheRevision ?? 0,
+        ]
+        if let cached = artistBackdrops.object(forKey: cacheKey) { return cached }
+
+        let backdrop: ArtistBackdrop?
+        if !reference.artistID.isEmpty,
+            let stored = try? await libraryRepository.fetchArtist(
+                ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
+            ),
+            let local = ArtistBackdrop(
+                name: stored.name, path: stored.artPath, thumb: stored.thumbPath, reference: reference)
+        {
+            backdrop = local
+        } else if !Task.isCancelled,
+            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
+            let remote = try? await syncCoordinator.getArtistBackdrop(
+                artistId: reference.artistID, sourceKey: reference.sourceKey
+            )
+        {
+            backdrop = ArtistBackdrop(name: remote.name, path: remote.path, reference: reference)
+        } else if !Task.isCancelled,
+            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .appleMusic,
+            let remote = try? await syncCoordinator.getArtist(
+                artistId: reference.artistID.isEmpty ? nil : reference.artistID,
+                name: reference.artistName,
+                sourceKey: reference.sourceKey
+            )
+        {
+            backdrop = ArtistBackdrop(name: remote.name, path: remote.thumbPath, reference: reference)
+        } else {
+            backdrop = nil
+        }
+        guard !Task.isCancelled, let backdrop else { return nil }
+        artistBackdrops.setObject(backdrop, forKey: cacheKey)
+        return backdrop
+    }
+
+    public func artistBackdropSlideshowItems(
+        for reference: ArtistBackdropReference,
+        existing: ArtistBackdrop,
+        limit: Int = 6
+    ) async -> [ArtistBackdropItem] {
+        guard MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
+            !reference.artistID.isEmpty
+        else { return existing.items }
+        let candidates = await syncCoordinator.artistArtworkCandidates(
+            artistId: reference.artistID,
+            sourceKey: reference.sourceKey,
+            tier: .hero,
+            limit: limit
         )
+        guard !Task.isCancelled else { return existing.items }
+        var combined = existing.items
+        var seen = Set(combined.map(\.cacheKey))
+        for request in candidates.requests where combined.count < limit {
+            guard let path = request.path, !path.isEmpty else { continue }
+            let key = "\(reference.sourceKey)|\(path)"
+            if seen.insert(key).inserted {
+                combined.append(ArtistBackdropItem(cacheKey: key, request: request))
+            }
+        }
+        return combined
+    }
+
+    public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {
+        await image(for: backdrop.items[0])
+    }
+
+    public func image(for item: ArtistBackdropItem) async -> PlatformImage? {
+        guard case let .resolved(result) = await artworkLoader.resolve(item.request, policy: .transient) else {
+            return nil
+        }
+        return result.image
     }
 
     // MARK: - Computed Properties
@@ -849,9 +1041,11 @@ public final class NowPlayingViewModel {
     /// Downloaded tracks are always playable; server tracks require the server to be reachable.
     /// Used to gate the play button after queue restoration before health checks complete.
     public var isCurrentTrackPlayable: Bool {
-        guard let track = currentTrack else { return false }
-        let availability = trackAvailabilityResolver.availability(for: track)
-        return availability == .available || availability == .availableDownloadedOnly
+        currentTrackAvailability?.canPlay ?? false
+    }
+
+    private var currentTrackAvailability: TrackAvailability? {
+        currentTrack.map { trackAvailabilityResolver.availability(for: $0) }
     }
 
     // MARK: - Album Metadata
@@ -1281,6 +1475,15 @@ public final class NowPlayingViewModel {
         playbackService.previous()
     }
 
+    @discardableResult
+    public func beginScanning(_ direction: PlaybackScanDirection) -> Bool {
+        playbackService.beginScanning(direction)
+    }
+
+    public func endScanning() {
+        playbackService.endScanning()
+    }
+
     public func seek(to time: TimeInterval) {
         playbackService.seek(to: time)
     }
@@ -1338,6 +1541,15 @@ public final class NowPlayingViewModel {
 
     public func removeFromQueue(at index: Int) {
         playbackService.removeFromQueue(at: index)
+    }
+
+    @discardableResult
+    public func removeUpcomingQueueItem(id: String) -> Bool {
+        guard let index = playbackService.queue.firstIndex(where: { $0.id == id }),
+            index > playbackService.currentQueueIndex
+        else { return false }
+        removeFromQueue(at: index)
+        return !playbackService.queue.contains { $0.id == id }
     }
 
     public func playlistRemoval(for origin: PlaylistQueueOrigin?, track: Track) -> (() -> Void)? {

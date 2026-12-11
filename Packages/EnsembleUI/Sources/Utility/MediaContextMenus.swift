@@ -109,10 +109,12 @@ struct TrackActionsContextMenu: View {
         )
 
         SwiftUIMediaMenuRenderer(
-            info: MediaMenuInfoSections(
-                sourceKeys: mutationTracks.map(\.sourceCompositeKey),
-                stats: .song(copies: mutationTracks)
-            ),
+            info: context.showsInfoSections
+                ? MediaMenuInfoSections(
+                    sourceKeys: mutationTracks.map(\.sourceCompositeKey),
+                    stats: .song(copies: mutationTracks)
+                )
+                : nil,
             rating: MediaRatingControl(
                 track: track,
                 copies: mutationTracks,

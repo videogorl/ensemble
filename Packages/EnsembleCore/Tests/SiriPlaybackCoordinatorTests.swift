@@ -58,7 +58,7 @@ final class SiriPlaybackCoordinatorTests: XCTestCase {
                 currentTrack: currentTrack,
                 playbackState: playbackState,
                 queue: queue,
-                currentQueueIndex: currentQueueIndex,
+                currentQueueIndex: queueIndexSubject.value,
                 history: playbackHistory,
                 isShuffleEnabled: isShuffleEnabled,
                 repeatMode: repeatMode,

@@ -11,7 +11,7 @@ struct PlaybackScrubber: View {
     let track: Track?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nowPlayingMetrics) private var m
-    @ScaledMetric(relativeTo: .caption) private var captionBase: CGFloat = 12
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     let seekToProgress: (Double) -> Void
 
     @State private var isDragging = false
@@ -27,58 +27,52 @@ struct PlaybackScrubber: View {
     @State private var playbackDuration: TimeInterval = 0
 
     private var isLive: Bool { scenePhase != .background }
-    private var captionFont: Font { .system(size: captionBase * m.scale).monospacedDigit() }
+    private var captionFont: Font { .system(size: m.fontSizes.caption).monospacedDigit() }
 
     var body: some View {
-        VStack(spacing: 6 * m.scale) {
+        VStack(spacing: m.scrubberLineSpacing) {
             GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    waveformContent(width: geometry.size.width)
-
-                    Color.clear
-                        .contentShape(Rectangle())
-                }
-                .frame(height: m.waveformHeight)
-                .clipped()
-                .gesture(scrubberGesture(width: geometry.size.width))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Playback position")
-                .accessibilityValue(MediaFormatters.trackClock(accessibilityProgress * displayDuration))
-                .accessibilityHint("Swipe up or down to seek")
-                .accessibilityAdjustableAction(adjustScrubber)
+                waveformContent(width: geometry.size.width)
             }
             .frame(height: m.waveformHeight)
+            .clipped()
 
-            HStack {
+            HStack(spacing: 4 * m.scale) {
                 Text(
                     isDragging
                         ? MediaFormatters.trackClock(localProgress * displayDuration)
                         : MediaFormatters.trackClock(playbackCurrentTime)
                 )
-                .font(captionFont)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
 
-                Spacer()
-
-                if isDragging {
-                    scrubIndicator
-                } else if playbackProjection.isSmartMixTransitionActive {
-                    Text("Mixing")
-                        .font(EnsembleDesign.Typography.statusBadgeIcon)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .transition(.opacity)
-                }
-
-                Spacer()
+                status
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity)
 
                 Text(
                     isDragging
                         ? MediaFormatters.trackClock((1 - localProgress) * displayDuration)
                         : MediaFormatters.negativeTrackClock(max(0, displayDuration - playbackCurrentTime))
                 )
-                .font(captionFont)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
             }
+            .font(captionFont)
+            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+            .frame(height: m.captionLineHeight)
+        }
+        .frame(height: m.scrubberHeight)
+        .contentShape(Rectangle())
+        .gesture(scrubberGesture(width: m.column))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Playback position")
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint("Swipe up or down to seek")
+        .accessibilityAdjustableAction(adjustScrubber)
+        .onChange(of: scanLabel) { _, label in
+            if let label { AccessibilityNotification.Announcement(label).post() }
         }
         .onAppear(perform: syncPlaybackSnapshot)
         .onChange(of: isLive) { _, isLive in
@@ -105,6 +99,39 @@ struct PlaybackScrubber: View {
             guard isLive, abs(playbackDuration - duration) > 0.001 else { return }
             playbackDuration = duration
         }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if isDragging {
+            scrubIndicator
+        } else if let scanLabel {
+            Text(scanLabel)
+                .fontWeight(.semibold)
+                .foregroundStyle(EnsembleDesign.Color.primaryText)
+        } else if !playbackProjection.isPlaying, let reason = playbackProjection.playbackUnavailableReason {
+            Text(reason)
+        } else if playbackProjection.isSmartMixTransitionActive {
+            Text("Mixing")
+                .transition(.opacity)
+        } else {
+            Color.clear
+        }
+    }
+
+    private var scanLabel: String? {
+        switch playbackProjection.scanStatus {
+        case .forward2x: String(localized: "2×")
+        case .forward4x: String(localized: "4×")
+        case .rewinding: String(localized: "Rewinding")
+        case nil: nil
+        }
+    }
+
+    private var accessibilityValue: String {
+        let time = MediaFormatters.trackClock(accessibilityProgress * displayDuration)
+        guard let scanLabel else { return time }
+        return String(localized: "\(time), \(scanLabel)")
     }
 
     private var displayDuration: TimeInterval {
@@ -167,7 +194,7 @@ struct PlaybackScrubber: View {
         let waveform = WaveformView(
             progress: isDragging ? localProgress : playbackProgress,
             bufferedProgress: bufferedProgress,
-            color: EnsembleDesign.Color.primaryText,
+            color: nowPlayingAccentColor ?? EnsembleDesign.Color.primaryText,
             heights: waveformHeights
         )
         .frame(width: width)
@@ -190,12 +217,8 @@ struct PlaybackScrubber: View {
                     ? EnsembleDesign.Icon.scrubFine
                     : (isMovingUp ? EnsembleDesign.Icon.scrubUp : EnsembleDesign.Icon.scrubDown)
             )
-            .font(EnsembleDesign.Typography.statusBadgeIcon)
-            .foregroundColor(EnsembleDesign.Color.secondaryText)
 
             Text(scrubLabel(verticalDistance: verticalDistance))
-                .font(EnsembleDesign.Typography.statusBadgeIcon)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
         }
         .transition(.opacity)
     }

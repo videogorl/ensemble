@@ -7,7 +7,7 @@ import UIKit
 enum TVNowPlayingFocus: Hashable {
     case scrubber, shuffle, previous, playPause, next, repeatMode
     case favorite, more
-    case panel(NowPlayingDetailCard)
+    case panel(NowPlayingDrawer)
     case browse
     case wake
 }
@@ -30,7 +30,7 @@ struct TVNowPlayingView: View {
 
     @FocusState private var focus: TVNowPlayingFocus?
     @State private var lastFocus: TVNowPlayingFocus?
-    @State private var page = NowPlayingDetailCard.queue
+    @State private var page = NowPlayingDrawer.queue
     @State private var isAmbient = false
     @State private var lastInteraction = Date()
     @State private var idleTimerDisabled = false
@@ -178,11 +178,11 @@ private struct TVWakeButtonStyle: ButtonStyle {
 /// Queue, Lyrics and Info selector over the shared panels. Focus selects, as in tvOS Settings.
 private struct TVNowPlayingPanels: View {
     let viewModel: NowPlayingViewModel
-    @Binding var page: NowPlayingDetailCard
+    @Binding var page: NowPlayingDrawer
     var focus: FocusState<TVNowPlayingFocus?>.Binding
     @Environment(DependencyContainer.self) private var container
 
-    private static let tabs = NowPlayingDetailCard.allCases
+    private static let tabs = NowPlayingDrawer.allCases
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
@@ -212,7 +212,7 @@ private struct TVNowPlayingPanels: View {
 
             NowPlayingDetailPanel(
                 viewModel: viewModel,
-                card: page,
+                drawer: page,
                 isLowPowerMode: container.powerStateMonitor.isLowPowerMode
             )
         }

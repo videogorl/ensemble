@@ -791,7 +791,9 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
             let start = try XCTUnwrap(wait(90, "playing") { $0.state == "playing" && $0.pos >= 2 && $0.count == keys.count },
                                       "[\(run)] queue did not start playing with \(keys.count) items")
             openLink("now-playing?page=queue&shuffle=on")
-            XCTAssertTrue(app.buttons["Close Now Playing"].firstMatch.waitForExistence(timeout: 15), "[\(run)] queue page did not open")
+            XCTAssertTrue(
+                app.buttons["Close Now Playing"].firstMatch.waitForExistence(timeout: 15),
+                "[\(run)] Queue drawer did not open")
             let shuffled = try XCTUnwrap(wait(20, "shuffled queue") { $0.count == keys.count && $0.state == "playing" })
             let currentId = shuffled.id, currentIdx = shuffled.idx
             let before = Set(queueRows())
@@ -934,7 +936,7 @@ final class PhonePlaybackAcceptanceUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         }
         let values = ["Shuffle", "Repeat", "Smart Mix", "Autoplay"].map { "\($0)=\(app.buttons[$0].firstMatch.value as? String ?? "?")" }
-        log("queue page toggles: \(values.joined(separator: " "))")
+        log("Queue drawer toggles: \(values.joined(separator: " "))")
         attachText("restored-toggles", values.joined(separator: "\n"))
         XCTAssertEqual(app.buttons["Shuffle"].firstMatch.value as? String, "On")
         XCTAssertEqual(app.buttons["Autoplay"].firstMatch.value as? String, "On")

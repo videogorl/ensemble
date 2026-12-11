@@ -327,13 +327,6 @@ public enum EnsembleScaffold {
         public static let darkLegibilityOverlayOpacity = 0.45
         public static let lightLegibilityOverlayOpacity = 0.7
 
-        public enum ArtworkShadow {
-            public static let color = EnsembleDesign.Effect.shadowColor
-            public static let radius = EnsembleDesign.Effect.shadowRadius
-            public static let x = EnsembleDesign.Effect.shadowX
-            public static let y = EnsembleDesign.Effect.shadowY
-        }
-
         public static var listCardBackground: Color {
             EnsembleDesign.Color.groupedSurface
         }
@@ -357,15 +350,13 @@ public enum EnsembleScaffold {
         public static let inactiveControlOpacity = 0.7
         public static let unavailableControlOpacity = 0.4
         public static let backgroundDarkOverlayOpacity = 0.45
-        public static let backgroundLightOverlayOpacity = 0.7
+        public static let backgroundLightOverlayOpacity = 0.38
         /// Light dim over the visualizer so controls stay legible.
         public static let visualizerDimOpacity = 0.3
         public static let smallIconSize: CGFloat = 14
         public static let routePickerSize: CGFloat = 24
         public static let loadingIndicatorScale: CGFloat = 1.5
         public static let emptyIconSize: CGFloat = 48
-        public static let emptyArtworkFillOpacity = 0.05
-        public static let emptyArtworkIconOpacity = 0.35
         public static let emptyVerticalPadding = TrackListLayoutMetrics.detailHorizontalPadding
         public static let emptyTextSpacing = TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs
         public static let statusDotSize = EnsembleDesign.Spacing.sm
@@ -392,24 +383,12 @@ public enum EnsembleScaffold {
         public static let lyricIndicatorDotSize = EnsembleDesign.Spacing.sm
         public static let lyricIndicatorFilledOpacity = 0.6
         public static let lyricIndicatorEmptyOpacity = 0.15
-        public static let lyricActiveScale = 1.05
         public static let lyricPastOpacity = 0.5
         public static let lyricFutureOpacity = 0.3
         public static let lyricPlainOpacity = 0.9
-        public static let lyricBlurStartDistance = 2
+        public static let lyricBlurStartDistance = 1
         public static let lyricBlurStep: CGFloat = 1.5
         public static let lyricMaxBlur: CGFloat = 5
-
-        public enum FadeMask {
-            public static let topHeight: CGFloat = 50
-            public static let bottomHeight: CGFloat = 80
-            public static let topOpaqueLocation = 0.1
-            public static let bottomOpaqueLocation = 0.7
-            public static let infoTopHeight: CGFloat = 30
-            public static let infoBottomHeight: CGFloat = 50
-            public static let infoTopOpaqueLocation = 0.05
-            public static let infoBottomOpaqueLocation = 0.85
-        }
     }
 
     public enum ScrollIndex {

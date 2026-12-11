@@ -74,6 +74,12 @@ extension PlaybackService {
                 seek: { [weak self] position in
                     Task { @MainActor in self?.seek(to: position) }
                 },
+                beginScanning: { [weak self] direction in
+                    Task { @MainActor in self?.beginScanning(direction) }
+                },
+                endScanning: { [weak self] in
+                    Task { @MainActor in self?.endScanning() }
+                },
                 setRepeatMode: { [weak self] mode in self?.setRepeatMode(mode) },
                 setShuffleEnabled: { [weak self] isEnabled in self?.setShuffleEnabled(isEnabled) },
                 rateLike: { [weak self] in self?.toggleLike(isLike: true) ?? .commandFailed },
@@ -218,6 +224,16 @@ extension PlaybackService {
         nowPlayingBridge.updateNowPlayingInfo(makeNowPlayingState())
     }
 
+    var scanRate: Double? {
+        if currentTrack?.isAppleMusic == true {
+            #if os(iOS) || os(tvOS)
+            if appleMusicPlaybackController?.isSeeking == true { return 0 }
+            #endif
+            return nil
+        }
+        return audioEngine?.scanPlaybackRate
+    }
+
     func cancelNowPlayingArtworkLoad(clearArtwork: Bool) {
         nowPlayingBridge.cancelArtworkLoad(clearArtwork: clearArtwork)
     }
@@ -258,7 +274,9 @@ extension PlaybackService {
             canCycleRepeatMode: !queue.isEmpty,
             timelineRevision: currentTrack?.isAppleMusic == true
                 ? playbackTimelineRevision : (audioEngine?.progressRevision ?? playbackTimelineRevision),
-            intendsToPlay: playbackPreparationShouldStart
+            intendsToPlay: playbackPreparationShouldStart,
+            canScan: canSeek && playbackState == .playing && remoteSkipCommandsEnabled,
+            scanRate: scanRate
         )
     }
 }

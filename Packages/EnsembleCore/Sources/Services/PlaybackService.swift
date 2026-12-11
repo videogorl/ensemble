@@ -142,6 +142,11 @@ public struct QueueItem: Identifiable, Equatable, Sendable, Codable {
 
 // MARK: - Playback Service Protocol
 
+public enum PlaybackScanDirection: Equatable, Sendable {
+    case forward
+    case backward
+}
+
 public protocol PlaybackServiceProtocol: AnyObject {
     /// The current playback snapshot, then each change; views and view models render from it.
     @MainActor func snapshots() -> AsyncStream<PlaybackSnapshot>
@@ -149,6 +154,7 @@ public protocol PlaybackServiceProtocol: AnyObject {
     var playbackState: PlaybackState { get }
     var duration: TimeInterval { get }
     var queue: [QueueItem] { get }
+    @MainActor var currentQueueIndex: Int { get }
     var isShuffleEnabled: Bool { get }
     var repeatMode: RepeatMode { get }
     var isAutoplayEnabled: Bool { get }
@@ -175,6 +181,8 @@ public protocol PlaybackServiceProtocol: AnyObject {
     func retryCurrentTrack() async
     @MainActor func next()
     @MainActor func previous()
+    @MainActor @discardableResult func beginScanning(_ direction: PlaybackScanDirection) -> Bool
+    @MainActor func endScanning()
     @MainActor func seek(to time: TimeInterval)
     func playNext(_ track: Track)
     func playNext(_ tracks: [Track])
@@ -214,6 +222,9 @@ public protocol PlaybackServiceProtocol: AnyObject {
 }
 
 public extension PlaybackServiceProtocol {
+    @MainActor @discardableResult func beginScanning(_ direction: PlaybackScanDirection) -> Bool { false }
+    @MainActor func endScanning() {}
+
     @MainActor var playbackRequestRevision: UInt64 { 0 }
     @MainActor var queueStateRevision: Int { 0 }
     @MainActor @discardableResult func beginPlaybackRequest() -> UInt64 { playbackRequestRevision }
@@ -315,6 +326,9 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     public internal(set) var currentTrack: Track? {
         get { snapshot.currentTrack }
         set {
+            if snapshot.currentTrack?.playbackIdentity != newValue?.playbackIdentity {
+                endScanning()
+            }
             snapshot.currentTrack = newValue
             // Every path that makes another item current sets its track after its index.
             reconcileItemFailureMarkers()
@@ -326,6 +340,7 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             let oldValue = snapshot.playbackState
             snapshot.playbackState = newValue
             guard playbackState != oldValue else { return }
+            if playbackState != .playing { endScanning() }
             haltWaitsForServer = false
             let trackTitle = currentTrack?.title ?? "nil"
             EnsembleLogger.playback("STATE: \(oldValue) → \(playbackState), track='\(trackTitle)'")
@@ -749,7 +764,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
-        listeningSync: ListeningSyncService? = nil
+        listeningSync: ListeningSyncService? = nil,
+        settingsManager: SettingsManager? = nil
     ) {
         self.init(
             syncCoordinator: syncCoordinator,
@@ -762,7 +778,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             libraryChanges: libraryChanges,
             toastCenter: toastCenter,
             listeningHistoryRepository: listeningHistoryRepository,
-            listeningSync: listeningSync
+            listeningSync: listeningSync,
+            settingsManager: settingsManager
         )
     }
 
@@ -777,7 +794,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         libraryChanges: LibraryChanges? = nil,
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
-        listeningSync: ListeningSyncService? = nil
+        listeningSync: ListeningSyncService? = nil,
+        settingsManager: SettingsManager? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.toastCenter = toastCenter
@@ -793,6 +811,16 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         prefetchController = PlaybackPrefetchController(artifactCache: artifactCache)
         smartMixAnalysisService = SmartMixAnalysisService()
         nowPlayingBridge = PlaybackNowPlayingBridge(artworkLoader: artworkLoader, libraryChanges: libraryChanges)
+        #if os(iOS)
+        if #available(iOS 26.0, *), let settingsManager {
+            nowPlayingBridge.animatedArtworkController = LockScreenAnimatedArtworkController(
+                artworkLoader: artworkLoader,
+                syncCoordinator: syncCoordinator,
+                settingsManager: settingsManager,
+                libraryChanges: libraryChanges
+            )
+        }
+        #endif
         audioSessionCoordinator = PlaybackAudioSessionCoordinator()
         startupCoordinator = PlaybackStartupCoordinator()
         resolvedFileCache = PlaybackResolvedFileCache(maxCachedFileURLs: maxCachedFileURLs)

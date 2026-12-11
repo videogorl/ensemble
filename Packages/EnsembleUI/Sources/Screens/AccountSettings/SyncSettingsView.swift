@@ -396,6 +396,8 @@ public struct SyncSettingsView: View {
             return EnsembleDesign.Icon.paintPalette
         case .nowPlayingActions:
             return EnsembleDesign.Icon.trackActionsCircle
+        case .nowPlayingBackdrop:
+            return EnsembleDesign.Icon.paintPalette
         case .swipeActions:
             return EnsembleDesign.Icon.tapGesture
         case .merging:

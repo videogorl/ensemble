@@ -405,6 +405,7 @@ extension PlaybackService {
                 if #available(iOS 18, *) {
                     appleMusicPlaybackController?.setInterruptionActive(type == .began)
                     if currentTrack?.isAppleMusic == true {
+                refreshScanStatus()
                         EnsembleLogger.debug(
                             "[Playback] MusicKit owns interruption type=\(type.rawValue)"
                                 + " route=\(currentAudioRouteDescription())"
@@ -424,6 +425,7 @@ extension PlaybackService {
                     playbackState: playbackState
                 )
                 applyHandoffOutcome(outcome, event: "interruptionBegan")
+            refreshScanStatus()
 
             case .ended:
                 guard let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt else { return }

@@ -19,11 +19,28 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(WaveformView.peakPreservingResample([0, 0, 1, 0, 0], to: 2), [0, 1])
     }
 
-    func testNowPlayingOverflowContainsEveryActionRegardlessOfPinnedSlots() {
-        let actions = NowPlayingSecondaryMenu.sections.flatMap { $0 }
-        XCTAssertEqual(actions.first, .airPlay)
-        XCTAssertEqual(Set(actions), Set(NowPlayingSecondaryAction.allCases))
-        XCTAssertEqual(actions.count, NowPlayingSecondaryAction.allCases.count)
+    func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
+        let sections = NowPlayingSecondaryMenuSection.allCases
+        let folded: [NowPlayingSecondaryAction] = [
+            .info, .shareLink, .addToLibrary, .addToPlaylist, .addToRecentPlaylist, .favorite,
+        ]
+        let actions = sections.flatMap { $0.actions(folded: folded) }
+        let expected = Set(NowPlayingSecondaryAction.allCases)
+
+        XCTAssertEqual(actions.first, .customize)
+        XCTAssertEqual(actions.last, .favorite)
+        XCTAssertEqual(Set(actions), expected)
+        XCTAssertEqual(actions.count, expected.count)
+        XCTAssertEqual(NowPlayingSecondaryMenuSection.folded.actions(folded: folded), [.info])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.share.actions(folded: folded),
+            [.shareEnsembleLink, .shareLink, .shareAudioFile])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.playlistsAndQueue.actions(folded: folded),
+            [.addToLibrary, .addToPlaylist, .addToRecentPlaylist])
+        XCTAssertEqual(
+            NowPlayingSecondaryMenuSection.favorite.actions(folded: folded),
+            [.favorite])
     }
 
     func testMediaDetailSourceLabelsUseProviderOrLibraryAndServer() {
@@ -102,28 +119,429 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(roomy.artwork, roomy.column)
         XCTAssertEqual(roomy.margin, 72)
         XCTAssertEqual(roomy.scale, 1.3, accuracy: 0.001)
+        XCTAssertEqual(roomy.stackHeight, 1400)
+        XCTAssertGreaterThan(roomy.artworkTop, NowPlayingMetrics.minimumArtworkMargin)
+        XCTAssertEqual(
+            roomy.artwork + 2 * roomy.artworkTop + roomy.titleRowHeight + 2 * roomy.groupGap
+                + roomy.scrubberHeight + roomy.playbackSpacing + roomy.transportHeight + roomy.barButton,
+            roomy.stackHeight,
+            accuracy: 0.001
+        )
     }
 
-    func testNowPlayingMetricsNarrowTheColumnToTheArtworkWhenHeightLimitsIt() {
-        let short = NowPlayingMetrics(paneWidth: 390, height: 520)
+    func testNowPlayingMetricsShrinkArtworkBeforeControlsWhenTheTitleNeedsMoreSpace() {
+        let tall = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let short = NowPlayingMetrics(paneWidth: 390, height: 440)
+        let largeText = NowPlayingMetrics(
+            paneWidth: 390, height: 440, fontSizes: .init(album: 26, title: 44, artist: 34, caption: 24)
+        )
 
-        XCTAssertLessThan(short.artwork, 390 - short.margin * 2)
-        XCTAssertGreaterThanOrEqual(short.column, NowPlayingMetrics.minColumn)
-        XCTAssertEqual(short.column, max(short.artwork, NowPlayingMetrics.minColumn))
+        XCTAssertEqual(tall.artwork, tall.column)
+        XCTAssertLessThan(short.artwork, tall.artwork)
+        XCTAssertLessThan(largeText.artwork, short.artwork)
+        XCTAssertGreaterThan(largeText.titleRowHeight, short.titleRowHeight)
+        XCTAssertGreaterThan(largeText.scrubberHeight, short.scrubberHeight)
+        XCTAssertEqual(largeText.column, tall.column)
+        XCTAssertEqual(short.artworkTop, NowPlayingMetrics.minimumArtworkMargin, accuracy: 0.001)
+        XCTAssertGreaterThan(tall.artworkTop, short.artworkTop)
+        XCTAssertEqual(tall.groupGap, 28)
+        XCTAssertEqual(short.groupGap, 12)
+    }
+
+    func testNowPlayingCompressesMarginsThenGroupGapsThenArtwork() {
+        let roomy = NowPlayingMetrics(paneWidth: 390, height: 900)
+        let heightAtMinimumMargins = roomy.stackHeight - 2 * (roomy.artworkTop - NowPlayingMetrics.minimumArtworkMargin)
+        let minimumMargins = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins)
+        let tighterGaps = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins - 16)
+        let smallerCover = NowPlayingMetrics(paneWidth: 390, height: heightAtMinimumMargins - 48)
+
+        XCTAssertEqual(minimumMargins.artworkTop, NowPlayingMetrics.minimumArtworkMargin, accuracy: 0.001)
+        XCTAssertEqual(minimumMargins.groupGap, roomy.groupGap, accuracy: 0.001)
+        XCTAssertEqual(tighterGaps.groupGap, roomy.groupGap - 8, accuracy: 0.001)
+        XCTAssertEqual(tighterGaps.artwork, roomy.artwork, accuracy: 0.001)
+        XCTAssertEqual(smallerCover.groupGap, 12)
+        XCTAssertLessThan(smallerCover.artwork, roomy.artwork)
+    }
+
+    func testNowPlayingArtworkCentersBetweenTheVisibleGrabberAndTitle() {
+        let grabberClearance: CGFloat = 25
+        let heights: [CGFloat] = [500, 740]
+        for height in heights {
+            let metrics = NowPlayingMetrics(paneWidth: 390, height: height, artworkTopExtension: grabberClearance)
+            let topMargin = metrics.artworkTop + grabberClearance
+            let bottomMargin = metrics.artworkAreaHeight - metrics.artworkTop - metrics.artwork
+            XCTAssertEqual(topMargin, bottomMargin, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(topMargin, NowPlayingMetrics.minimumArtworkMargin)
+        }
+    }
+
+    func testNowPlayingAccentKeepsContrastAndFallsBackForGreyOrBlackArtwork() {
+        let saturated: [ArtworkPalette.RGB] = [
+            .init(red: 0.08, green: 0.13, blue: 0.92),
+            .init(red: 0.2, green: 0.97, blue: 0.45),
+            .init(red: 0.95, green: 0.08, blue: 0.24),
+        ]
+        let neutral: [ArtworkPalette.RGB] = [
+            .init(red: 0.58, green: 0.57, blue: 0.58),
+            .init(red: 0.15, green: 0.02, blue: 0.01),
+        ]
+
+        func contrastRatio(_ color: ArtworkPalette.RGB, against background: Double) -> Double {
+            let luminance = 0.2126 * color.red + 0.7152 * color.green + 0.0722 * color.blue
+            return (max(luminance, background) + 0.05) / (min(luminance, background) + 0.05)
+        }
+
+        for dark in [false, true] {
+            let limit = dark ? 1 - NowPlayingAccentContrast.darkWashOpacity : NowPlayingAccentContrast.lightWashOpacity
+            let background = NowPlayingAccentContrast.linear(limit)
+            let fallback = NowPlayingAccentContrast.resolve([], dark: dark)
+            XCTAssertEqual(NowPlayingAccentContrast.resolve(neutral, dark: dark), fallback)
+            for (increasedContrast, minimumRatio) in [(false, 2.19), (true, 3.09)] {
+                for swatch in saturated {
+                    let color = NowPlayingAccentContrast.resolve(
+                        [swatch], dark: dark, increasedContrast: increasedContrast
+                    )
+                    XCTAssertGreaterThanOrEqual(contrastRatio(color, against: background), minimumRatio)
+                    XCTAssertNotEqual(color, fallback)
+                }
+            }
+
+            let dominant = ArtworkPalette.RGB(red: 0.92, green: 0.35, blue: 0.12)
+            let nearby = ArtworkPalette.RGB(red: 0.88, green: 0.42, blue: 0.16)
+            let distant = ArtworkPalette.RGB(red: 0.10, green: 0.72, blue: 0.90)
+            XCTAssertEqual(
+                NowPlayingAccentContrast.resolve([dominant, nearby, distant], dark: dark),
+                NowPlayingAccentContrast.resolve([distant], dark: dark)
+            )
+
+            let opposite = NowPlayingAccentContrast.resolve([dominant, nearby], dark: dark)
+            XCTAssertGreaterThan(opposite.blue, opposite.red)
+            XCTAssertNotEqual(opposite, fallback)
+        }
+
+        let darkBlue = ArtworkPalette.RGB(red: 0.10, green: 0.25, blue: 0.85)
+        let standardBlue = NowPlayingAccentContrast.resolve([darkBlue], dark: true, increasedContrast: false)
+        let highContrastBlue = NowPlayingAccentContrast.resolve([darkBlue], dark: true, increasedContrast: true)
+        let darkBackground = NowPlayingAccentContrast.linear(1 - NowPlayingAccentContrast.darkWashOpacity)
+        XCTAssertEqual(contrastRatio(standardBlue, against: darkBackground), 2.2, accuracy: 0.02)
+        XCTAssertEqual(contrastRatio(highContrastBlue, against: darkBackground), 3.1, accuracy: 0.02)
+        XCTAssertGreaterThan(
+            0.2126 * highContrastBlue.red + 0.7152 * highContrastBlue.green + 0.0722 * highContrastBlue.blue,
+            0.2126 * standardBlue.red + 0.7152 * standardBlue.green + 0.0722 * standardBlue.blue
+        )
+
+        let sourceLab = NowPlayingAccentContrast.toOklab(
+            NowPlayingAccentContrast.linear(darkBlue.red),
+            NowPlayingAccentContrast.linear(darkBlue.green),
+            NowPlayingAccentContrast.linear(darkBlue.blue)
+        )
+        let resolvedLab = NowPlayingAccentContrast.toOklab(standardBlue.red, standardBlue.green, standardBlue.blue)
+        let sourceHue = atan2(sourceLab.b, sourceLab.a)
+        let resolvedHue = atan2(resolvedLab.b, resolvedLab.a)
+        let hueDelta = abs(atan2(sin(resolvedHue - sourceHue), cos(resolvedHue - sourceHue)))
+        XCTAssertLessThan(hueDelta, 0.02)
+
+        let brightYellow = ArtworkPalette.RGB(red: 0.95, green: 0.90, blue: 0.25)
+        let unchangedDark = NowPlayingAccentContrast.resolve([brightYellow], dark: true, increasedContrast: true)
+        XCTAssertEqual(unchangedDark.red, NowPlayingAccentContrast.linear(brightYellow.red), accuracy: 1e-12)
+        XCTAssertEqual(unchangedDark.green, NowPlayingAccentContrast.linear(brightYellow.green), accuracy: 1e-12)
+        XCTAssertEqual(unchangedDark.blue, NowPlayingAccentContrast.linear(brightYellow.blue), accuracy: 1e-12)
+
+        let deepNavy = ArtworkPalette.RGB(red: 0.08, green: 0.12, blue: 0.40)
+        let unchangedLight = NowPlayingAccentContrast.resolve([deepNavy], dark: false, increasedContrast: true)
+        XCTAssertEqual(unchangedLight.red, NowPlayingAccentContrast.linear(deepNavy.red), accuracy: 1e-12)
+        XCTAssertEqual(unchangedLight.green, NowPlayingAccentContrast.linear(deepNavy.green), accuracy: 1e-12)
+        XCTAssertEqual(unchangedLight.blue, NowPlayingAccentContrast.linear(deepNavy.blue), accuracy: 1e-12)
+    }
+
+    func testVisualizerDominantColorTracksLivePhaseAndEnergy() {
+        let batteryStart = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 0, time: 0, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        let batteryLater = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 0, time: 10, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        let batteryVariant = VisualizerMetalRenderer.dominantColor(
+            style: .battery, variant: 2, time: 0, level: 0.4, bass: 0.2, barEnergy: 0, accent: .blue
+        )
+        XCTAssertNotEqual(batteryStart, batteryLater)
+        XCTAssertNotEqual(batteryStart, batteryVariant)
+
+        let barsQuiet = VisualizerMetalRenderer.dominantColor(
+            style: .bars, variant: 0, time: 0, level: 0.1, bass: 0.1, barEnergy: 0.1, accent: .pink
+        )
+        let barsLoud = VisualizerMetalRenderer.dominantColor(
+            style: .bars, variant: 0, time: 0, level: 0.9, bass: 0.8, barEnergy: 0.95, accent: .pink
+        )
+        XCTAssertGreaterThan(
+            barsLoud.red + barsLoud.green + barsLoud.blue, barsQuiet.red + barsQuiet.green + barsQuiet.blue)
+
+        let wavesQuiet = VisualizerMetalRenderer.dominantColor(
+            style: .waves, variant: 0, time: 0, level: 0.1, bass: 0.0, barEnergy: 0, accent: .blue
+        )
+        let wavesLoud = VisualizerMetalRenderer.dominantColor(
+            style: .waves, variant: 0, time: 0, level: 0.95, bass: 0.9, barEnergy: 0, accent: .blue
+        )
+        XCTAssertGreaterThan(
+            wavesLoud.red + wavesLoud.green + wavesLoud.blue, wavesQuiet.red + wavesQuiet.green + wavesQuiet.blue)
+    }
+
+    func testArtistBackdropFramePansLongestEdgeWithoutFaceAndZoomsTowardFace() {
+        let viewport = CGSize(width: 390, height: 844)
+        let landscape = CGSize(width: 1920, height: 1080)
+
+        let start = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 0, reduceMotion: false
+        )
+        let quarter = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: nil, time: 12, reduceMotion: false
+        )
+        XCTAssertEqual(start.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(start.offset.width, 0, accuracy: 0.001)
+        XCTAssertLessThan(quarter.offset.width, 0)
+        XCTAssertGreaterThan(quarter.nameOffsetX, 0)
+
+        let faceStart = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 0, reduceMotion: false
+        )
+        let facePeak = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: false
+        )
+        let faceStatic = ArtistBackdropFrame.compute(
+            imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: true
+        )
+        XCTAssertGreaterThan(facePeak.scale, faceStart.scale)
+        XCTAssertEqual(facePeak.scaleAnchor, UnitPoint(x: 0.5, y: 0.3))
+        XCTAssertEqual(faceStatic.scale, 1, accuracy: 0.001)
+        XCTAssertEqual(faceStatic.nameOffsetX, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)
+    }
+
+    func testArtistNameLayoutScalesByMeasuredWidthAndTraversesFullWord() {
+        let viewport = CGSize(width: 402, height: 874)
+
+        let passionPit = ArtistNameLayout.compute(name: "Passion Pit", viewport: viewport, reduceMotion: false)
+        XCTAssertEqual(passionPit.lines, ["Passion", "Pit"])
+        XCTAssertGreaterThan(passionPit.maxLineWidth, viewport.width * 1.2)
+        XCTAssertLessThan(passionPit.maxLineWidth, viewport.width * 1.8)
+        let leadingAtPeak = viewport.width / 2 - passionPit.maxLineWidth / 2 + passionPit.driftAmplitude
+        let trailingAtTrough = viewport.width / 2 + passionPit.maxLineWidth / 2 - passionPit.driftAmplitude
+        XCTAssertGreaterThanOrEqual(leadingAtPeak, 0)
+        XCTAssertLessThanOrEqual(trailingAtTrough, viewport.width)
+        XCTAssertLessThan(passionPit.lineSpacing, 0)
+
+        let billie = ArtistNameLayout.compute(name: "Billie Eilish", viewport: viewport, reduceMotion: false)
+        XCTAssertEqual(billie.lines, ["Billie", "Eilish"])
+        XCTAssertLessThan(billie.lineSpacing, 0)
+
+        let shortName = ArtistNameLayout.compute(name: "M83", viewport: viewport, reduceMotion: false)
+        XCTAssertLessThanOrEqual(shortName.fontSize, ArtistNameLayout.maximumFontSizeCap)
+
+        let longName = ArtistNameLayout.compute(name: "Supercalifragi", viewport: viewport, reduceMotion: false)
+        XCTAssertGreaterThanOrEqual(longName.fontSize, ArtistNameLayout.minimumFontSize)
+
+        let reduced = ArtistNameLayout.compute(name: "Passion Pit", viewport: viewport, reduceMotion: true)
+        XCTAssertEqual(reduced.driftAmplitude, 0)
+        XCTAssertLessThanOrEqual(reduced.maxLineWidth, viewport.width)
+
+        let namePeakSpeed = passionPit.driftAmplitude * (.pi / ArtistBackdropFrame.sweepDuration)
+        XCTAssertLessThanOrEqual(namePeakSpeed, ArtistBackdropFrame.maxPanSpeed(for: viewport) + 0.01)
+    }
+
+    func testArtistBackdropFrameMultiFacePanSpeedCapAndMirroredExtension() {
+        let viewport = CGSize(width: 402, height: 874)
+        let wide = CGSize(width: 1920, height: 1080)
+        let maxSpeed = ArtistBackdropFrame.maxPanSpeed(for: viewport)
+
+        func verifyCoverageAndSpeed(
+            imageSize: CGSize,
+            faces: [ArtistDetectedFace],
+            allowsMirroredBottomExtension: Bool
+        ) -> [ArtistBackdropFrame] {
+            let steps = 48
+            let dt = ArtistBackdropFrame.sweepDuration / Double(steps)
+            var frames: [ArtistBackdropFrame] = []
+            for step in 0...steps {
+                let frame = ArtistBackdropFrame.compute(
+                    imageSize: imageSize,
+                    viewport: viewport,
+                    faces: faces,
+                    time: Double(step) * dt,
+                    reduceMotion: false,
+                    allowsMirroredBottomExtension: allowsMirroredBottomExtension
+                )
+                frames.append(frame)
+
+                let x0 = (viewport.width - frame.baseSize.width) / 2
+                let y0 = (viewport.height - frame.baseSize.height) / 2
+                let anchorX = x0 + frame.scaleAnchor.x * frame.baseSize.width
+                let anchorY = y0 + frame.scaleAnchor.y * frame.baseSize.height
+                let left = anchorX - frame.scaleAnchor.x * frame.baseSize.width * frame.scale + frame.offset.width
+                let top = anchorY - frame.scaleAnchor.y * frame.baseSize.height * frame.scale + frame.offset.height
+                let right = left + frame.baseSize.width * frame.scale
+                let bottom = top + frame.baseSize.height * frame.scale
+
+                XCTAssertLessThanOrEqual(left, 0.5)
+                XCTAssertGreaterThanOrEqual(right, viewport.width - 0.5)
+                XCTAssertLessThanOrEqual(top, 0.5)
+                if allowsMirroredBottomExtension {
+                    XCTAssertGreaterThanOrEqual(
+                        bottom, viewport.height * ArtistBackdropFrame.mirroredSeamMinYFraction - 0.5
+                    )
+                    let mirroredBottom = bottom + frame.baseSize.height * frame.scale
+                    XCTAssertGreaterThanOrEqual(mirroredBottom, viewport.height - 0.5)
+                } else {
+                    XCTAssertGreaterThanOrEqual(bottom, viewport.height - 0.5)
+                }
+            }
+
+            for index in 1..<frames.count {
+                let prev = frames[index - 1]
+                let curr = frames[index]
+                let speed = hypot(curr.offset.width - prev.offset.width, curr.offset.height - prev.offset.height) / dt
+                XCTAssertLessThanOrEqual(speed, maxSpeed + 0.5)
+            }
+            return frames
+        }
+
+        let twoFaces = [
+            ArtistDetectedFace(center: CGPoint(x: 0.42, y: 0.36), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.56, y: 0.36), area: 0.06),
+        ]
+        let twoFaceFrames = verifyCoverageAndSpeed(
+            imageSize: wide, faces: twoFaces, allowsMirroredBottomExtension: true
+        )
+        XCTAssertEqual(twoFaceFrames.first?.scale, ArtistBackdropFrame.multiFaceScale)
+        XCTAssertEqual(twoFaceFrames.last?.scale, ArtistBackdropFrame.multiFaceScale)
+        XCTAssertGreaterThan(
+            abs((twoFaceFrames.last?.offset.width ?? 0) - (twoFaceFrames.first?.offset.width ?? 0)), 100
+        )
+        let firstFaceFrame = twoFaceFrames.first!
+        let scaledW = firstFaceFrame.baseSize.width * firstFaceFrame.scale
+        let originX = (viewport.width - scaledW) / 2
+        let firstFaceScreenX = originX + twoFaces[0].center.x * scaledW + firstFaceFrame.offset.width
+        let lastFaceFrame = twoFaceFrames.last!
+        let lastFaceScreenX = originX + twoFaces[1].center.x * scaledW + lastFaceFrame.offset.width
+        XCTAssertEqual(firstFaceScreenX, viewport.width * 0.5, accuracy: 2)
+        XCTAssertEqual(lastFaceScreenX, viewport.width * 0.5, accuracy: 2)
+
+        let closeFaces = [
+            ArtistDetectedFace(center: CGPoint(x: 0.47, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.53, y: 0.37), area: 0.06),
+        ]
+        let closeStart = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: closeFaces,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        let closePeak = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: closeFaces,
+            time: ArtistBackdropFrame.sweepDuration,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        XCTAssertEqual(closeStart.scale, 1, accuracy: 0.001)
+        XCTAssertGreaterThan(closePeak.scale, 1.2)
+
+        let threeFacesFitting = [
+            ArtistDetectedFace(center: CGPoint(x: 0.43, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.34), area: 0.08),
+            ArtistDetectedFace(center: CGPoint(x: 0.57, y: 0.36), area: 0.06),
+        ]
+        let threeFitFrames = verifyCoverageAndSpeed(
+            imageSize: wide, faces: threeFacesFitting, allowsMirroredBottomExtension: true
+        )
+        let threeFirstX =
+            originX + threeFacesFitting[0].center.x * scaledW + threeFitFrames.first!.offset.width
+        let threeLastX =
+            originX + threeFacesFitting[2].center.x * scaledW + threeFitFrames.last!.offset.width
+        XCTAssertEqual(threeFirstX, viewport.width * 0.5, accuracy: 2)
+        XCTAssertEqual(threeLastX, viewport.width * 0.5, accuracy: 2)
+
+        let chvrches = [
+            ArtistDetectedFace(center: CGPoint(x: 0.30, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.32), area: 0.08),
+            ArtistDetectedFace(center: CGPoint(x: 0.72, y: 0.36), area: 0.06),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: chvrches, allowsMirroredBottomExtension: true)
+
+        let arcadeFire = [
+            ArtistDetectedFace(center: CGPoint(x: 0.12, y: 0.38), area: 0.03),
+            ArtistDetectedFace(center: CGPoint(x: 0.25, y: 0.36), area: 0.04),
+            ArtistDetectedFace(center: CGPoint(x: 0.38, y: 0.34), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.33), area: 0.07),
+            ArtistDetectedFace(center: CGPoint(x: 0.62, y: 0.35), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.76, y: 0.37), area: 0.04),
+            ArtistDetectedFace(center: CGPoint(x: 0.89, y: 0.39), area: 0.03),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: arcadeFire, allowsMirroredBottomExtension: true)
+
+        let metric = [
+            ArtistDetectedFace(center: CGPoint(x: 0.36, y: 0.28), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.60, y: 0.30), area: 0.05),
+            ArtistDetectedFace(center: CGPoint(x: 0.42, y: 0.58), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.64, y: 0.56), area: 0.05),
+        ]
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: metric, allowsMirroredBottomExtension: true)
+
+        let lowFace = [ArtistDetectedFace(center: CGPoint(x: 0.5, y: 0.82), area: 0.08)]
+        let lifted = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: lowFace,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: true
+        )
+        let unlifted = ArtistBackdropFrame.compute(
+            imageSize: wide,
+            viewport: viewport,
+            faces: lowFace,
+            time: 0,
+            reduceMotion: false,
+            allowsMirroredBottomExtension: false
+        )
+        XCTAssertLessThan(lifted.offset.height, unlifted.offset.height)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: lowFace, allowsMirroredBottomExtension: true)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: lowFace, allowsMirroredBottomExtension: false)
+        _ = verifyCoverageAndSpeed(imageSize: wide, faces: [], allowsMirroredBottomExtension: false)
+    }
+
+    @MainActor
+    func testArtistPhotoFocusDetectsDuplicateFingerprints() {
+        let first = Data(repeating: 120, count: 64)
+        let nearMatch = Data(repeating: 123, count: 64)
+        let distinct = Data(repeating: 200, count: 64)
+
+        XCTAssertTrue(ArtistPhotoFocus.isDuplicateFingerprint(first, nearMatch))
+        XCTAssertFalse(ArtistPhotoFocus.isDuplicateFingerprint(first, distinct))
+        XCTAssertFalse(ArtistPhotoFocus.isDuplicateFingerprint(Data(), Data()))
     }
 
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
         let wide = NowPlayingMetrics(paneWidth: 520, height: 900)
         let narrow = NowPlayingMetrics(paneWidth: 300, height: 900)
+        let smallPhone = NowPlayingMetrics(paneWidth: 375, height: 667)
 
+        XCTAssertEqual(wide.capsuleSlotCapacity, 3)
+        XCTAssertEqual(smallPhone.capsuleSlotCapacity, 3)
         XCTAssertGreaterThan(wide.capsuleSlotCapacity, narrow.capsuleSlotCapacity)
         XCTAssertGreaterThanOrEqual(narrow.capsuleSlotCapacity, 0)
     }
 
-    func testNowPlayingLayoutIsWideOnlyWhenTwoPanesFitAndTheViewIsNotTall() {
-        XCTAssertTrue(NowPlayingMetrics.isWide(CGSize(width: 1100, height: 700)))
-        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 820, height: 1180)))
-        XCTAssertFalse(NowPlayingMetrics.isWide(CGSize(width: 600, height: 400)))
+    func testNowPlayingLayoutIsWideWheneverTwoPanesFitAcrossTheWindow() {
+        let window = CGSize(width: 1100, height: 612)
+        XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: window.width))
+        XCTAssertTrue(NowPlayingMetrics.isWide(paneWidth: 820))
+        XCTAssertFalse(NowPlayingMetrics.isWide(paneWidth: 600))
+        let mac = NowPlayingMetrics.wide(in: window)
+        XCTAssertLessThan(mac.artwork, mac.column)
+        XCTAssertGreaterThanOrEqual(mac.controlsWidth, NowPlayingMetrics.minimumPaneWidth)
     }
 
     func testSmartMixIconFallsBackForOlderSymbolSets() {
@@ -1956,11 +2374,12 @@ final class EnsembleUITests: XCTestCase {
 
     func testAppKitQueueContextMenuAddsRemoveFromQueueThroughCatalog() throws {
         let track = Track(id: "track-1", key: "/tracks/1", title: "Track")
-        let resolved = TrackRowInteractionModel(
+        var resolved = TrackRowInteractionModel(
             onPlayNext: { _ in },
             onPlayLast: { _ in }
         )
         .resolve(for: track)
+        resolved.infoSections = [MediaMenuInfoSection(title: "Stats", rows: [.init(title: "1 play", subtitle: nil)])]
 
         let menu = try XCTUnwrap(
             NativeMediaTableActionBuilder.contextMenu(
@@ -1973,6 +2392,12 @@ final class EnsembleUITests: XCTestCase {
         let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
 
         XCTAssertEqual(titles, ["Play Next", "Play Last", "Remove from Queue"])
+        let history = try XCTUnwrap(
+            NativeMediaTableActionBuilder.contextMenu(for: track, resolvedActions: resolved, context: .history)
+        )
+        XCTAssertEqual(history.items.filter { !$0.isSeparatorItem }.map(\.title), ["Play Next", "Play Last"])
+        let library = try XCTUnwrap(NativeMediaTableActionBuilder.contextMenu(for: track, resolvedActions: resolved))
+        XCTAssertTrue(library.items.contains { $0.title == "1 play" })
     }
 
     func testAppKitPlaylistTrackContextMenuAddsRemoveFromPlaylistThroughCatalog() throws {
@@ -1994,6 +2419,36 @@ final class EnsembleUITests: XCTestCase {
         let titles = menu.items.filter { !$0.isSeparatorItem }.map(\.title)
 
         XCTAssertEqual(titles, ["Play Next", "Play Last", "Remove from Playlist"])
+    }
+    #endif
+
+    #if !os(tvOS)
+    @MainActor
+    func testArtistPhotoFocusRespectsCancellationAndCachesByStringKey() async throws {
+        let imageURL = try makeTemporaryPNG()
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+        let firstImage = try XCTUnwrap(makePlatformImage(from: imageURL))
+        let secondImage = try XCTUnwrap(makePlatformImage(from: imageURL))
+        let key = "plex:test-server|/library/metadata/\(UUID().uuidString)/art"
+
+        let cancelledTask = Task {
+            await ArtistPhotoFocus.resolve(firstImage, key: key)
+        }
+        cancelledTask.cancel()
+        let cancelledPoint = await cancelledTask.value
+        XCTAssertNil(cancelledPoint)
+        XCTAssertFalse(ArtistPhotoFocus.hasCachedEntry(forKey: key))
+
+        let resolvedPoint = await ArtistPhotoFocus.resolve(firstImage, key: key)
+        XCTAssertTrue(ArtistPhotoFocus.hasCachedEntry(forKey: key))
+        XCTAssertEqual(ArtistPhotoFocus.cachedPoint(forKey: key), resolvedPoint)
+
+        let cachedTask = Task {
+            await ArtistPhotoFocus.resolve(secondImage, key: key)
+        }
+        cachedTask.cancel()
+        let cachedPoint = await cachedTask.value
+        XCTAssertEqual(cachedPoint, resolvedPoint)
     }
     #endif
 }

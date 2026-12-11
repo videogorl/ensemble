@@ -20,8 +20,10 @@ private struct AuxiliaryDismissToolbarModifier: ViewModifier {
 }
 
 public struct ProfilePresentationContainer: View {
+    #if os(tvOS)
     @Environment(DependencyContainer.self) private var dependencies
     private var settingsManager: SettingsManager { dependencies.settingsManager }
+    #endif
 
     public init() {}
 
@@ -33,12 +35,14 @@ public struct ProfilePresentationContainer: View {
             ProfileView()
                 .nativeSheetNavigationContainer()
         }
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
         #else
         ProfileView()
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
+            #if os(tvOS)
             .accentColor(settingsManager.accentColor.color)
+            #endif
         #endif
     }
 }
@@ -47,7 +51,6 @@ public struct ProfilePresentationContainer: View {
 public struct DownloadsPresentationContainer: View {
     @Environment(DependencyContainer.self) private var dependencies
     @StateObject private var holder: NowPlayingHolder
-    private var settingsManager: SettingsManager { dependencies.settingsManager }
 
     public init(dependencies: DependencyContainer) {
         _holder = StateObject(wrappedValue: NowPlayingHolder(dependencies: dependencies))
@@ -63,7 +66,7 @@ public struct DownloadsPresentationContainer: View {
             DownloadsView(nowPlayingVM: nowPlayingVM, dependencies: dependencies)
                 .nativeSheetNavigationContainer()
         }
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
         .alert("Replace Queue?", isPresented: queueReplacementConfirmationBinding) {
             Button("Cancel", role: .cancel) {
                 nowPlayingVM.cancelQueueReplacement()
@@ -78,7 +81,6 @@ public struct DownloadsPresentationContainer: View {
         DownloadsView(nowPlayingVM: nowPlayingVM, dependencies: dependencies)
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
-            .accentColor(settingsManager.accentColor.color)
             .alert("Replace Queue?", isPresented: queueReplacementConfirmationBinding) {
                 Button("Cancel", role: .cancel) {
                     nowPlayingVM.cancelQueueReplacement()
