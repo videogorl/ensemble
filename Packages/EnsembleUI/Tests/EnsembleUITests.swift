@@ -2094,6 +2094,35 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(titles, ["Play Next", "Play Last", "Remove from Playlist"])
     }
     #endif
+
+    #if !os(tvOS)
+    @MainActor
+    func testArtistPhotoFocusRespectsCancellationAndCachesByStringKey() async throws {
+        let imageURL = try makeTemporaryPNG()
+        defer { try? FileManager.default.removeItem(at: imageURL) }
+        let firstImage = try XCTUnwrap(makePlatformImage(from: imageURL))
+        let secondImage = try XCTUnwrap(makePlatformImage(from: imageURL))
+        let key = "plex:test-server|/library/metadata/\(UUID().uuidString)/art"
+
+        let cancelledTask = Task {
+            await ArtistPhotoFocus.resolve(firstImage, key: key)
+        }
+        cancelledTask.cancel()
+        let cancelledPoint = await cancelledTask.value
+        XCTAssertEqual(cancelledPoint, ArtistPhotoFocus.defaultPoint)
+        XCTAssertNil(ArtistPhotoFocus.cachedPoint(forKey: key))
+
+        let resolvedPoint = await ArtistPhotoFocus.resolve(firstImage, key: key)
+        XCTAssertEqual(ArtistPhotoFocus.cachedPoint(forKey: key), resolvedPoint)
+
+        let cachedTask = Task {
+            await ArtistPhotoFocus.resolve(secondImage, key: key)
+        }
+        cachedTask.cancel()
+        let cachedPoint = await cachedTask.value
+        XCTAssertEqual(cachedPoint, resolvedPoint)
+    }
+    #endif
 }
 
 private extension Array where Element == MediaMenuSection {

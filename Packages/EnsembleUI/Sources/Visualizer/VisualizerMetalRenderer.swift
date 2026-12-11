@@ -76,6 +76,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private var peakHold = [Float](repeating: 0, count: barCount)
     private var peakVelocity = [Float](repeating: 0, count: barCount)
     private var isDrawing = false
+    private var hasDrawn = false
 
     init(feed: LiveAudioFeed) {
         analyzer = LiveAudioAnalyzer(feed: feed)
@@ -127,18 +128,23 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     func update(view: MTKView, style: VisualizerStyle, accentColor: Color, framesPerSecond: Int, isPaused: Bool) {
-        if style != self.style {
+        let styleChanged = style != self.style
+        if styleChanged {
             self.style = style
             fieldNeedsClear = true
         }
-        accent = Self.resolvedRGBA(accentColor)
+        let nextAccent = Self.resolvedRGBA(accentColor)
+        let accentChanged = nextAccent != accent
+        accent = nextAccent
         view.preferredFramesPerSecond = framesPerSecond
-        let shouldPause = isPaused || fieldPipeline == nil || presentPipeline == nil
-        if view.isPaused != shouldPause {
+        let hasPipelines = fieldPipeline != nil && presentPipeline != nil
+        let shouldPause = isPaused || !hasPipelines
+        let pauseChanged = view.isPaused != shouldPause
+        if pauseChanged {
             view.isPaused = shouldPause
             lastFrameTime = nil
         }
-        if shouldPause {
+        if shouldPause && hasPipelines && (!hasDrawn || styleChanged || accentChanged || pauseChanged) {
             view.draw()
         }
     }
@@ -215,6 +221,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
 
+        hasDrawn = true
         commandBuffer.present(drawable)
         commandBuffer.commit()
     }

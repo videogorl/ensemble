@@ -835,12 +835,14 @@ public final class NowPlayingViewModel {
 
     public final class ArtistBackdrop: Sendable {
         public let name: String
+        public let cacheKey: String
         let request: ArtworkRequest
 
         fileprivate init?(name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference) {
             let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
             guard let path = paths.first else { return nil }
             self.name = name
+            self.cacheKey = "\(reference.sourceKey)|\(path)"
             request = ArtworkRequest(
                 path: path,
                 sourceKey: reference.sourceKey,

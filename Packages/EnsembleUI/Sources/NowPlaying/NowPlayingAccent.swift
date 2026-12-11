@@ -12,6 +12,7 @@ struct NowPlayingAccent: ViewModifier {
     var playback: NowPlayingPlaybackProjection?
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedPalette: ArtworkPalette?
     @State private var alternateVisualizerSample = false
@@ -27,11 +28,12 @@ struct NowPlayingAccent: ViewModifier {
             usesVisualizer
             ? VisualizerMetalRenderer.accentSamples(for: settings.visualizerStyle, accent: settings.accentColor.color)
             : []
-        let cyclesVisualizer =
+        let canCycleVisualizer =
             samples.count > 1 && playback?.isPlaying == true && !reduceMotion
             && !dependencies.powerStateMonitor.isLowPowerMode
+        let cyclesVisualizer = canCycleVisualizer && scenePhase == .active
         let dark = usesVisualizer || colorScheme == .dark
-        let sample = cyclesVisualizer && alternateVisualizerSample ? samples.last : samples.first
+        let sample = canCycleVisualizer && alternateVisualizerSample ? samples.last : samples.first
         let swatches = sample.map { [$0] } ?? palette?.colors ?? []
         let accent = NowPlayingAccentContrast.resolve(swatches, dark: dark)
         let duration =

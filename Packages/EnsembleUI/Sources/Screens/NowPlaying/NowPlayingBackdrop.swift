@@ -58,7 +58,11 @@ public struct NowPlayingBackdrop: View {
                 styledBackdrop
                 #else
                 if usesVisualizerBackdrop { visualizerBackdrop } else { styledBackdrop }
-                baseBackgroundColor.opacity((reduceTransparency ? 0.42 : 0.20) * viewModel.drawerProgress)
+                NowPlayingDrawerBackdropOverlay(
+                    viewModel: viewModel,
+                    baseBackgroundColor: baseBackgroundColor,
+                    showsMaterial: usesVisualizerBackdrop || artistPhoto == nil
+                )
                 #endif
             }
         }
@@ -101,14 +105,11 @@ public struct NowPlayingBackdrop: View {
             background
             auroraOverlay
             #else
-            let progress = viewModel.drawerProgress
-            let photoBlurRadius = reduceTransparency || artistPhoto == nil ? 0 : 50 * progress
             baseBackgroundColor
-            background.blur(radius: photoBlurRadius, opaque: true)
-            auroraOverlay.opacity(1 - 0.45 * progress)
-            if artistPhoto == nil {
-                drawerMaterial
-            }
+            background.modifier(
+                NowPlayingDrawerBlur(viewModel: viewModel, isActive: !reduceTransparency && artistPhoto != nil)
+            )
+            auroraOverlay
             #endif
         }
     }
@@ -132,7 +133,7 @@ public struct NowPlayingBackdrop: View {
             }
         case .artist:
             NowPlayingArtistBackdrop(
-                animates: animatesBackdrop,
+                animates: animatesBackdrop && viewModel.drawer == nil,
                 reduceMotion: reduceMotion,
                 usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
@@ -153,14 +154,6 @@ public struct NowPlayingBackdrop: View {
                 Color.black.opacity(usesFade ? 0.76 : 0.12)
             }
             .mask { NowPlayingLowerBackdropMask() }
-            drawerMaterial
-        }
-    }
-
-    @ViewBuilder
-    private var drawerMaterial: some View {
-        if !reduceTransparency {
-            Rectangle().fill(.regularMaterial).opacity(0.85 * viewModel.drawerProgress)
         }
     }
 
@@ -209,6 +202,9 @@ public struct NowPlayingBackdrop: View {
                 activeContentMaxWidth: activeContentMaxWidth
             )
             .allowsHitTesting(false)
+            #if !os(tvOS)
+            .modifier(NowPlayingDrawerOpacity(viewModel: viewModel))
+            #endif
         }
     }
 
@@ -261,6 +257,42 @@ public struct NowPlayingBackdrop: View {
 }
 
 #if !os(tvOS)
+private struct NowPlayingDrawerBackdropOverlay: View {
+    let viewModel: NowPlayingViewModel
+    let baseBackgroundColor: Color
+    let showsMaterial: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let progress = viewModel.drawerProgress
+        if progress > 0 {
+            ZStack {
+                if showsMaterial && !reduceTransparency {
+                    Rectangle().fill(.regularMaterial).opacity(0.85 * progress)
+                }
+                baseBackgroundColor.opacity((reduceTransparency ? 0.42 : 0.20) * progress)
+            }
+        }
+    }
+}
+
+private struct NowPlayingDrawerBlur: ViewModifier {
+    let viewModel: NowPlayingViewModel
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content.blur(radius: isActive ? 50 * viewModel.drawerProgress : 0, opaque: true)
+    }
+}
+
+private struct NowPlayingDrawerOpacity: ViewModifier {
+    let viewModel: NowPlayingViewModel
+
+    func body(content: Content) -> some View {
+        content.opacity(1 - 0.45 * viewModel.drawerProgress)
+    }
+}
+
 enum NowPlayingAuroraColor {
     static func resolve(_ palette: ArtworkPalette?, dark: Bool) -> Color {
         let dominant = palette?.dominant.map(rgb) ?? SIMD3(repeating: 0.5)

@@ -21,14 +21,21 @@ extension Animation {
 struct NowPlayingArtistPhotoLoader: ViewModifier {
     let viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
     @State private var photo: NowPlayingArtistPhoto?
 
     func body(content: Content) -> some View {
+        let showsLegacyVisualizer =
+            !usesBackdropPicker
+            && NowPlayingVisualizer.isShowing(
+                settings: dependencies.settingsManager,
+                track: viewModel.playbackProjection.currentTrack
+            )
         let reference =
-            dependencies.settingsManager.nowPlayingBackdropMode == .artist
+            !showsLegacyVisualizer && dependencies.settingsManager.nowPlayingBackdropMode == .artist
             ? viewModel.artistBackdropReference : nil
         content
-            .environment(\.nowPlayingArtistPhoto, photo?.reference == reference ? photo : nil)
+            .environment(\.nowPlayingArtistPhoto, reference == nil ? nil : photo)
             .task(id: reference) {
                 guard let reference else {
                     photo = nil
@@ -48,7 +55,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         if let backdrop = await viewModel.artistBackdrop(for: reference), !Task.isCancelled,
             let image = await viewModel.image(for: backdrop), !Task.isCancelled
         {
-            let focalPoint = await ArtistPhotoFocus.resolve(image)
+            let focalPoint = await ArtistPhotoFocus.resolve(image, key: backdrop.cacheKey)
             resolved = NowPlayingArtistPhoto(
                 reference: reference, name: backdrop.name, image: image, focalPoint: focalPoint)
         }
@@ -58,21 +65,27 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 }
 
 @MainActor
-private enum ArtistPhotoFocus {
+enum ArtistPhotoFocus {
     private final class CachedFocus {
         let point: CGPoint
         init(_ point: CGPoint) { self.point = point }
     }
 
-    private static let defaultPoint = CGPoint(x: 0.5, y: 0.2)
-    private static let cache: NSCache<PlatformImage, CachedFocus> = {
-        let cache = NSCache<PlatformImage, CachedFocus>()
+    static let defaultPoint = CGPoint(x: 0.5, y: 0.2)
+    private static let cache: NSCache<NSString, CachedFocus> = {
+        let cache = NSCache<NSString, CachedFocus>()
         cache.countLimit = 12
         return cache
     }()
 
-    static func resolve(_ image: PlatformImage) async -> CGPoint {
-        if let cached = cache.object(forKey: image) { return cached.point }
+    static func cachedPoint(forKey key: String) -> CGPoint? {
+        cache.object(forKey: key as NSString)?.point
+    }
+
+    static func resolve(_ image: PlatformImage, key: String) async -> CGPoint {
+        let cacheKey = key as NSString
+        if let cached = cache.object(forKey: cacheKey) { return cached.point }
+        guard !Task.isCancelled else { return defaultPoint }
         #if os(macOS)
         let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let orientation = CGImagePropertyOrientation.up
@@ -92,17 +105,25 @@ private enum ArtistPhotoFocus {
             }
         #endif
         guard let pixels else { return defaultPoint }
-        let face = await Task.detached(priority: .userInitiated) {
-            let request = VNDetectFaceRectanglesRequest()
+        let request = VNDetectFaceRectanglesRequest()
+        let task = Task.detached(priority: .userInitiated) { () -> CGRect? in
+            guard !Task.isCancelled else { return nil }
             do {
                 try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
             } catch {
-                return nil as CGRect?
+                return nil
             }
             return request.results?.map(\.boundingBox).max { $0.width * $0.height < $1.width * $1.height }
-        }.value
+        }
+        let face = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+            request.cancel()
+        }
+        guard !Task.isCancelled else { return defaultPoint }
         let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) } ?? defaultPoint
-        cache.setObject(CachedFocus(focalPoint), forKey: image)
+        cache.setObject(CachedFocus(focalPoint), forKey: cacheKey)
         return focalPoint
     }
 }
