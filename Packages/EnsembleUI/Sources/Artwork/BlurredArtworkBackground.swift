@@ -26,6 +26,8 @@ public struct BlurredArtworkBackground: View {
     @State private var displayedImage: PlatformImage?
     @State private var previousImage: PlatformImage?
     @State private var transitionProgress: Double = 1
+    @State private var transitionStartBlur: CGFloat = 0
+    @State private var transitionStartedAt: Date?
     @State private var transitionGeneration = 0
 
     public init(
@@ -105,7 +107,8 @@ public struct BlurredArtworkBackground: View {
                         size: geometry.size,
                         opacity: opacity * renderedArtworkOpacity,
                         progress: transitionProgress,
-                        peakBlur: reduceMotion ? 0 : Self.transitionBlurPeak
+                        peakBlur: reduceMotion ? 0 : Self.transitionBlurPeak,
+                        startBlur: reduceMotion ? 0 : transitionStartBlur
                     )
 
                     LinearGradient(
@@ -152,6 +155,8 @@ public struct BlurredArtworkBackground: View {
             previousImage = nil
             displayedImage = nil
             transitionProgress = 1
+            transitionStartBlur = 0
+            transitionStartedAt = nil
             return
         }
         guard animate, let outgoing = displayedImage else {
@@ -159,21 +164,37 @@ public struct BlurredArtworkBackground: View {
             previousImage = nil
             displayedImage = next
             transitionProgress = 1
+            transitionStartBlur = 0
+            transitionStartedAt = nil
             return
         }
+        let duration = reduceMotion ? Self.reduceMotionChangeDuration : Self.imageChangeDuration
+        let elapsedFraction: Double
+        if let startedAt = transitionStartedAt, previousImage != nil {
+            elapsedFraction = min(1, max(0, Date.now.timeIntervalSince(startedAt) / duration))
+        } else {
+            elapsedFraction = 1
+        }
+        let retainedPrevious = elapsedFraction < 0.5 ? (previousImage ?? outgoing) : outgoing
+        let carryBlur: CGFloat =
+            reduceMotion || elapsedFraction >= 1 ? 0 : sin(elapsedFraction * .pi) * Self.transitionBlurPeak
+
         transitionGeneration &+= 1
         let generation = transitionGeneration
         withTransaction(Transaction(animation: nil)) {
-            previousImage = outgoing
+            previousImage = retainedPrevious
             displayedImage = next
+            transitionStartBlur = carryBlur
+            transitionStartedAt = Date.now
             transitionProgress = 0
         }
-        let duration = reduceMotion ? Self.reduceMotionChangeDuration : Self.imageChangeDuration
         withAnimation(.easeInOut(duration: duration), completionCriteria: .logicallyComplete) {
             transitionProgress = 1
         } completion: {
             if transitionGeneration == generation {
                 previousImage = nil
+                transitionStartBlur = 0
+                transitionStartedAt = nil
             }
         }
     }
@@ -354,10 +375,14 @@ private struct BlurredArtworkCrossfade: View {
     @AnimatableIgnored let opacity: Double
     var progress: Double
     @AnimatableIgnored let peakBlur: CGFloat
+    @AnimatableIgnored let startBlur: CGFloat
 
     var body: some View {
         let clamped = min(1, max(0, progress))
-        let extraBlur = previousImage != nil && peakBlur > 0 ? sin(clamped * .pi) * peakBlur : 0
+        let extraBlur =
+            previousImage != nil && peakBlur > 0
+            ? min(peakBlur, startBlur * (1 - clamped) + sin(clamped * .pi) * peakBlur)
+            : 0
         ZStack {
             if let previousImage {
                 platformImage(previousImage)

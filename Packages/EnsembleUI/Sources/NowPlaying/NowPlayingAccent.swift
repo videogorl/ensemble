@@ -28,7 +28,7 @@ struct NowPlayingAccent: ViewModifier {
     @State private var retainedPalette: ArtworkPalette?
     @State private var visualizerColor: ArtworkPalette.RGB?
     @State private var visualizerColorSink = NowPlayingVisualizerColorSink()
-    private static let visualizerAccentDuration: TimeInterval = 0.65
+    private static let visualizerAccentDuration: TimeInterval = 1.0
 
     func body(content: Content) -> some View {
         let palette = artwork.artworkPalette ?? (artwork.isPreparingBackdrop ? retainedPalette : nil)

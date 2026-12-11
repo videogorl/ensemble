@@ -61,7 +61,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private var lastColorPublishTime: Double = -.infinity
     private var lastPublishedStyle: VisualizerStyle?
     private var lastPublishedVariant: UInt32?
-    private static let colorPublishInterval: Double = 0.3
+    private static let colorPublishInterval: Double = 1.0
 
     init(feed: LiveAudioFeed) {
         analyzer = LiveAudioAnalyzer(feed: feed)
@@ -283,9 +283,9 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         )
         let changedEnough =
             lastPublishedColor.map { previous in
-                abs(previous.red - next.red) >= 0.015
-                    || abs(previous.green - next.green) >= 0.015
-                    || abs(previous.blue - next.blue) >= 0.015
+                abs(previous.red - next.red) >= 0.04
+                    || abs(previous.green - next.green) >= 0.04
+                    || abs(previous.blue - next.blue) >= 0.04
             } ?? true
         guard modeChanged || changedEnough else { return }
         lastPublishedStyle = style

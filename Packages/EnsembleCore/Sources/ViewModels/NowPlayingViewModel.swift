@@ -823,8 +823,13 @@ public final class NowPlayingViewModel {
                     ?? ArtworkBlurRenderer.blurredImage(from: resolved.image, stableKey: resolved.blurCacheKey)
                 return image.map(SendableArtworkPlatformImage.init)
             }.value
-            guard !Task.isCancelled, let blurred else { return }
-            self?.artworkProjection.resolveBackdrop(blurred.value, palette: palette, artwork: resolved)
+            guard !Task.isCancelled else { return }
+            self?.artworkProjection.resolveBackdrop(
+                blurred?.value,
+                palette: palette,
+                artwork: resolved,
+                didFinishBlur: true
+            )
         }
     }
 

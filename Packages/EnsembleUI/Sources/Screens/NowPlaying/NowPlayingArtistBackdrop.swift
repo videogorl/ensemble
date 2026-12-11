@@ -408,6 +408,7 @@ enum ArtistPhotoFocus {
 struct ArtistBackdropFrame: Equatable {
     let baseSize: CGSize
     let scale: CGFloat
+    let scaleAnchor: UnitPoint
     let offset: CGSize
     let nameOffsetX: CGFloat
     let nameY: CGFloat
@@ -432,18 +433,26 @@ struct ArtistBackdropFrame: Equatable {
         if let focalPoint {
             let zoomProgress = reduceMotion ? 0 : (1 - cos(phase)) / 2
             let scale = 1 + 0.24 * zoomProgress
-            let width = baseWidth * scale
-            let height = baseHeight * scale
-            let maxX = max(0, (width - viewport.width) / 2)
-            let maxY = max(0, (height - viewport.height) / 2)
-            let dx = clamp(-(focalPoint.x - 0.5) * width, min: -maxX, max: maxX)
-            let dy = clamp(viewport.height * -0.16 - (focalPoint.y - 0.5) * height, min: -maxY, max: maxY)
-            let faceScreenY = viewport.height / 2 + dy + (focalPoint.y - 0.5) * height
+            let anchor = UnitPoint(x: focalPoint.x, y: focalPoint.y)
+            let x0 = (viewport.width - baseWidth) / 2
+            let y0 = (viewport.height - baseHeight) / 2
+            let anchorX = x0 + focalPoint.x * baseWidth
+            let anchorY = y0 + focalPoint.y * baseHeight
+            let scaledLeft = anchorX - focalPoint.x * baseWidth * scale
+            let scaledTop = anchorY - focalPoint.y * baseHeight * scale
+            let minDx = viewport.width - baseWidth * scale - scaledLeft
+            let maxDx = -scaledLeft
+            let minDy = viewport.height - baseHeight * scale - scaledTop
+            let maxDy = -scaledTop
+            let dx = clamp(viewport.width * 0.5 - anchorX, min: minDx, max: maxDx)
+            let dy = clamp(viewport.height * 0.34 - anchorY, min: minDy, max: maxDy)
+            let faceScreenY = anchorY + dy
             let nameY = faceScreenY < viewport.height * 0.48 ? viewport.height * 0.56 : viewport.height * 0.18
             let nameOffsetX = reduceMotion ? 0 : sin(phase) * nameTravel
             return Self(
                 baseSize: baseSize,
                 scale: scale,
+                scaleAnchor: anchor,
                 offset: CGSize(width: dx, height: dy),
                 nameOffsetX: nameOffsetX,
                 nameY: nameY
@@ -459,17 +468,18 @@ struct ArtistBackdropFrame: Equatable {
         let scale: CGFloat
         let offset: CGSize
         if pansHorizontally {
-            scale = max(1, (viewport.width * 1.14) / max(1, baseWidth))
+            scale = max(1, (viewport.width * 1.06) / max(1, baseWidth))
             let maxX = max(0, (baseWidth * scale - viewport.width) / 2)
             offset = CGSize(width: -wave * maxX, height: 0)
         } else {
-            scale = max(1, (viewport.height * 1.14) / max(1, baseHeight))
+            scale = max(1, (viewport.height * 1.06) / max(1, baseHeight))
             let maxY = max(0, (baseHeight * scale - viewport.height) / 2)
             offset = CGSize(width: 0, height: -wave * maxY)
         }
         return Self(
             baseSize: baseSize,
             scale: scale,
+            scaleAnchor: .center,
             offset: offset,
             nameOffsetX: wave * nameTravel,
             nameY: viewport.height * 0.44
@@ -506,10 +516,11 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
 
     var body: some View {
         let isRunning = animates && activeSlide != nil
+        let usesFade = reduceTransparency || dependencies.powerStateMonitor.isLowPowerMode
         ZStack {
             fallback
             GeometryReader { geometry in
-                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !isRunning)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isRunning)) { context in
                     let time = clock.time(at: context.date, isRunning: isRunning)
                     let shouldAdvance =
                         isRunning && !reduceMotion
@@ -541,7 +552,12 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                     }
                 }
             }
+            if activeSlide != nil {
+                lowerBackdropScrim(usesFade: usesFade)
+                    .transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide != nil)
         .onChange(of: isRunning, initial: true) { _, isRunning in
             clock.setRunning(isRunning)
         }
@@ -601,7 +617,6 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private func artistArtwork(active: Slide, outgoing: Slide?, size: CGSize, time: TimeInterval) -> some View {
         let activeFrame = slideFrame(for: active, size: size, time: time)
         let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
-        let usesFade = reduceTransparency || dependencies.powerStateMonitor.isLowPowerMode
         return ZStack {
             slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
             Text(verbatim: active.photo.name)
@@ -612,9 +627,14 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 .offset(x: nameOffsetX)
                 .position(x: size.width / 2, y: activeFrame.nameY)
                 .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: activeFrame.nameY)
+        }
+    }
+
+    private func lowerBackdropScrim(usesFade: Bool) -> some View {
+        ZStack {
             if !usesFade {
-                slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
-                    .blur(radius: 30, opaque: true)
+                Rectangle()
+                    .fill(.ultraThinMaterial)
                     .mask { NowPlayingLowerBackdropMask() }
             }
             LinearGradient(
@@ -665,7 +685,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     ) -> some View {
         ResolvedArtworkImageView(image: photo.image)
             .frame(width: frame.baseSize.width, height: frame.baseSize.height)
-            .scaleEffect(frame.scale)
+            .scaleEffect(frame.scale, anchor: frame.scaleAnchor)
             .offset(frame.offset)
             .frame(width: viewport.width, height: viewport.height)
             .clipped()

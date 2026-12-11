@@ -9,6 +9,7 @@ struct NowPlayingPlaybackGroup: View {
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLoadingIndicator = false
     @State private var wasPlayingBeforeTransition = false
@@ -26,7 +27,7 @@ struct NowPlayingPlaybackGroup: View {
         }
         .disabled(!playbackProjection.hasCurrentTrack)
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
-        .foregroundStyle(EnsembleDesign.Color.accent)
+        .foregroundStyle(hasAccent ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText)
         .chromelessMediaControlButton()
     }
 
@@ -85,22 +86,14 @@ struct NowPlayingPlaybackGroup: View {
         alignment: Alignment = .center,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        let inactiveColor =
+            hasAccent
+            ? EnsembleDesign.Color.accent.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+            : EnsembleDesign.Color.primaryText
+        return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(
-                    isActive
-                        ? EnsembleDesign.Color.accent
-                        : EnsembleDesign.Color.accent.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-                )
-                .overlay(alignment: .bottom) {
-                    if isActive {
-                        Circle()
-                            .fill(EnsembleDesign.Color.accent)
-                            .frame(width: 4, height: 4)
-                            .offset(y: 7)
-                    }
-                }
+                .foregroundStyle(isActive ? EnsembleDesign.Color.accent : inactiveColor)
                 .frame(minWidth: 44, minHeight: 44, alignment: alignment)
                 .contentShape(Rectangle())
         }
@@ -115,7 +108,11 @@ struct NowPlayingPlaybackGroup: View {
             ZStack {
                 if showLoadingIndicator {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: EnsembleDesign.Color.accent))
+                        .progressViewStyle(
+                            CircularProgressViewStyle(
+                                tint: hasAccent ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText
+                            )
+                        )
                         .scaleEffect(EnsembleScaffold.NowPlaying.loadingIndicatorScale)
                 } else {
                     Image(systemName: shouldShowPauseIcon ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)

@@ -279,14 +279,15 @@ public final class NowPlayingArtworkProjection {
     func resolveBackdrop(
         _ image: PlatformImage?,
         palette: ArtworkPalette,
-        artwork: ArtworkResolvedImage
+        artwork: ArtworkResolvedImage,
+        didFinishBlur: Bool = false
     ) {
         guard state.artworkIdentityKey == artwork.identityKey, state.artworkImage === artwork.image else { return }
         state = State(
             currentTrack: state.currentTrack,
             artworkIdentityKey: state.artworkIdentityKey,
             artworkImage: state.artworkImage,
-            blurredArtworkImage: image ?? state.blurredArtworkImage,
+            blurredArtworkImage: didFinishBlur ? image : (image ?? state.blurredArtworkImage),
             artworkPalette: palette,
             isLoading: false
         )

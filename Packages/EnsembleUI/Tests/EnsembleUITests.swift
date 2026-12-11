@@ -253,6 +253,7 @@ final class EnsembleUITests: XCTestCase {
             imageSize: landscape, viewport: viewport, focalPoint: CGPoint(x: 0.5, y: 0.3), time: 24, reduceMotion: true
         )
         XCTAssertGreaterThan(facePeak.scale, faceStart.scale)
+        XCTAssertEqual(facePeak.scaleAnchor, UnitPoint(x: 0.5, y: 0.3))
         XCTAssertEqual(faceStatic.scale, 1, accuracy: 0.001)
         XCTAssertEqual(faceStatic.nameOffsetX, 0, accuracy: 0.001)
         XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)

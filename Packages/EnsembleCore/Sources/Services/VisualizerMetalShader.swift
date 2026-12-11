@@ -71,7 +71,7 @@ public enum VisualizerMetalShader {
             uniforms.zoom = 0.988 - uniforms.bass * 0.02
             uniforms.rotation = 0.018
         case (.waves, _):
-            uniforms.decay = 0.974
+            uniforms.decay = 0.982
             uniforms.zoom = 1
             uniforms.rotation = 0
         case (.bars, _):
@@ -171,9 +171,9 @@ public enum VisualizerMetalShader {
             float2 q = float2(c * p.x - s * p.y, s * p.x + c * p.y) / u.zoom;
             float history;
             if (u.style == 2) {
-                q.y += 0.0055;
+                q.y += 0.0075;
                 float2 previousUV = q / float2(aspect, 1.0) + 0.5;
-                float2 dx = float2(1.8 / max(u.fieldSize.x, 1.0), 0.0);
+                float2 dx = float2(2.2 / max(u.fieldSize.x, 1.0), 0.0);
                 history = 0.5 * previous.sample(fieldSampler, previousUV).r
                     + 0.25 * previous.sample(fieldSampler, previousUV - dx).r
                     + 0.25 * previous.sample(fieldSampler, previousUV + dx).r;
@@ -189,10 +189,13 @@ public enum VisualizerMetalShader {
                 float waveBoost = mix(1.8, 1.0, u.level);
                 float idleRipple = sin(uv.x * 9.42477 + u.time * 0.9) * 0.025;
                 float y = sampleWave(wave, u.waveformLength, uv.x) * 0.30 * waveBoost + idleRipple;
+                float yUpper = sampleWave(wave, u.waveformLength, fract(uv.x * 0.8 + 0.15)) * 0.24 * waveBoost
+                    + sin(uv.x * 6.28318 - u.time * 0.7) * 0.03;
                 float waveThickness = (3.0 + 4.5 * u.level) * pixel;
-                float ribbon = glowLine(abs(p.y - 0.24 - y), waveThickness);
-                float harmonic = glowLine(abs(p.y - 0.24 + y * 0.55), waveThickness * 1.4) * 0.55;
-                line = max(ribbon, harmonic);
+                float primary = glowLine(abs(p.y - 0.16 - y), waveThickness);
+                float upper = glowLine(abs(p.y + 0.16 - yUpper), waveThickness * 1.25) * 0.78;
+                float lower = glowLine(abs(p.y - 0.32 + y * 0.55), waveThickness * 1.4) * 0.65;
+                line = max(primary, max(upper, lower));
             } else if (u.variant == 0) {
                 float angle = atan2(p.y, p.x) / (2.0 * M_PI_F) + 0.5;
                 float radius = 0.17 + 0.06 * u.bass + sampleWave(wave, u.waveformLength, abs(angle * 2.0 - 1.0)) * 0.12;
