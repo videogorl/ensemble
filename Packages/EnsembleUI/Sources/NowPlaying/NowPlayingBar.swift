@@ -339,6 +339,8 @@ private struct NowPlayingNavigationGlyph: View {
     let size: CGFloat
     let isActive: Bool
     @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    @Environment(\.nowPlayingAccentState) private var accentState
     @Environment(\.self) private var environment
 
     var body: some View {
@@ -347,9 +349,17 @@ private struct NowPlayingNavigationGlyph: View {
             .font(.system(size: size, weight: .semibold))
             .foregroundStyle(
                 isActive
-                    ? accent.nowPlayingLabelColor(in: environment)
+                    ? activeForeground
                     : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
             )
+    }
+
+    private var activeForeground: Color {
+        let fill =
+            nowPlayingAccentColor
+            ?? accentState.map { Color(.sRGBLinear, red: $0.color.red, green: $0.color.green, blue: $0.color.blue) }
+            ?? EnsembleDesign.Color.accent
+        return fill.nowPlayingLabelColor(in: environment)
     }
 }
 
