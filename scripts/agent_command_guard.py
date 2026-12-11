@@ -38,7 +38,7 @@ def problem(command):
             name, args = "xcodebuild", args[1:]
         if name == "xcodebuild" and not INFO_FLAGS.intersection(args):
             return ("Run builds as `python3 scripts/build_serial.py <xcodebuild arguments>` so every "
-                    "session shares one build lock and bounded jobs. Don't wrap it in lockf.")
+                    "session shares one build lock. Don't wrap it in lockf.")
         if any(word.endswith("build_serial.py") for word in words) and "-project" in words:
             return "Build with `-workspace Ensemble.xcworkspace`, never `-project Ensemble.xcodeproj`."
         if name == "xcrun" and args[:1] == ["simctl"]:
