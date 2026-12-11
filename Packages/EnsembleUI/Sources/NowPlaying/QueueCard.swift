@@ -88,6 +88,8 @@ struct QueueCard: View {
                     QueueTableView(
                         queueItems: queueItemsToShow,
                         hiddenQueueItemCount: hiddenQueueItemCount,
+                    showsEndOfRecommendations: queueProjection.recommendationsExhausted
+                        && queueProjection.isAutoplayEnabled,
                         history: queueProjection.playbackHistory,
                         showHistory: queueProjection.showHistory,
                     rowContentInset: contentInset,
@@ -116,21 +118,6 @@ struct QueueCard: View {
 
                     if queueProjection.isSmartShuffleRefining {
                         generatingMixIndicator
-                    }
-
-                    // Recommendations exhausted indicator
-                    if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
-                        VStack {
-                            Spacer()
-                            HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
-                                Image(systemName: EnsembleDesign.Icon.playlist)
-                                    .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
-                                Text("End of recommendations")
-                                    .font(EnsembleDesign.Typography.stateMessage)
-                            }
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                            .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing + EnsembleDesign.Spacing.xs)
-                        }
                     }
                 #else
                     // macOS and tvOS: SwiftUI-based queue list
@@ -222,6 +209,22 @@ struct QueueCard: View {
                             .foregroundColor(EnsembleDesign.Color.secondaryText)
                             .listRowBackground(Color.clear)
                     }
+                if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
+                    HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
+                        Spacer()
+                        Image(systemName: EnsembleDesign.Icon.playlist)
+                            .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
+                        Text("End of recommendations")
+                            .font(EnsembleDesign.Typography.stateMessage)
+                        Spacer()
+                    }
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing)
+                    .listRowBackground(Color.clear)
+                    #if os(macOS)
+                    .listRowSeparator(.hidden)
+                    #endif
+                }
                 }
                 .listStyle(.plain)
                 .modifier(ClearScrollContentBackgroundModifier())
@@ -229,18 +232,6 @@ struct QueueCard: View {
 
                 if queueProjection.isSmartShuffleRefining {
                     generatingMixIndicator
-                }
-
-                // Recommendations exhausted indicator
-                if queueProjection.recommendationsExhausted && queueProjection.isAutoplayEnabled {
-                    HStack(spacing: EnsembleDesign.Spacing.chipVertical) {
-                        Image(systemName: EnsembleDesign.Icon.playlist)
-                            .font(.system(size: EnsembleScaffold.NowPlaying.smallIconSize))
-                        Text("End of recommendations")
-                            .font(EnsembleDesign.Typography.stateMessage)
-                    }
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-                    .padding(.vertical, TrackListLayoutMetrics.rowInterItemSpacing)
                 }
             }
         }

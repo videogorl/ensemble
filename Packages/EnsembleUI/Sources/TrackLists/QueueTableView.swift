@@ -177,6 +177,47 @@ private final class QueueMoreItemsCell: UITableViewCell {
     }
 }
 
+private final class QueueEndOfRecommendationsCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+        separatorInset = UIEdgeInsets(top: 0, left: .greatestFiniteMagnitude, bottom: 0, right: 0)
+
+        let icon = UIImageView(image: UIImage(systemName: EnsembleDesign.Icon.playlist))
+        icon.tintColor = .secondaryLabel
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: EnsembleScaffold.NowPlaying.smallIconSize
+        )
+        icon.contentMode = .scaleAspectFit
+
+        let label = UILabel()
+        label.text = String(localized: "End of recommendations")
+        label.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .regular)
+        label.textColor = .secondaryLabel
+
+        let stack = UIStackView(arrangedSubviews: [icon, label])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = EnsembleDesign.Spacing.chipVertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+        ])
+
+        isAccessibilityElement = true
+        accessibilityLabel = label.text
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 private final class QueueSectionHeaderView: UITableViewHeaderFooterView {
     private let titleLabel = UILabel()
 
@@ -211,6 +252,7 @@ private final class QueueSectionHeaderView: UITableViewHeaderFooterView {
 public struct QueueTableView: UIViewRepresentable {
     let queueItems: [QueueItem]
     let hiddenQueueItemCount: Int
+    let showsEndOfRecommendations: Bool
     let history: [QueueItem]
     let showHistory: Bool
     let rowContentInset: CGFloat
@@ -228,6 +270,7 @@ public struct QueueTableView: UIViewRepresentable {
     public init(
         queueItems: [QueueItem],
         hiddenQueueItemCount: Int,
+        showsEndOfRecommendations: Bool = false,
         history: [QueueItem],
         showHistory: Bool,
         rowContentInset: CGFloat,
@@ -243,6 +286,7 @@ public struct QueueTableView: UIViewRepresentable {
     ) {
         self.queueItems = queueItems
         self.hiddenQueueItemCount = hiddenQueueItemCount
+        self.showsEndOfRecommendations = showsEndOfRecommendations
         self.history = history
         self.showHistory = showHistory
         self.rowContentInset = rowContentInset
@@ -265,6 +309,10 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.dropDelegate = context.coordinator
         tableView.register(QueueItemCell.self, forCellReuseIdentifier: "QueueItemCell")
         tableView.register(QueueMoreItemsCell.self, forCellReuseIdentifier: "QueueMoreItemsCell")
+        tableView.register(
+            QueueEndOfRecommendationsCell.self,
+            forCellReuseIdentifier: "QueueEndOfRecommendationsCell"
+        )
         tableView.register(QueueSectionHeaderView.self, forHeaderFooterViewReuseIdentifier: "QueueSectionHeaderView")
         tableView.separatorStyle = .singleLine
         tableView.separatorColor = TrackListLayoutMetrics.nativeSeparatorColor
@@ -309,10 +357,12 @@ public struct QueueTableView: UIViewRepresentable {
             dataChanged = (!arraysShareStorage(context.coordinator.queueItems, queueItems) &&
                 context.coordinator.queueItems != queueItems) ||
                 context.coordinator.hiddenQueueItemCount != hiddenQueueItemCount
+                || context.coordinator.showsEndOfRecommendations != showsEndOfRecommendations
         }
 
         context.coordinator.queueItems = queueItems
         context.coordinator.hiddenQueueItemCount = hiddenQueueItemCount
+        context.coordinator.showsEndOfRecommendations = showsEndOfRecommendations
         context.coordinator.history = history
         context.coordinator.showHistory = showHistory
         context.coordinator.onItemTap = onItemTap
@@ -344,6 +394,7 @@ public struct QueueTableView: UIViewRepresentable {
         let coordinator = Coordinator(
             queueItems: queueItems,
             hiddenQueueItemCount: hiddenQueueItemCount,
+            showsEndOfRecommendations: showsEndOfRecommendations,
             history: history,
             showHistory: showHistory,
             onItemTap: onItemTap,
@@ -367,6 +418,7 @@ public struct QueueTableView: UIViewRepresentable {
     public class Coordinator: NSObject, UITableViewDelegate, UITableViewDataSource, UITableViewDragDelegate, UITableViewDropDelegate {
         var queueItems: [QueueItem]
         var hiddenQueueItemCount: Int
+        var showsEndOfRecommendations: Bool
         var history: [QueueItem]
         var showHistory: Bool
         var onItemTap: (QueueItem, Int) -> Void
@@ -399,13 +451,21 @@ public struct QueueTableView: UIViewRepresentable {
                 case continuePlaying
                 case autoplay
                 case more(Int)
+                case endOfRecommendations
+
+                var isNonTrack: Bool {
+                    switch self {
+                    case .more, .endOfRecommendations: true
+                    case .history, .upNext, .continuePlaying, .autoplay: false
+                    }
+                }
 
                 var headerTitle: String? {
                     switch self {
                     case .upNext: return "Up Next"
                     case .continuePlaying: return "Continue Playing"
                     case .autoplay: return "Autoplay"
-                    case .history, .more: return nil
+                    case .history, .more, .endOfRecommendations: return nil
                     }
                 }
             }
@@ -414,6 +474,7 @@ public struct QueueTableView: UIViewRepresentable {
         init(
             queueItems: [QueueItem],
             hiddenQueueItemCount: Int,
+            showsEndOfRecommendations: Bool,
             history: [QueueItem],
             showHistory: Bool,
             onItemTap: @escaping (QueueItem, Int) -> Void,
@@ -430,6 +491,7 @@ public struct QueueTableView: UIViewRepresentable {
         ) {
             self.queueItems = queueItems
             self.hiddenQueueItemCount = hiddenQueueItemCount
+            self.showsEndOfRecommendations = showsEndOfRecommendations
             self.history = history
             self.showHistory = showHistory
             self.onItemTap = onItemTap
@@ -487,6 +549,9 @@ public struct QueueTableView: UIViewRepresentable {
                 if hiddenQueueItemCount > 0 {
                     sections.append(QueueSection(type: .more(hiddenQueueItemCount), items: []))
                 }
+                if showsEndOfRecommendations {
+                    sections.append(QueueSection(type: .endOfRecommendations, items: []))
+                }
             }
         }
         
@@ -516,7 +581,7 @@ public struct QueueTableView: UIViewRepresentable {
         
         public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
             guard let section = self.section(at: section) else { return 0 }
-            if case .more = section.type {
+            if section.type.isNonTrack {
                 return 1
             }
             return section.items.count
@@ -531,6 +596,11 @@ public struct QueueTableView: UIViewRepresentable {
                 cell.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
                 cell.configure(hiddenCount: hiddenCount)
                 return cell
+            }
+            if case .endOfRecommendations = section.type {
+                return tableView.dequeueReusableCell(
+                    withIdentifier: "QueueEndOfRecommendationsCell", for: indexPath
+                )
             }
 
             let cell = tableView.dequeueReusableCell(withIdentifier: "QueueItemCell", for: indexPath) as! QueueItemCell
@@ -589,10 +659,7 @@ public struct QueueTableView: UIViewRepresentable {
         
         public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
             tableView.deselectRow(at: indexPath, animated: true)
-            guard let section = section(at: indexPath.section) else { return }
-            if case .more = section.type {
-                return
-            }
+            guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return }
             guard let item = item(at: indexPath) else { return }
 
             // Handle history items separately
@@ -662,10 +729,7 @@ public struct QueueTableView: UIViewRepresentable {
         // MARK: - Context Menu
         
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-            guard let section = section(at: indexPath.section) else { return nil }
-            if case .more = section.type {
-                return nil
-            }
+            guard let section = section(at: indexPath.section), !section.type.isNonTrack else { return nil }
 
             guard let item = item(at: indexPath) else { return nil }
             if !isHistorySection(section), absoluteQueueIndex(for: indexPath) == nil {
@@ -780,15 +844,14 @@ public struct QueueTableView: UIViewRepresentable {
         // MARK: - Drag & Drop
         
         public func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-            guard !showHistory, let section = section(at: indexPath.section) else { return false }
-            if case .more = section.type {
+            guard !showHistory, let section = section(at: indexPath.section), !section.type.isNonTrack else {
                 return false
             }
             return true
         }
 
         public func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
-            guard !showHistory, !isMoreRow(sourceIndexPath) else { return }
+            guard !showHistory, !isNonTrackRow(sourceIndexPath) else { return }
             moveQueueRow(from: sourceIndexPath, to: destinationIndexPath)
         }
 
@@ -803,15 +866,14 @@ public struct QueueTableView: UIViewRepresentable {
             }
 
             guard sections.indices.contains(proposedDestinationIndexPath.section),
-                  case .more = sections[proposedDestinationIndexPath.section].type
+                sections[proposedDestinationIndexPath.section].type.isNonTrack
             else {
                 triggerQueueMoveFeedbackIfNeeded(for: proposedDestinationIndexPath)
                 return proposedDestinationIndexPath
             }
 
             let lastMovableSectionIndex = sections.lastIndex { section in
-                if case .more = section.type { return false }
-                return !section.items.isEmpty
+                !section.type.isNonTrack && !section.items.isEmpty
             }
             guard let sectionIndex = lastMovableSectionIndex else {
                 return sourceIndexPath
@@ -823,7 +885,7 @@ public struct QueueTableView: UIViewRepresentable {
         
         public func tableView(_ tableView: UITableView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
             guard !showHistory,
-                  !isMoreRow(indexPath),
+                !isNonTrackRow(indexPath),
                   let item = item(at: indexPath)
             else { return [] }
             reorderFeedback.prepare()
@@ -915,16 +977,13 @@ public struct QueueTableView: UIViewRepresentable {
             )
         }
 
-        func isMoreRow(_ indexPath: IndexPath) -> Bool {
+        func isNonTrackRow(_ indexPath: IndexPath) -> Bool {
             guard sections.indices.contains(indexPath.section) else { return false }
-            if case .more = sections[indexPath.section].type {
-                return true
-            }
-            return false
+            return sections[indexPath.section].type.isNonTrack
         }
 
         private func moveQueueRow(from sourceIndexPath: IndexPath, to destinationIndexPath: IndexPath) {
-            guard !isMoreRow(sourceIndexPath),
+            guard !isNonTrackRow(sourceIndexPath),
                   sections.indices.contains(sourceIndexPath.section),
                   sections[sourceIndexPath.section].items.indices.contains(sourceIndexPath.row)
             else { return }
@@ -933,7 +992,7 @@ public struct QueueTableView: UIViewRepresentable {
             guard let sourceAbsoluteIndex = queueItems.firstIndex(where: { $0.id == sourceItem.id }) else { return }
 
             let destinationAbsoluteIndex: Int
-            if isMoreRow(destinationIndexPath) {
+            if isNonTrackRow(destinationIndexPath) {
                 destinationAbsoluteIndex = queueItems.count
             } else if sections.indices.contains(destinationIndexPath.section) {
                 let destinationItems = sections[destinationIndexPath.section].items
@@ -993,13 +1052,13 @@ public struct QueueTableView: UIViewRepresentable {
             switch sections[indexPath.section].type {
             case .upNext: return .upNext
             case .continuePlaying: return .continuePlaying
-            case .history, .autoplay, .more: return nil
+            case .history, .autoplay, .more, .endOfRecommendations: return nil
             }
         }
 
         private func triggerQueueMoveFeedbackIfNeeded(for indexPath: IndexPath) {
             guard lastReorderFeedbackIndexPath != indexPath,
-                  !isMoreRow(indexPath)
+                !isNonTrackRow(indexPath)
             else { return }
             lastReorderFeedbackIndexPath = indexPath
             reorderFeedback.selectionChanged()
