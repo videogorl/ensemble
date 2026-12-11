@@ -5,24 +5,49 @@ import Vision
 
 struct NowPlayingArtistPhoto {
     let reference: NowPlayingViewModel.ArtistBackdropReference
+    let cacheKey: String
     let name: String
     let image: PlatformImage
     let focalPoint: CGPoint?
+    let hasNextSlide: Bool
+}
+
+@MainActor
+final class NowPlayingArtistSlideshowController {
+    var onAdvance: (() -> Void)?
+
+    func advance() {
+        onAdvance?()
+    }
 }
 
 extension EnvironmentValues {
     @Entry var nowPlayingArtistPhoto: NowPlayingArtistPhoto? = nil
+    @Entry var nowPlayingArtistSlideshow: NowPlayingArtistSlideshowController? = nil
 }
 
 extension Animation {
     static let nowPlayingArtistPhoto = Self.easeInOut(duration: 0.7)
+    static let nowPlayingArtistSlide = Self.easeInOut(duration: 1.5)
 }
 
 struct NowPlayingArtistPhotoLoader: ViewModifier {
     let viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var photo: NowPlayingArtistPhoto?
+    @State private var nextPhoto: NowPlayingArtistPhoto?
+    @State private var items: [NowPlayingViewModel.ArtistBackdropItem] = []
+    @State private var currentIndex = 0
+    @State private var nextIndex: Int?
+    @State private var artistName = ""
+    @State private var rejectedKeys: Set<String> = []
+    @State private var acceptedFingerprints: [String: Data] = [:]
+    @State private var preloadTask: Task<Void, Never>?
+    @State private var slideshowController = NowPlayingArtistSlideshowController()
+
+    private static let maxSlideshowPhotos = 6
 
     func body(content: Content) -> some View {
         let showsLegacyVisualizer =
@@ -34,33 +59,209 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         let reference =
             !showsLegacyVisualizer && dependencies.settingsManager.nowPlayingBackdropMode == .artist
             ? viewModel.artistBackdropReference : nil
+        let activePhoto = reference.flatMap { photo?.reference == $0 ? photo : nil }
         content
-            .environment(\.nowPlayingArtistPhoto, reference == nil ? nil : photo)
+            .environment(\.nowPlayingArtistPhoto, activePhoto)
+            .environment(\.nowPlayingArtistSlideshow, slideshowController)
             .task(id: reference) {
-                guard let reference else {
-                    photo = nil
-                    return
-                }
+                resetSlideshow(clearingCurrent: photo?.reference != reference)
+                guard let reference else { return }
                 let changes = dependencies.libraryChanges.events([.artworkServersAvailable, .artworkCachesCleared])
-                await loadPhoto(for: reference)
+                await loadArtist(for: reference)
                 for await change in changes where photo?.reference != reference || change == .artworkCachesCleared {
-                    await loadPhoto(for: reference)
+                    if change == .artworkCachesCleared {
+                        resetSlideshow(clearingCurrent: true)
+                    }
+                    await loadArtist(for: reference)
                 }
+            }
+            .onChange(of: reference, initial: true) { _, currentReference in
+                slideshowController.onAdvance = {
+                    guard let currentReference else { return }
+                    advanceSlide(for: currentReference)
+                }
+            }
+            .onChange(of: reduceMotion) { _, isReduced in
+                guard let reference else { return }
+                if isReduced {
+                    preloadTask?.cancel()
+                    preloadTask = nil
+                    nextPhoto = nil
+                    nextIndex = nil
+                    updateHasNextSlide(false)
+                } else if photo?.reference == reference, nextPhoto == nil, items.count > 1 {
+                    schedulePreloadNext(for: reference)
+                }
+            }
+            .onDisappear {
+                preloadTask?.cancel()
+                preloadTask = nil
+                nextPhoto = nil
+                nextIndex = nil
             }
     }
 
-    private func loadPhoto(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
+    private func resetSlideshow(clearingCurrent: Bool) {
+        preloadTask?.cancel()
+        preloadTask = nil
+        if clearingCurrent { photo = nil }
+        nextPhoto = nil
+        nextIndex = nil
+        items = []
+        currentIndex = 0
+        artistName = ""
+        rejectedKeys = []
+        acceptedFingerprints = [:]
+    }
+
+    private func loadArtist(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
         guard !Task.isCancelled else { return }
-        var resolved: NowPlayingArtistPhoto?
-        if let backdrop = await viewModel.artistBackdrop(for: reference), !Task.isCancelled,
-            let image = await viewModel.image(for: backdrop), !Task.isCancelled
-        {
-            let focalPoint = await ArtistPhotoFocus.resolve(image, key: backdrop.cacheKey)
-            resolved = NowPlayingArtistPhoto(
-                reference: reference, name: backdrop.name, image: image, focalPoint: focalPoint)
+        guard let backdrop = await viewModel.artistBackdrop(for: reference),
+            !Task.isCancelled,
+            viewModel.artistBackdropReference == reference
+        else {
+            if !Task.isCancelled, viewModel.artistBackdropReference == reference {
+                resetSlideshow(clearingCurrent: true)
+            }
+            return
+        }
+
+        artistName = backdrop.name
+        items = Array(backdrop.items.prefix(Self.maxSlideshowPhotos))
+        var resolvedFirst: (index: Int, photo: NowPlayingArtistPhoto)?
+        for (index, item) in items.enumerated() {
+            guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
+            if let loaded = await loadUsableSlide(
+                item: item,
+                reference: reference,
+                name: backdrop.name,
+                requireMinimumSize: items.count > 1
+            ) {
+                resolvedFirst = (index, loaded)
+                break
+            }
+            rejectedKeys.insert(item.cacheKey)
         }
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
-        photo = resolved
+        guard let resolvedFirst else {
+            resetSlideshow(clearingCurrent: true)
+            return
+        }
+
+        currentIndex = resolvedFirst.index
+        photo = resolvedFirst.photo
+
+        guard !reduceMotion else { return }
+        let expanded = await viewModel.artistBackdropSlideshowItems(
+            for: reference,
+            existing: backdrop,
+            limit: Self.maxSlideshowPhotos
+        )
+        guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
+        items = Array(expanded.prefix(Self.maxSlideshowPhotos))
+        if items.count > 1 {
+            schedulePreloadNext(for: reference)
+        }
+    }
+
+    private func advanceSlide(for reference: NowPlayingViewModel.ArtistBackdropReference) {
+        guard !reduceMotion,
+            let upcoming = nextPhoto,
+            let upcomingIndex = nextIndex,
+            upcoming.reference == reference,
+            viewModel.artistBackdropReference == reference
+        else { return }
+        photo = NowPlayingArtistPhoto(
+            reference: upcoming.reference,
+            cacheKey: upcoming.cacheKey,
+            name: upcoming.name,
+            image: upcoming.image,
+            focalPoint: upcoming.focalPoint,
+            hasNextSlide: false
+        )
+        currentIndex = upcomingIndex
+        nextPhoto = nil
+        nextIndex = nil
+        schedulePreloadNext(for: reference)
+    }
+
+    private func schedulePreloadNext(for reference: NowPlayingViewModel.ArtistBackdropReference) {
+        preloadTask?.cancel()
+        guard !reduceMotion, items.count > 1 else {
+            updateHasNextSlide(false)
+            return
+        }
+        let startIndex = currentIndex
+        let candidates = items
+        let name = artistName
+        preloadTask = Task {
+            for step in 1..<candidates.count {
+                guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
+                let candidateIndex = (startIndex + step) % candidates.count
+                let candidate = candidates[candidateIndex]
+                if rejectedKeys.contains(candidate.cacheKey) { continue }
+                if let loaded = await loadUsableSlide(
+                    item: candidate,
+                    reference: reference,
+                    name: name,
+                    requireMinimumSize: true
+                ) {
+                    guard !Task.isCancelled,
+                        viewModel.artistBackdropReference == reference,
+                        currentIndex == startIndex
+                    else { return }
+                    nextPhoto = loaded
+                    nextIndex = candidateIndex
+                    updateHasNextSlide(true)
+                    return
+                }
+                rejectedKeys.insert(candidate.cacheKey)
+            }
+            if !Task.isCancelled, viewModel.artistBackdropReference == reference {
+                nextPhoto = nil
+                nextIndex = nil
+                updateHasNextSlide(false)
+            }
+        }
+    }
+
+    private func loadUsableSlide(
+        item: NowPlayingViewModel.ArtistBackdropItem,
+        reference: NowPlayingViewModel.ArtistBackdropReference,
+        name: String,
+        requireMinimumSize: Bool
+    ) async -> NowPlayingArtistPhoto? {
+        guard let image = await viewModel.image(for: item), !Task.isCancelled else { return nil }
+        if requireMinimumSize && !ArtistPhotoFocus.isUsablePhoto(image) { return nil }
+        let analysis = await ArtistPhotoFocus.resolveAnalysis(image, key: item.cacheKey)
+        guard !Task.isCancelled else { return nil }
+        if let fingerprint = analysis.fingerprint {
+            let isDuplicate = acceptedFingerprints.contains { key, existing in
+                key != item.cacheKey && ArtistPhotoFocus.isDuplicateFingerprint(existing, fingerprint)
+            }
+            if isDuplicate { return nil }
+            acceptedFingerprints[item.cacheKey] = fingerprint
+        }
+        return NowPlayingArtistPhoto(
+            reference: reference,
+            cacheKey: item.cacheKey,
+            name: name,
+            image: image,
+            focalPoint: analysis.focalPoint,
+            hasNextSlide: false
+        )
+    }
+
+    private func updateHasNextSlide(_ hasNext: Bool) {
+        guard let photo, photo.hasNextSlide != hasNext else { return }
+        self.photo = NowPlayingArtistPhoto(
+            reference: photo.reference,
+            cacheKey: photo.cacheKey,
+            name: photo.name,
+            image: photo.image,
+            focalPoint: photo.focalPoint,
+            hasNextSlide: hasNext
+        )
     }
 }
 
@@ -71,9 +272,10 @@ enum ArtistPhotoFocus {
         init(_ point: CGPoint?) { self.point = point }
     }
 
+    private static let minimumDimension: CGFloat = 200
     private static let cache: NSCache<NSString, CachedFocus> = {
         let cache = NSCache<NSString, CachedFocus>()
-        cache.countLimit = 12
+        cache.countLimit = 24
         return cache
     }()
 
@@ -85,15 +287,88 @@ enum ArtistPhotoFocus {
         cache.object(forKey: key as NSString) != nil
     }
 
+    static func isUsablePhoto(_ image: PlatformImage) -> Bool {
+        let dimensions = pixelDimensions(of: image)
+        return min(dimensions.width, dimensions.height) >= minimumDimension
+    }
+
+    static func isDuplicateFingerprint(_ lhs: Data, _ rhs: Data) -> Bool {
+        guard lhs.count == rhs.count, !lhs.isEmpty else { return false }
+        var totalDifference = 0
+        for (a, b) in zip(lhs, rhs) {
+            totalDifference += abs(Int(a) - Int(b))
+        }
+        return Double(totalDifference) / Double(lhs.count) < 8
+    }
+
     static func resolve(_ image: PlatformImage, key: String) async -> CGPoint? {
+        await resolveAnalysis(image, key: key, includeFingerprint: false).focalPoint
+    }
+
+    static func resolveAnalysis(
+        _ image: PlatformImage,
+        key: String,
+        includeFingerprint: Bool = true
+    ) async -> (focalPoint: CGPoint?, fingerprint: Data?) {
         let cacheKey = key as NSString
-        if let cached = cache.object(forKey: cacheKey) { return cached.point }
-        guard !Task.isCancelled else { return nil }
+        let cached = cache.object(forKey: cacheKey)
+        if let cached, !includeFingerprint {
+            return (cached.point, nil)
+        }
+        guard !Task.isCancelled else { return (nil, nil) }
+        guard let (pixels, orientation) = cgImageAndOrientation(for: image) else {
+            return (cached?.point, nil)
+        }
+        if let cached {
+            let fingerprintTask = Task.detached(priority: .utility) { () -> Data? in
+                guard !Task.isCancelled else { return nil }
+                return Self.makeFingerprint(pixels)
+            }
+            let fingerprint = await withTaskCancellationHandler {
+                await fingerprintTask.value
+            } onCancel: {
+                fingerprintTask.cancel()
+            }
+            return (cached.point, fingerprint)
+        }
+
+        let request = VNDetectFaceRectanglesRequest()
+        let task = Task.detached(priority: .userInitiated) { () -> (CGRect?, Data?) in
+            guard !Task.isCancelled else { return (nil, nil) }
+            let fingerprint = includeFingerprint ? Self.makeFingerprint(pixels) : nil
+            do {
+                try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
+            } catch {
+                return (nil, fingerprint)
+            }
+            let face = request.results?.map(\.boundingBox).max { $0.width * $0.height < $1.width * $1.height }
+            return (face, fingerprint)
+        }
+        let (face, fingerprint) = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+            request.cancel()
+        }
+        guard !Task.isCancelled else { return (nil, nil) }
+        let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }
+        cache.setObject(CachedFocus(focalPoint), forKey: cacheKey)
+        return (focalPoint, fingerprint)
+    }
+
+    private static func pixelDimensions(of image: PlatformImage) -> CGSize {
+        if let pixels = cgImageAndOrientation(for: image)?.0 {
+            return CGSize(width: pixels.width, height: pixels.height)
+        }
+        return image.size
+    }
+
+    private static func cgImageAndOrientation(for image: PlatformImage) -> (CGImage, CGImagePropertyOrientation)? {
         #if os(macOS)
-        let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        let orientation = CGImagePropertyOrientation.up
+        guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return (pixels, .up)
         #else
-        let pixels = image.cgImage
+        guard let pixels = image.cgImage else { return nil }
         let orientation: CGImagePropertyOrientation =
             switch image.imageOrientation {
             case .up: .up
@@ -106,28 +381,27 @@ enum ArtistPhotoFocus {
             case .rightMirrored: .rightMirrored
             @unknown default: .up
             }
+        return (pixels, orientation)
         #endif
-        guard let pixels else { return nil }
-        let request = VNDetectFaceRectanglesRequest()
-        let task = Task.detached(priority: .userInitiated) { () -> CGRect? in
-            guard !Task.isCancelled else { return nil }
-            do {
-                try VNImageRequestHandler(cgImage: pixels, orientation: orientation).perform([request])
-            } catch {
-                return nil
-            }
-            return request.results?.map(\.boundingBox).max { $0.width * $0.height < $1.width * $1.height }
-        }
-        let face = await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-            request.cancel()
-        }
-        guard !Task.isCancelled else { return nil }
-        let focalPoint = face.map { CGPoint(x: $0.midX, y: 1 - $0.midY) }
-        cache.setObject(CachedFocus(focalPoint), forKey: cacheKey)
-        return focalPoint
+    }
+
+    nonisolated private static func makeFingerprint(_ pixels: CGImage) -> Data? {
+        let side = 8
+        var bytes = [UInt8](repeating: 0, count: side * side)
+        guard
+            let context = CGContext(
+                data: &bytes,
+                width: side,
+                height: side,
+                bitsPerComponent: 8,
+                bytesPerRow: side,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            )
+        else { return nil }
+        context.interpolationQuality = .low
+        context.draw(pixels, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return Data(bytes)
     }
 }
 
@@ -145,7 +419,8 @@ struct ArtistBackdropFrame: Equatable {
         viewport: CGSize,
         focalPoint: CGPoint?,
         time: TimeInterval,
-        reduceMotion: Bool
+        reduceMotion: Bool,
+        reversePan: Bool = false
     ) -> Self {
         let fill = max(viewport.width / max(1, imageSize.width), viewport.height / max(1, imageSize.height))
         let baseWidth = max(viewport.width, imageSize.width * fill)
@@ -179,7 +454,8 @@ struct ArtistBackdropFrame: Equatable {
         let overflowY = baseHeight - viewport.height
         let pansHorizontally =
             abs(overflowX - overflowY) > 1 ? overflowX > overflowY : imageSize.width >= imageSize.height
-        let wave = reduceMotion ? 0 : sin(phase)
+        let direction: CGFloat = reversePan ? -1 : 1
+        let wave = reduceMotion ? 0 : sin(phase) * direction
         let scale: CGFloat
         let offset: CGSize
         if pansHorizontally {
@@ -206,6 +482,12 @@ struct ArtistBackdropFrame: Equatable {
 }
 
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
+    private struct Slide {
+        let photo: NowPlayingArtistPhoto
+        let startedAt: TimeInterval
+        let reversePan: Bool
+    }
+
     let animates: Bool
     let reduceMotion: Bool
     let usesDarkPresentation: Bool
@@ -214,28 +496,48 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.nowPlayingArtistPhoto) private var photo
+    @Environment(\.nowPlayingArtistSlideshow) private var slideshow
     @State private var clock = NowPlayingBackdropClock()
+    @State private var activeSlide: Slide?
+    @State private var outgoingSlide: Slide?
+    @State private var slideOpacity: Double = 1
+    @State private var slideGeneration = 0
+    @State private var advanceRequestedKey: String?
 
     var body: some View {
-        let isRunning = animates && photo != nil
-        let photoID = photo.map { ObjectIdentifier($0.image) }
+        let isRunning = animates && activeSlide != nil
         ZStack {
             fallback
             GeometryReader { geometry in
                 TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !isRunning)) { context in
                     let time = clock.time(at: context.date, isRunning: isRunning)
+                    let shouldAdvance =
+                        isRunning && !reduceMotion
+                        && activeSlide?.photo.hasNextSlide == true
+                        && time - (activeSlide?.startedAt ?? 0) >= ArtistBackdropFrame.sweepDuration
+                        && advanceRequestedKey != activeSlide?.photo.cacheKey
                     ZStack {
-                        if let photo {
-                            artistArtwork(photo, size: geometry.size, time: time)
-                                .id(ObjectIdentifier(photo.image))
-                                .transition(.opacity)
+                        if let activeSlide {
+                            artistArtwork(
+                                active: activeSlide,
+                                outgoing: outgoingSlide,
+                                size: geometry.size,
+                                time: time
+                            )
+                            .id(activeSlide.photo.reference)
+                            .transition(.opacity)
                         }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
-                    .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: photoID)
+                    .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide?.photo.reference)
                     .onChange(of: time, initial: true) { _, time in
                         clock.recordFrame(at: time)
+                    }
+                    .onChange(of: shouldAdvance) { _, shouldAdvance in
+                        guard shouldAdvance, let key = activeSlide?.photo.cacheKey else { return }
+                        advanceRequestedKey = key
+                        slideshow?.advance()
                     }
                 }
             }
@@ -243,32 +545,76 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         .onChange(of: isRunning, initial: true) { _, isRunning in
             clock.setRunning(isRunning)
         }
-        .onChange(of: photoID) {
-            clock.reset(isRunning: isRunning)
+        .onChange(of: photo?.cacheKey, initial: true) {
+            syncPhoto(isRunning: animates && photo != nil)
+        }
+        .onChange(of: photo?.hasNextSlide) {
+            guard let photo, let current = activeSlide, current.photo.cacheKey == photo.cacheKey else { return }
+            activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
         }
     }
 
-    private func artistArtwork(_ photo: NowPlayingArtistPhoto, size: CGSize, time: TimeInterval) -> some View {
-        let frame = ArtistBackdropFrame.compute(
-            imageSize: photo.image.size,
-            viewport: size,
-            focalPoint: photo.focalPoint,
-            time: time,
-            reduceMotion: reduceMotion
-        )
-        let image = positionedImage(photo, viewport: size, frame: frame)
+    private func syncPhoto(isRunning: Bool) {
+        guard let photo else {
+            slideGeneration &+= 1
+            outgoingSlide = nil
+            activeSlide = nil
+            slideOpacity = 1
+            advanceRequestedKey = nil
+            clock.reset(isRunning: false)
+            return
+        }
+        if let current = activeSlide, current.photo.reference == photo.reference {
+            guard current.photo.cacheKey != photo.cacheKey else {
+                activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
+                return
+            }
+            slideGeneration &+= 1
+            let generation = slideGeneration
+            let startTime = clock.currentTime
+            advanceRequestedKey = nil
+            withTransaction(Transaction(animation: nil)) {
+                outgoingSlide = current
+                activeSlide = Slide(photo: photo, startedAt: startTime, reversePan: !current.reversePan)
+                slideOpacity = 0
+            }
+            withAnimation(
+                reduceMotion ? nil : .nowPlayingArtistSlide,
+                completionCriteria: .logicallyComplete
+            ) {
+                slideOpacity = 1
+            } completion: {
+                if slideGeneration == generation {
+                    outgoingSlide = nil
+                }
+            }
+            return
+        }
+        slideGeneration &+= 1
+        outgoingSlide = nil
+        activeSlide = Slide(photo: photo, startedAt: 0, reversePan: false)
+        slideOpacity = 1
+        advanceRequestedKey = nil
+        clock.reset(isRunning: isRunning)
+    }
+
+    private func artistArtwork(active: Slide, outgoing: Slide?, size: CGSize, time: TimeInterval) -> some View {
+        let activeFrame = slideFrame(for: active, size: size, time: time)
+        let nameOffsetX = reduceMotion ? 0 : sin(time * .pi / ArtistBackdropFrame.sweepDuration) * size.width * 0.22
         let usesFade = reduceTransparency || dependencies.powerStateMonitor.isLowPowerMode
         return ZStack {
-            image
-            Text(verbatim: photo.name)
+            slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
+            Text(verbatim: active.photo.name)
                 .font(.system(size: max(size.width * 0.42, size.height * 0.24), weight: .black))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle((usesDarkPresentation ? Color.white : Color.black).opacity(0.24))
-                .offset(x: frame.nameOffsetX)
-                .position(x: size.width / 2, y: frame.nameY)
+                .offset(x: nameOffsetX)
+                .position(x: size.width / 2, y: activeFrame.nameY)
+                .animation(reduceMotion ? nil : .nowPlayingArtistSlide, value: activeFrame.nameY)
             if !usesFade {
-                image.blur(radius: 30, opaque: true)
+                slideLayer(active: active, activeFrame: activeFrame, outgoing: outgoing, size: size, time: time)
+                    .blur(radius: 30, opaque: true)
                     .mask { NowPlayingLowerBackdropMask() }
             }
             LinearGradient(
@@ -284,6 +630,34 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                 endPoint: .bottom
             )
         }
+    }
+
+    private func slideLayer(
+        active: Slide,
+        activeFrame: ArtistBackdropFrame,
+        outgoing: Slide?,
+        size: CGSize,
+        time: TimeInterval
+    ) -> some View {
+        ZStack {
+            if let outgoing {
+                positionedImage(
+                    outgoing.photo, viewport: size, frame: slideFrame(for: outgoing, size: size, time: time))
+            }
+            positionedImage(active.photo, viewport: size, frame: activeFrame)
+                .opacity(outgoing != nil ? slideOpacity : 1)
+        }
+    }
+
+    private func slideFrame(for slide: Slide, size: CGSize, time: TimeInterval) -> ArtistBackdropFrame {
+        ArtistBackdropFrame.compute(
+            imageSize: slide.photo.image.size,
+            viewport: size,
+            focalPoint: slide.photo.focalPoint,
+            time: max(0, time - slide.startedAt),
+            reduceMotion: reduceMotion,
+            reversePan: slide.reversePan
+        )
     }
 
     private func positionedImage(

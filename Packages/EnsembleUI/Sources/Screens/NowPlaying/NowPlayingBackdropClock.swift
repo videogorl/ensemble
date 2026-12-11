@@ -7,6 +7,8 @@ final class NowPlayingBackdropClock {
     private var resumedAt: Date?
     private var renderedTime: TimeInterval = 0
 
+    var currentTime: TimeInterval { renderedTime }
+
     func setRunning(_ isRunning: Bool) {
         timeAtResume = renderedTime
         resumedAt = isRunning ? .now : nil

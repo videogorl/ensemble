@@ -258,6 +258,17 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertGreaterThan(faceStart.nameY, viewport.height * 0.5)
     }
 
+    @MainActor
+    func testArtistPhotoFocusDetectsDuplicateFingerprints() {
+        let first = Data(repeating: 120, count: 64)
+        let nearMatch = Data(repeating: 123, count: 64)
+        let distinct = Data(repeating: 200, count: 64)
+
+        XCTAssertTrue(ArtistPhotoFocus.isDuplicateFingerprint(first, nearMatch))
+        XCTAssertFalse(ArtistPhotoFocus.isDuplicateFingerprint(first, distinct))
+        XCTAssertFalse(ArtistPhotoFocus.isDuplicateFingerprint(Data(), Data()))
+    }
+
     func testNowPlayingMetricsFoldCapsuleSlotsIntoOverflowAsTheColumnNarrows() {
         let wide = NowPlayingMetrics(paneWidth: 520, height: 900)
         let narrow = NowPlayingMetrics(paneWidth: 300, height: 900)

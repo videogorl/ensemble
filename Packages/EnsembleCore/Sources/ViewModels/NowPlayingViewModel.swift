@@ -830,60 +830,133 @@ public final class NowPlayingViewModel {
 
     public struct ArtistBackdropReference: Hashable, Sendable {
         let artistID: String
+        let artistName: String?
         let sourceKey: String
+    }
+
+    public struct ArtistBackdropItem: Hashable, Sendable {
+        public let cacheKey: String
+        let request: ArtworkRequest
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.cacheKey == rhs.cacheKey
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(cacheKey)
+        }
     }
 
     public final class ArtistBackdrop: Sendable {
         public let name: String
         public let cacheKey: String
+        public let items: [ArtistBackdropItem]
         let request: ArtworkRequest
 
-        fileprivate init?(name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference) {
-            let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
-            guard let path = paths.first else { return nil }
+        fileprivate init?(name: String, requests: [ArtworkRequest], sourceKey: String) {
+            var seen = Set<String>()
+            var resolvedItems: [ArtistBackdropItem] = []
+            for req in requests {
+                guard let path = req.path, !path.isEmpty else { continue }
+                let key = "\(sourceKey)|\(path)"
+                if seen.insert(key).inserted {
+                    resolvedItems.append(ArtistBackdropItem(cacheKey: key, request: req))
+                }
+            }
+            guard let first = resolvedItems.first else { return nil }
             self.name = name
-            self.cacheKey = "\(reference.sourceKey)|\(path)"
-            request = ArtworkRequest(
-                path: path,
+            self.cacheKey = first.cacheKey
+            self.items = resolvedItems
+            self.request = first.request
+        }
+
+        fileprivate convenience init?(
+            name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference
+        ) {
+            let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
+            guard let first = paths.first else { return nil }
+            let primary = ArtworkRequest(
+                path: first,
                 sourceKey: reference.sourceKey,
                 ratingKey: reference.artistID,
-                fallbackPath: paths.dropFirst().first(where: { $0 != path }),
+                fallbackPath: paths.dropFirst().first(where: { $0 != first }),
                 fallbackRatingKey: nil,
                 identity: nil,
                 fallbackIdentity: nil,
                 tier: .hero,
                 priority: .normal
             )
+            var requests = [primary]
+            if let second = paths.dropFirst().first(where: { $0 != first }) {
+                requests.append(
+                    ArtworkRequest(
+                        path: second,
+                        sourceKey: reference.sourceKey,
+                        ratingKey: reference.artistID,
+                        fallbackPath: nil,
+                        fallbackRatingKey: nil,
+                        identity: nil,
+                        fallbackIdentity: nil,
+                        tier: .hero,
+                        priority: .normal
+                    )
+                )
+            }
+            self.init(name: name, requests: requests, sourceKey: reference.sourceKey)
         }
     }
 
     public var artistBackdropReference: ArtistBackdropReference? {
         guard let track = playbackProjection.currentTrack,
-            let artistID = track.artistRatingKey, !artistID.isEmpty,
             let sourceKey = track.sourceCompositeKey,
-            MediaSourceIdentity.parse(sourceKey)?.sourceType == .plex
+            let sourceType = MediaSourceIdentity.parse(sourceKey)?.sourceType
         else { return nil }
-        return ArtistBackdropReference(artistID: artistID, sourceKey: sourceKey)
+        switch sourceType {
+        case .plex:
+            guard let artistID = track.artistRatingKey, !artistID.isEmpty else { return nil }
+            return ArtistBackdropReference(artistID: artistID, artistName: track.artistName, sourceKey: sourceKey)
+        case .appleMusic:
+            let artistID = track.artistRatingKey ?? ""
+            let artistName = track.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !artistID.isEmpty || (artistName?.isEmpty == false) else { return nil }
+            return ArtistBackdropReference(artistID: artistID, artistName: artistName, sourceKey: sourceKey)
+        }
     }
 
     public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
-        let cacheKey: NSArray = [reference.sourceKey, reference.artistID, libraryChanges?.artworkCacheRevision ?? 0]
+        let cacheKey: NSArray = [
+            reference.sourceKey,
+            reference.artistID,
+            reference.artistName ?? "",
+            libraryChanges?.artworkCacheRevision ?? 0,
+        ]
         if let cached = artistBackdrops.object(forKey: cacheKey) { return cached }
 
         let backdrop: ArtistBackdrop?
-        if let stored = try? await libraryRepository.fetchArtist(
-            ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
-        ),
+        if !reference.artistID.isEmpty,
+            let stored = try? await libraryRepository.fetchArtist(
+                ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
+            ),
             let local = ArtistBackdrop(
                 name: stored.name, path: stored.artPath, thumb: stored.thumbPath, reference: reference)
         {
             backdrop = local
         } else if !Task.isCancelled,
+            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
             let remote = try? await syncCoordinator.getArtistBackdrop(
                 artistId: reference.artistID, sourceKey: reference.sourceKey
             )
         {
             backdrop = ArtistBackdrop(name: remote.name, path: remote.path, reference: reference)
+        } else if !Task.isCancelled,
+            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .appleMusic,
+            let remote = try? await syncCoordinator.getArtist(
+                artistId: reference.artistID.isEmpty ? nil : reference.artistID,
+                name: reference.artistName,
+                sourceKey: reference.sourceKey
+            )
+        {
+            backdrop = ArtistBackdrop(name: remote.name, path: remote.thumbPath, reference: reference)
         } else {
             backdrop = nil
         }
@@ -892,8 +965,39 @@ public final class NowPlayingViewModel {
         return backdrop
     }
 
+    public func artistBackdropSlideshowItems(
+        for reference: ArtistBackdropReference,
+        existing: ArtistBackdrop,
+        limit: Int = 6
+    ) async -> [ArtistBackdropItem] {
+        guard MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
+            !reference.artistID.isEmpty
+        else { return existing.items }
+        let candidates = await syncCoordinator.artistArtworkCandidates(
+            artistId: reference.artistID,
+            sourceKey: reference.sourceKey,
+            tier: .hero,
+            limit: limit
+        )
+        guard !Task.isCancelled else { return existing.items }
+        var combined = existing.items
+        var seen = Set(combined.map(\.cacheKey))
+        for request in candidates.requests where combined.count < limit {
+            guard let path = request.path, !path.isEmpty else { continue }
+            let key = "\(reference.sourceKey)|\(path)"
+            if seen.insert(key).inserted {
+                combined.append(ArtistBackdropItem(cacheKey: key, request: request))
+            }
+        }
+        return combined
+    }
+
     public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {
-        guard case let .resolved(result) = await artworkLoader.resolve(backdrop.request, policy: .transient) else {
+        await image(for: backdrop.items[0])
+    }
+
+    public func image(for item: ArtistBackdropItem) async -> PlatformImage? {
+        guard case let .resolved(result) = await artworkLoader.resolve(item.request, policy: .transient) else {
             return nil
         }
         return result.image
