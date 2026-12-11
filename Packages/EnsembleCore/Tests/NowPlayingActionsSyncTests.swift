@@ -100,6 +100,23 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .color)
     }
 
+    func testLegacyPinnedVisualizerSlotDropsWithoutResettingOrOverwritingICloud() async throws {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let payload = Data(#"{"slots":["airPlay","visualizer","info","favorite"]}"#.utf8)
+
+        UserDefaults.standard.set(payload, forKey: "nowPlayingSecondaryLayout")
+        let storedLayout = SettingsManager().nowPlayingSecondaryLayout
+        XCTAssertEqual(storedLayout.slots, [.airPlay, nil, .info, .favorite])
+        XCTAssertEqual(Array(storedLayout.visibleSlots), [.airPlay, nil, .info])
+
+        fixture.store.values[KVSSyncService.KVSKey.nowPlayingActions] = payload
+        _ = await fixture.coordinator.bootstrapNowPlayingActions(reason: "legacy visualizer")
+        XCTAssertEqual(fixture.settings.nowPlayingSecondaryLayout.slots, [.airPlay, nil, .info, .favorite])
+        XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingActions), .appliedRemote)
+        XCTAssertEqual(fixture.store.data(forKey: KVSSyncService.KVSKey.nowPlayingActions), payload)
+    }
+
     private struct Fixture {
         let store: MemoryKVS
         let kvs: KVSSyncService

@@ -15,7 +15,7 @@ enum NowPlayingSecondaryMenuSection: CaseIterable, Identifiable {
             return folded.filter {
                 ![
                     .customize, .addToLibrary, .addToPlaylist, .addToRecentPlaylist,
-                    .shareEnsembleLink, .shareLink, .shareAudioFile, .favorite, .visualizer,
+                    .shareEnsembleLink, .shareLink, .shareAudioFile, .favorite,
                 ]
                 .contains($0)
             }

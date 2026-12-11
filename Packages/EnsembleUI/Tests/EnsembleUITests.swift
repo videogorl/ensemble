@@ -22,10 +22,10 @@ final class EnsembleUITests: XCTestCase {
     func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
         let folded: [NowPlayingSecondaryAction] = [
-            .info, .shareLink, .addToLibrary, .addToPlaylist, .addToRecentPlaylist, .favorite, .visualizer,
+            .info, .shareLink, .addToLibrary, .addToPlaylist, .addToRecentPlaylist, .favorite,
         ]
         let actions = sections.flatMap { $0.actions(folded: folded) }
-        let expected = Set(NowPlayingSecondaryAction.allCases).subtracting([.visualizer])
+        let expected = Set(NowPlayingSecondaryAction.allCases)
 
         XCTAssertEqual(actions.first, .customize)
         XCTAssertEqual(actions.last, .favorite)

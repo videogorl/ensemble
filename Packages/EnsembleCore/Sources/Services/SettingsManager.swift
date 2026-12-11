@@ -63,7 +63,7 @@ public enum TrackSwipeAction: String, CaseIterable, Codable, Sendable, Identifia
 public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, Identifiable {
     case airPlay, favorite, addToPlaylist, addToRecentPlaylist, addToLibrary
     case goToAlbum, goToArtist, shareEnsembleLink, shareLink, shareAudioFile
-    case visualizer, info, customize
+    case info, customize
 
     public var id: String { rawValue }
 
@@ -79,7 +79,6 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .shareEnsembleLink: return "Share Ensemble Link…"
         case .shareLink: return "Share Link…"
         case .shareAudioFile: return "Share Audio File…"
-        case .visualizer: return "Visualizer"
         case .info: return "Info"
         case .customize: return "Customize…"
         }
@@ -95,7 +94,6 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .goToArtist: return "music.mic"
         case .shareEnsembleLink, .shareLink: return "link"
         case .shareAudioFile: return "square.and.arrow.up"
-        case .visualizer: return "music.note.tv"
         case .info: return "info.circle"
         case .customize: return "slider.horizontal.3"
         }
@@ -117,8 +115,6 @@ public enum NowPlayingSecondaryAction: String, CaseIterable, Codable, Sendable, 
         case .goToAlbum: return track.albumRatingKey != nil
         case .goToArtist: return track.artistRatingKey != nil
         case .shareAudioFile: return track.sourceCapabilities.supportsAudioFileSharing
-        // Same gate as the aurora: sources like Apple Music give the app no audio to read.
-        case .visualizer: return track.sourceCapabilities.supportsWaveform
         default: return true
         }
     }
