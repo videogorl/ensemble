@@ -6,9 +6,11 @@ import SwiftUI
 enum NowPlayingVisualizer {
     @MainActor
     static func isShowing(settings: SettingsManager, track: Track?) -> Bool {
-        settings.visualizerEnabled
-            && track?.sourceCapabilities.supportsWaveform == true
-            && isRendererAvailable
+        settings.visualizerEnabled && supports(track: track)
+    }
+
+    static func supports(track: Track?) -> Bool {
+        track?.sourceCapabilities.supportsWaveform == true && isRendererAvailable
     }
 
     private static var isRendererAvailable: Bool {
@@ -17,21 +19,6 @@ enum NowPlayingVisualizer {
         #else
         return false
         #endif
-    }
-}
-
-/// Keeps Now Playing text legible over the dark visualizer in light mode.
-struct NowPlayingVisualizerColorScheme: ViewModifier {
-    let playbackProjection: NowPlayingPlaybackProjection
-    @Environment(DependencyContainer.self) private var dependencies
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let showsVisualizer = NowPlayingVisualizer.isShowing(
-            settings: dependencies.settingsManager,
-            track: playbackProjection.currentTrack
-        )
-        content.environment(\.colorScheme, showsVisualizer ? .dark : colorScheme)
     }
 }
 

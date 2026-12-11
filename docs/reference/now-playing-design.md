@@ -97,7 +97,8 @@ Autoplay as offline when there’s no connection.
   moves from its frame in the mini player to its frame in Now Playing as the backdrop and controls appear.
   The mini player stays mounted for the return flight and its chrome is hidden while the cover owns the pill.
   The cover docks in the reported mini-player frame using its glass or material and artwork geometry. Drag
-  down from the close pill, artwork, compact header or drawer chips to move the cover under the finger.
+  down from the close pill, artwork, compact header, drawer chips or an open part of the backdrop to move
+  the cover under the finger.
   Crossing the dismissal threshold closes it while dragging. A quick downward flick closes on release and a
   shorter, slower pull springs back. Reduce Motion uses a cross-fade.
   Queue, Lyrics and Info are drawers, not pages: there is no carousel and no horizontal swipe on the content.
@@ -134,7 +135,7 @@ The motion below uses springs. Reduce Motion uses short fades for the controls a
 | Press | Transport buttons and bar buttons on older systems compress to 0.86 on touch-down, before release, and spring back with overshoot on release (response 0.25, damping 0.55). A light impact haptic fires on touch-down. Liquid Glass supplies the bar’s press feedback on iOS and macOS 26 and later. |
 | Track artwork | The last resolved image stays in place while the next loads, then the artwork cuts as the backdrop cross-fades. |
 | Pause and play | Paused artwork scales to 0.86 and its shadow drops from *lifted* to *resting*; playing restores both (response 0.55, damping 0.7). Scale only, so nothing around it moves. |
-| Drawer | Artwork and title move between the normal and compact header positions as drawer progress changes. On release the spring takes the finger's velocity. |
+| Drawer | The horizontal pull eases the layout and backdrop blur. The hero title fades in place early, and the compact title fades in after the artwork docks. On release the spring takes the finger's velocity. |
 | Play/pause glyph | Symbol replacement has its own short animation. The press scale and the symbol transition use separate modifiers. |
 
 ## Depth
@@ -150,26 +151,38 @@ sites), not only in Now Playing. Each level is a wide soft ambient shadow plus a
 
 Values are *tune*. The artwork color is the artwork projection's dominant color, darkened for light mode.
 
-Drawers, the queue and lyrics fade their scroll edges with `scrollEdgeEffectStyle(.soft)` on iOS and macOS 26+.
-A gradient mask fades the drawer’s bottom edge. A gradient-masked material sits behind the bar. Timed lyrics
+The drawer scroll surfaces fade at the top and bottom, with system soft edges on iOS and macOS 26+.
+Chips sit in the top safe-area bar. On iPhone the queue spans the screen for native swipe actions and the row
+content aligns with the column. Long-pressed rows lift with a rounded preview. Timed lyrics
 keep the active and adjacent lines sharp and progressively blur more distant lines, including chord lyrics.
 Manual scrolling keeps lines sharp until the lyrics recenter.
 
 ## Backdrop
 
-The backdrop (`NowPlayingBackdrop`) offers three modes in the Now Playing settings, plus the visualizer layered
-over any of them:
+The Backdrop picker in Now Playing settings offers four modes:
 
 - **Color.** A `MeshGradient` built from five colors sampled from the artwork, favoring saturated colors and distinct hues, drifting slowly.
   Following Zune's Now Playing lighting, each control point follows its own looping path (about 50 s per loop)
   and the colors cross-fade to the next artwork's palette over 4 s. It reads no audio.
 - **Artwork** (default). Blurred artwork.
-- **Artist.** The Plex artist's background art (`art`) pans and zooms slowly with a light vignette and the artist
-  name set large over the image. A gradient-masked material softens the lower photo behind the track details
-  and controls. The album cover is visible in the compact drawer header. The setting is offered when the
-  playing artist has background art. Blurred artwork fills the backdrop while the photo is unavailable.
+- **Artist.** The Plex artist's background art (`art`, then `thumb`) fills the screen and pans within bounds.
+  Vision centers the main face in the upper part of the screen when it finds one. The album cover stays in
+  the hero until the photo loads, then the photo and cover cross-fade over 0.7 s. The lower photo is blurred
+  behind the track details and controls. The cover stays visible in the compact drawer header.
+- **Visualizer.** The full-screen Metal visualizer follows the music using the selected Battery, Bars, or Waves
+  style. The cover fades out of the hero and remains in the compact drawer header. Progressive material blur
+  softens the visualizer behind the playback controls. Controls ease between the renderer’s CPU palette colors
+  in Bars and Waves, with the same contrast adjustment as the artwork-derived accent. Battery keeps the
+  artwork-derived accent. The Visualizer shortcut selects this mode and returns to Artwork when switched off.
 
-The Aurora visualization stays as it is.
+Queue, Lyrics and Info blur the Artist photo up to 50 pt as they open. Artwork, Color, Visualizer and the Artist
+cover fallback use a material blur that strengthens with drawer progress. Reduce Transparency uses a tint during
+drawer motion. Artist and Visualizer use a lower fade in Reduce Transparency or Low Power Mode.
+
+The existing Ambient Effects settings still serve the root, StageFlow, external display and Apple TV. The Backdrop
+picker controls the Metal visualizer on the phone, tablet and Mac Now Playing surface. If Aurora is enabled, it
+also glows over Artwork, Color and Artist. Artwork and Color give that glow a contrasting palette color. Artist
+uses the original glow color.
 
 Artwork and Color use a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
 Active chips, transport toggles and bar actions use the same accent. Solid active chips and bar buttons pick a

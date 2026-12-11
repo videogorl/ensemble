@@ -41,6 +41,9 @@ verified until they run there.
   during both handoffs. Check the lower Artist backdrop while paused, the photo above it, and the active
   controls in light and dark. Pull slowly from the grabber, compact header and chips, and check dismissal
   before release after a long pull. Confirm compact header taps and drawer scrolling still work.
+- On the round 5 build, watch the mini-player handoff and the artwork shadow during play and pause. Pull
+  Queue and Lyrics slowly and scroll or swipe a queue row. Compare Artist framing on two artists, then
+  check drawer blur and Aurora in light and dark, including the Visualizer backdrop.
 
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 

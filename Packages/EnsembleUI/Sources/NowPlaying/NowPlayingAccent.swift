@@ -2,28 +2,68 @@
 import EnsembleCore
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var nowPlayingUsesBackdropPicker = false
+    @Entry var nowPlayingUsesVisualizerBackdrop = false
+}
+
 struct NowPlayingAccent: ViewModifier {
     let artwork: NowPlayingArtworkProjection
+    var playback: NowPlayingPlaybackProjection?
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedPalette: ArtworkPalette?
+    @State private var alternateVisualizerSample = false
+    private static let visualizerSampleInterval: TimeInterval = 8
+    private static let visualizerSampleStart = Date.now
 
     func body(content: Content) -> some View {
         let palette = artwork.artworkPalette ?? (artwork.isPreparingBackdrop ? retainedPalette : nil)
-        let accent = NowPlayingAccentContrast.resolve(palette?.colors ?? [], dark: colorScheme == .dark)
+        let settings = dependencies.settingsManager
+        let mode = settings.nowPlayingBackdropMode
+        let usesVisualizer = mode == .visualizer && NowPlayingVisualizer.supports(track: playback?.currentTrack)
+        let samples =
+            usesVisualizer
+            ? VisualizerMetalRenderer.accentSamples(for: settings.visualizerStyle, accent: settings.accentColor.color)
+            : []
+        let cyclesVisualizer =
+            samples.count > 1 && playback?.isPlaying == true && !reduceMotion
+            && !dependencies.powerStateMonitor.isLowPowerMode
+        let dark = usesVisualizer || colorScheme == .dark
+        let sample = cyclesVisualizer && alternateVisualizerSample ? samples.last : samples.first
+        let swatches = sample.map { [$0] } ?? palette?.colors ?? []
+        let accent = NowPlayingAccentContrast.resolve(swatches, dark: dark)
         let duration =
-            dependencies.settingsManager.nowPlayingBackdropMode == .color
-            ? NowPlayingBackdrop.colorCrossfadeDuration : BlurredArtworkBackground.imageChangeDuration
+            mode == .color || usesVisualizer
+            ? NowPlayingBackdrop.colorCrossfadeDuration
+            : BlurredArtworkBackground.imageChangeDuration
 
         content
             .animation(reduceMotion ? nil : .easeInOut(duration: duration)) {
                 $0.modifier(NowPlayingAccentColor(red: accent.red, green: accent.green, blue: accent.blue))
             }
+            .environment(\.nowPlayingUsesBackdropPicker, playback != nil)
+            .environment(\.nowPlayingUsesVisualizerBackdrop, usesVisualizer)
+            .environment(\.colorScheme, usesVisualizer ? .dark : colorScheme)
+            .background {
+                if cyclesVisualizer {
+                    TimelineView(.periodic(from: Self.visualizerSampleStart, by: Self.visualizerSampleInterval)) {
+                        frame in
+                        Color.clear.onChange(of: frame.date, initial: true) {
+                            let elapsed = frame.date.timeIntervalSince(Self.visualizerSampleStart)
+                            alternateVisualizerSample = Int(elapsed / Self.visualizerSampleInterval).isMultiple(of: 2)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .onChange(of: palette, initial: true) { _, palette in
                 retainedPalette = palette
             }
     }
+
 }
 
 @Animatable

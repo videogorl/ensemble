@@ -44,6 +44,12 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         var colorHigh: SIMD4<Float> = .zero
     }
 
+    private struct Palette {
+        let low: SIMD4<Float>
+        let mid: SIMD4<Float>
+        let high: SIMD4<Float>
+    }
+
     private static let barCount = 32
     private static let batteryVariantCount = 3
     private static let batteryVariantDuration: Double = 24
@@ -280,17 +286,27 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     private func applyPalette() {
+        guard let palette = Self.palette(for: style, accent: accent) else { return }
+        uniforms.colorLow = palette.low
+        uniforms.colorMid = palette.mid
+        uniforms.colorHigh = palette.high
+    }
+
+    static func accentSamples(for style: VisualizerStyle, accent: Color) -> [ArtworkPalette.RGB] {
+        guard let palette = palette(for: style, accent: resolvedRGBA(accent)) else { return [] }
+        return [palette.mid, palette.high].map {
+            ArtworkPalette.RGB(red: Double($0.x), green: Double($0.y), blue: Double($0.z))
+        }
+    }
+
+    private static func palette(for style: VisualizerStyle, accent: SIMD4<Float>) -> Palette? {
         switch style {
         case .battery:
-            break // Battery cycles a cosine palette in the shader.
+            nil
         case .bars:
-            uniforms.colorLow = accent * 0.35
-            uniforms.colorMid = accent
-            uniforms.colorHigh = accent + (SIMD4<Float>(1, 1, 1, 1) - accent) * 0.75
+            Palette(low: accent * 0.35, mid: accent, high: accent + (SIMD4<Float>(1, 1, 1, 1) - accent) * 0.75)
         case .waves:
-            uniforms.colorLow = SIMD4(0.02, 0.07, 0.24, 1)
-            uniforms.colorMid = SIMD4(0.08, 0.55, 0.85, 1)
-            uniforms.colorHigh = SIMD4(0.85, 0.97, 1, 1)
+            Palette(low: SIMD4(0.02, 0.07, 0.24, 1), mid: SIMD4(0.08, 0.55, 0.85, 1), high: SIMD4(0.85, 0.97, 1, 1))
         }
     }
 

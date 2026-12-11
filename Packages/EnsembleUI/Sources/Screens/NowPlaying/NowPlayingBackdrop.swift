@@ -19,7 +19,11 @@ public struct NowPlayingBackdrop: View {
     #if !os(tvOS)
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
+    @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
+    @Environment(\.nowPlayingUsesVisualizerBackdrop) private var usesVisualizerBackdrop
+    @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
     static let colorCrossfadeDuration: TimeInterval = 4
     #endif
 
@@ -50,7 +54,12 @@ public struct NowPlayingBackdrop: View {
                     accentColor: accentColor
                 )
             } else {
+                #if os(tvOS)
                 styledBackdrop
+                #else
+                if usesVisualizerBackdrop { visualizerBackdrop } else { styledBackdrop }
+                baseBackgroundColor.opacity((reduceTransparency ? 0.42 : 0.20) * viewModel.drawerProgress)
+                #endif
             }
         }
         .if(extendsIntoSafeArea) { $0.ignoresSafeArea() }
@@ -67,7 +76,11 @@ public struct NowPlayingBackdrop: View {
     }
 
     private var showsVisualizer: Bool {
-        isLive && NowPlayingVisualizer.isShowing(settings: settingsManager, track: playbackProjection.currentTrack)
+        #if !os(tvOS)
+        guard !usesBackdropPicker else { return false }
+        #endif
+        return isLive
+            && NowPlayingVisualizer.isShowing(settings: settingsManager, track: playbackProjection.currentTrack)
     }
 
     private static let ambientDimOpacity = 0.05
@@ -77,15 +90,26 @@ public struct NowPlayingBackdrop: View {
         let background = ZStack {
             baseBackgroundColor
             selectedBackdrop
-        }
-        ZStack {
-            background
             #if !os(tvOS)
             if settingsManager.nowPlayingBackdropMode != .artist {
                 artworkReadabilityWash
             }
             #endif
+        }
+        ZStack {
+            #if os(tvOS)
+            background
             auroraOverlay
+            #else
+            let progress = viewModel.drawerProgress
+            let photoBlurRadius = reduceTransparency || artistPhoto == nil ? 0 : 50 * progress
+            baseBackgroundColor
+            background.blur(radius: photoBlurRadius, opaque: true)
+            auroraOverlay.opacity(1 - 0.45 * progress)
+            if artistPhoto == nil {
+                drawerMaterial
+            }
+            #endif
         }
     }
 
@@ -96,7 +120,7 @@ public struct NowPlayingBackdrop: View {
         readabilityOverlay
         #else
         switch settingsManager.nowPlayingBackdropMode {
-        case .artwork:
+        case .artwork, .visualizer:
             artworkBackdrop
         case .color:
             if #available(iOS 18, macOS 15, *) {
@@ -120,6 +144,26 @@ public struct NowPlayingBackdrop: View {
     }
 
     #if !os(tvOS)
+    private var visualizerBackdrop: some View {
+        let usesFade = reduceTransparency || powerStateMonitor.isLowPowerMode
+        return ZStack {
+            NowPlayingVisualizerBackdrop(isPlaying: isLive && playbackProjection.isPlaying)
+            ZStack {
+                if !usesFade { Rectangle().fill(.ultraThinMaterial) }
+                Color.black.opacity(usesFade ? 0.76 : 0.12)
+            }
+            .mask { NowPlayingLowerBackdropMask() }
+            drawerMaterial
+        }
+    }
+
+    @ViewBuilder
+    private var drawerMaterial: some View {
+        if !reduceTransparency {
+            Rectangle().fill(.regularMaterial).opacity(0.85 * viewModel.drawerProgress)
+        }
+    }
+
     private var artworkReadabilityWash: Color {
         usesDarkPresentation
             ? Color.black.opacity(NowPlayingAccentContrast.darkWashOpacity)
@@ -250,4 +294,5 @@ enum NowPlayingAuroraColor {
         0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z
     }
 }
+
 #endif

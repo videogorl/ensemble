@@ -14,6 +14,7 @@ struct NowPlayingBar: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.nowPlayingUsesBackdropPicker) private var usesBackdropPicker
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.self) private var environment
@@ -32,6 +33,14 @@ struct NowPlayingBar: View {
     }
 
     private var settingsManager: SettingsManager { deps.settingsManager }
+
+    private var visualizerSelection: Binding<Bool> {
+        guard usesBackdropPicker else { return Bindable(settingsManager).visualizerEnabled }
+        return Binding(
+            get: { settingsManager.nowPlayingBackdropMode == .visualizer },
+            set: { settingsManager.nowPlayingBackdropMode = $0 ? .visualizer : .artwork }
+        )
+    }
 
     var body: some View {
         glassContainer {
@@ -232,7 +241,7 @@ struct NowPlayingBar: View {
             .accessibilityLabel(
                 action == .favorite && ratingProjection.currentRating != .unrated ? "Unfavorite" : action.title
             )
-            .accessibilityValue(action == .visualizer ? (settingsManager.visualizerEnabled ? "On" : "Off") : "")
+            .accessibilityValue(action == .visualizer ? (visualizerSelection.wrappedValue ? "On" : "Off") : "")
             .accessibilityIdentifier("nowPlaying.secondary.\(action.rawValue)")
             .disabled(!isAvailable(action))
             .opacity(isAvailable(action) ? 1 : EnsembleScaffold.NowPlaying.unavailableControlOpacity)
@@ -242,7 +251,7 @@ struct NowPlayingBar: View {
     private func icon(for action: NowPlayingSecondaryAction) -> String {
         switch action {
         case .favorite: return ratingProjection.currentRating.nowPlayingIcon
-        case .visualizer where settingsManager.visualizerEnabled: return action.systemImage + ".fill"
+        case .visualizer where visualizerSelection.wrappedValue: return action.systemImage + ".fill"
         case .info where viewModel.drawer == .info: return action.systemImage + ".fill"
         default: return action.systemImage
         }
@@ -251,7 +260,7 @@ struct NowPlayingBar: View {
     private func isActive(_ action: NowPlayingSecondaryAction) -> Bool {
         switch action {
         case .favorite: return ratingProjection.currentRating != .unrated
-        case .visualizer: return settingsManager.visualizerEnabled
+        case .visualizer: return visualizerSelection.wrappedValue
         case .info: return viewModel.drawer == .info
         default: return false
         }
@@ -311,7 +320,7 @@ struct NowPlayingBar: View {
     private func overflowRow(_ action: NowPlayingSecondaryAction) -> some View {
         Group {
             if action == .visualizer {
-                Toggle(isOn: Bindable(settingsManager).visualizerEnabled) {
+                Toggle(isOn: visualizerSelection) {
                     menuLabel(action)
                 }
             } else {
@@ -373,7 +382,7 @@ struct NowPlayingBar: View {
         case .shareEnsembleLink: ShareActions.shareEnsembleLink(track, deps: deps)
         case .shareLink: ShareActions.shareTrackLink(track, deps: deps)
         case .shareAudioFile: ShareActions.shareTrackFile(track, deps: deps)
-        case .visualizer: settingsManager.visualizerEnabled.toggle()
+        case .visualizer: visualizerSelection.wrappedValue.toggle()
         case .info: viewModel.toggleDrawer(.info, reduceMotion: reduceMotion)
         }
     }

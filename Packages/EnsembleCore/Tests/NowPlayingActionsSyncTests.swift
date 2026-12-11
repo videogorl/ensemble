@@ -64,7 +64,7 @@ final class NowPlayingActionsSyncTests: XCTestCase {
         fixture.store.onSynchronize = nil
     }
 
-    func testBackdropModePersistsAndIgnoresUnknownSyncedValues() async {
+    func testBackdropModesPersist() async {
         let fixture = makeFixture()
         defer { fixture.cleanup() }
         let key = KVSSyncService.KVSKey.nowPlayingBackdrop
@@ -76,14 +76,21 @@ final class NowPlayingActionsSyncTests: XCTestCase {
             XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, mode)
             XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, mode)
         }
+    }
 
+    func testUnknownSyncedBackdropKeepsVisualizer() async {
+        let fixture = makeFixture()
+        defer { fixture.cleanup() }
+        let key = KVSSyncService.KVSKey.nowPlayingBackdrop
+        fixture.settings.nowPlayingBackdropMode = .visualizer
         fixture.store.values[key] = "futureBackdrop"
         _ = await fixture.coordinator.bootstrapNowPlayingBackdrop(reason: "test")
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artist)
-        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artist)
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .visualizer)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .visualizer)
         XCTAssertEqual(fixture.toggles.featureState(for: .nowPlayingBackdrop), .idle)
         fixture.kvs.onRemoteNowPlayingBackdropChanged?("anotherFutureBackdrop")
-        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .artist)
+        XCTAssertEqual(fixture.settings.nowPlayingBackdropMode, .visualizer)
+        XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .visualizer)
         UserDefaults.standard.set("futureBackdrop", forKey: "nowPlayingBackdropMode")
         XCTAssertEqual(SettingsManager().nowPlayingBackdropMode, .artwork)
     }

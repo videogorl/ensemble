@@ -35,8 +35,7 @@ public struct NowPlayingSheetView: View {
                 .padding(coverInsets)
         }
         .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
-        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
-        .modifier(NowPlayingVisualizerColorScheme(playbackProjection: viewModel.playbackProjection))
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection, playback: viewModel.playbackProjection))
         #if os(iOS)
         .statusBarHidden(true)
         #endif

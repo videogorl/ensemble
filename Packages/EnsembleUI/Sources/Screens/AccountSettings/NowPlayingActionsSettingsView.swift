@@ -4,10 +4,6 @@ import SwiftUI
 public struct NowPlayingActionsSettingsView: View {
     @Environment(DependencyContainer.self) private var dependencies
     private var settingsManager: SettingsManager { dependencies.settingsManager }
-    #if !os(tvOS)
-    @State private var nowPlaying: NowPlayingViewModel?
-    @State private var artistWithBackdrop: NowPlayingViewModel.ArtistBackdropReference?
-    #endif
 
     public init() {}
 
@@ -42,24 +38,9 @@ public struct NowPlayingActionsSettingsView: View {
                 }
             }
         }
-        #if !os(tvOS)
-        .onReceive(dependencies.$activeNowPlayingViewModel) { nowPlaying = $0 }
-        .task(id: nowPlaying?.artistBackdropReference) {
-            artistWithBackdrop = nil
-            guard let nowPlaying, let reference = nowPlaying.artistBackdropReference,
-                await nowPlaying.artistBackdrop(for: reference) != nil,
-                !Task.isCancelled
-            else { return }
-            artistWithBackdrop = reference
-        }
-        #endif
     }
 
     #if !os(tvOS)
-    private var isArtistBackdropAvailable: Bool {
-        artistWithBackdrop != nil && artistWithBackdrop == nowPlaying?.artistBackdropReference
-    }
-
     private var backdropSettings: some View {
         @Bindable var settings = settingsManager
         return SettingsSection("Appearance", footer: backdropDescription) {
@@ -67,11 +48,8 @@ public struct NowPlayingActionsSettingsView: View {
                 Picker("Backdrop", selection: $settings.nowPlayingBackdropMode) {
                     Text("Artwork").tag(NowPlayingBackdropMode.artwork)
                     Text("Color").tag(NowPlayingBackdropMode.color)
-                    if isArtistBackdropAvailable {
-                        Text("Artist").tag(NowPlayingBackdropMode.artist)
-                    } else if settings.nowPlayingBackdropMode == .artist {
-                        Text("Artist (Unavailable)").tag(NowPlayingBackdropMode.artist).disabled(true)
-                    }
+                    Text("Artist").tag(NowPlayingBackdropMode.artist)
+                    Text("Visualizer").tag(NowPlayingBackdropMode.visualizer)
                 }
                 .accessibilityIdentifier("settings.nowPlaying.backdrop")
             }
@@ -88,9 +66,9 @@ public struct NowPlayingActionsSettingsView: View {
             }
             return "Uses Artwork on this device."
         case .artist:
-            return isArtistBackdropAvailable
-                ? "Gently pans across the artist’s background image."
-                : "Uses Artwork until the playing artist has a background image."
+            return "Gently pans across the artist’s photo when available."
+        case .visualizer:
+            return "Fills Now Playing with the selected visualizer on supported music sources."
         }
     }
     #endif

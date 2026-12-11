@@ -17,8 +17,7 @@ struct NowPlayingViewportRoot: View {
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
         }
         .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
-        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
-        .modifier(NowPlayingVisualizerColorScheme(playbackProjection: viewModel.playbackProjection))
+        .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection, playback: viewModel.playbackProjection))
     }
 }
 #endif

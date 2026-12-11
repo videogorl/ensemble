@@ -56,7 +56,11 @@ public struct ProfileView: View {
             .accessibilityIdentifier("settings.profileAndSources")
         }
 
-        SettingsSection("Appearance", footer: "Shown behind Now Playing. Apple Music songs don't show Aurora or visualizers.") {
+        SettingsSection(
+            "Appearance",
+            footer:
+                "Aurora also appears over Artwork, Color, and Artist in Now Playing. Live effects require a supported source."
+        ) {
             accentColorRow
             nowPlayingBackgroundRow
         }
@@ -227,7 +231,7 @@ public struct ProfileView: View {
             Picker(selection: nowPlayingBackground) {
                 Text("Artwork").tag(NowPlayingBackground.artwork)
                 Text("Aurora").tag(NowPlayingBackground.aurora)
-                Section("Visualizer") {
+                Section("Spectrum") {
                     ForEach(VisualizerStyle.allCases) { style in
                         Text(style.title).tag(NowPlayingBackground.visualizer(style))
                     }
@@ -235,7 +239,7 @@ public struct ProfileView: View {
             } label: {
                 EnsembleUtilityRowLabel(
                     iconSystemName: EnsembleDesign.Icon.aurora,
-                    title: "Background",
+                    title: "Ambient Effects",
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
