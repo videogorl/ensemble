@@ -44,7 +44,7 @@ transport and bar keep their positions.
 
 | Group | Members | Home |
 |---|---|---|
-| Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges. |
+| Transport | repeat · previous · play/pause · next · shuffle | Below the scrubber. Repeat and shuffle align to the column edges and show a low-opacity circular backdrop behind the glyph when enabled. |
 | Navigation | Queue (left circle), Lyrics (right circle) | Bar. The open drawer's button is white glass with a dark glyph. Lyrics shows the filled lyrics symbol when lyrics are available and the outlined `quote.bubble` when not; it is enabled either way. |
 | Track and output | The user's pinned slots, then ⋯ | Bar's center capsule. |
 | Drawer context | Queue: Smart Mix, Autoplay, History. Lyrics: Chords, Instrumental. | Labeled chips in the drawer’s top safe-area bar. Active chips use a solid accent fill and a black or white label selected for contrast. History rows start directly below the chips. The empty history state uses the History chip’s glyph. |
@@ -178,7 +178,7 @@ also glows over Artwork, Color and Artist. Artwork and Color give that glow a co
 uses the original glow color.
 
 Artwork and Color use a readability wash that gives the artwork-derived accent a 3:1 minimum contrast.
-All Now Playing control glyphs—scrubber waveform, transport buttons, bottom bar navigation circles, capsule slots and ⋯, inactive drawer chip icons, and top close/grabber chrome—take this accent color (glyphs only; clear Liquid Glass and neutral chip backgrounds stay untinted). Active states remain distinguishable via solid accent fills with contrast-selected labels on open drawer buttons and active chips, filled symbols on active capsule toggles, and full-opacity vs dimmed glyphs on Repeat/Shuffle toggles. When artwork yields no usable accent, the neutral fallback preserves today's monochrome look. The accent holds while the next palette loads and follows
+All Now Playing control glyphs—scrubber waveform, transport buttons, bottom bar navigation circles, capsule slots and ⋯, inactive drawer chip icons, and top close/grabber chrome—take this accent color (glyphs only; clear Liquid Glass and neutral chip backgrounds stay untinted). Active states remain distinguishable via solid accent fills with contrast-selected labels on open drawer buttons and active chips, filled symbols on active capsule toggles, and a low-opacity circular backdrop behind full-opacity glyphs on enabled Repeat/Shuffle toggles. When artwork yields no usable accent, the neutral fallback preserves today's monochrome look. The accent holds while the next palette loads and follows
 the backdrop's cross-fade. Liquid Glass (iOS and macOS 26+) appears on
 the inactive `Circle` buttons and the `Capsule` in one `GlassEffectContainer`. Older systems use the existing material fallback in
 `EnsembleDesign`. Content, chips and the transport are never glass. Transport glyphs are plain SF Symbols. Every

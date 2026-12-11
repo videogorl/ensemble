@@ -86,14 +86,23 @@ struct NowPlayingPlaybackGroup: View {
         alignment: Alignment = .center,
         action: @escaping () -> Void
     ) -> some View {
-        let inactiveColor =
-            hasAccent
-            ? EnsembleDesign.Color.accent.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-            : EnsembleDesign.Color.primaryText
+        let activeColor = hasAccent ? EnsembleDesign.Color.accent : EnsembleDesign.Color.primaryText
+        let inactiveColor = activeColor.opacity(EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+        let backdropDiameter = 36 * min(m.scale, 1.15)
+        let toggleAnimation: Animation =
+            reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.25, dampingFraction: 0.55)
         return Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(isActive ? EnsembleDesign.Color.accent : inactiveColor)
+                .foregroundStyle(isActive ? activeColor : inactiveColor)
+                .frame(width: backdropDiameter, height: backdropDiameter)
+                .background {
+                    Circle()
+                        .fill(activeColor.opacity(0.18))
+                        .scaleEffect(reduceMotion || isActive ? 1 : 0.72)
+                        .opacity(isActive ? 1 : 0)
+                }
+                .animation(toggleAnimation, value: isActive)
                 .frame(minWidth: 44, minHeight: 44, alignment: alignment)
                 .contentShape(Rectangle())
         }
