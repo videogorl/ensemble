@@ -92,7 +92,7 @@ public struct NowPlayingBackdrop: View {
 
     @ViewBuilder
     private var styledBackdrop: some View {
-        let background = ZStack {
+        ZStack {
             baseBackgroundColor
             selectedBackdrop
             #if !os(tvOS)
@@ -100,18 +100,7 @@ public struct NowPlayingBackdrop: View {
                 artworkReadabilityWash
             }
             #endif
-        }
-        ZStack {
-            #if os(tvOS)
-            background
             auroraOverlay
-            #else
-            baseBackgroundColor
-            background.modifier(
-                NowPlayingDrawerBlur(viewModel: viewModel, isActive: !reduceTransparency && artistPhoto != nil)
-            )
-            auroraOverlay
-            #endif
         }
     }
 
@@ -134,6 +123,7 @@ public struct NowPlayingBackdrop: View {
             }
         case .artist:
             NowPlayingArtistBackdrop(
+                viewModel: viewModel,
                 animates: animatesBackdrop && playbackProjection.isPlaying && viewModel.drawer == nil
                     && (presentationMotion?.isVisible ?? true),
                 reduceMotion: reduceMotion,
@@ -278,15 +268,6 @@ private struct NowPlayingDrawerBackdropOverlay: View {
                 baseBackgroundColor.opacity((reduceTransparency ? 0.42 : 0.20) * progress)
             }
         }
-    }
-}
-
-private struct NowPlayingDrawerBlur: ViewModifier {
-    let viewModel: NowPlayingViewModel
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        content.blur(radius: isActive ? 50 * viewModel.drawerProgress : 0, opaque: true)
     }
 }
 

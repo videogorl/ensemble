@@ -498,6 +498,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         let reversePan: Bool
     }
 
+    let viewModel: NowPlayingViewModel
     let animates: Bool
     let reduceMotion: Bool
     let usesDarkPresentation: Bool
@@ -518,40 +519,45 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         let isRunning = animates && activeSlide != nil
         let usesFade = reduceTransparency || dependencies.powerStateMonitor.isLowPowerMode
         ZStack {
-            fallback
-            GeometryReader { geometry in
-                TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isRunning)) { context in
-                    let time = clock.time(at: context.date, isRunning: isRunning)
-                    let shouldAdvance =
-                        isRunning && !reduceMotion
-                        && activeSlide?.photo.hasNextSlide == true
-                        && time - (activeSlide?.startedAt ?? 0) >= ArtistBackdropFrame.sweepDuration
-                        && advanceRequestedKey != activeSlide?.photo.cacheKey
-                    ZStack {
-                        if let activeSlide {
-                            artistArtwork(
-                                active: activeSlide,
-                                outgoing: outgoingSlide,
-                                size: geometry.size,
-                                time: time
-                            )
-                            .id(activeSlide.photo.reference)
-                            .transition(.opacity)
+            ZStack {
+                wash
+                fallback
+                GeometryReader { geometry in
+                    TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !isRunning)) { context in
+                        let time = clock.time(at: context.date, isRunning: isRunning)
+                        let shouldAdvance =
+                            isRunning && !reduceMotion
+                            && activeSlide?.photo.hasNextSlide == true
+                            && time - (activeSlide?.startedAt ?? 0) >= ArtistBackdropFrame.sweepDuration
+                            && advanceRequestedKey != activeSlide?.photo.cacheKey
+                        ZStack {
+                            if let activeSlide {
+                                artistArtwork(
+                                    active: activeSlide,
+                                    outgoing: outgoingSlide,
+                                    size: geometry.size,
+                                    time: time
+                                )
+                                .id(activeSlide.photo.reference)
+                                .transition(.opacity)
+                            }
                         }
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide?.photo.reference)
-                    .onChange(of: time, initial: true) { _, time in
-                        clock.recordFrame(at: time)
-                    }
-                    .onChange(of: shouldAdvance) { _, shouldAdvance in
-                        guard shouldAdvance, let key = activeSlide?.photo.cacheKey else { return }
-                        advanceRequestedKey = key
-                        slideshow?.advance()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: activeSlide?.photo.reference)
+                        .onChange(of: time, initial: true) { _, time in
+                            clock.recordFrame(at: time)
+                        }
+                        .onChange(of: shouldAdvance) { _, shouldAdvance in
+                            guard shouldAdvance, let key = activeSlide?.photo.cacheKey else { return }
+                            advanceRequestedKey = key
+                            slideshow?.advance()
+                        }
                     }
                 }
             }
+            .modifier(NowPlayingDrawerBlur(viewModel: viewModel, isActive: !reduceTransparency && activeSlide != nil))
+
             if activeSlide != nil {
                 lowerBackdropScrim(usesFade: usesFade)
                     .transition(.opacity)
@@ -689,6 +695,15 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             .offset(frame.offset)
             .frame(width: viewport.width, height: viewport.height)
             .clipped()
+    }
+}
+
+private struct NowPlayingDrawerBlur: ViewModifier {
+    let viewModel: NowPlayingViewModel
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content.blur(radius: isActive ? 50 * max(0, viewModel.drawerProgress) : 0, opaque: true)
     }
 }
 
