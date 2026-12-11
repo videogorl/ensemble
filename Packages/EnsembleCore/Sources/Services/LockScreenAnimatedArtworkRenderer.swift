@@ -4,6 +4,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import EnsembleDomain
 import MediaPlayer
+import Metal
 import UIKit
 import os
 import simd
@@ -44,7 +45,7 @@ enum LockScreenAnimatedArtworkVariant: String, CaseIterable, Sendable {
 }
 
 final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
-    static let styleVersion = "v5-npv-color-mesh"
+    static let styleVersion = "v6-metal-status-guard"
     static let visualizerFPS: Int32 = 24
     static let visualizerDurationSeconds = 10
     static let ambientFPS: Int32 = 20
@@ -125,17 +126,20 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     private let metalBackdrop: LockScreenMetalBackdrop?
 
     init() {
+        let metalBackdrop = LockScreenMetalBackdrop()
+        self.metalBackdrop = metalBackdrop
         let options: [CIContextOption: Any] = [
             .workingColorSpace: Self.sRGBSpace,
             .outputColorSpace: Self.sRGBSpace,
             .cacheIntermediates: false,
         ]
-        if let device = MTLCreateSystemDefaultDevice() {
+        if let metalBackdrop {
+            ciContext = CIContext(mtlCommandQueue: metalBackdrop.commandQueue, options: options)
+        } else if let device = MTLCreateSystemDefaultDevice() {
             ciContext = CIContext(mtlDevice: device, options: options)
         } else {
             ciContext = CIContext(options: options)
         }
-        metalBackdrop = LockScreenMetalBackdrop()
     }
 
     func prepareScene(
@@ -199,14 +203,55 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         }
     }
 
-    func renderPreview(scene: PreparedScene, variant: LockScreenAnimatedArtworkVariant) throws -> UIImage {
+    func renderPreview(
+        scene: PreparedScene,
+        variant: LockScreenAnimatedArtworkVariant,
+        shouldContinue: @Sendable () -> Bool = { true }
+    ) throws -> UIImage {
+        try Task.checkCancellation()
+        guard shouldContinue() else { throw CancellationError() }
         let timing = LoopTiming.forContent(scene.content)
-        let session = makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
-        let frame = compositeFrame(
+        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
+        guard shouldContinue() else { throw CancellationError() }
+        let frame = try compositeFrame(
             scene: scene, variant: variant, frame: 0, frameCount: timing.frameCount, session: session
         )
-        let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
-        guard let cgImage = ciContext.createCGImage(frame, from: bounds, format: .BGRA8, colorSpace: Self.sRGBSpace)
+        let width = variant.width
+        let height = variant.height
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        let bytesPerRow = width * 4
+        var data = Data(count: bytesPerRow * height)
+        try data.withUnsafeMutableBytes { buffer in
+            guard let baseAddress = buffer.baseAddress else { throw RenderError.preview }
+            let destination = CIRenderDestination(
+                bitmapData: baseAddress,
+                width: width,
+                height: height,
+                bytesPerRow: bytesPerRow,
+                format: .BGRA8
+            )
+            destination.isFlipped = true
+            destination.colorSpace = Self.sRGBSpace
+            let task = try ciContext.startTask(toRender: frame, from: bounds, to: destination, at: .zero)
+            _ = try task.waitUntilCompleted()
+        }
+        let bitmapInfo = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )
+        guard let provider = CGDataProvider(data: data as CFData),
+            let cgImage = CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: Self.sRGBSpace,
+                bitmapInfo: bitmapInfo,
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+            )
         else {
             throw RenderError.preview
         }
@@ -216,9 +261,11 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     func encodeVideo(
         scene: PreparedScene,
         variant: LockScreenAnimatedArtworkVariant,
-        outputURL: URL
+        outputURL: URL,
+        shouldContinue: @escaping @Sendable () -> Bool = { true }
     ) async throws -> (duration: Duration, bytes: Int) {
         try Task.checkCancellation()
+        guard shouldContinue() else { throw CancellationError() }
         let timing = LoopTiming.forContent(scene.content)
         let clock = ContinuousClock()
         let start = clock.now
@@ -274,15 +321,20 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         writer.startSession(atSourceTime: .zero)
         guard let pool = adaptor.pixelBufferPool else { throw RenderError.frame }
 
-        let session = makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
+        let session = try makeFrameSession(scene: scene, variant: variant, timing: timing, warmUpVisualizer: true)
+        try Task.checkCancellation()
+        guard shouldContinue() else { throw CancellationError() }
         try await writeFrames(
             scene: scene,
             variant: variant,
             timing: timing,
             session: session,
-            state: EncoderState(writer: writer, input: input, adaptor: adaptor, pool: pool)
+            state: EncoderState(writer: writer, input: input, adaptor: adaptor, pool: pool),
+            shouldContinue: shouldContinue
         )
 
+        try Task.checkCancellation()
+        guard shouldContinue() else { throw CancellationError() }
         writer.endSession(atSourceTime: CMTime(value: CMTimeValue(timing.frameCount), timescale: timing.fps))
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? RenderError.writer }
@@ -301,22 +353,21 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         variant: LockScreenAnimatedArtworkVariant,
         timing: LoopTiming,
         warmUpVisualizer: Bool
-    ) -> FrameSession {
-        guard let metalBackdrop else { return .none }
+    ) throws -> FrameSession {
         switch scene.content {
         case .artistTileWall, .blurredArtwork:
             return .none
         case .colorMesh:
-            guard
+            guard let metalBackdrop,
                 let session = metalBackdrop.makeColorMeshSession(
                     width: variant.width,
                     height: variant.height,
                     palette: scene.palette.albumPalette
                 )
-            else { return .none }
+            else { throw RenderError.frame }
             return .colorMesh(session)
         case .visualizer(let style):
-            guard
+            guard let metalBackdrop,
                 let session = metalBackdrop.makeVisualizerSession(
                     style: style,
                     accent: scene.palette.userAccent.simd4,
@@ -325,10 +376,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                     frameCount: timing.frameCount,
                     fps: timing.fps
                 )
-            else { return .none }
-            if warmUpVisualizer {
-                session.warmUp(frames: Self.visualizerWarmupFrames)
-            }
+            else { throw RenderError.frame }
+            try session.prepare(warmUpFrames: warmUpVisualizer ? Self.visualizerWarmupFrames : 0)
             return .visualizer(session)
         }
     }
@@ -338,7 +387,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         variant: LockScreenAnimatedArtworkVariant,
         timing: LoopTiming,
         session: FrameSession,
-        state: EncoderState
+        state: EncoderState,
+        shouldContinue: @escaping @Sendable () -> Bool
     ) async throws {
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
@@ -362,7 +412,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
                 state.input.requestMediaDataWhenReady(on: queue) { [self] in
                     while !completed && state.input.isReadyForMoreMediaData {
-                        if cancelled.withLock({ $0 }) {
+                        if cancelled.withLock({ $0 }) || !shouldContinue() {
                             finish(.failure(CancellationError()))
                             return
                         }
@@ -382,14 +432,25 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
                                         == kCVReturnSuccess,
                                     let pixelBuffer
                                 else { throw RenderError.frame }
-                                let image = compositeFrame(
+                                let image = try compositeFrame(
                                     scene: scene,
                                     variant: variant,
                                     frame: frame,
                                     frameCount: frameCount,
                                     session: session
                                 )
-                                ciContext.render(image, to: pixelBuffer, bounds: bounds, colorSpace: Self.sRGBSpace)
+                                let destination = CIRenderDestination(pixelBuffer: pixelBuffer)
+                                destination.colorSpace = Self.sRGBSpace
+                                let renderTask = try ciContext.startTask(
+                                    toRender: image,
+                                    from: bounds,
+                                    to: destination,
+                                    at: .zero
+                                )
+                                _ = try renderTask.waitUntilCompleted()
+                                if cancelled.withLock({ $0 }) || !shouldContinue() {
+                                    throw CancellationError()
+                                }
                                 let time = CMTime(value: CMTimeValue(frame), timescale: fps)
                                 guard state.adaptor.append(pixelBuffer, withPresentationTime: time) else {
                                     throw state.writer.error ?? RenderError.writer
@@ -414,7 +475,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         frame: Int,
         frameCount: Int,
         session: FrameSession
-    ) -> CIImage {
+    ) throws -> CIImage {
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
         let progress = CGFloat(frame) / CGFloat(max(1, frameCount))
         let phase = progress * 2 * .pi
@@ -450,19 +511,13 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             background = darken.composited(over: glow.composited(over: drifted)).cropped(to: bounds)
 
         case (.colorMesh, .colorMesh(let meshSession)):
-            background =
-                (meshSession.renderFrame(progress: Float(progress))
-                ?? CIImage(color: morphedAccent.scaled(by: 0.35).ciColor(alpha: 1)))
-                .cropped(to: bounds)
+            background = try meshSession.renderFrame(progress: Float(progress)).cropped(to: bounds)
 
         case (.visualizer, .visualizer(let vizSession)):
-            background =
-                (vizSession.renderFrame(frame: frame)
-                ?? CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)))
-                .cropped(to: bounds)
+            background = try vizSession.renderFrame(frame: frame).cropped(to: bounds)
 
         default:
-            background = CIImage(color: morphedAccent.scaled(by: 0.30).ciColor(alpha: 1)).cropped(to: bounds)
+            throw RenderError.frame
         }
 
         if let overlay = scene.overlays[variant] {

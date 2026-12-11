@@ -1,24 +1,43 @@
+import EnsembleSupport
+import Foundation
+
 #if os(iOS)
 import CryptoKit
 import EnsembleDomain
-import EnsembleSupport
-import Foundation
 import MediaPlayer
 import UIKit
+import os
 
-final class LockScreenAnimatedArtworkController {
+final class LockScreenAnimatedArtworkController: @unchecked Sendable {
+    private struct RenderGateState {
+        var isForegroundActive: Bool
+        var canContinue: Bool
+    }
+
+    private struct PendingVideoRetry: @unchecked Sendable {
+        let artworkID: String
+        let variantID: String
+        let variant: LockScreenAnimatedArtworkVariant
+        let scene: LockScreenAnimatedArtworkRenderer.PreparedScene
+    }
+
     private let artworkLoader: ArtworkLoaderProtocol
     private let syncCoordinator: SyncCoordinator
     private let renderer = LockScreenAnimatedArtworkRenderer()
-    private let cache = LockScreenAnimatedArtworkCache()
+    private let cache: LockScreenAnimatedArtworkCache
+    private let renderGate: OSAllocatedUnfairLock<RenderGateState>
 
     private var prepareTask: Task<Void, Never>?
+    private var retryEncodeTask: Task<Void, Never>?
     private var settingsTask: Task<Void, Never>?
     private var activeArtworkID: String?
     private var activeAttachments: [String: Any] = [:]
     private var publishedTrackID: String?
+    private var needsPrepareRetry = false
+    private var pendingVideoRetries: [String: PendingVideoRetry] = [:]
     private var didLogSupportedKeys = false
     private var cacheResetObserver: StreamSubscription?
+    private var lifecycleObservers: [NSObjectProtocol] = []
     private var isSettingEnabled: Bool
     private var userAccent: AppAccentColor
     private var backdropMode: NowPlayingBackdropMode
@@ -34,6 +53,18 @@ final class LockScreenAnimatedArtworkController {
     ) {
         self.artworkLoader = artworkLoader
         self.syncCoordinator = syncCoordinator
+        let initialState = UIApplication.shared.applicationState
+        let gate = OSAllocatedUnfairLock(
+            initialState: RenderGateState(
+                isForegroundActive: initialState == .active,
+                canContinue: initialState != .background
+            )
+        )
+        renderGate = gate
+        cache = LockScreenAnimatedArtworkCache(
+            styleVersion: LockScreenAnimatedArtworkRenderer.styleVersion,
+            canStartRender: { gate.withLock { $0.isForegroundActive } }
+        )
         isSettingEnabled = settingsManager.lockScreenAnimatedArtworkEnabled
         userAccent = settingsManager.accentColor
         backdropMode = settingsManager.nowPlayingBackdropMode
@@ -62,11 +93,45 @@ final class LockScreenAnimatedArtworkController {
         cacheResetObserver = libraryChanges?.events([.artworkCachesCleared]).observe(self) { controller, _ in
             controller.clearAll()
         }
+
+        let center = NotificationCenter.default
+        lifecycleObservers = [
+            center.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                gate.withLock { $0.isForegroundActive = false }
+            },
+            center.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleAppEnteredBackground()
+                }
+            },
+            center.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleAppBecameActive()
+                }
+            },
+        ]
     }
 
     deinit {
         prepareTask?.cancel()
+        retryEncodeTask?.cancel()
         settingsTask?.cancel()
+        let center = NotificationCenter.default
+        for observer in lifecycleObservers {
+            center.removeObserver(observer)
+        }
     }
 
     private var isEnabled: Bool {
@@ -78,12 +143,109 @@ final class LockScreenAnimatedArtworkController {
         return isSettingEnabled
     }
 
+    private var isForegroundActive: Bool {
+        renderGate.withLock { $0.isForegroundActive }
+    }
+
+    @MainActor
+    func handleAppEnteredBackground() {
+        renderGate.withLock {
+            $0.isForegroundActive = false
+            $0.canContinue = false
+        }
+        if prepareTask != nil {
+            prepareTask?.cancel()
+            prepareTask = nil
+            if activeAttachments.isEmpty {
+                activeArtworkID = nil
+                needsPrepareRetry = true
+            }
+        }
+        if retryEncodeTask != nil {
+            retryEncodeTask?.cancel()
+            retryEncodeTask = nil
+        }
+        let cache = self.cache
+        Task.detached(priority: .utility) {
+            await cache.cancelInFlightEncodes()
+        }
+    }
+
+    @MainActor
+    func handleAppBecameActive() {
+        let active = UIApplication.shared.applicationState == .active
+        renderGate.withLock {
+            $0.isForegroundActive = active
+            $0.canContinue = active
+        }
+        guard active else { return }
+
+        if needsPrepareRetry && activeAttachments.isEmpty {
+            needsPrepareRetry = false
+            activeArtworkID = nil
+            onChange?()
+            return
+        }
+
+        guard let currentArtworkID = activeArtworkID,
+            !activeAttachments.isEmpty,
+            retryEncodeTask == nil
+        else { return }
+
+        let matchingRetries = pendingVideoRetries.values.filter { $0.artworkID == currentArtworkID }
+        pendingVideoRetries = pendingVideoRetries.filter { $0.value.artworkID == currentArtworkID }
+        guard !matchingRetries.isEmpty else { return }
+
+        for entry in matchingRetries {
+            pendingVideoRetries.removeValue(forKey: entry.variantID)
+        }
+
+        let cache = self.cache
+        let renderer = self.renderer
+        let renderGate = self.renderGate
+        retryEncodeTask = Task { @MainActor [weak self] in
+            var encodedAny = false
+            for entry in matchingRetries {
+                guard !Task.isCancelled, let self, self.activeArtworkID == currentArtworkID else { return }
+                guard self.isForegroundActive else {
+                    self.pendingVideoRetries[entry.variantID] = entry
+                    continue
+                }
+                let url = await cache.videoURL(
+                    artworkID: entry.variantID,
+                    label: "\(entry.variant.rawValue) \(entry.variant.width)x\(entry.variant.height)"
+                ) { tempURL in
+                    try await renderer.encodeVideo(
+                        scene: entry.scene,
+                        variant: entry.variant,
+                        outputURL: tempURL,
+                        shouldContinue: { renderGate.withLock { $0.canContinue } }
+                    )
+                }
+                if url != nil {
+                    encodedAny = true
+                } else if self.activeArtworkID == currentArtworkID {
+                    self.pendingVideoRetries[entry.variantID] = entry
+                }
+            }
+            guard let self else { return }
+            self.retryEncodeTask = nil
+            if encodedAny, self.activeArtworkID == currentArtworkID {
+                self.onChange?()
+            }
+        }
+    }
+
     func clear() {
         prepareTask?.cancel()
         prepareTask = nil
+        retryEncodeTask?.cancel()
+        retryEncodeTask = nil
         activeArtworkID = nil
         activeAttachments = [:]
         publishedTrackID = nil
+        needsPrepareRetry = false
+        pendingVideoRetries.removeAll()
     }
 
     func clearAll() {
@@ -136,20 +298,30 @@ final class LockScreenAnimatedArtworkController {
         )
 
         if artworkID == activeArtworkID {
-            guard !activeAttachments.isEmpty else { return }
-            info.merge(activeAttachments) { _, artwork in artwork }
-            if publishedTrackID != track.id {
-                let reused = publishedTrackID != nil
-                publishedTrackID = track.id
-                EnsembleLogger.info(
-                    "[LockScreenArtwork] Published track=\(track.id) title=\"\(track.title)\" mode=\(mode.rawValue) artworkID=\(artworkID) variants=\(variants.map(\.rawValue)) reused=\(reused)"
-                )
+            if !activeAttachments.isEmpty {
+                info.merge(activeAttachments) { _, artwork in artwork }
+                if publishedTrackID != track.id {
+                    let reused = publishedTrackID != nil
+                    publishedTrackID = track.id
+                    EnsembleLogger.info(
+                        "[LockScreenArtwork] Published track=\(track.id) title=\"\(track.title)\" mode=\(mode.rawValue) artworkID=\(artworkID) variants=\(variants.map(\.rawValue)) reused=\(reused)"
+                    )
+                }
+                return
             }
-            return
+            if prepareTask != nil { return }
         }
 
         clear()
         guard let cover, let coverImage = cover.image(at: cover.bounds.size)?.cgImage else { return }
+        guard isForegroundActive else {
+            needsPrepareRetry = true
+            EnsembleLogger.info(
+                "[LockScreenArtwork] Deferred preparation artworkID=\(artworkID) mode=\(mode.rawValue) (not foreground-active)"
+            )
+            return
+        }
+        renderGate.withLock { $0.canContinue = true }
         activeArtworkID = artworkID
 
         let artistName = track.albumArtistName ?? track.artistName ?? ""
@@ -159,6 +331,7 @@ final class LockScreenAnimatedArtworkController {
         let cache = self.cache
         let artworkLoader = self.artworkLoader
         let syncCoordinator = self.syncCoordinator
+        let renderGate = self.renderGate
 
         prepareTask = Task { @MainActor [weak self] in
             var artistPhoto: CGImage?
@@ -183,7 +356,13 @@ final class LockScreenAnimatedArtworkController {
                     }
                 }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self, self.activeArtworkID == artworkID else { return }
+            guard self.isForegroundActive else {
+                self.prepareTask = nil
+                self.activeArtworkID = nil
+                self.needsPrepareRetry = true
+                return
+            }
 
             let spec = LockScreenAnimatedArtworkSpec(
                 artworkID: artworkID,
@@ -198,15 +377,20 @@ final class LockScreenAnimatedArtworkController {
 
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) {
+                    let shouldContinue: @Sendable () -> Bool = { renderGate.withLock { $0.canContinue } }
                     let scene = try renderer.prepareScene(for: spec, variants: variants)
                     var previews: [LockScreenAnimatedArtworkVariant: UIImage] = [:]
                     for variant in variants {
-                        previews[variant] = try renderer.renderPreview(scene: scene, variant: variant)
+                        previews[variant] = try renderer.renderPreview(
+                            scene: scene,
+                            variant: variant,
+                            shouldContinue: shouldContinue
+                        )
                     }
                     return (scene, previews)
                 }.value
 
-                guard !Task.isCancelled, let self, self.activeArtworkID == artworkID else { return }
+                guard !Task.isCancelled, self.activeArtworkID == artworkID else { return }
 
                 let scene = prepared.0
                 let previews = prepared.1
@@ -220,22 +404,44 @@ final class LockScreenAnimatedArtworkController {
                             EnsembleLogger.info("[LockScreenArtwork] Preview artworkID=\(variantID) requested=\(size)")
                             completion(preview)
                         },
-                        videoAssetFileURLRequestHandler: { size, completion in
+                        videoAssetFileURLRequestHandler: { [weak self] size, completion in
                             EnsembleLogger.info("[LockScreenArtwork] Video artworkID=\(variantID) requested=\(size)")
-                            Task.detached(priority: .utility) {
+                            Task.detached(priority: .utility) { [weak self] in
                                 let url = await cache.videoURL(
                                     artworkID: variantID,
-                                    variant: variant,
-                                    scene: scene,
-                                    renderer: renderer
-                                )
+                                    label: "\(variant.rawValue) \(variant.width)x\(variant.height)"
+                                ) { tempURL in
+                                    try await renderer.encodeVideo(
+                                        scene: scene,
+                                        variant: variant,
+                                        outputURL: tempURL,
+                                        shouldContinue: { renderGate.withLock { $0.canContinue } }
+                                    )
+                                }
+                                if url == nil {
+                                    await MainActor.run {
+                                        self?.recordPendingVideoRetry(
+                                            artworkID: artworkID,
+                                            variantID: variantID,
+                                            variant: variant,
+                                            scene: scene
+                                        )
+                                    }
+                                }
                                 completion(url)
                             }
                         }
                     )
                 }
 
-                guard !attachments.isEmpty else { return }
+                guard !attachments.isEmpty else {
+                    self.prepareTask = nil
+                    self.activeArtworkID = nil
+                    self.needsPrepareRetry = true
+                    return
+                }
+                self.prepareTask = nil
+                self.needsPrepareRetry = false
                 self.activeAttachments = attachments
                 let styleTag = mode == .visualizer ? " style=\(style.rawValue)" : ""
                 EnsembleLogger.info(
@@ -243,10 +449,31 @@ final class LockScreenAnimatedArtworkController {
                 )
                 didUpdate()
             } catch {
-                guard !Task.isCancelled else { return }
+                if self.activeArtworkID == artworkID {
+                    self.prepareTask = nil
+                    self.activeArtworkID = nil
+                    self.needsPrepareRetry = true
+                }
+                guard !(error is CancellationError) else { return }
                 EnsembleLogger.error("[LockScreenArtwork] Preparation failed artworkID=\(artworkID): \(error)")
             }
         }
+    }
+
+    @MainActor
+    private func recordPendingVideoRetry(
+        artworkID: String,
+        variantID: String,
+        variant: LockScreenAnimatedArtworkVariant,
+        scene: LockScreenAnimatedArtworkRenderer.PreparedScene
+    ) {
+        guard activeArtworkID == artworkID else { return }
+        pendingVideoRetries[variantID] = PendingVideoRetry(
+            artworkID: artworkID,
+            variantID: variantID,
+            variant: variant,
+            scene: scene
+        )
     }
 
     private static func makeArtworkID(
@@ -266,28 +493,45 @@ final class LockScreenAnimatedArtworkController {
             .joined()
     }
 }
+#endif
 
-private actor LockScreenAnimatedArtworkCache {
+actor LockScreenAnimatedArtworkCache {
     private static let maxCacheBytes = 150 * 1024 * 1024
+    private static let versionMarkerName = ".style-version"
     private let directory: URL
+    private let styleVersion: String
+    private let canStartRender: @Sendable () async -> Bool
     private var inFlight: [String: Task<URL?, Never>] = [:]
+    private var didVerifyStyleVersion = false
 
-    init() {
-        directory = URL.cachesDirectory.appending(path: "LockScreenAnimatedArtwork", directoryHint: .isDirectory)
+    init(
+        directory: URL = URL.cachesDirectory.appending(path: "LockScreenAnimatedArtwork", directoryHint: .isDirectory),
+        styleVersion: String,
+        canStartRender: @escaping @Sendable () async -> Bool = { true }
+    ) {
+        self.directory = directory
+        self.styleVersion = styleVersion
+        self.canStartRender = canStartRender
+    }
+
+    func cancelInFlightEncodes() {
+        for task in inFlight.values { task.cancel() }
     }
 
     func clearAll() {
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
+        didVerifyStyleVersion = false
         try? FileManager.default.removeItem(at: directory)
     }
 
     func videoURL(
         artworkID: String,
-        variant: LockScreenAnimatedArtworkVariant,
-        scene: LockScreenAnimatedArtworkRenderer.PreparedScene,
-        renderer: LockScreenAnimatedArtworkRenderer
+        label: String,
+        encode: @escaping @Sendable (URL) async throws -> (duration: Duration, bytes: Int)
     ) async -> URL? {
+        purgeStaleStyleFilesIfNeeded()
+
         let cachedURL = directory.appending(path: "\(artworkID).mp4")
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: cachedURL.path) {
@@ -307,23 +551,29 @@ private actor LockScreenAnimatedArtworkCache {
             return nil
         }
 
+        guard await canStartRender() else {
+            EnsembleLogger.info("[LockScreenArtwork] Deferred encode artworkID=\(artworkID) (not foreground-active)")
+            return nil
+        }
+
         if let existing = inFlight[artworkID] {
             return await existing.value
         }
 
+        let directory = self.directory
         let tempURL = directory.appending(path: "\(artworkID)-\(UUID().uuidString).tmp.mp4")
         let task = Task<URL?, Never> {
             do {
-                let result = try await renderer.encodeVideo(scene: scene, variant: variant, outputURL: tempURL)
+                let result = try await encode(tempURL)
+                try Task.checkCancellation()
                 try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
                 if fileManager.fileExists(atPath: cachedURL.path) {
                     try? fileManager.removeItem(at: cachedURL)
                 }
                 try fileManager.moveItem(at: tempURL, to: cachedURL)
                 EnsembleLogger.info(
-                    "[LockScreenArtwork] Encoded \(variant.rawValue) \(variant.width)x\(variant.height) artworkID=\(artworkID) in \(result.duration) bytes=\(result.bytes)"
+                    "[LockScreenArtwork] Encoded \(label) artworkID=\(artworkID) in \(result.duration) bytes=\(result.bytes)"
                 )
-                trimIfNeeded()
                 return cachedURL
             } catch {
                 try? fileManager.removeItem(at: tempURL)
@@ -336,7 +586,39 @@ private actor LockScreenAnimatedArtworkCache {
         inFlight[artworkID] = task
         let result = await task.value
         inFlight[artworkID] = nil
+        if result != nil {
+            writeStyleVersionMarker()
+            trimIfNeeded()
+        }
         return result
+    }
+
+    private func purgeStaleStyleFilesIfNeeded() {
+        guard !didVerifyStyleVersion else { return }
+        didVerifyStyleVersion = true
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: directory.path) else { return }
+        let markerURL = directory.appending(path: Self.versionMarkerName)
+        let storedVersion = try? String(contentsOf: markerURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard storedVersion != styleVersion else { return }
+        if let urls = try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) {
+            for url in urls where url.pathExtension == "mp4" {
+                try? fileManager.removeItem(at: url)
+            }
+        }
+        writeStyleVersionMarker()
+    }
+
+    private func writeStyleVersionMarker() {
+        let fileManager = FileManager.default
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let markerURL = directory.appending(path: Self.versionMarkerName)
+        try? styleVersion.write(to: markerURL, atomically: true, encoding: .utf8)
     }
 
     private func trimIfNeeded() {
@@ -373,4 +655,3 @@ private actor LockScreenAnimatedArtworkCache {
         }
     }
 }
-#endif

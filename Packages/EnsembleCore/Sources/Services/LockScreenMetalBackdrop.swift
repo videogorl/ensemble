@@ -1,15 +1,24 @@
 #if os(iOS)
 import CoreImage
+import EnsembleSupport
 import Foundation
 import Metal
 import simd
 
 final class LockScreenMetalBackdrop: @unchecked Sendable {
+    enum MetalError: Error {
+        case commandBufferCreationFailed
+        case encoderCreationFailed
+        case commandBufferFailed(status: MTLCommandBufferStatus, underlying: Error?)
+        case outputImageCreationFailed
+        case sessionFailed
+    }
+
     private static let colorMeshSegments = 48
     private static let colorMeshVertexCount = colorMeshSegments * colorMeshSegments * 6
 
     private let device: MTLDevice
-    private let commandQueue: MTLCommandQueue
+    let commandQueue: MTLCommandQueue
     private let colorMeshPipeline: MTLRenderPipelineState
     private let visualizerFieldPipeline: MTLRenderPipelineState
     private let visualizerPresentPipeline: MTLRenderPipelineState
@@ -67,6 +76,8 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
         private let backdrop: LockScreenMetalBackdrop
         private let texture: MTLTexture
         private let palette: [ArtworkPalette.RGB]
+        private var failed = false
+        private var didLogFailure = false
 
         init?(
             backdrop: LockScreenMetalBackdrop,
@@ -88,29 +99,49 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             self.palette = palette
         }
 
-        func renderFrame(progress: Float) -> CIImage? {
+        func renderFrame(progress: Float) throws -> CIImage {
+            guard !failed else { throw MetalError.sessionFailed }
             let phase = Double(progress)
             let points = NowPlayingColorMesh.points(atPhase: phase)
             let colors = NowPlayingColorMesh.colors(from: palette, atPhase: phase).map {
                 SIMD4<Float>(Float($0.red), Float($0.green), Float($0.blue), 1)
             }
-            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else { return nil }
+            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "colorMesh failed to create command buffer")
+                throw MetalError.commandBufferCreationFailed
+            }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = texture
             pass.colorAttachments[0].loadAction = .dontCare
             pass.colorAttachments[0].storeAction = .store
-            if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) {
-                encoder.setRenderPipelineState(backdrop.colorMeshPipeline)
-                points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
-                colors.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
-                encoder.drawPrimitives(
-                    type: .triangle, vertexStart: 0, vertexCount: LockScreenMetalBackdrop.colorMeshVertexCount
-                )
-                encoder.endEncoding()
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "colorMesh failed to create render encoder")
+                throw MetalError.encoderCreationFailed
             }
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
-            return CIImage(mtlTexture: texture, options: [.colorSpace: backdrop.colorSpace])?.oriented(.downMirrored)
+            encoder.setRenderPipelineState(backdrop.colorMeshPipeline)
+            points.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 0) }
+            colors.withUnsafeBytes { encoder.setVertexBytes($0.baseAddress!, length: $0.count, index: 1) }
+            encoder.drawPrimitives(
+                type: .triangle, vertexStart: 0, vertexCount: LockScreenMetalBackdrop.colorMeshVertexCount
+            )
+            encoder.endEncoding()
+            do {
+                try backdrop.commitAndVerify(commandBuffer, operation: "colorMesh", didLogFailure: &didLogFailure)
+            } catch {
+                failed = true
+                throw error
+            }
+            guard
+                let image = CIImage(mtlTexture: texture, options: [.colorSpace: backdrop.colorSpace])?
+                    .oriented(.downMirrored)
+            else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "colorMesh failed to wrap output texture")
+                throw MetalError.outputImageCreationFailed
+            }
+            return image
         }
     }
 
@@ -127,6 +158,9 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
         private let fps: Float
 
         private var currentField = 0
+        private var isPrepared = false
+        private var failed = false
+        private var didLogFailure = false
         private var uniforms = VisualizerMetalShader.Uniforms()
         private var waveform = [Float](repeating: 0, count: LiveAudioAnalyzer.waveformLength)
         private var bars = [Float](repeating: 0, count: VisualizerMetalShader.barCount)
@@ -188,46 +222,68 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
                 uniforms.colorMid = palette.mid
                 uniforms.colorHigh = palette.high
             }
-            clearField()
         }
 
-        func warmUp(frames: Int) {
-            let start = max(0, frameCount - frames)
-            for frame in start..<frameCount {
-                step(frame: frame, present: false)
+        func prepare(warmUpFrames: Int) throws {
+            guard !failed else { throw MetalError.sessionFailed }
+            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "visualizerPrepare failed to create command buffer")
+                throw MetalError.commandBufferCreationFailed
             }
-        }
-
-        func renderFrame(frame: Int) -> CIImage? {
-            step(frame: frame, present: true)
-            guard
-                let base = CIImage(mtlTexture: outputTexture, options: [.colorSpace: backdrop.colorSpace])?
-                    .oriented(.downMirrored)
-            else { return nil }
-            let scaleX = outputSize.width / CGFloat(fieldWidth)
-            let scaleY = outputSize.height / CGFloat(fieldHeight)
-            return base.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
-        }
-
-        private func clearField() {
-            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else { return }
             for texture in fieldTextures {
                 let clear = MTLRenderPassDescriptor()
                 clear.colorAttachments[0].texture = texture
                 clear.colorAttachments[0].loadAction = .clear
                 clear.colorAttachments[0].storeAction = .store
                 clear.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-                commandBuffer.makeRenderCommandEncoder(descriptor: clear)?.endEncoding()
+                guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: clear) else {
+                    failed = true
+                    backdrop.logFailureOnce(&didLogFailure, message: "visualizerClear failed to create render encoder")
+                    throw MetalError.encoderCreationFailed
+                }
+                encoder.endEncoding()
             }
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
+            if warmUpFrames > 0 {
+                let start = max(0, frameCount - warmUpFrames)
+                for frame in start..<frameCount {
+                    try encodeFieldPass(into: commandBuffer, frame: frame)
+                }
+            }
+            do {
+                try backdrop.commitAndVerify(
+                    commandBuffer, operation: "visualizerPrepare", didLogFailure: &didLogFailure
+                )
+            } catch {
+                failed = true
+                throw error
+            }
+            isPrepared = true
         }
 
-        private func step(frame: Int, present: Bool) {
+        func renderFrame(frame: Int) throws -> CIImage {
+            guard !failed else { throw MetalError.sessionFailed }
+            if !isPrepared {
+                try prepare(warmUpFrames: 0)
+            }
+            try step(frame: frame, present: true)
+            guard
+                let base = CIImage(mtlTexture: outputTexture, options: [.colorSpace: backdrop.colorSpace])?
+                    .oriented(.downMirrored)
+            else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "visualizerStep failed to wrap output texture")
+                throw MetalError.outputImageCreationFailed
+            }
+            let scaleX = outputSize.width / CGFloat(fieldWidth)
+            let scaleY = outputSize.height / CGFloat(fieldHeight)
+            return base.transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+        }
+
+        private func encodeFieldPass(into commandBuffer: MTLCommandBuffer, frame: Int) throws {
             let progress = Float(frame % frameCount) / Float(frameCount)
             updateSyntheticAudio(progress: progress)
 
-            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else { return }
             let previous = fieldTextures[currentField]
             let next = fieldTextures[1 - currentField]
 
@@ -235,38 +291,62 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
             fieldPass.colorAttachments[0].texture = next
             fieldPass.colorAttachments[0].loadAction = .dontCare
             fieldPass.colorAttachments[0].storeAction = .store
-            if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: fieldPass) {
-                encoder.setRenderPipelineState(backdrop.visualizerFieldPipeline)
-                encoder.setFragmentBytes(
-                    &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
-                waveform.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
-                bars.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
-                peaks.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
-                encoder.setFragmentTexture(previous, index: 0)
-                encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                encoder.endEncoding()
+            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: fieldPass) else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "visualizerField failed to create render encoder")
+                throw MetalError.encoderCreationFailed
             }
+            encoder.setRenderPipelineState(backdrop.visualizerFieldPipeline)
+            encoder.setFragmentBytes(
+                &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
+            waveform.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
+            bars.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
+            peaks.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
+            encoder.setFragmentTexture(previous, index: 0)
+            encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
             currentField = 1 - currentField
+        }
+
+        private func step(frame: Int, present: Bool) throws {
+            guard let commandBuffer = backdrop.commandQueue.makeCommandBuffer() else {
+                failed = true
+                backdrop.logFailureOnce(&didLogFailure, message: "visualizerStep failed to create command buffer")
+                throw MetalError.commandBufferCreationFailed
+            }
+            try encodeFieldPass(into: commandBuffer, frame: frame)
 
             if present {
+                let next = fieldTextures[currentField]
                 let presentPass = MTLRenderPassDescriptor()
                 presentPass.colorAttachments[0].texture = outputTexture
                 presentPass.colorAttachments[0].loadAction = .dontCare
                 presentPass.colorAttachments[0].storeAction = .store
-                if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: presentPass) {
-                    encoder.setRenderPipelineState(backdrop.visualizerPresentPipeline)
-                    encoder.setFragmentBytes(
-                        &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
-                    encoder.setFragmentTexture(next, index: 0)
-                    encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                    encoder.endEncoding()
+                guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: presentPass) else {
+                    failed = true
+                    backdrop.logFailureOnce(
+                        &didLogFailure, message: "visualizerPresent failed to create render encoder"
+                    )
+                    throw MetalError.encoderCreationFailed
                 }
+                encoder.setRenderPipelineState(backdrop.visualizerPresentPipeline)
+                encoder.setFragmentBytes(
+                    &uniforms, length: MemoryLayout<VisualizerMetalShader.Uniforms>.stride, index: 0)
+                encoder.setFragmentTexture(next, index: 0)
+                encoder.setFragmentSamplerState(backdrop.sampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                encoder.endEncoding()
             }
 
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
+            do {
+                try backdrop.commitAndVerify(
+                    commandBuffer, operation: "visualizerStep", didLogFailure: &didLogFailure
+                )
+            } catch {
+                failed = true
+                throw error
+            }
         }
 
         private func updateSyntheticAudio(progress: Float) {
@@ -315,6 +395,33 @@ final class LockScreenMetalBackdrop: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func commitAndVerify(
+        _ commandBuffer: MTLCommandBuffer,
+        operation: String,
+        didLogFailure: inout Bool
+    ) throws {
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.status == .completed else {
+            let error = MetalError.commandBufferFailed(
+                status: commandBuffer.status,
+                underlying: commandBuffer.error
+            )
+            logFailureOnce(
+                &didLogFailure,
+                message:
+                    "\(operation) failed status=\(commandBuffer.status.rawValue) error=\(String(describing: commandBuffer.error))"
+            )
+            throw error
+        }
+    }
+
+    private func logFailureOnce(_ didLogFailure: inout Bool, message: String) {
+        guard !didLogFailure else { return }
+        didLogFailure = true
+        EnsembleLogger.error("[LockScreenArtwork] Metal \(message)")
     }
 
     func makeColorMeshSession(

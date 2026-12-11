@@ -267,6 +267,13 @@ extension PlaybackService {
     /// Stops the live visualizer feed while the app is backgrounded.
     public func setVisualizerBackgrounded(_ backgrounded: Bool) {
         liveBands.setBackgrounded(backgrounded)
+        #if os(iOS)
+        if backgrounded {
+            nowPlayingBridge.animatedArtworkController?.handleAppEnteredBackground()
+        } else {
+            nowPlayingBridge.animatedArtworkController?.handleAppBecameActive()
+        }
+        #endif
     }
 
     public func setVisualizationConsumer(_ consumer: VisualizationConsumer, id: UUID, isVisible: Bool) {
