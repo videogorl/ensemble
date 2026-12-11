@@ -426,6 +426,7 @@ public final class SettingsManager {
     private static let enabledTabsKey = "enabledTabs"
     private static let nowPlayingSecondaryLayoutKey = "nowPlayingSecondaryLayout"
     private static let nowPlayingBackdropModeKey = "nowPlayingBackdropMode"
+    private static let lockScreenAnimatedArtworkEnabledKey = "lockScreenAnimatedArtworkEnabled"
     private static let trackSwipeLayoutKey = "trackSwipeLayout"
     private static let songsTableColumnsKey = "songsTableColumns"
     private static let demoModeKey = "demoModeEnabled"
@@ -475,6 +476,11 @@ public final class SettingsManager {
     public var nowPlayingBackdropMode: NowPlayingBackdropMode {
         get { settings.nowPlayingBackdropMode }
         set { settings.nowPlayingBackdropMode = newValue }
+    }
+
+    public var lockScreenAnimatedArtworkEnabled: Bool {
+        get { settings.lockScreenAnimatedArtworkEnabled }
+        set { settings.lockScreenAnimatedArtworkEnabled = newValue }
     }
 
     public var visualizerEnabled: Bool {
@@ -721,6 +727,7 @@ public struct AppSettings: Equatable, Sendable {
     public var enabledTabs: [TabItem]
     public var nowPlayingSecondaryLayout: NowPlayingSecondaryLayout
     public var nowPlayingBackdropMode: NowPlayingBackdropMode
+    public var lockScreenAnimatedArtworkEnabled: Bool
     public var trackSwipeLayout: TrackSwipeLayout
     public var songsTableColumns: [SongsTableColumn]
     public var allowInsecureConnectionsPolicy: AllowInsecureConnectionsPolicy
@@ -762,6 +769,7 @@ extension SettingsManager {
             enabledTabs: decoded(enabledTabsKey, fallback: [TabItem.home, .songs, .artists, .playlists]),
             nowPlayingSecondaryLayout: decoded(nowPlayingSecondaryLayoutKey, fallback: NowPlayingSecondaryLayout.default),
             nowPlayingBackdropMode: .storedValue(defaults.string(forKey: nowPlayingBackdropModeKey)),
+            lockScreenAnimatedArtworkEnabled: defaults.bool(forKey: lockScreenAnimatedArtworkEnabledKey),
             trackSwipeLayout: trackSwipeLayout,
             songsTableColumns: columns.isEmpty ? SongsTableColumn.defaultVisibleColumns : columns,
             allowInsecureConnectionsPolicy: defaults.string(forKey: AllowInsecureConnectionsPolicy.defaultsKey)
@@ -794,6 +802,7 @@ extension SettingsManager {
         store(\.enabledTabs, enabledTabsKey)
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
         set(\.nowPlayingBackdropMode, nowPlayingBackdropModeKey) { $0.rawValue }
+        set(\.lockScreenAnimatedArtworkEnabled, lockScreenAnimatedArtworkEnabledKey) { $0 }
         store(\.trackSwipeLayout, trackSwipeLayoutKey)
         store(\.songsTableColumns, songsTableColumnsKey)
         store(\.insightsLayout, insightsLayoutKey)

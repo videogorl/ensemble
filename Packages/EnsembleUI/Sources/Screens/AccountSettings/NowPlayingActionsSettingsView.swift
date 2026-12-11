@@ -1,4 +1,7 @@
 import EnsembleCore
+#if os(iOS)
+import MediaPlayer
+#endif
 import SwiftUI
 
 public struct NowPlayingActionsSettingsView: View {
@@ -11,6 +14,10 @@ public struct NowPlayingActionsSettingsView: View {
         SettingsScreen(title: "Now Playing") {
             #if !os(tvOS)
             backdropSettings
+            #endif
+
+            #if os(iOS)
+            lockScreenArtworkSettings
             #endif
 
             SettingsSection(
@@ -80,6 +87,25 @@ public struct NowPlayingActionsSettingsView: View {
             return "Gently pans across the artist’s photo when available."
         case .visualizer:
             return "Fills Now Playing with the selected visualizer on supported music sources."
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    @ViewBuilder
+    private var lockScreenArtworkSettings: some View {
+        if #available(iOS 26.0, *), !MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.isEmpty {
+            @Bindable var settings = settingsManager
+            SettingsSection(
+                "Lock Screen",
+                footer:
+                    "Generates a looping animated tile wall on demand for supported libraries and caches it locally. Pauses automatically in Low Power Mode."
+            ) {
+                SettingsRow {
+                    Toggle("Animated Lock Screen Artwork", isOn: $settings.lockScreenAnimatedArtworkEnabled)
+                        .accessibilityIdentifier("settings.nowPlaying.lockScreenAnimatedArtwork")
+                }
+            }
         }
     }
     #endif

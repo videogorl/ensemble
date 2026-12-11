@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AppAccentColor: String, CaseIterable, Identifiable {
+public enum AppAccentColor: String, CaseIterable, Identifiable, Sendable {
     case purple
     case blue
     case pink
