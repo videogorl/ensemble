@@ -1589,7 +1589,9 @@ private struct MacSidebarSymbol: View {
             let symbol = NSImage(systemSymbolName: systemName, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(paletteColors: [NSColor(foreground)]))
         {
-            Image(nsImage: symbol).renderingMode(.original)
+            Image(nsImage: symbol)
+                .renderingMode(.original)
+                .scaleEffect(1.25)
         } else {
             Image(systemName: systemName)
         }
