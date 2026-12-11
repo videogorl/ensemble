@@ -68,6 +68,9 @@ public struct NowPlayingBackdrop: View {
             }
         }
         .if(extendsIntoSafeArea) { $0.ignoresSafeArea() }
+        #if !os(tvOS)
+        .nowPlayingAccentScope()
+        #endif
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

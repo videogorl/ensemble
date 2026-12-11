@@ -14,7 +14,6 @@ struct NowPlayingBar: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @GestureState private var isPullingDrawer = false
@@ -153,6 +152,7 @@ struct NowPlayingBar: View {
                 .frame(width: m.barButton, height: m.barButton)
                 .contentShape(Circle())
                 .barGlass(Circle(), fill: isActive ? EnsembleDesign.Color.accent : nil)
+                .nowPlayingAccentScope()
         }
         .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
@@ -217,23 +217,23 @@ struct NowPlayingBar: View {
         )
     }
 
-    private var inactiveCapsuleForeground: Color {
-        hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
-    }
-
     @ViewBuilder
     private func secondaryActionButton(_ action: NowPlayingSecondaryAction) -> some View {
         if action == .airPlay {
             NowPlayingAirPlayBarButton()
+                .nowPlayingAccentScope()
         } else {
             Button {
                 perform(action)
             } label: {
-                Image(systemName: icon(for: action))
-                    .font(.system(size: m.barGlyph, weight: .semibold))
-                    .foregroundStyle(isActive(action) ? EnsembleDesign.Color.accent : inactiveCapsuleForeground)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
+                NowPlayingSecondaryBarGlyph(
+                    symbol: icon(for: action),
+                    size: m.barGlyph,
+                    isActive: isActive(action)
+                )
+                .nowPlayingAccentScope()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
             .nowPlayingBarButtonStyle()
             .accessibilityLabel(
@@ -367,6 +367,35 @@ private struct NowPlayingAirPlayBarButton: View {
     }
 }
 
+private struct NowPlayingSecondaryBarGlyph: View {
+    let symbol: String
+    let size: CGFloat
+    let isActive: Bool
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+
+    var body: some View {
+        let inactive = hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(isActive ? EnsembleDesign.Color.accent : inactive)
+    }
+}
+
+private struct NowPlayingOverflowGlyph: View {
+    let size: CGFloat
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+
+    var body: some View {
+        Image(systemName: EnsembleDesign.Icon.more)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(
+                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct NowPlayingOverflowMenu: View {
     let viewModel: NowPlayingViewModel
     let foldedActions: [NowPlayingSecondaryAction]
@@ -381,7 +410,6 @@ private struct NowPlayingOverflowMenu: View {
     @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
 
     private var playbackProjection: NowPlayingPlaybackProjection { viewModel.playbackProjection }
     private var ratingProjection: NowPlayingRatingProjection { viewModel.ratingProjection }
@@ -389,10 +417,9 @@ private struct NowPlayingOverflowMenu: View {
     var body: some View {
         #if os(iOS)
         menu
-            .accentColor(nil)
-            .environment(\.nowPlayingAccentColor, nil)
             .overlay {
-                glyph
+                NowPlayingOverflowGlyph(size: glyphSize)
+                    .nowPlayingAccentScope()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -445,23 +472,14 @@ private struct NowPlayingOverflowMenu: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             #else
-            glyph
+            NowPlayingOverflowGlyph(size: glyphSize)
+                .nowPlayingAccentScope()
             #endif
         }
         .menuOrder(.fixed)
         .nowPlayingBarButtonStyle()
         .accessibilityLabel("More Actions")
         .accessibilityIdentifier("nowPlaying.secondary.overflow")
-    }
-
-    private var glyph: some View {
-        Image(systemName: EnsembleDesign.Icon.more)
-            .font(.system(size: glyphSize, weight: .semibold))
-            .foregroundStyle(
-                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
     }
 
     private func isAvailable(_ action: NowPlayingSecondaryAction) -> Bool {

@@ -11,23 +11,51 @@ final class NowPlayingVisualizerColorSink {
     }
 }
 
+@MainActor
+@Observable
+final class NowPlayingAccentState {
+    var color = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
+    var hasAccent = false
+    var duration: TimeInterval = 0
+
+    func update(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
+        if self.color != color { self.color = color }
+        if self.hasAccent != hasAccent { self.hasAccent = hasAccent }
+        if self.duration != duration { self.duration = duration }
+    }
+}
+
 extension EnvironmentValues {
     @Entry var nowPlayingUsesBackdropPicker = false
     @Entry var nowPlayingUsesVisualizerBackdrop = false
     @Entry var nowPlayingHasAccent = false
     @Entry var nowPlayingAccentColor: Color? = nil
+    @Entry var nowPlayingAccentState: NowPlayingAccentState? = nil
     @Entry var nowPlayingVisualizerColorSink: NowPlayingVisualizerColorSink? = nil
 }
 
+extension View {
+    func nowPlayingAccentScope() -> some View {
+        modifier(NowPlayingAccentScope())
+    }
+}
+
 struct NowPlayingAccent: ViewModifier {
+    private struct Target: Equatable {
+        let color: ArtworkPalette.RGB
+        let hasAccent: Bool
+        let duration: TimeInterval
+        let usesVisualizer: Bool
+        let increasedContrast: Bool
+    }
+
     let artwork: NowPlayingArtworkProjection
     var playback: NowPlayingPlaybackProjection?
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var retainedPalette: ArtworkPalette?
-    @State private var visualizerColor: ArtworkPalette.RGB?
+    @State private var accentState = NowPlayingAccentState()
     @State private var visualizerColorSink = NowPlayingVisualizerColorSink()
     private static let visualizerAccentDuration: TimeInterval = 1.0
 
@@ -40,11 +68,10 @@ struct NowPlayingAccent: ViewModifier {
         let swatches: [ArtworkPalette.RGB] =
             if usesVisualizer {
                 [
-                    visualizerColor
-                        ?? VisualizerMetalRenderer.dominantColor(
-                            style: settings.visualizerStyle,
-                            accent: settings.accentColor.color
-                        )
+                    VisualizerMetalRenderer.dominantColor(
+                        style: settings.visualizerStyle,
+                        accent: settings.accentColor.color
+                    )
                 ]
             } else {
                 palette?.colors ?? []
@@ -58,28 +85,66 @@ struct NowPlayingAccent: ViewModifier {
             ? Self.visualizerAccentDuration
             : (mode == .artist
                 ? BlurredArtworkBackground.imageChangeDuration : NowPlayingBackdrop.colorCrossfadeDuration)
+        let target = Target(
+            color: accent,
+            hasAccent: hasAccent,
+            duration: duration,
+            usesVisualizer: usesVisualizer,
+            increasedContrast: increasedContrast
+        )
 
         content
-            .animation(reduceMotion ? nil : .easeInOut(duration: duration)) {
-                $0.modifier(NowPlayingAccentColor(red: accent.red, green: accent.green, blue: accent.blue))
-            }
             .environment(\.nowPlayingUsesBackdropPicker, playback != nil)
             .environment(\.nowPlayingUsesVisualizerBackdrop, usesVisualizer)
-            .environment(\.nowPlayingHasAccent, hasAccent)
+            .environment(\.nowPlayingAccentState, accentState)
             .environment(\.nowPlayingVisualizerColorSink, usesVisualizer ? visualizerColorSink : nil)
             .environment(\.colorScheme, usesVisualizer ? .dark : colorScheme)
-            .onChange(of: usesVisualizer, initial: true) { _, isActive in
-                visualizerColorSink.onColor = { color in
-                    if visualizerColor != color { visualizerColor = color }
+            .onChange(of: target, initial: true) { _, next in
+                accentState.update(color: next.color, hasAccent: next.hasAccent, duration: next.duration)
+                if next.usesVisualizer {
+                    let sinkFallback = NowPlayingAccentContrast.resolve(
+                        [], dark: true, increasedContrast: next.increasedContrast
+                    )
+                    visualizerColorSink.onColor = { color in
+                        let resolved = NowPlayingAccentContrast.resolve(
+                            [color], dark: true, increasedContrast: next.increasedContrast
+                        )
+                        accentState.update(
+                            color: resolved,
+                            hasAccent: resolved != sinkFallback,
+                            duration: Self.visualizerAccentDuration
+                        )
+                    }
+                } else {
+                    visualizerColorSink.onColor = nil
                 }
-                if !isActive { visualizerColor = nil }
-            }
-            .onChange(of: settings.visualizerStyle) {
-                visualizerColor = nil
             }
             .onChange(of: palette, initial: true) { _, palette in
                 retainedPalette = palette
             }
+    }
+}
+
+private struct NowPlayingAccentScope: ViewModifier {
+    @Environment(\.nowPlayingAccentState) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let state {
+            content
+                .animation(reduceMotion ? nil : .easeInOut(duration: state.duration)) {
+                    $0.modifier(
+                        NowPlayingAccentColor(
+                            red: state.color.red,
+                            green: state.color.green,
+                            blue: state.color.blue
+                        )
+                    )
+                }
+                .environment(\.nowPlayingHasAccent, state.hasAccent)
+        } else {
+            content
+        }
     }
 }
 

@@ -8,7 +8,6 @@ struct NowPlayingContent: View {
     let dismissAction: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(DependencyContainer.self) private var dependencies
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
 
     var body: some View {
         GeometryReader { geometry in
@@ -44,28 +43,19 @@ struct NowPlayingContent: View {
     @ViewBuilder
     private var dismissPill: some View {
         #if os(iOS)
-        Capsule()
-            .fill(
-                hasAccent
-                    ? EnsembleDesign.Color.accent.opacity(0.40)
-                    : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity)
-            )
-            .frame(
-                width: EnsembleScaffold.NowPlaying.dismissPillWidth,
-                height: EnsembleScaffold.NowPlaying.dismissPillHeight
-            )
-            .frame(maxWidth: .infinity, minHeight: NowPlayingMetrics.grabberHitHeight)
-            .contentShape(Rectangle())
-            .modifier(NowPlayingDismissDrag(tap: close))
-            .accessibilityLabel("Close Now Playing")
+        NowPlayingDismissPill(close: close)
+            .nowPlayingAccentScope()
             .nowPlayingPresentationControls()
         #endif
     }
 
     private var closeButton: some View {
-        let button = Button(action: close) { closeIcon }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.cancelAction)
+        let button = Button(action: close) {
+            NowPlayingCloseIcon()
+                .nowPlayingAccentScope()
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
 
         return Group {
             #if os(iOS)
@@ -89,21 +79,49 @@ struct NowPlayingContent: View {
         .padding(8)
     }
 
-    private var closeIcon: some View {
-        Image(systemName: EnsembleDesign.Icon.closeCircle)
-            .font(.system(size: EnsembleDesign.Spacing.xl))
-            .foregroundStyle(
-                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.secondaryText
-            )
-            .frame(minWidth: 44, minHeight: 44)
-    }
-
     private func close() {
         if let dismissAction {
             dismissAction()
         } else {
             dismiss()
         }
+    }
+}
+
+#if os(iOS)
+private struct NowPlayingDismissPill: View {
+    let close: () -> Void
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+
+    var body: some View {
+        Capsule()
+            .fill(
+                hasAccent
+                    ? EnsembleDesign.Color.accent.opacity(0.40)
+                    : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity)
+            )
+            .frame(
+                width: EnsembleScaffold.NowPlaying.dismissPillWidth,
+                height: EnsembleScaffold.NowPlaying.dismissPillHeight
+            )
+            .frame(maxWidth: .infinity, minHeight: NowPlayingMetrics.grabberHitHeight)
+            .contentShape(Rectangle())
+            .modifier(NowPlayingDismissDrag(tap: close))
+            .accessibilityLabel("Close Now Playing")
+    }
+}
+#endif
+
+private struct NowPlayingCloseIcon: View {
+    @Environment(\.nowPlayingHasAccent) private var hasAccent
+
+    var body: some View {
+        Image(systemName: EnsembleDesign.Icon.closeCircle)
+            .font(.system(size: EnsembleDesign.Spacing.xl))
+            .foregroundStyle(
+                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.secondaryText
+            )
+            .frame(minWidth: 44, minHeight: 44)
     }
 }
 #endif
