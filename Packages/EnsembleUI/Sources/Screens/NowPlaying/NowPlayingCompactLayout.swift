@@ -49,26 +49,31 @@ struct NowPlayingCompactLayout: View {
         )
 
         return ZStack(alignment: .top) {
-            if let drawer {
-                let width = drawerWidth(drawer, column: metrics.column, paneWidth: paneWidth)
-                NowPlayingDetailPanel(
-                    viewModel: viewModel,
-                    drawer: drawer,
-                    isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
-                    queueContentInset: max(0, (width - metrics.column) / 2)
-                )
-                .environment(\.nowPlayingDismissDrawer, dismissDrawer)
-                .frame(width: width, height: drawerHeight, alignment: .top)
-                .offset(y: reduceMotion ? 0 : (1 - detailProgress) * drawerHeight)
-                .opacity(detailProgress)
-                .transition(reduceMotion ? .opacity : .offset(y: drawerHeight).combined(with: .opacity))
-                .allowsHitTesting(drawerIsOpen)
-                .accessibilityHidden(!drawerIsOpen)
-                .frame(height: drawerHeight)
-                .clipped()
-                .offset(y: headerHeight)
-                .nowPlayingPresentationControls()
+            ZStack(alignment: .top) {
+                if let drawer {
+                    let width = drawerWidth(drawer, column: metrics.column, paneWidth: paneWidth)
+                    NowPlayingDetailPanel(
+                        viewModel: viewModel,
+                        drawer: drawer,
+                        isLowPowerMode: dependencies.powerStateMonitor.isLowPowerMode,
+                        queueContentInset: max(0, (width - metrics.column) / 2)
+                    )
+                    .environment(\.nowPlayingDismissDrawer, dismissDrawer)
+                    .environment(\.nowPlayingDrawerClipsBottomExternally, true)
+                    .frame(width: width, height: drawerHeight, alignment: .top)
+                    .offset(y: reduceMotion ? 0 : (1 - detailProgress) * drawerHeight)
+                    .opacity(detailProgress)
+                    .transition(reduceMotion ? .opacity : .offset(y: drawerHeight).combined(with: .opacity))
+                    .allowsHitTesting(drawerIsOpen)
+                    .accessibilityHidden(!drawerIsOpen)
+                }
             }
+            .frame(width: paneWidth, height: drawerHeight, alignment: .top)
+            .clipped()
+            .nowPlayingDrawerBottomFade()
+            .offset(y: headerHeight)
+            .nowPlayingPresentationControls()
+            .allowsHitTesting(drawer != nil && drawerIsOpen)
 
             ControlsCard(
                 viewModel: viewModel,

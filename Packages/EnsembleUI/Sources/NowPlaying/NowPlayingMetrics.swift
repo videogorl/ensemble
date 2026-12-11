@@ -160,14 +160,25 @@ extension View {
     @ViewBuilder
     func nowPlayingSoftScrollEdges() -> some View {
         #if os(iOS) || os(macOS)
-        if #available(iOS 26.0, macOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .all)
-                .nowPlayingDrawerScrollFade()
-        } else {
-            nowPlayingDrawerScrollFade()
-        }
+        modifier(NowPlayingSoftScrollEdgesModifier())
         #else
         self
         #endif
     }
 }
+
+#if os(iOS) || os(macOS)
+private struct NowPlayingSoftScrollEdgesModifier: ViewModifier {
+    @Environment(\.nowPlayingDrawerClipsBottomExternally) private var clipsBottomExternally
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .scrollEdgeEffectStyle(.soft, for: clipsBottomExternally ? .top : .all)
+                .nowPlayingDrawerScrollFade()
+        } else {
+            content.nowPlayingDrawerScrollFade()
+        }
+    }
+}
+#endif

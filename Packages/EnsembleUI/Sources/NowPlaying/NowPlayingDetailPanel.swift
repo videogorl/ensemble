@@ -26,15 +26,39 @@ public struct NowPlayingDetailPanel: View {
 }
 
 #if !os(tvOS)
+extension EnvironmentValues {
+    @Entry var nowPlayingDrawerClipsBottomExternally = false
+}
+
 extension View {
     func nowPlayingDrawerScrollFade() -> some View {
+        modifier(NowPlayingDrawerScrollFadeModifier())
+    }
+
+    func nowPlayingDrawerBottomFade() -> some View {
         mask {
+            VStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
+            }
+        }
+    }
+}
+
+private struct NowPlayingDrawerScrollFadeModifier: ViewModifier {
+    @Environment(\.nowPlayingDrawerClipsBottomExternally) private var clipsBottomExternally
+
+    func body(content: Content) -> some View {
+        content.mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                     .frame(height: 10)
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
+                if !clipsBottomExternally {
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 24)
+                }
             }
         }
     }
