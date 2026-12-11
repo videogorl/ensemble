@@ -37,24 +37,26 @@ struct ControlsCard: View, Animatable {
         self.artworkProjection = viewModel.artworkProjection
     }
 
+    private var hidesHeroArtwork: Bool {
+        artistPhoto != nil || usesVisualizerBackdrop
+    }
+
     var body: some View {
         let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
         let progress = min(max(drawerProgress, 0), 1)
         let artworkProgress = min(progress / 0.8, 1)
+        let fadesInPlace = reduceMotion || hidesHeroArtwork
+        let compactSize = NowPlayingMetrics.compactArtwork
+        let heroSize = fadesInPlace ? m.artwork : m.artwork + (compactSize - m.artwork) * artworkProgress
+        let heroX = direction * (m.column - m.artwork) / 2 * (fadesInPlace ? 1 : 1 - artworkProgress)
+        let heroY = m.artworkTop * (fadesInPlace ? 1 : 1 - artworkProgress)
         ZStack(alignment: .topLeading) {
-            if reduceMotion {
-                heroArtwork(size: m.artwork, compactness: 0, x: direction * (m.column - m.artwork) / 2)
-                    .offset(y: m.artworkTop)
-                    .opacity(1 - artworkProgress)
-                heroArtwork(size: NowPlayingMetrics.compactArtwork, compactness: 1)
+            heroArtwork(size: heroSize, compactness: fadesInPlace ? 0 : artworkProgress, x: heroX)
+                .offset(y: heroY)
+                .opacity(fadesInPlace ? 1 - artworkProgress : 1)
+            if fadesInPlace && artworkProgress > 0 {
+                heroArtwork(size: compactSize, compactness: 1)
                     .opacity(artworkProgress)
-            } else {
-                let compactSize = NowPlayingMetrics.compactArtwork
-                let size = m.artwork + (compactSize - m.artwork) * artworkProgress
-                let artworkX = direction * (m.column - m.artwork) / 2 * (1 - artworkProgress)
-
-                heroArtwork(size: size, compactness: artworkProgress, x: artworkX)
-                    .offset(y: m.artworkTop * (1 - artworkProgress))
             }
             heroTitle
                 .offset(y: m.artworkAreaHeight)
@@ -84,7 +86,7 @@ struct ControlsCard: View, Animatable {
         let isPaused = playbackProjection.playbackState == .paused
         let pauseScale: CGFloat = !reduceMotion && isPaused ? 0.86 : 1
         let scale = pauseScale + (1 - pauseScale) * compactness
-        let hidesHeroArtwork = artistPhoto != nil || usesVisualizerBackdrop
+        let hidesHeroArtwork = self.hidesHeroArtwork
         let playPauseAnimation: Animation =
             reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
         return Color.clear
