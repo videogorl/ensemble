@@ -5,6 +5,10 @@ import AVFoundation
 /// Supported on iOS 16+ / macOS 13+ devices with A13+ chip (Neural Engine required).
 /// No hardcoded chip list needed -- if the AudioComponent exists on the device, it's supported.
 public enum InstrumentalModeCapability {
+    public static func prewarm() {
+        Task.detached(priority: .userInitiated) { _ = isSupported }
+    }
+
     public static let isSupported: Bool = {
         // Vocal isolation stays off on tvOS even where the component exists.
         #if os(tvOS)

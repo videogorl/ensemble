@@ -4,6 +4,39 @@ import EnsembleAPI
 
 @MainActor
 final class ServerHealthCheckerClassificationTests: XCTestCase {
+    func testForcedHealthPublishesKnownEndpointWhileDiscoveryIsBlocked() async {
+        let discoveryStarted = expectation(description: "resource discovery started")
+        let healthy = expectation(description: "known endpoint ready")
+        let release = DispatchSemaphore(value: 0)
+        let fixture = AccountConnectionFixture { request in
+            if request.url?.host == "plex.tv" {
+                discoveryStarted.fulfill()
+                guard release.wait(timeout: .now() + 5) == .success else { throw URLError(.timedOut) }
+                return [] as [[String: Any]]
+            }
+            return AccountConnectionFixture.sectionsResponse(request)
+        }
+        defer { fixture.close() }
+        let manager = AccountManager(keychain: TestKeychain(), urlSession: fixture.session)
+        manager.addPlexAccount(
+            PlexAccountConfig(
+                id: "a", authToken: "auth",
+                servers: [
+                    PlexServerConfig(
+                        id: "s", name: "Server", url: "https://known.invalid", token: "token", libraries: [])
+                ]))
+        let checker = ServerHealthChecker(accountManager: manager)
+        let check = Task {
+            let state = await checker.checkServer(accountId: "a", serverId: "s", forceRefresh: true)
+            XCTAssertTrue(state.isAvailable)
+            healthy.fulfill()
+        }
+        await fulfillment(of: [discoveryStarted, healthy], timeout: 2)
+        release.signal()
+        await check.value
+        XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, 1)
+    }
+
     func testFailedConnectionsPreserveUsefulAvailabilityReasons() async {
         let cases: [(name: String, local: Bool, relay: Bool, error: URLError.Code, reason: ServerConnectionFailureReason)] = [
             ("tls", false, false, .secureConnectionFailed, .tlsPolicyBlocked),

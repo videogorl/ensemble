@@ -429,11 +429,13 @@ final class ConnectionFailoverManagerTests: XCTestCase {
     func testFallsToRemoteWhenLocalFails() async throws {
         // Local endpoint fails; remote succeeds. Verifies correct selection
         // when the best-class endpoint is unavailable.
-        let network = HostStatusNetwork(
+        let network = DelayedHostNetwork(
             statusCodesByHost: [
                 "local.example": 500,
-                "remote.example": 200
-            ]
+                "remote.example": 200,
+                "relay.example": 200,
+            ],
+            delaysByHost: ["local.example": 20_000_000, "relay.example": 150_000_000]
         )
         let manager = ConnectionFailoverManager(timeout: 2.0) { request in
             try await network.perform(request)
@@ -442,7 +444,8 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         let result = await manager.findBestConnection(
             endpoints: [
                 PlexEndpointDescriptor(url: "https://local.example", local: true, relay: false),
-                PlexEndpointDescriptor(url: "https://remote.example", local: false, relay: false)
+                PlexEndpointDescriptor(url: "https://remote.example", local: false, relay: false),
+                PlexEndpointDescriptor(url: "https://relay.example", local: false, relay: true)
             ],
             token: "token",
             selectionPolicy: .plexSpecBalanced,
@@ -450,6 +453,23 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         )
 
         XCTAssertEqual(result.selected?.url, "https://remote.example")
+        let relayHits = await network.hitCount(for: "relay.example")
+        XCTAssertEqual(relayHits, 0)
+    }
+
+    func testStalledPreferredProbeIsHedgedWithoutRecordingCancellation() async {
+        let network = DelayedHostNetwork(
+            statusCodesByHost: ["slow.example": 200, "fast.example": 200],
+            delaysByHost: ["slow.example": 2_000_000_000]
+        )
+        let manager = ConnectionFailoverManager(timeout: 3) { try await network.perform($0) }
+        let preferred = PlexEndpointDescriptor(url: "https://slow.example", local: false, relay: false)
+        await manager.recordConnectionSuccess(endpoint: preferred)
+        let selected = await manager.findFastestConnection(
+            urls: [preferred.url, "https://fast.example"], token: "token")
+        let health = await manager.getConnectionHealth(url: preferred.url)
+        XCTAssertEqual(selected, "https://fast.example")
+        XCTAssertEqual(health?.totalAttempts, 1)
     }
 
     func testConcurrentMatchingSelectionsShareProbeWork() async throws {

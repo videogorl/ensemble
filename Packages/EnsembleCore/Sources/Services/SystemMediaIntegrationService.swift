@@ -348,6 +348,9 @@ public final class SystemMediaIntegrationService {
     private let spotlightIndex: SystemSpotlightIndexing
     private weak var foregroundWorkScheduler: ForegroundWorkScheduling?
     private var catalogSubscription: StreamSubscription?
+    private weak var libraryChanges: LibraryChanges?
+    private var indexedRevision: UInt64?
+    private var indexedHiddenMedia: HiddenMediaSnapshot?
     /// How the playlist screen presents playlists; Spotlight indexes the same rows, and each completed catalog
     /// refresh publishes it for the Siri extension together with the index it was computed for.
     var playlistPresentationPublisher: SiriPlaylistPresentationPublisher?
@@ -435,6 +438,7 @@ public final class SystemMediaIntegrationService {
 
     /// Rebuilds the Spotlight index and Siri's media context when the shown catalog changes.
     private func observeCatalogChanges(_ libraryChanges: LibraryChanges?) {
+        self.libraryChanges = libraryChanges
         catalogSubscription = libraryChanges?.events([.catalogChanged]).observe(self) { service, _ in
             Task {
                 await service.mediaUserContextManager.updateMediaUserContext()
@@ -508,10 +512,20 @@ public final class SystemMediaIntegrationService {
 
             let previousIndex = await siriMediaIndexStore.loadIndexUnbounded()
             try RefreshExecution.checkCancellation()
-            guard let refreshedIndex = await siriMediaIndexStore.rebuildIndex(previousIndex: previousIndex) else {
-                return false
+            let revision = libraryChanges?.playlistCandidateRevision
+            let hiddenMedia = HiddenMediaStore.shared.snapshot
+            let refreshedIndex: SiriMediaIndex
+            if let revision, revision == indexedRevision, hiddenMedia == indexedHiddenMedia, let previousIndex {
+                refreshedIndex = previousIndex
+            } else {
+                guard let rebuilt = await siriMediaIndexStore.rebuildIndex(previousIndex: previousIndex) else {
+                    return false
+                }
+                try RefreshExecution.checkCancellation()
+                refreshedIndex = rebuilt
+                indexedRevision = revision
+                indexedHiddenMedia = hiddenMedia
             }
-            try RefreshExecution.checkCancellation()
             await playlistPresentationPublisher?.publish(for: refreshedIndex)
             // Siri's playlist vocabulary is what the playlist screen shows (one owner; Spotlight's pass no longer
             // overwrites it with a different set), so a hidden source's playlists are never registered.

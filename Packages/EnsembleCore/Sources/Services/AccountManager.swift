@@ -676,6 +676,7 @@ public final class AccountManager {
         cancelPendingAccountLoad()
         credentialLoadState = .loaded
         let resolvedAccount = applyingSyncedLibraryFlags(to: preservingExistingConfiguration(in: account))
+        guard !plexAccounts.contains(resolvedAccount) else { return }
         plexAccounts = plexAccounts.filter { $0.id != resolvedAccount.id } + [resolvedAccount]
         saveAccounts()
     }
@@ -700,7 +701,9 @@ public final class AccountManager {
 
     public func updatePlexAccount(_ account: PlexAccountConfig) {
         let resolvedAccount = applyingSyncedLibraryFlags(to: account)
-        if let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }) {
+        if let index = plexAccounts.firstIndex(where: { $0.id == resolvedAccount.id }),
+            plexAccounts[index] != resolvedAccount
+        {
             plexAccounts[index] = resolvedAccount
             saveAccounts()
         }
@@ -1075,8 +1078,8 @@ public final class AccountManager {
     public func makeAPIClient(accountId: String, serverId: String) -> PlexAPIClient? {
         connectionPolicyDidChange()
         let key = "\(accountId):\(serverId)"
-        guard let connection = connectionConfiguration(accountId: accountId, serverId: serverId) else { return nil }
         if let cached = apiClientCache[key] { return cached.client }
+        guard let connection = connectionConfiguration(accountId: accountId, serverId: serverId) else { return nil }
         let instanceID = UUID()
         let client = PlexAPIClient(
             connection: connection,
@@ -1150,9 +1153,15 @@ public final class AccountManager {
                 advanceClientRevision(key: key)
             }
         }
+        let policyChanged = previousPolicy != AllowInsecureConnectionsPolicy.storedPreference()
         for accountId in Set(resourceRefreshTasks.keys).union(resourceRefreshDates.keys) {
-            guard let account = plexAccounts.first(where: { $0.id == accountId }),
-                  previousAccounts.first(where: { $0.id == accountId })?.authToken == account.authToken else {
+            guard !policyChanged, let account = plexAccounts.first(where: { $0.id == accountId }),
+                let previous = previousAccounts.first(where: { $0.id == accountId }),
+                previous.authToken == account.authToken,
+                account.servers.allSatisfy({ server in
+                    previous.servers.first { $0.id == server.id }?.token == server.token
+                })
+            else {
                 resourceRefreshTasks.removeValue(forKey: accountId)?.task.cancel()
                 resourceRefreshDates.removeValue(forKey: accountId)
                 continue
@@ -1211,18 +1220,31 @@ public final class AccountManager {
         }
         do {
             let devices = try await refresh.task.value
+            connectionPolicyDidChange()
             guard !Task.isCancelled, apiClientCache["\(accountId):\(serverId)"]?.client === client,
                   apiClientCache["\(accountId):\(serverId)"]?.revision == revision,
                   resourceRefreshTasks[accountId] == nil || resourceRefreshTasks[accountId]?.id == refresh.id,
-                  let latest = plexAccounts.first(where: { $0.id == accountId }), latest.authToken == refresh.authToken,
-                  let server = latest.servers.first(where: { $0.id == serverId }),
+                let accountIndex = plexAccounts.firstIndex(where: { $0.id == accountId }),
+                plexAccounts[accountIndex].authToken == refresh.authToken,
+                let server = plexAccounts[accountIndex].servers.first(where: { $0.id == serverId }),
                   let device = devices.first(where: { $0.clientIdentifier == serverId }), !device.connections.isEmpty else { return false }
             let connections = device.connections.map {
                 PlexConnectionConfig(uri: $0.uri, local: $0.local, relay: $0.relay, address: $0.address, port: $0.port, protocol: $0.protocol)
             }
+            guard
+                connections.allSatisfy({ connection in
+                    guard let url = URL(string: connection.uri), url.host?.isEmpty == false,
+                        let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http"
+                    else { return false }
+                    return (connection.protocol?.lowercased() ?? scheme) == scheme
+                }), Set(connections.map(\.endpointDescriptor)) != Set(server.connections.map(\.endpointDescriptor))
+            else { return false }
             let refreshed = server.replacing(url: device.bestConnection?.uri ?? server.url, connections: connections)
-            updatePlexAccount(latest.replacing(servers: latest.servers.map { $0.id == serverId ? refreshed : $0 }))
-            return true
+            let latest = plexAccounts[accountIndex]
+            plexAccounts[accountIndex] = latest.replacing(
+                servers: latest.servers.map { $0.id == serverId ? refreshed : $0 })
+            saveAccountsFromSync()
+            return apiClientCache["\(accountId):\(serverId)"]?.revision != revision
         } catch {
             EnsembleLogger.debug("Plex resources refresh failed: \(PlexErrorClassification.classify(error))")
             return false
@@ -1255,6 +1277,7 @@ public final class AccountManager {
         allowInsecure: AllowInsecureConnectionsPolicy
     ) -> [PlexConnectionConfig] {
         let filtered = connections.filter { connection in
+            if networkMonitor?.reachabilityContext == .remoteNetwork && connection.local { return false }
             let isSecure = connection.protocol == "https" || connection.uri.lowercased().hasPrefix("https://")
             guard !isSecure else { return true }
             switch allowInsecure {

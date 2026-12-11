@@ -188,8 +188,18 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
         coordinator.installSyncProviderForTesting(provider)
 
+        let recent = MusicSourceIdentifier(type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "2")
+        _ = try await libraryRepository.upsertMusicSource(
+            compositeKey: recent.compositeKey, type: "plex", accountId: recent.accountId,
+            serverId: recent.serverId, libraryId: recent.libraryId, displayName: "Recent", accountName: "tester"
+        )
+        try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: recent.compositeKey)
+        let recentProvider = RecordingSyncProvider(sourceIdentifier: recent)
+        coordinator.installSyncProviderForTesting(recentProvider)
         await coordinator.performStartupSync()
 
+        XCTAssertEqual(recentProvider.incrementalLibrarySyncCount, 1)
+        XCTAssertEqual(recentProvider.fullLibrarySyncCount, 0)
         XCTAssertEqual(provider.fullLibrarySyncCount, 1)
         XCTAssertEqual(provider.incrementalLibrarySyncCount, 0)
         XCTAssertNotNil(coordinator.lastStartupSyncCompletion)

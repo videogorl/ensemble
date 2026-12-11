@@ -1,3 +1,4 @@
+import EnsembleSupport
 import Foundation
 
 /// Manages connection testing and automatic failover between multiple server connections
@@ -111,6 +112,16 @@ public actor ConnectionFailoverManager {
         return result
     }
 
+    @MainActor
+    private static func waitForProbeDeadline(_ delay: Duration, clock: any Clock<Duration>) async {
+        let timer = Debouncer(delay: delay, clock: clock)
+        let (deadline, signal) = AsyncStream.makeStream(of: Void.self)
+        timer.schedule { signal.finish() }
+        defer { timer.cancel() }
+        var iterator = deadline.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
     private func performFindBestConnection(
         endpoints: [PlexEndpointDescriptor],
         token: String,
@@ -145,7 +156,7 @@ public actor ConnectionFailoverManager {
             selectionPolicy: selectionPolicy,
             allowInsecure: allowInsecure
         )
-        var candidates = ordering.candidates
+        let candidates = ordering.candidates
 
         // Compute adaptive timeout based on network context
         let adaptiveTimeout = probeTimeout(for: networkContext)
@@ -154,115 +165,77 @@ public actor ConnectionFailoverManager {
             "🌐 ConnectionFailover: Selection start endpoints=\(endpoints.count) reachable=\(reachableEndpoints.count) active=\(activeCandidates.count) candidates=\(candidates.count) context=\(networkContext.logDescription) timeoutMs=\(Int(adaptiveTimeout * 1000)) skippedInsecure=\(ordering.skippedInsecureCount)"
         )
 
-        if let preferred = preferredRecentHealthyEndpoint(from: candidates) {
-            EnsembleLogger.debug("⚡️ ConnectionFailover: Trying preferred recent endpoint \(probeLogDescription(for: preferred))")
-
-            // Use a tighter timeout for the preferred endpoint — it recently worked,
-            // so if it doesn't respond quickly, something changed and we should fall
-            // through to parallel probing rather than waiting the full timeout.
-            let preferredTimeout = preferred.local ? min(1.5, adaptiveTimeout) : min(3.0, adaptiveTimeout)
-            let probe = await probeConnection(endpoint: preferred, token: token, probeTimeout: preferredTimeout)
-            if probe.success {
-                EnsembleLogger.debug("⚡️ ConnectionFailover: Reused preferred endpoint \(probeLogDescription(for: preferred))")
-                let result = ConnectionSelectionResult(
-                    selected: preferred,
-                    probes: [probe],
-                    reusedPreferredPath: true,
-                    skippedInsecureCount: ordering.skippedInsecureCount
-                )
-                logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)
-                return result
-            }
-
-            candidates.removeAll { $0.url == preferred.url }
-            EnsembleLogger.debug("⚡️ ConnectionFailover: Preferred endpoint failed, probing remaining candidates")
+        enum Event {
+            case probe(ConnectionProbeResult)
+            case headStartExpired
+            case graceExpired
         }
 
-        guard !candidates.isEmpty else {
-            let result = ConnectionSelectionResult(
-                selected: nil,
-                probes: [],
-                reusedPreferredPath: false,
-                skippedInsecureCount: ordering.skippedInsecureCount
-            )
-            logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)
-            return result
-        }
-
-        // Determine the best possible endpoint class among candidates so we know
-        // when an early exit is safe (no remaining probe could beat the current best).
-        let bestPossibleClass = candidates.map(\.endpointClass).min() ?? .relay
-
-        // Use Optional to distinguish real probe results from the grace-period
-        // deadline sentinel (nil). When a working endpoint is found but higher-priority
-        // probes are still pending, we inject a deadline task that fires after 0.25s.
-        // If nothing better arrives by then, we cancel remaining probes and return.
-        let gracePeriodNs: UInt64 = 250_000_000  // 0.25s
-
-        let (selected, probes) = await withTaskGroup(of: ConnectionProbeResult?.self) { group -> (PlexEndpointDescriptor?, [ConnectionProbeResult]) in
-            for endpoint in candidates {
-                // Local endpoints respond in <100ms when reachable; use a shorter
-                // timeout so unreachable LAN/IPv6 addresses fail fast.
-                let localTimeout = endpoint.local ? min(1.5, adaptiveTimeout) : adaptiveTimeout
-                group.addTask {
-                    await self.probeConnection(endpoint: endpoint, token: token, probeTimeout: localTimeout)
-                }
-            }
-
+        let preferred = preferredRecentHealthyEndpoint(from: candidates)
+        let (selected, probes) = await withTaskGroup(of: Event.self) {
+            group -> (PlexEndpointDescriptor?, [ConnectionProbeResult]) in
+            var remaining = Set(candidates)
+            var deferred: [PlexEndpointDescriptor] = []
             var collected: [ConnectionProbeResult] = []
-            var bestSoFar: ConnectionProbeResult?
-            var graceTaskAdded = false
+            var best: ConnectionProbeResult?
+            var graceStarted = false
 
-            for await optionalProbe in group {
-                // nil = grace period deadline expired
-                guard let probe = optionalProbe else {
-                    if let bestSoFar {
-                        EnsembleLogger.debug(
-                            "⚡️ ConnectionFailover: Grace period expired — using class-\(bestSoFar.endpoint.endpointClass.rawValue) endpoint, cancelling remaining probe(s)"
-                        )
-                        group.cancelAll()
-                        break
-                    }
-                    continue
-                }
-
-                collected.append(probe)
-
-                if probe.success {
-                    // Keep the best successful probe (lowest class, then fastest)
-                    if let current = bestSoFar {
-                        if probe.endpoint.endpointClass < current.endpoint.endpointClass
-                            || (probe.endpoint.endpointClass == current.endpoint.endpointClass
-                                && probe.duration < current.duration) {
-                            bestSoFar = probe
-                        }
-                    } else {
-                        bestSoFar = probe
-                    }
-
-                    // Early exit: we already have the highest-priority class possible,
-                    // so no remaining probe can beat it. Cancel the rest immediately.
-                    if bestSoFar?.endpoint.endpointClass == bestPossibleClass {
-                        EnsembleLogger.debug(
-                            "⚡️ ConnectionFailover: Early exit — best-class endpoint found (\(bestPossibleClass.rawValue)), cancelling \(candidates.count - collected.count) remaining probe(s)"
-                        )
-                        group.cancelAll()
-                        break
-                    }
-
-                    // Inject a deadline task so we don't wait indefinitely for
-                    // higher-priority probes that may be timing out on unreachable hosts.
-                    if !graceTaskAdded {
-                        graceTaskAdded = true
-                        group.addTask {
-                            try? await Task.sleep(nanoseconds: gracePeriodNs)
-                            return nil  // Sentinel: grace period expired
-                        }
-                    }
+            func start(_ endpoint: PlexEndpointDescriptor) {
+                let limit = endpoint.local ? min(1.5, adaptiveTimeout) : adaptiveTimeout
+                group.addTask {
+                    .probe(await self.probeConnection(endpoint: endpoint, token: token, probeTimeout: limit))
                 }
             }
 
-            return (bestSoFar?.endpoint, collected)
+            if let preferred {
+                start(preferred)
+                deferred = candidates.filter { $0 != preferred }
+                if !deferred.isEmpty {
+                    group.addTask {
+                        await Self.waitForProbeDeadline(.milliseconds(200), clock: ContinuousClock())
+                        return .headStartExpired
+                    }
+                }
+            } else {
+                for endpoint in candidates { start(endpoint) }
+            }
+
+            defer { group.cancelAll() }
+            while let event = await group.next() {
+                switch event {
+                case .graceExpired:
+                    return (best?.endpoint, collected)
+                case .headStartExpired:
+                    break
+                case .probe(let probe):
+                    remaining.remove(probe.endpoint)
+                    if probe.failureCategory != .cancelled { collected.append(probe) }
+                    if probe.success {
+                        if let current = best {
+                            let rank = (probe.endpoint.endpointClass, probe.duration)
+                            if rank < (current.endpoint.endpointClass, current.duration) { best = probe }
+                        } else {
+                            best = probe
+                        }
+                    }
+                    if let best {
+                        guard remaining.contains(where: { $0.endpointClass < best.endpoint.endpointClass }) else {
+                            return (best.endpoint, collected)
+                        }
+                        if !graceStarted {
+                            graceStarted = true
+                            group.addTask {
+                                await Self.waitForProbeDeadline(.milliseconds(250), clock: ContinuousClock())
+                                return .graceExpired
+                            }
+                        }
+                    }
+                }
+                if remaining.isEmpty { break }
+                for endpoint in deferred { start(endpoint) }
+                deferred.removeAll()
+            }
+            return (best?.endpoint, collected)
         }
 
         guard let selected else {
@@ -284,7 +257,7 @@ public actor ConnectionFailoverManager {
         let result = ConnectionSelectionResult(
             selected: selected,
             probes: probes,
-            reusedPreferredPath: false,
+            reusedPreferredPath: selected == preferred,
             skippedInsecureCount: ordering.skippedInsecureCount
         )
         logSelectionCompleted(result, startedAt: selectionStart, originalCount: endpoints.count, networkContext: networkContext)

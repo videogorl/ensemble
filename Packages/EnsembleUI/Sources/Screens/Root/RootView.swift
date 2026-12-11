@@ -210,7 +210,7 @@ public struct RootView: View {
             #if os(macOS)
             await deps.accountManager.loadAccountsAsync()
             #else
-            deps.accountManager.loadAccounts()
+            if deps.accountManager.credentialLoadState != .loaded { deps.accountManager.loadAccounts() }
             #endif
             #if DEBUG
             await applyAutomationSignInIfNeeded()
