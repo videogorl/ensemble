@@ -177,6 +177,35 @@ private final class QueueMoreItemsCell: UITableViewCell {
     }
 }
 
+private final class QueueSectionHeaderView: UITableViewHeaderFooterView {
+    private let titleLabel = UILabel()
+
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        backgroundConfiguration = .clear()
+        contentView.backgroundColor = .clear
+
+        titleLabel.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .bold)
+        titleLabel.textColor = .secondaryLabel
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(titleLabel)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String) {
+        titleLabel.text = title
+    }
+}
+
 // MARK: - Queue Table View
 
 public struct QueueTableView: UIViewRepresentable {
@@ -236,6 +265,7 @@ public struct QueueTableView: UIViewRepresentable {
         tableView.dropDelegate = context.coordinator
         tableView.register(QueueItemCell.self, forCellReuseIdentifier: "QueueItemCell")
         tableView.register(QueueMoreItemsCell.self, forCellReuseIdentifier: "QueueMoreItemsCell")
+        tableView.register(QueueSectionHeaderView.self, forHeaderFooterViewReuseIdentifier: "QueueSectionHeaderView")
         tableView.separatorStyle = .singleLine
         tableView.separatorColor = TrackListLayoutMetrics.nativeSeparatorColor
         tableView.backgroundColor = .clear
@@ -256,10 +286,16 @@ public struct QueueTableView: UIViewRepresentable {
     
     public func updateUIView(_ tableView: UITableView, context: Context) {
         let margins = NSDirectionalEdgeInsets(top: 0, leading: rowContentInset, bottom: 0, trailing: rowContentInset)
-        if tableView.directionalLayoutMargins.leading != rowContentInset {
+        if context.coordinator.appliedRowContentInset != rowContentInset
+            || tableView.directionalLayoutMargins != margins
+        {
+            context.coordinator.appliedRowContentInset = rowContentInset
             tableView.directionalLayoutMargins = margins
             tableView.separatorInset = UIEdgeInsets(top: 0, left: rowContentInset, bottom: 0, right: rowContentInset)
             for cell in tableView.visibleCells { cell.contentView.directionalLayoutMargins = margins }
+            for section in 0..<tableView.numberOfSections {
+                tableView.headerView(forSection: section)?.contentView.directionalLayoutMargins = margins
+            }
         }
         // Rows are queue items, so duplicates of one track stay distinct. Added,
         // removed or moved rows reload the table.
@@ -348,6 +384,7 @@ public struct QueueTableView: UIViewRepresentable {
 
         var sections: [QueueSection] = []
         weak var tableView: UITableView?
+        var appliedRowContentInset: CGFloat?
         private let reorderFeedback = UISelectionFeedbackGenerator()
         private var lastReorderFeedbackIndexPath: IndexPath?
         private var artworkRecoveryObserver: StreamSubscription?
@@ -527,26 +564,12 @@ public struct QueueTableView: UIViewRepresentable {
             guard let sectionData = self.section(at: section), !sectionData.items.isEmpty,
                 let title = sectionData.type.headerTitle
             else { return nil }
-            
-            let headerView = UIView()
-            headerView.backgroundColor = .clear // Transparent to show blurred background
-            
-            let label = UILabel()
-            label.text = title
-            label.font = .systemFont(ofSize: TrackListLayoutMetrics.nativeSecondaryFontSize, weight: .bold)
-            label.textColor = .secondaryLabel
-            label.translatesAutoresizingMaskIntoConstraints = false
-            
-            headerView.addSubview(label)
-            
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(
-                    equalTo: headerView.leadingAnchor, constant: tableView.directionalLayoutMargins.leading),
-                label.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                label.trailingAnchor.constraint(
-                    equalTo: headerView.trailingAnchor, constant: -tableView.directionalLayoutMargins.trailing),
-            ])
-            
+
+            let headerView =
+                tableView.dequeueReusableHeaderFooterView(withIdentifier: "QueueSectionHeaderView")
+                as! QueueSectionHeaderView
+            headerView.contentView.directionalLayoutMargins = tableView.directionalLayoutMargins
+            headerView.configure(title: title)
             return headerView
         }
         
@@ -680,7 +703,8 @@ public struct QueueTableView: UIViewRepresentable {
                 let content = previewContent(for: id, in: tableView)
             else { return nil }
             let parameters = UIPreviewParameters()
-            parameters.visiblePath = UIBezierPath(roundedRect: previewBounds(for: content), cornerRadius: 14)
+            let cornerRadius = min(14, max(6, content.directionalLayoutMargins.leading))
+            parameters.visiblePath = UIBezierPath(roundedRect: previewBounds(for: content), cornerRadius: cornerRadius)
             parameters.backgroundColor = .systemBackground
             return UITargetedPreview(view: content, parameters: parameters)
         }
@@ -700,13 +724,17 @@ public struct QueueTableView: UIViewRepresentable {
         private func opaquePreview(for content: UIView, title: String) -> UIViewController? {
             let bounds = previewBounds(for: content)
             guard !bounds.isEmpty else { return nil }
+            let horizontalPadding = max(
+                0, TrackListLayoutMetrics.rowHorizontalPadding - content.directionalLayoutMargins.leading
+            )
+            let size = CGSize(width: bounds.width + horizontalPadding * 2, height: bounds.height)
             let format = UIGraphicsImageRendererFormat()
             format.opaque = true
-            let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { context in
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
                 let graphics = context.cgContext
                 graphics.setFillColor(UIColor.systemBackground.resolvedColor(with: content.traitCollection).cgColor)
-                graphics.fill(CGRect(origin: .zero, size: bounds.size))
-                graphics.translateBy(x: -bounds.minX, y: -bounds.minY)
+                graphics.fill(CGRect(origin: .zero, size: size))
+                graphics.translateBy(x: horizontalPadding - bounds.minX, y: -bounds.minY)
                 content.layer.render(in: graphics)
             }
             let imageView = UIImageView(image: image)
@@ -714,7 +742,7 @@ public struct QueueTableView: UIViewRepresentable {
             imageView.accessibilityLabel = title
             let controller = UIViewController()
             controller.view = imageView
-            controller.preferredContentSize = bounds.size
+            controller.preferredContentSize = size
             return controller
         }
 

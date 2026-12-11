@@ -159,6 +159,17 @@ struct NowPlayingCover: View {
         return false
     }
 
+    private var showsMorph: Bool {
+        switch phase {
+        case .waiting:
+            return false
+        case .visible:
+            return true
+        case .closing:
+            return reduceMotion || transitionFrames == nil || artworkHandoff.morphOwnsMiniPlayer
+        }
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let safeOrigin = geometry.frame(in: .global).origin
@@ -177,7 +188,7 @@ struct NowPlayingCover: View {
                 .coordinateSpace(name: NowPlayingCoverSpace.presentation)
                 .modifier(
                     NowPlayingCoverMorph(
-                        progress: progress, source: source, viewport: viewport, phaseStarted: phase != .waiting,
+                        progress: progress, source: source, viewport: viewport, showsMorph: showsMorph,
                         isVisible: isVisible, viewModel: viewModel,
                         dragOffset: reduceMotion ? 0 : dragOffset, releaseOffset: releaseOffset)
                 )
@@ -253,8 +264,8 @@ struct NowPlayingCover: View {
         guard isRequested, !isVisible else { return }
         if phase == .waiting {
             transitionFrames = artworkHandoff.openingFrames ?? artworkHandoff.miniFrames
-            artworkHandoff.morphOwnsMiniPlayer = !reduceMotion && transitionFrames != nil
         }
+        artworkHandoff.morphOwnsMiniPlayer = !reduceMotion && transitionFrames != nil
         let opening = Phase.visible(UUID())
         let travel = transitionSource(origin: origin, viewport: viewport).map { $0.surface.minY - viewport.minY }
         let destination = travel.map { $0 / max(1, $0 - releaseOffset) } ?? 1
@@ -272,7 +283,7 @@ private struct NowPlayingCoverMorph: ViewModifier {
     var progress: CGFloat
     @AnimatableIgnored let source: NowPlayingHeroFrames?
     @AnimatableIgnored let viewport: CGRect
-    @AnimatableIgnored let phaseStarted: Bool
+    @AnimatableIgnored let showsMorph: Bool
     @AnimatableIgnored let isVisible: Bool
     @AnimatableIgnored let viewModel: NowPlayingViewModel
     var dragOffset: CGFloat
@@ -327,7 +338,7 @@ private struct NowPlayingCoverMorph: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
-            .animation(nil) { $0.opacity(phaseStarted ? 1 : 0) }
+            .animation(nil) { $0.opacity(showsMorph ? 1 : 0) }
             .offset(y: dragOffset)
             .background { Color.black.opacity(scrim).ignoresSafeArea().allowsHitTesting(false) }
     }

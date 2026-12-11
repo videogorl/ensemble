@@ -53,6 +53,17 @@ public struct NowPlayingActionsSettingsView: View {
                 }
                 .accessibilityIdentifier("settings.nowPlaying.backdrop")
             }
+
+            if settings.nowPlayingBackdropMode == .visualizer {
+                SettingsRow {
+                    Picker("Visualizer Style", selection: $settings.visualizerStyle) {
+                        ForEach(VisualizerStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.nowPlaying.visualizerStyle")
+                }
+            }
         }
     }
 

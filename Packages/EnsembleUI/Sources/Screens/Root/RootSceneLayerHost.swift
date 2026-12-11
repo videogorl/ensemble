@@ -129,12 +129,21 @@ struct RootSceneLayerHost<Content: View>: View {
                     .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
                 }
                 .onChange(of: isNowPlayingPresented, initial: true) {
-                    if isNowPlayingPresented && !coverPresented && !isClosingCover { setCoverPresented(true) }
+                    if isNowPlayingPresented {
+                        if coverPresented {
+                            isClosingCover = false
+                        } else if !isClosingCover {
+                            setCoverPresented(true)
+                        }
+                    }
                 }
                 .background {
-                    if isClosingCover && coverPresented {
+                    if isClosingCover && coverPresented && !isNowPlayingPresented {
                         TimelineView(.animation) { frame in
-                            Color.clear.onChange(of: frame.date) { setCoverPresented(false) }
+                            Color.clear.onChange(of: frame.date) {
+                                guard isClosingCover && !isNowPlayingPresented else { return }
+                                setCoverPresented(false)
+                            }
                         }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -240,7 +249,11 @@ struct RootSceneLayerHost<Content: View>: View {
         guard !isNowPlayingPresented else { return }
         isClosingCover = true
         if artworkHandoff.morphOwnsMiniPlayer {
-            artworkHandoff.morphOwnsMiniPlayer = false
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                artworkHandoff.morphOwnsMiniPlayer = false
+            }
         } else {
             setCoverPresented(false)
         }
