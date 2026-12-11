@@ -576,7 +576,7 @@ public struct SidebarView: View {
                     sidebarLibraryRow("Genres", systemImage: EnsembleDesign.Icon.genreEmpty, tab: .genres)
                     sidebarLibraryRow("Favorites", systemImage: EnsembleDesign.Icon.favoriteFilled, tab: .favorites)
                     sidebarLibraryRow("Stats", systemImage: EnsembleDesign.Icon.stats, tab: .stats)
-                    Label("Hidden", systemImage: "eye.slash")
+                    sidebarSymbolLabel(Text("Hidden"), systemImage: "eye.slash")
                         .sidebarRowSelection(.hidden, selected: selection)
                         .sidebarAccessibilityAction { selectSidebar(.hidden) }
                 }
@@ -678,7 +678,7 @@ public struct SidebarView: View {
     }
 
     private func sidebarLibraryRow(_ title: String, systemImage: String, tab: TabItem) -> some View {
-        Label(title, systemImage: systemImage)
+        sidebarSymbolLabel(Text(title), systemImage: systemImage)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(
                 tab == .search
@@ -690,6 +690,18 @@ public struct SidebarView: View {
                 selectSidebar(.library(tab))
             }
             .sidebarRowSelection(.library(tab), selected: selection)
+    }
+
+    private func sidebarSymbolLabel(_ title: Text, systemImage: String) -> some View {
+        Label {
+            title
+        } icon: {
+            #if os(macOS)
+            MacSidebarSymbol(systemName: systemImage)
+            #else
+            Image(systemName: systemImage)
+            #endif
+        }
     }
 
     /// Collapsible sidebar section using native Section(isExpanded:).
@@ -1564,6 +1576,26 @@ private extension View {
 }
 
 #if os(macOS)
+private extension EnvironmentValues {
+    @Entry var macSidebarSelectionForeground: Color? = nil
+}
+
+private struct MacSidebarSymbol: View {
+    let systemName: String
+    @Environment(\.macSidebarSelectionForeground) private var foreground
+
+    var body: some View {
+        if let foreground,
+            let symbol = NSImage(systemSymbolName: systemName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [NSColor(foreground)]))
+        {
+            Image(nsImage: symbol).renderingMode(.original)
+        } else {
+            Image(systemName: systemName)
+        }
+    }
+}
+
 private struct MacSidebarSelection: ViewModifier {
     let isSelected: Bool
     @Environment(DependencyContainer.self) private var dependencies
@@ -1578,10 +1610,12 @@ private struct MacSidebarSelection: ViewModifier {
 
     func body(content: Content) -> some View {
         let fill = fill
+        let foreground = fill.map(labelColor(on:))
         let margin = EnsembleDesign.Spacing.sm
         let verticalPadding = EnsembleDesign.Spacing.xs
         content
-            .foregroundStyle(fill.map { AnyShapeStyle(labelColor(on: $0)) } ?? AnyShapeStyle(.foreground))
+            .environment(\.macSidebarSelectionForeground, foreground)
+            .foregroundStyle(foreground.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.foreground))
             .padding(.horizontal, EnsembleDesign.Spacing.md)
             .padding(.vertical, verticalPadding)
             .frame(
