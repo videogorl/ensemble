@@ -44,6 +44,11 @@ verified until they run there.
 - On the round 5 build, watch the mini-player handoff and the artwork shadow during play and pause. Pull
   Queue and Lyrics slowly and scroll or swipe a queue row. Compare Artist framing on two artists, then
   check drawer blur and Aurora in light and dark, including the Visualizer backdrop.
+- Lock Screen Visualizer background-denial guard, at `ca1cb274` or later: in Visualizer mode, lock the phone
+  and skip to an uncached track (and also lock right after starting a new uncached track while the render is
+  in flight). Confirm no purple or frozen Lock Screen cover is shown or cached, the Lock Screen keeps normal
+  static album artwork while no valid video exists, and returning to the app foreground retries and serves
+  the animated Visualizer cover on the next lock.
 
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 
