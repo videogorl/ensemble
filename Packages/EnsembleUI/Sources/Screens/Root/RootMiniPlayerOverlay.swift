@@ -5,7 +5,6 @@ import SwiftUI
 struct RootMiniPlayerOverlay: View {
     let nowPlayingVM: NowPlayingViewModel
     let layout: RootChromeLayout
-    let accentColor: Color
     var surfaceStyle: MiniPlayer.SurfaceStyle = .automatic
     let presentNowPlaying: () -> Void
 
@@ -26,7 +25,6 @@ struct RootMiniPlayerOverlay: View {
                     presentNowPlaying()
                 }
             }
-            .accentColor(accentColor)
             .frame(width: miniPlayerWidth)
             .fixedSize(horizontal: false, vertical: true)
             .frame(

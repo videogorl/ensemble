@@ -66,7 +66,7 @@ public struct SidebarView: View {
     @SceneStorage("sidebarPinsExpanded") private var isPinsExpanded = true
     @SceneStorage("sidebarSmartPlaylistsExpanded") private var isSmartPlaylistsExpanded = true
     @SceneStorage("sidebarPlaylistsExpanded") private var isPlaylistsExpanded = true
-    @State private var accentColor: AppAccentColor
+    @Environment(\.appAccentColor) private var appAccentColor
 
     // Cached sidebar playlist items driven by .onReceive — avoids computed property
     // re-evaluation issues on macOS where NavigationSplitView can swallow updates.
@@ -93,7 +93,6 @@ public struct SidebarView: View {
         self.wantsPhoneTabs = wantsPhoneTabs
         self._columnVisibility = State(initialValue: .all)
         self.rootSidebarChromeRegistrationHandler = rootSidebarChromeRegistrationHandler
-        _accentColor = State(initialValue: viewModels.dependencies.settingsManager.accentColor)
     }
 
     private var libraryVM: LibraryViewModel {
@@ -106,13 +105,6 @@ public struct SidebarView: View {
 
     private var isShowingNowPlaying: Bool {
         isViewportNowPlayingPresented
-    }
-
-    private func updateSettingsSnapshot() {
-        let latestAccentColor = settingsManager.accentColor
-        if latestAccentColor != accentColor {
-            accentColor = latestAccentColor
-        }
     }
 
     private var isShowingCompactSidebarRoot: Bool {
@@ -326,9 +318,6 @@ public struct SidebarView: View {
             default: break
             }
             browseRootReset = nil
-        }
-        .onChange(of: settingsManager.settings) {
-            updateSettingsSnapshot()
         }
         #if os(macOS)
         .onChange(of: navigationCoordinator.auxiliaryWindowRequest?.id) { _ in
@@ -623,7 +612,7 @@ public struct SidebarView: View {
                 }
             }
             #if os(macOS)
-            .listItemTint(.preferred(accentColor.color))
+            .listItemTint(appAccentColor.map(ListItemTint.fixed))
             #endif
         }
         .listStyle(.sidebar)

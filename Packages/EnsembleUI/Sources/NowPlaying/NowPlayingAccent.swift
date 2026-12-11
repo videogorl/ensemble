@@ -1,6 +1,9 @@
 #if !os(tvOS)
 import EnsembleCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 @MainActor
 final class NowPlayingVisualizerColorSink {
@@ -13,10 +16,17 @@ final class NowPlayingVisualizerColorSink {
 
 @MainActor
 @Observable
-final class NowPlayingAccentState {
-    var color = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
-    var hasAccent = false
-    var duration: TimeInterval = 0
+public final class NowPlayingAccentState {
+    private(set) var color = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
+    private(set) var hasAccent = false
+    private(set) var duration: TimeInterval = 0
+
+    public init() {}
+
+    var accentColor: Color? {
+        guard hasAccent else { return nil }
+        return Color(.sRGBLinear, red: color.red, green: color.green, blue: color.blue)
+    }
 
     func update(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
         if self.color != color { self.color = color }
@@ -26,6 +36,7 @@ final class NowPlayingAccentState {
 }
 
 extension EnvironmentValues {
+    @Entry var appAccentColor: Color? = nil
     @Entry var nowPlayingUsesBackdropPicker = false
     @Entry var nowPlayingUsesVisualizerBackdrop = false
     @Entry var nowPlayingHasAccent = false
@@ -40,18 +51,49 @@ extension View {
     }
 }
 
+struct AppAccent: ViewModifier {
+    @Environment(DependencyContainer.self) private var dependencies
+    @Environment(NowPlayingAccentState.self) private var sharedAccent: NowPlayingAccentState?
+    @Environment(\.nowPlayingAccentState) private var sceneAccent
+
+    func body(content: Content) -> some View {
+        let settings = dependencies.settingsManager
+        let color =
+            switch settings.appAccentSource {
+            #if os(macOS)
+            case .system: Color(nsColor: .controlAccentColor)
+            #endif
+            case .chosenColor:
+                settings.accentColor.color
+            case .nowPlaying:
+                (sceneAccent ?? sharedAccent)?.accentColor ?? settings.accentColor.color
+            }
+
+        content
+            .environment(\.appAccentColor, color)
+            .accentColor(color)
+            #if os(macOS)
+        .tint(color)
+            #endif
+    }
+}
+
 struct NowPlayingAccent: ViewModifier {
     private struct Target: Equatable {
         let color: ArtworkPalette.RGB
         let hasAccent: Bool
         let duration: TimeInterval
-        let usesVisualizer: Bool
+        let visualizerStyle: VisualizerStyle?
+        let visualizerTrackID: String?
         let increasedContrast: Bool
     }
 
     let artwork: NowPlayingArtworkProjection
     var playback: NowPlayingPlaybackProjection?
+    var isAppRoot = false
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(NowPlayingAccentState.self) private var sharedAccent: NowPlayingAccentState?
+    @Environment(\.nowPlayingAccentState) private var sceneAccent
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var retainedPalette: ArtworkPalette?
@@ -60,17 +102,44 @@ struct NowPlayingAccent: ViewModifier {
     private static let visualizerAccentDuration: TimeInterval = 1.0
 
     func body(content: Content) -> some View {
-        let palette = artwork.artworkPalette ?? (artwork.isPreparingBackdrop ? retainedPalette : nil)
         let settings = dependencies.settingsManager
         let mode = settings.nowPlayingBackdropMode
-        let usesVisualizer = mode == .visualizer && NowPlayingVisualizer.supports(track: playback?.currentTrack)
-        let dark = usesVisualizer || colorScheme == .dark
+        let track = playback?.currentTrack
+        let visualizerStyle =
+            mode == .visualizer && NowPlayingVisualizer.supports(track: track) ? settings.visualizerStyle : nil
+        let presentedContent =
+            content
+            .environment(\.nowPlayingUsesBackdropPicker, !isAppRoot && playback != nil)
+            .environment(\.nowPlayingUsesVisualizerBackdrop, !isAppRoot && visualizerStyle != nil)
+            .environment(\.colorScheme, !isAppRoot && visualizerStyle != nil ? .dark : colorScheme)
+
+        if sceneAccent != nil {
+            presentedContent
+        } else {
+            provideAccent(
+                to: presentedContent,
+                mode: mode,
+                visualizerStyle: visualizerStyle,
+                visualizerTrackID: visualizerStyle == nil ? nil : track?.sourceScopedID
+            )
+        }
+    }
+
+    private func provideAccent(
+        to content: some View,
+        mode: NowPlayingBackdropMode,
+        visualizerStyle: VisualizerStyle?,
+        visualizerTrackID: String?
+    ) -> some View {
+        let state = (isAppRoot ? sharedAccent : nil) ?? accentState
+        let palette = artwork.artworkPalette ?? (artwork.isPreparingBackdrop ? retainedPalette : nil)
+        let dark = visualizerStyle != nil || colorScheme == .dark
         let swatches: [ArtworkPalette.RGB] =
-            if usesVisualizer {
+            if let visualizerStyle {
                 [
                     VisualizerMetalRenderer.dominantColor(
-                        style: settings.visualizerStyle,
-                        accent: settings.accentColor.color
+                        style: visualizerStyle,
+                        accent: dependencies.settingsManager.accentColor.color
                     )
                 ]
             } else {
@@ -81,7 +150,7 @@ struct NowPlayingAccent: ViewModifier {
         let accent = NowPlayingAccentContrast.resolve(swatches, dark: dark, increasedContrast: increasedContrast)
         let hasAccent = accent != fallback
         let duration: TimeInterval =
-            usesVisualizer
+            visualizerStyle != nil
             ? Self.visualizerAccentDuration
             : (mode == .artist
                 ? BlurredArtworkBackground.imageChangeDuration : NowPlayingBackdrop.colorCrossfadeDuration)
@@ -89,19 +158,18 @@ struct NowPlayingAccent: ViewModifier {
             color: accent,
             hasAccent: hasAccent,
             duration: duration,
-            usesVisualizer: usesVisualizer,
+            visualizerStyle: visualizerStyle,
+            visualizerTrackID: visualizerTrackID,
             increasedContrast: increasedContrast
         )
 
-        content
-            .environment(\.nowPlayingUsesBackdropPicker, playback != nil)
-            .environment(\.nowPlayingUsesVisualizerBackdrop, usesVisualizer)
-            .environment(\.nowPlayingAccentState, accentState)
-            .environment(\.nowPlayingVisualizerColorSink, usesVisualizer ? visualizerColorSink : nil)
-            .environment(\.colorScheme, usesVisualizer ? .dark : colorScheme)
+        return
+            content
+            .environment(\.nowPlayingAccentState, state)
+            .environment(\.nowPlayingVisualizerColorSink, visualizerStyle != nil ? visualizerColorSink : nil)
             .onChange(of: target, initial: true) { _, next in
-                accentState.update(color: next.color, hasAccent: next.hasAccent, duration: next.duration)
-                if next.usesVisualizer {
+                state.update(color: next.color, hasAccent: next.hasAccent, duration: next.duration)
+                if next.visualizerStyle != nil {
                     let sinkFallback = NowPlayingAccentContrast.resolve(
                         [], dark: true, increasedContrast: next.increasedContrast
                     )
@@ -109,7 +177,7 @@ struct NowPlayingAccent: ViewModifier {
                         let resolved = NowPlayingAccentContrast.resolve(
                             [color], dark: true, increasedContrast: next.increasedContrast
                         )
-                        accentState.update(
+                        state.update(
                             color: resolved,
                             hasAccent: resolved != sinkFallback,
                             duration: Self.visualizerAccentDuration
@@ -158,6 +226,9 @@ private struct NowPlayingAccentColor: ViewModifier {
         let color = Color(.sRGBLinear, red: red, green: green, blue: blue)
         content
             .accentColor(color)
+            #if os(macOS)
+        .tint(color)
+            #endif
             .environment(\.nowPlayingAccentColor, color)
     }
 }

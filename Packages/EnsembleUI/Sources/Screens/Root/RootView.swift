@@ -60,7 +60,6 @@ public struct RootView: View {
         RootSceneLayerHost(
             nowPlayingVM: nowPlayingVM,
             playbackService: dependencies.playbackService,
-            accentColor: settingsManager.accentColor.color,
             isAuroraEnabled: settingsManager.auroraVisualizationEnabled && showsRootAurora && nowPlayingVM.currentTrack?.sourceCapabilities.supportsWaveform != false,
             isLowPowerMode: powerStateMonitor.isLowPowerMode,
             isNowPlayingPresented: $isNowPlayingPresented,
@@ -108,7 +107,14 @@ public struct RootView: View {
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)
         .environment(\.artistDetailArtworkContinuity, artistDetailArtworkContinuity)
         .environment(navigationCoordinator)
-        .accentColor(settingsManager.accentColor.color)
+        .modifier(AppAccent())
+        .modifier(
+            NowPlayingAccent(
+                artwork: nowPlayingVM.artworkProjection,
+                playback: nowPlayingVM.playbackProjection,
+                isAppRoot: true
+            )
+        )
         .transaction { transaction in
             guard AutomationLaunchOptions.current.disableAnimations else { return }
             transaction.animation = nil

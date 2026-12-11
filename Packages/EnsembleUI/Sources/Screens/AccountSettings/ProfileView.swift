@@ -61,7 +61,19 @@ public struct ProfileView: View {
             footer:
                 "Aurora also appears over Artwork, Color, and Artist in Now Playing. Live effects require a supported source."
         ) {
+            #if !os(tvOS)
+            appAccentSourceRow
+            #endif
             accentColorRow
+            SettingsNavigationRow {
+                NowPlayingActionsSettingsView()
+            } label: {
+                EnsembleUtilityRowLabel(
+                    iconSystemName: EnsembleDesign.Icon.trackActionsCircle,
+                    title: "Now Playing",
+                    iconColor: EnsembleDesign.Color.primaryText
+                )
+            }
             nowPlayingBackgroundRow
         }
 
@@ -150,6 +162,23 @@ public struct ProfileView: View {
     }
 
     // MARK: - Appearance
+
+    #if !os(tvOS)
+    private var appAccentSourceRow: some View {
+        @Bindable var settings = settingsManager
+        return SettingsRow {
+            Picker("App color follows…", selection: $settings.appAccentSource) {
+                #if os(macOS)
+                Text("System").tag(AppAccentSource.system)
+                #endif
+                Text("Chosen Color").tag(AppAccentSource.chosenColor)
+                Text("Now Playing").tag(AppAccentSource.nowPlaying)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.appAccentSource")
+        }
+    }
+    #endif
 
     private var accentColorRow: some View {
         SettingsRow {

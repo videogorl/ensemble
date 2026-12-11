@@ -418,6 +418,7 @@ public final class SettingsManager {
     }
 
     private static let accentColorKey = "accentColor"
+    private static let appAccentSourceKey = "appAccentSource"
     private static let enabledTabsKey = "enabledTabs"
     private static let nowPlayingSecondaryLayoutKey = "nowPlayingSecondaryLayout"
     private static let nowPlayingBackdropModeKey = "nowPlayingBackdropMode"
@@ -461,6 +462,11 @@ public final class SettingsManager {
     public var accentColorName: String {
         get { settings.accentColorName }
         set { settings.accentColorName = newValue }
+    }
+
+    public var appAccentSource: AppAccentSource {
+        get { settings.appAccentSource }
+        set { settings.appAccentSource = newValue }
     }
 
     public var auroraVisualizationEnabled: Bool {
@@ -716,9 +722,18 @@ public final class SettingsManager {
     }
 }
 
+public enum AppAccentSource: String, Equatable, Sendable {
+    #if os(macOS)
+    case system
+    #endif
+    case chosenColor
+    case nowPlaying
+}
+
 /// Every persisted setting `SettingsManager` owns.
 public struct AppSettings: Equatable, Sendable {
     public var accentColorName: String
+    public var appAccentSource: AppAccentSource
     public var enabledTabs: [TabItem]
     public var nowPlayingSecondaryLayout: NowPlayingSecondaryLayout
     public var nowPlayingBackdropMode: NowPlayingBackdropMode
@@ -761,6 +776,8 @@ extension SettingsManager {
         #endif
         return AppSettings(
             accentColorName: defaults.string(forKey: accentColorKey) ?? "blue",
+            appAccentSource: defaults.string(forKey: appAccentSourceKey)
+                .flatMap(AppAccentSource.init(rawValue:)) ?? .chosenColor,
             enabledTabs: decoded(enabledTabsKey, fallback: [TabItem.home, .songs, .artists, .playlists]),
             nowPlayingSecondaryLayout: decoded(nowPlayingSecondaryLayoutKey, fallback: NowPlayingSecondaryLayout.default),
             nowPlayingBackdropMode: .storedValue(defaults.string(forKey: nowPlayingBackdropModeKey)),
@@ -794,6 +811,7 @@ extension SettingsManager {
             defaults.set(value(settings[keyPath: keyPath]), forKey: key)
         }
         set(\.accentColorName, accentColorKey) { $0 }
+        set(\.appAccentSource, appAccentSourceKey) { $0.rawValue }
         store(\.enabledTabs, enabledTabsKey)
         store(\.nowPlayingSecondaryLayout, nowPlayingSecondaryLayoutKey)
         set(\.nowPlayingBackdropMode, nowPlayingBackdropModeKey) { $0.rawValue }

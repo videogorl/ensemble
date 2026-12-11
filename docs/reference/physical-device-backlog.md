@@ -50,6 +50,13 @@ verified until they run there.
   static album artwork while no valid video exists, and returning to the app foreground retries and serves
   the animated Visualizer cover on the next lock.
 
+### App accent source, `feat(settings): add local app accent source`
+
+- In Settings > Appearance, check that App color follows… is above the swatches and Now Playing is just below
+  them. Choose Now Playing, then skip between Plex tracks with distinct artwork and check the accent in the
+  library. With no track loaded, check that the chosen swatch supplies the accent. Relaunch and check that the
+  source is still Now Playing.
+
 ### Playlist parity for Shared Playlists, `feat/playlist-parity-details` at `fe0ec9cb` or later
 
 Built for the iOS Simulator and macOS only; nothing ran on a device. Owed on the SE, with a Plex server signed in:

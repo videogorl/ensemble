@@ -9,6 +9,7 @@ private struct LibraryItemInfoPresentationModifier: ViewModifier {
     @Binding var request: LibraryItemInfoRequest?
     #if os(macOS)
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(NowPlayingAccentState.self) private var accentState: NowPlayingAccentState?
     #endif
 
     func body(content: Content) -> some View {
@@ -16,7 +17,9 @@ private struct LibraryItemInfoPresentationModifier: ViewModifier {
         content
             .onChange(of: request) { newRequest in
                 guard let newRequest else { return }
-                MacLibraryItemInfoWindowPresenter.shared.present(newRequest, dependencies: dependencies)
+                MacLibraryItemInfoWindowPresenter.shared.present(
+                    newRequest, dependencies: dependencies, accentState: accentState
+                )
                 request = nil
             }
         #else
@@ -80,7 +83,11 @@ private final class MacLibraryItemInfoWindowPresenter {
 
     private var window: NSWindow?
 
-    func present(_ request: LibraryItemInfoRequest, dependencies: DependencyContainer) {
+    func present(
+        _ request: LibraryItemInfoRequest,
+        dependencies: DependencyContainer,
+        accentState: NowPlayingAccentState?
+    ) {
         let rootView = MacAuxiliaryWindowScaffold(
             configuration: EnsembleScaffold.AuxiliaryWindow.Configuration(
                 minHeight: 460,
@@ -89,8 +96,9 @@ private final class MacLibraryItemInfoWindowPresenter {
         ) {
             LibraryItemInfoSourcePicker(request: request)
         }
+        .modifier(AppAccent())
+        .environment(accentState)
         .environment(dependencies)
-        .accentColor(dependencies.settingsManager.accentColor.color)
 
         if let window {
             window.contentViewController = NSHostingController(rootView: rootView)

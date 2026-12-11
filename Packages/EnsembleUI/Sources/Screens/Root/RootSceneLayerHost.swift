@@ -11,7 +11,7 @@ import AppKit
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel
     let playbackService: PlaybackServiceProtocol
-    let accentColor: Color
+    @Environment(\.appAccentColor) private var appAccentColor
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
     @Binding var isNowPlayingPresented: Bool
@@ -34,7 +34,6 @@ struct RootSceneLayerHost<Content: View>: View {
     init(
         nowPlayingVM: NowPlayingViewModel,
         playbackService: PlaybackServiceProtocol,
-        accentColor: Color,
         isAuroraEnabled: Bool,
         isLowPowerMode: Bool,
         isNowPlayingPresented: Binding<Bool>,
@@ -49,7 +48,6 @@ struct RootSceneLayerHost<Content: View>: View {
     ) {
         self.nowPlayingVM = nowPlayingVM
         self.playbackService = playbackService
-        self.accentColor = accentColor
         self.isAuroraEnabled = isAuroraEnabled
         self.isLowPowerMode = isLowPowerMode
         self._isNowPlayingPresented = isNowPlayingPresented
@@ -100,7 +98,7 @@ struct RootSceneLayerHost<Content: View>: View {
                         AuroraVisualizationView(
                             playbackService: playbackService,
                             consumer: .rootBackdrop,
-                            accentColor: accentColor,
+                            accentColor: appAccentColor ?? .accentColor,
                             isLowPowerMode: isLowPowerMode
                         )
                         // Give the glow the content area, so it never spills over the sidebar.
@@ -218,7 +216,6 @@ struct RootSceneLayerHost<Content: View>: View {
             RootMiniPlayerOverlay(
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
-                accentColor: accentColor,
                 surfaceStyle: miniPlayerSurfaceStyle,
                 presentNowPlaying: openFromMiniPlayer
             )
