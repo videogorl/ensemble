@@ -10,27 +10,19 @@ struct NowPlayingChip: View {
     let action: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.self) private var environment
-    #if !os(tvOS)
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
-    #endif
     @ScaledMetric(relativeTo: .footnote) private var textBase: CGFloat = 13
 
     var body: some View {
         let accent = EnsembleDesign.Color.accent
-        let activeLabel = accent.nowPlayingLabelColor(in: environment)
-        #if !os(tvOS)
-        let inactiveIcon = hasAccent ? accent : EnsembleDesign.Color.primaryText.opacity(0.85)
-        #else
-        let inactiveIcon = EnsembleDesign.Color.primaryText.opacity(0.85)
-        #endif
+        let labelColor =
+            isOn ? accent.nowPlayingLabelColor(in: environment) : EnsembleDesign.Color.primaryText.opacity(0.85)
         Button(action: action) {
             Label {
                 Text(title)
-                    .foregroundStyle(isOn ? activeLabel : EnsembleDesign.Color.primaryText.opacity(0.85))
             } icon: {
                 Image(systemName: symbol)
-                    .foregroundStyle(isOn ? activeLabel : inactiveIcon)
             }
+            .foregroundStyle(labelColor)
             .font(.system(size: textBase * m.scale, weight: .semibold))
             .lineLimit(1)
             .fixedSize()
