@@ -76,6 +76,11 @@ class DeferredLayoutTableView: UITableView {
 private final class HostedContentCell: UITableViewCell {
     static let reuseIdentifier = "HostedContentCell"
 
+    func configureHeader(_ header: AnyView, tableView: UITableView) {
+        let width = tableView.bounds.width > 1 ? tableView.bounds.width : (tableView.superview?.bounds.width ?? 0)
+        configure(content: AnyView(header.nativeTrackListHeaderWidth(width)), tableView: tableView)
+    }
+
     func configure(content: AnyView, tableView: UITableView) {
         selectionStyle = .none
         backgroundColor = .clear
@@ -107,8 +112,16 @@ public class TrackTableViewCell: UITableViewCell {
 
     private var artworkWidthConstraint: NSLayoutConstraint?
     private var artworkHeightConstraint: NSLayoutConstraint?
+    private struct Layout: Equatable {
+        let compact: Bool
+        let artwork: Bool
+        let trackNumber: Bool
+        let artistWidth: CGFloat?
+        let albumWidth: CGFloat?
+    }
+
+    private var appliedLayout: Layout?
     private var titleLeadingConstraint: NSLayoutConstraint?
-    private var subtitleLeadingConstraint: NSLayoutConstraint?
     private var titleTrailingToDownloadConstraint: NSLayoutConstraint?
     private var subtitleTrailingToDownloadConstraint: NSLayoutConstraint?
     private var titleTrailingToArtistConstraint: NSLayoutConstraint?
@@ -269,6 +282,9 @@ public class TrackTableViewCell: UITableViewCell {
             playingIndicator.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.playingIndicatorDimension)
         ])
 
+        titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor)
+        subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor).isActive = true
+        titleLeadingConstraint?.isActive = true
         artworkWidthConstraint = artworkImageView.widthAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension)
         artworkHeightConstraint = artworkImageView.heightAnchor.constraint(equalToConstant: TrackListLayoutMetrics.standardArtworkDimension)
         titleTopConstraint = titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: TrackListLayoutMetrics.defaultTitleTopPadding)
@@ -326,33 +342,20 @@ public class TrackTableViewCell: UITableViewCell {
         rowHeight: CGFloat,
         artworkLoader: ArtworkLoaderProtocol
     ) {
-        applyLayoutMetrics(for: rowHeight)
+        let showArtwork = content.showsArtwork
+        let showTrackNumber = content.showsTrackNumber
+        applyLayout(
+            Layout(
+                compact: rowHeight <= TrackListLayoutMetrics.compactRowHeightThreshold,
+                artwork: showArtwork, trackNumber: showTrackNumber,
+                artistWidth: content.artistColumnWidth, albumWidth: content.albumColumnWidth
+            ))
         titleLabel.text = content.title
         menuSource = source
         overflowButton.isHidden = source == nil
 
         // Show/hide favorite heart (positioned in existing margin, no content shift)
         favoriteHeartView.isHidden = !content.isFavorited
-
-        // Remove old constraints
-        titleLeadingConstraint?.isActive = false
-        subtitleLeadingConstraint?.isActive = false
-
-        // Configure leading constraint based on what's showing
-        let showArtwork = content.showsArtwork
-        let showTrackNumber = content.showsTrackNumber
-        let leadingAnchor = showArtwork ? artworkImageView.trailingAnchor : (showTrackNumber ? trackNumberLabel.trailingAnchor : contentView.leadingAnchor)
-        let constant: CGFloat = showArtwork || showTrackNumber
-            ? TrackListLayoutMetrics.rowInterItemSpacing
-            : TrackListLayoutMetrics.rowHorizontalPadding
-
-        titleLeadingConstraint = titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: constant)
-        subtitleLeadingConstraint = subtitleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: constant)
-
-        titleLeadingConstraint?.isActive = true
-        subtitleLeadingConstraint?.isActive = true
-
-        applySupplementalMetadataLayout(artistWidth: content.artistColumnWidth, albumWidth: content.albumColumnWidth)
 
         let showsArtistMetadataColumn = content.artistColumnWidth != nil
         subtitleLabel.text = showsArtistMetadataColumn ? nil : content.subtitle
@@ -391,10 +394,23 @@ public class TrackTableViewCell: UITableViewCell {
         }
     }
 
-    /// Keeps StageFlow's compact rows balanced without changing the default density elsewhere.
-    private func applyLayoutMetrics(for rowHeight: CGFloat) {
-        let isCompact = rowHeight <= TrackListLayoutMetrics.compactRowHeightThreshold
+    private func applyLayout(_ layout: Layout) {
+        guard layout != appliedLayout else { return }
+        if layout.compact != appliedLayout?.compact {
+            applyLayoutMetrics(isCompact: layout.compact)
+        }
+        var leading = TrackListLayoutMetrics.rowHorizontalPadding
+        if layout.artwork {
+            leading += (artworkWidthConstraint?.constant ?? 0) + TrackListLayoutMetrics.rowInterItemSpacing
+        } else if layout.trackNumber {
+            leading += TrackListLayoutMetrics.trackNumberWidth + TrackListLayoutMetrics.rowInterItemSpacing
+        }
+        titleLeadingConstraint?.constant = leading
+        applySupplementalMetadataLayout(artistWidth: layout.artistWidth, albumWidth: layout.albumWidth)
+        appliedLayout = layout
+    }
 
+    private func applyLayoutMetrics(isCompact: Bool) {
         let artworkDimension = isCompact
             ? TrackListLayoutMetrics.compactArtworkDimension
             : TrackListLayoutMetrics.standardArtworkDimension
@@ -451,8 +467,6 @@ public class TrackTableViewCell: UITableViewCell {
         super.prepareForReuse()
         // Keep the image: the next configure replaces it.
         artwork.reset()
-        titleLeadingConstraint?.isActive = false
-        subtitleLeadingConstraint?.isActive = false
     }
 
     func prepareArtworkRetry() -> Bool {
@@ -588,6 +602,7 @@ struct MediaTrackList: UIViewRepresentable {
         }
 
         let newState = makeState()
+        let headerChanged = coordinator.state.headerRevision != newState.headerRevision
         let change = TrackListChange.between(coordinator.state, newState)
         if change != .none {
             EnsembleLogger.debug("Track table \(change) (\(newState.rows.sections.count) sections)")
@@ -619,6 +634,10 @@ struct MediaTrackList: UIViewRepresentable {
                let indexPath = coordinator.indexPath(forTrackId: selectedRowIdentity) {
                 tableView.selectRow(at: indexPath, animated: false, scrollPosition: .none)
             }
+        } else if headerChanged, let header = coordinator.tableHeaderContent,
+            let cell = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? HostedContentCell
+        {
+            cell.configureHeader(header, tableView: tableView)
         }
 
         if let tableFooterContent = coordinator.tableFooterContent,
@@ -863,17 +882,11 @@ struct MediaTrackList: UIViewRepresentable {
 
         public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             if tableHeaderContent != nil, indexPath.section == 0, let tableHeaderContent {
-                let targetWidth = tableView.bounds.width > 1
-                    ? tableView.bounds.width
-                    : (tableView.superview?.bounds.width ?? 0)
                 let cell = tableView.dequeueReusableCell(
                     withIdentifier: HostedContentCell.reuseIdentifier,
                     for: indexPath
                 ) as! HostedContentCell
-                cell.configure(
-                    content: AnyView(tableHeaderContent.nativeTrackListHeaderWidth(targetWidth)),
-                    tableView: tableView
-                )
+                cell.configureHeader(tableHeaderContent, tableView: tableView)
                 return cell
             }
 

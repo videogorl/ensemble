@@ -1734,7 +1734,6 @@ final class EnsembleUITests: XCTestCase {
                 NativeTrackListSection(id: "more", title: "", tracks: [b])
             ]), .reload),
             ("header added", state(one(tracks), hasHeader: true), .reload),
-            ("header revision", state(one(tracks), headerRevision: "loaded"), .reload),
             ("bottom spacer", state(one(tracks), bottomSpacer: 20), .reload),
             ("current track", state(one(tracks), currentTrackId: a.playbackIdentity), .reconfigureVisibleRows),
             ("offline", state(one(tracks), isOffline: true), .reconfigureVisibleRows),
@@ -1743,6 +1742,10 @@ final class EnsembleUITests: XCTestCase {
         for (name, new, expected) in cases {
             XCTAssertEqual(TrackListChange.between(base, new), expected, name)
         }
+
+        let withHeader = state(one(tracks), hasHeader: true)
+        let artworkLoaded = state(one(tracks), hasHeader: true, headerRevision: "loaded")
+        XCTAssertEqual(TrackListChange.between(withHeader, artworkLoaded), .none)
 
         // An unchanged revision skips the track comparison; a new one compares.
         let revised = state(one(tracks), revision: 1)

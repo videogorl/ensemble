@@ -8,9 +8,8 @@ struct DirectDownloadBusy: Error {}
 /// Owns stream-decision, resolution-task, and prepared-stream state so
 /// PlaybackService can delegate transport concerns without owning Plex endpoint details.
 final class PlaybackTransportCoordinator {
-    /// How long a seek on an original waits for its download before taking an offset transcode.
-    /// Thirty seconds, like the stream recovery window: a 50 MB WAV takes about 14 s on the iPhone SE over Wi-Fi.
-    var seekWaitLimit: TimeInterval = 30
+    var seekWaitLimit: TimeInterval = 1.5
+
     struct Dependencies {
         let networkState: @Sendable () async -> NetworkState
         let preparedLocalPlaybackURL: @Sendable (String) -> URL
@@ -19,7 +18,7 @@ final class PlaybackTransportCoordinator {
         let serverFailureMessage: @Sendable (Track) async -> String?
         let makeStreamDecision: @Sendable (Track, StreamingQuality, TimeInterval, _ forceTranscode: Bool) async throws -> StreamDecision
         let assembleStreamResolution: @Sendable (Track, StreamDecision) async throws -> StreamResolution
-        let refreshConnection: @Sendable () async throws -> Void
+        let refreshConnection: @Sendable (_ serverKey: String) async throws -> Void
         let shouldRetryStreamURLRequest: @Sendable (Error) -> Bool
         let mapToPlaybackError: @Sendable (Error) -> PlaybackError
     }
@@ -74,6 +73,15 @@ final class PlaybackTransportCoordinator {
         self.artifactCache = artifactCache
     }
 
+    func refreshConnection(for track: Track) async throws {
+        try Task.checkCancellation()
+        guard let source = MediaSourceIdentity.parse(track.sourceCompositeKey), source.sourceType == .plex else {
+            return
+        }
+        try await dependencies.refreshConnection(source.serverSourceKey)
+        try Task.checkCancellation()
+    }
+
     func resolvePlaybackSource(for track: Track, startTime: TimeInterval = 0) async throws -> PlaybackSource {
         let trackIdentity = track.playbackIdentity
         let taskKey = sourceResolutionTaskKey(trackIdentity: trackIdentity, startTime: startTime)
@@ -124,7 +132,7 @@ final class PlaybackTransportCoordinator {
                 guard attempt == 0,
                       PlaybackSessionStateMachine.isRecoverableNetworkFailure(error) else { throw error }
                 EnsembleLogger.debug("[prefetch] Recovering download trackId=\(track.playbackIdentity) attempt=2/2")
-                try await dependencies.refreshConnection()
+                try await refreshConnection(for: track)
                 try await Task.sleep(nanoseconds: 500_000_000)
             }
         }
@@ -343,7 +351,7 @@ final class PlaybackTransportCoordinator {
                 guard dependencies.shouldRetryStreamURLRequest(error) else {
                     throw dependencies.mapToPlaybackError(error)
                 }
-                try await dependencies.refreshConnection()
+                try await refreshConnection(for: track)
                 let freshResolution = try await dependencies.assembleStreamResolution(track, decision)
                 return try await handleStreamResolution(
                     freshResolution,
@@ -382,7 +390,7 @@ final class PlaybackTransportCoordinator {
             // A cancellation the task did not ask for is the decision request superseded by a configuration update.
             if dependencies.shouldRetryStreamURLRequest(error) || (error is CancellationError && !Task.isCancelled) {
                 do {
-                    try await dependencies.refreshConnection()
+                    try await refreshConnection(for: track)
                     let retried = try await dependencies.makeStreamDecision(track, quality, 0, false)
                     withLock { cachedStreamDecisions[trackIdentity] = retried }
                     return retried
@@ -504,7 +512,9 @@ final class PlaybackTransportCoordinator {
     /// The download's verified file, or nil when it is still running after `limit` seconds. The download
     /// itself is left running either way.
     private func finishedFile(of download: StreamingAudioPipeline, within limit: TimeInterval) async throws -> URL? {
-        try await withThrowingTaskGroup(of: URL?.self) { group in
+        let limit = download.seekWaitBudget(limit: limit)
+        guard limit > 0 else { return nil }
+        return try await withThrowingTaskGroup(of: URL?.self) { group in
             group.addTask { try await download.downloadedFile() }
             group.addTask {
                 try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))

@@ -56,8 +56,17 @@ public struct HomeHubSnapshot: Sendable {
 /// Loads, merges, orders, and caches Feed hub data without depending on UI state.
 public protocol HomeHubLoaderProtocol: Sendable {
     @MainActor func loadCachedSnapshot() async throws -> HomeHubSnapshot
-    @MainActor func loadSnapshot(applySavedOrder: Bool, hubCount: String) async -> HomeHubSnapshot?
+    @MainActor func loadSnapshot(
+        applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
+        onPartial: (@MainActor ([Hub]) async -> Void)?
+    ) async -> HomeHubSnapshot?
     @MainActor func clearFailedHubKeys()
+}
+
+public extension HomeHubLoaderProtocol {
+    @MainActor func loadSnapshot(applySavedOrder: Bool, hubCount: String) async -> HomeHubSnapshot? {
+        await loadSnapshot(applySavedOrder: applySavedOrder, hubCount: hubCount, cachedHubs: [], onPartial: nil)
+    }
 }
 
 public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
@@ -73,8 +82,11 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
         let failedSemanticKinds: Set<HubSemanticKind>
 
         var hasFailure: Bool { failedAll || !failedSemanticKinds.isEmpty }
+        var needsFallback: Bool { hasFailure || hubs.isEmpty }
     }
 
+    @MainActor private var pendingSave: Task<Void, Never>?
+    @MainActor private var loadGeneration = 0
     private let accountManager: AccountManager
     private let syncCoordinator: SyncCoordinator
     private let hubRepository: HubRepositoryProtocol
@@ -140,7 +152,10 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
     }
 
     @MainActor
-    public func loadSnapshot(applySavedOrder: Bool, hubCount: String) async -> HomeHubSnapshot? {
+    public func loadSnapshot(
+        applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
+        onPartial: (@MainActor ([Hub]) async -> Void)?
+    ) async -> HomeHubSnapshot? {
         let signpostID = OSSignpostID(log: HomeHubLoaderSignposts.log)
         os_signpost(.begin, log: HomeHubLoaderSignposts.log, name: HomeHubLoaderSignposts.loadSnapshot, signpostID: signpostID)
         defer {
@@ -148,17 +163,19 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
         }
 
         let sourceContext = currentSourceContext()
-        let providerWork: [(registration: ConfiguredSourceProvider, lease: SourcePersistenceLease)] =
-            syncCoordinator.configuredSourceProviderRegistrations.compactMap { registration in
+        let registrations = syncCoordinator.configuredSourceProviderRegistrations
+        let providerWork = registrations.compactMap {
+            registration -> (registration: ConfiguredSourceProvider, lease: SourcePersistenceLease)? in
             let sourceKey = registration.provider.sourceIdentifier.compositeKey
             guard let lease = syncCoordinator.beginSourcePersistenceWork(
                 sourceKey: sourceKey,
                 revision: registration.revision
             ) else { return nil }
-            return (registration: registration, lease: lease)
-            }
+            return (registration, lease)
+        }
+        var saveOwnsLeases = false
         defer {
-            providerWork.forEach { syncCoordinator.finishSourcePersistenceWork($0.lease) }
+            if !saveOwnsLeases { providerWork.forEach { syncCoordinator.finishSourcePersistenceWork($0.lease) } }
         }
 
         guard !providerWork.isEmpty else {
@@ -168,13 +185,21 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
 
         EnsembleLogger.debug("🏠 Hub loader network fetch tasks=\(providerWork.count) count=\(hubCount)")
 
-        var collectedHubs: [Hub] = []
-        var updatedFailedHubKeys = Set<String>()
-        var failedResults: [ProviderHubResult] = []
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let waitForPlex =
+            onPartial != nil && accountManager.isAppleMusicEnabled
+            && syncCoordinator.lastHealthCheckCompletion == nil && !syncCoordinator.isOffline
+        var results = providerWork.map {
+            ProviderHubResult(sourceKey: $0.lease.sourceKey, hubs: [], failedAll: true, failedSemanticKinds: [])
+        }
 
         await withTaskGroup(of: (index: Int, result: ProviderHubResult).self) { group in
             for (index, work) in providerWork.enumerated() {
-                group.addTask {
+                group.addTask { [syncCoordinator] in
+                    if waitForPlex, work.registration.provider.sourceIdentifier.type == .plex {
+                        await syncCoordinator.performStartupHealthChecks()
+                    }
                     let result = await Self.fetchHubs(
                         provider: work.registration.provider,
                         limit: Int(hubCount) ?? 12
@@ -183,90 +208,70 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
                 }
             }
 
-            var results = Array<ProviderHubResult?>(
-                repeating: nil,
-                count: providerWork.count
-            )
-            for await result in group {
-                results[result.index] = result.result
-            }
-
-            for (index, result) in results.enumerated() {
-                guard let result else { continue }
-                let work = providerWork[index]
-                let sourceKey = work.registration.provider.sourceIdentifier.compositeKey
-                guard syncCoordinator.isSourcePersistenceWorkCurrent(
-                    sourceKey: sourceKey,
-                    revision: work.registration.revision,
-                    lease: work.lease
-                ) else {
-                    EnsembleLogger.debug("🏠 Hub loader discarded stale provider result source=\(sourceKey)")
-                    continue
+            var remaining = providerWork.count
+            for await (index, result) in group {
+                guard !Task.isCancelled, generation == loadGeneration else {
+                    group.cancelAll()
+                    break
                 }
-                collectedHubs.append(contentsOf: result.hubs)
-                if result.hasFailure {
-                    updatedFailedHubKeys.insert(result.sourceKey)
-                    failedResults.append(result)
-                }
+                results[index] = result
+                remaining -= 1
+                guard remaining > 0, let onPartial, !result.hubs.isEmpty else { continue }
+                let valid = currentSourceKeys(for: providerWork)
+                guard valid.contains(result.sourceKey) else { continue }
+                let merged = Self.mergedResults(results, cached: cachedHubs, valid: valid)
+                let ordered =
+                    applySavedOrder
+                    ? hubOrderManager.applyOrder(to: merged, for: Self.feedOrderKey)
+                    : hubOrderManager.applyDefaultOrder(to: merged, for: Self.feedOrderKey)
+                if !ordered.isEmpty { await onPartial(ordered) }
             }
         }
 
-        if !updatedFailedHubKeys.isEmpty,
-           let cachedSnapshot = try? await hubRepository.fetchLatestHomeFeedSnapshot(sourceScopeKey: nil) {
-            collectedHubs.append(contentsOf: Self.hubs(
-                cachedSnapshot.hubs,
-                retaining: failedResults
-            ))
+        var fallback = cachedHubs
+        var canSave = providerWork.count == registrations.count
+        if results.contains(where: \.needsFallback) {
+            await pendingSave?.value
+            do {
+                if let cached = try await hubRepository.fetchLatestHomeFeedSnapshot(sourceScopeKey: nil) {
+                    fallback = cached.hubs
+                }
+            } catch {
+                canSave = false
+            }
         }
-
-        var validSourceKeys = currentSourceKeys(for: providerWork)
-        collectedHubs = Self.filterHubs(collectedHubs, toSourceKeys: validSourceKeys)
-        updatedFailedHubKeys.formIntersection(validSourceKeys)
-        failedResults.removeAll { !validSourceKeys.contains($0.sourceKey) }
+        guard !Task.isCancelled, generation == loadGeneration else { return nil }
+        let valid = currentSourceKeys(for: providerWork)
+        let updatedFailedHubKeys = Set(results.filter(\.hasFailure).map(\.sourceKey)).intersection(valid)
         persistFailedHubKeys(updatedFailedHubKeys)
-
-        let mergedHubs = Self.mergeAndGroupHubs(collectedHubs)
-        EnsembleLogger.debug(
-            "🏠 Hub loader merged result count=\(mergedHubs.count)"
-        )
-
-        var orderedHubs = orderedSnapshot(
-            from: mergedHubs,
+        let orderedHubs = orderedSnapshot(
+            from: Self.mergedResults(results, cached: fallback, valid: valid),
             sourceContext: sourceContext,
             applySavedOrder: applySavedOrder,
             persistDefaultOrder: true
         )
-
-        validSourceKeys = currentSourceKeys(for: providerWork)
-        orderedHubs = Self.filterHubs(orderedHubs, toSourceKeys: validSourceKeys)
-        updatedFailedHubKeys.formIntersection(validSourceKeys)
-        persistFailedHubKeys(updatedFailedHubKeys)
-
-        if orderedHubs.isEmpty {
-            EnsembleLogger.debug("🏠 Hub loader skipped empty cache save to preserve last usable Feed cache")
-        } else {
-            let freshnessState: HomeFeedSnapshotFreshnessState = updatedFailedHubKeys.isEmpty ? .fresh : .stale
-            let cacheSnapshot = HomeFeedCachedSnapshot(
-                sourceScopeKey: nil,
-                sourceName: sourceContext.sourceName,
-                fetchedAt: Date(),
-                refreshReason: updatedFailedHubKeys.isEmpty ? "network" : "partial-network",
-                freshnessState: freshnessState,
-                isLastGood: true,
-                hubs: orderedHubs
+        let fetchedAt = Date()
+        let freshness: HomeFeedSnapshotFreshnessState = updatedFailedHubKeys.isEmpty ? .fresh : .stale
+        let reason = updatedFailedHubKeys.isEmpty ? "network" : "partial-network"
+        if canSave, !orderedHubs.isEmpty, valid.count == providerWork.count {
+            let snapshot = HomeFeedCachedSnapshot(
+                sourceScopeKey: nil, sourceName: sourceContext.sourceName, fetchedAt: fetchedAt,
+                refreshReason: reason, freshnessState: freshness, isLastGood: true, hubs: orderedHubs
             )
-            do {
-                try await hubRepository.saveHomeFeedSnapshot(cacheSnapshot)
-                EnsembleLogger.debug("🏠 Hub loader last-good snapshot save count=\(cacheSnapshot.hubs.count)")
-            } catch {
-                EnsembleLogger.debug("🏠 Hub loader last-good snapshot save failed: \(error.localizedDescription)")
+            let previous = pendingSave
+            saveOwnsLeases = true
+            pendingSave = Task(priority: .utility) {
+                defer { providerWork.forEach { syncCoordinator.finishSourcePersistenceWork($0.lease) } }
+                await previous?.value
+                guard currentSourceKeys(for: providerWork) == valid else { return }
+                do {
+                    try await hubRepository.saveHomeFeedSnapshot(snapshot)
+                } catch {
+                    EnsembleLogger.debug("🏠 Hub loader last-good snapshot save failed: \(error.localizedDescription)")
+                }
             }
+            if onPartial == nil { await pendingSave?.value }
         }
-
-        validSourceKeys = currentSourceKeys(for: providerWork)
-        orderedHubs = Self.filterHubs(orderedHubs, toSourceKeys: validSourceKeys)
-        updatedFailedHubKeys.formIntersection(validSourceKeys)
-        persistFailedHubKeys(updatedFailedHubKeys)
 
         return HomeHubSnapshot(
             orderedHubs: orderedHubs,
@@ -276,11 +281,11 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
                 currentSourceName: sourceContext.sourceName,
                 fetchTaskCount: providerWork.count,
                 usedGlobalFallback: false,
-                networkFetchCompletedAt: Date(),
+                networkFetchCompletedAt: fetchedAt,
                 cacheCreatedAt: nil,
                 cacheFetchedAt: nil,
-                freshnessState: updatedFailedHubKeys.isEmpty ? .fresh : .stale,
-                refreshReason: updatedFailedHubKeys.isEmpty ? "network" : "partial-network"
+                freshnessState: freshness,
+                refreshReason: reason
             )
         )
     }
@@ -438,12 +443,18 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
         }
     }
 
+    private static func mergedResults(_ results: [ProviderHubResult], cached: [Hub], valid: Set<String>) -> [Hub] {
+        let current = results.filter { valid.contains($0.sourceKey) }
+        let retained = hubs(cached, retaining: current.filter(\.needsFallback))
+        return mergeAndGroupHubs(filterHubs(current.flatMap(\.hubs) + retained, toSourceKeys: valid))
+    }
+
     private static func hubs(_ hubs: [Hub], retaining failedResults: [ProviderHubResult]) -> [Hub] {
         hubs.compactMap { hub in
             let items = hub.items.filter { item in
                 failedResults.contains { failure in
                     failure.sourceKey == item.sourceCompositeKey
-                        && (failure.failedAll || failure.failedSemanticKinds.contains(hub.semanticKind))
+                        && (failure.hubs.isEmpty || failure.failedSemanticKinds.contains(hub.semanticKind))
                 }
             }
             guard !items.isEmpty else { return nil }

@@ -331,7 +331,9 @@ public final class PlexConnector:
     /// complete inventory when one is due. Reads and returns values; the writer
     /// decides what to store and delete.
     public func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
-        if let since = plan.since { return try await fetchChangedLibrary(plan: plan, since: since) }
+        if let since = plan.since, !plan.fullMetadataDue {
+            return try await fetchChangedLibrary(plan: plan, since: since)
+        }
         return try await fetchFullLibrary(plan: plan)
     }
 
@@ -367,28 +369,28 @@ public final class PlexConnector:
             try await apiClient.getArtists(sectionKey: sectionKey),
             storedKeys: stored.artists.keys, key: \.ratingKey, what: "artist"
         ) { try await apiClient.getArtists(sectionKey: sectionKey) }
+        async let allAlbums = apiClient.getAlbums(sectionKey: sectionKey)
+        async let allTracks = apiClient.getTracks(sectionKey: sectionKey)
         let albums = try await confirmed(
-            try await apiClient.getAlbums(sectionKey: sectionKey),
-            storedKeys: stored.albums.keys, key: \.ratingKey, what: "album"
+            try await allAlbums, storedKeys: stored.albums.keys, key: \.ratingKey, what: "album"
         ) { try await apiClient.getAlbums(sectionKey: sectionKey) }
         let tracks = try await confirmed(
-            try await apiClient.getTracks(sectionKey: sectionKey),
-            storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
+            try await allTracks, storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
         ) { try await apiClient.getTracks(sectionKey: sectionKey) }
-        let genres = try await apiClient.getGenres(sectionKey: sectionKey)
+        let genres = plan.since == nil ? try await apiClient.getGenres(sectionKey: sectionKey) : nil
 
         let inventory = try LibraryInventory(
             artistIDs: artists.all.map(\.ratingKey),
             albumIDs: albums.all.map(\.ratingKey),
             tracks: tracks.all.map { ($0.ratingKey, $0.parentRatingKey) },
-            genreIDs: genres.compactMap(\.ratingKey)
+            genreIDs: genres?.compactMap(\.ratingKey)
         )
         let complete = await completeInputs(albums: albums.items, tracks: tracks.items, counts: inventory.trackCounts)
         return LibraryBatch(
             artists: artists.items.map(Self.artistUpsertInput),
             albums: complete.albums,
             tracks: complete.tracks,
-            genres: genres.map { GenreUpsertInput(ratingKey: $0.ratingKey, key: $0.key, title: $0.title) },
+            genres: genres?.map { GenreUpsertInput(ratingKey: $0.ratingKey, key: $0.key, title: $0.title) },
             inventory: inventory,
             isFullMetadataPass: true,
             queryStartedAt: queryStartedAt
@@ -464,50 +466,29 @@ public final class PlexConnector:
         var batch = LibraryBatch(artists: artistInputs, albums: albumInputs, tracks: trackInputs, queryStartedAt: queryStartedAt)
         let changedCount = artistInputs.filter { stored.artists[$0.ratingKey]?.matches($0) != true }.count
             + albumInputs.count + trackInputs.count
-        guard changedCount > 0 || plan.inventoryDue || plan.fullMetadataDue else { return batch }
+        guard changedCount > 0 || plan.inventoryDue else { return batch }
 
-        // Delete only from a complete inventory: after a change, or once a day.
-        if plan.fullMetadataDue {
-            async let allAlbums = apiClient.getAlbums(sectionKey: sectionKey)
-            async let allTracks = apiClient.getTracks(sectionKey: sectionKey)
-            let albums = try await confirmed(
-                try await allAlbums, storedKeys: stored.albums.keys, key: \.ratingKey, what: "album"
-            ) { try await apiClient.getAlbums(sectionKey: sectionKey) }
-            let tracks = try await confirmed(
-                try await allTracks, storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
-            ) { try await apiClient.getTracks(sectionKey: sectionKey) }
-            let inventory = try LibraryInventory(
-                artistIDs: artists.all.map(\.ratingKey),
-                albumIDs: albums.all.map(\.ratingKey),
-                tracks: tracks.all.map { ($0.ratingKey, $0.parentRatingKey) }
-            )
-            let complete = await completeInputs(albums: albums.items, tracks: tracks.items, counts: inventory.trackCounts)
-            batch.albums = complete.albums
-            batch.tracks = complete.tracks
-            batch.inventory = inventory
-            batch.isFullMetadataPass = true
-        } else {
-            let albums = try await confirmed(
-                try await apiClient.getAlbumInventory(sectionKey: sectionKey),
-                storedKeys: stored.albums.keys, key: \.ratingKey, what: "album"
-            ) { try await apiClient.getAlbumInventory(sectionKey: sectionKey) }
-            let tracks = try await confirmed(
-                try await apiClient.getTrackInventory(sectionKey: sectionKey),
-                storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
-            ) { try await apiClient.getTrackInventory(sectionKey: sectionKey) }
-            let inventory = try LibraryInventory(
-                artistIDs: artists.all.map(\.ratingKey),
-                albumIDs: albums.all.map(\.ratingKey),
-                tracks: tracks.all.map { ($0.ratingKey, $0.parentRatingKey) }
-            )
-            let repaired = try await membershipRepairs(
-                inventory: inventory, tracks: tracks.all, plan: plan, fetchedAlbums: albumInputs, fetchedTracks: trackInputs,
-                albumGenres: albumGenres
-            )
-            batch.albums += repaired.albums
-            batch.tracks += repaired.tracks
-            batch.inventory = inventory
-        }
+        let albums = try await confirmed(
+            try await apiClient.getAlbumInventory(sectionKey: sectionKey),
+            storedKeys: stored.albums.keys, key: \.ratingKey, what: "album"
+        ) { try await apiClient.getAlbumInventory(sectionKey: sectionKey) }
+        let tracks = try await confirmed(
+            try await apiClient.getTrackInventory(sectionKey: sectionKey),
+            storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
+        ) { try await apiClient.getTrackInventory(sectionKey: sectionKey) }
+        let inventory = try LibraryInventory(
+            artistIDs: artists.all.map(\.ratingKey),
+            albumIDs: albums.all.map(\.ratingKey),
+            tracks: tracks.all.map { ($0.ratingKey, $0.parentRatingKey) }
+        )
+        let repaired = try await membershipRepairs(
+            inventory: inventory, tracks: tracks.all, plan: plan, fetchedAlbums: albumInputs,
+            fetchedTracks: trackInputs,
+            albumGenres: albumGenres
+        )
+        batch.albums += repaired.albums
+        batch.tracks += repaired.tracks
+        batch.inventory = inventory
         EnsembleLogger.info(
             "Plex membership reconciliation tracks=\(batch.inventory?.trackParents.count ?? 0) albums=\(batch.inventory?.albumIDs.count ?? 0) fullMetadata=\(batch.isFullMetadataPass)"
         )

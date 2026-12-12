@@ -208,6 +208,13 @@ public struct ArtworkRequest: Sendable {
         return fallbackSourceKey ?? fallbackIdentity?.sourceCompositeKey ?? sourceKey
     }
 
+    var resolutionKey: String {
+        guard fallbackPath?.isEmpty == false,
+            identity != fallbackIdentity || fallbackPath != path || (fallbackSourceKey ?? sourceKey) != sourceKey
+        else { return stableBlurCacheKey }
+        return candidates.map(\.stableBlurCacheKey).joined(separator: "|fallback|")
+    }
+
     public var stableBlurCacheKey: String {
         "\(stableIdentityKey)|\(tier.rawValue)"
     }
@@ -216,7 +223,7 @@ public struct ArtworkRequest: Sendable {
         if let identity = effectiveIdentity {
             return [
                 "hint",
-                identity.sourceCompositeKey ?? effectiveSourceKey ?? "no-source",
+                effectiveSourceKey ?? identity.sourceCompositeKey ?? "no-source",
                 identity.kind.rawValue,
                 identity.ratingKey,
                 ArtworkPathIdentity.of(identity.sourcePath) ?? identity.sourcePath,
@@ -305,7 +312,7 @@ public enum ArtworkImageResolutionUnavailableReason: Sendable, Equatable {
     case imageLoadFailed(URL)
 }
 
-public enum ArtworkResolutionPolicy: Sendable, Equatable {
+public enum ArtworkResolutionPolicy: Sendable, Hashable {
     case cachedOnly
     case allowRemote
     case transient
@@ -335,22 +342,15 @@ enum ArtworkImageRequest {
     static func resized(
         url: URL,
         size: CGSize,
-        unit: ImageProcessingOptions.Unit = .points,
+        unit: ImageProcessingOptions.Unit = .pixels,
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
-        ImageRequest(
-            url: url,
-            processors: [
-                ImageProcessors.Resize(
-                    size: size,
-                    unit: unit,
-                    contentMode: contentMode,
-                    upscale: false
-                )
-            ],
-            priority: priority
+        var request = ImageRequest(url: url, priority: priority)
+        request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
+            size: size, unit: unit, contentMode: contentMode
         )
+        return request
     }
 }
 

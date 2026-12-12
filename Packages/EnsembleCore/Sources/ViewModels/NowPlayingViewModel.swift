@@ -613,15 +613,15 @@ public final class NowPlayingViewModel {
 
     public func toggleChordMode() {
         isChordModeEnabled.toggle()
+        currentQueueIdentity = isChordModeEnabled ? playbackService.queue.map(\.id) : nil
         lyricsService.setChordModeEnabled(isChordModeEnabled)
     }
 
     private func resetChordModeIfQueueRebuilt(_ queue: [QueueItem]) {
-        let identity = queue.map(\.id)
-        defer { currentQueueIdentity = identity }
-
-        guard let currentQueueIdentity, currentQueueIdentity != identity else { return }
-        guard isChordModeEnabled else { return }
+        guard isChordModeEnabled, let currentQueueIdentity,
+            !currentQueueIdentity.elementsEqual(queue.lazy.map(\.id))
+        else { return }
+        self.currentQueueIdentity = nil
         isChordModeEnabled = false
         lyricsService.setChordModeEnabled(false)
     }
@@ -2146,7 +2146,14 @@ public final class NowPlayingViewModel {
     }
 
     private func tracksWithDisplayRatings(_ tracks: [Track]) -> [Track] {
-        tracks.map(trackWithDisplayRating)
+        let hasOverrides = !optimisticTrackRatingsByIdentity.isEmpty || !optimisticTrackFavoritesByIdentity.isEmpty
+        var result = tracks
+        for index in tracks.indices where hasOverrides || tracks[index].favoriteState != nil {
+            let track = tracks[index]
+            let rating = trackDisplayRating(for: track)
+            if rating != track.rating { result[index] = track.withRating(rating) }
+        }
+        return result
     }
 
     // MARK: - Helpers

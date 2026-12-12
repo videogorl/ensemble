@@ -585,17 +585,28 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
     private static func insert(_ listens: [ListenRecord], in context: NSManagedObjectContext) throws -> Int {
         guard !listens.isEmpty else { return 0 }
         let existingIDs = try existingIDs(of: listens, in: context)
-        let fresh = listens.filter { !existingIDs.contains($0.id) }
+        var fresh = listens.filter { !existingIDs.contains($0.id) }
         let library = try libraryDetails(for: fresh, in: context)
+        for index in fresh.indices where fresh[index].duration == 0 {
+            guard let details = library[TrackKey(fresh[index])] else { continue }
+            fresh[index].duration = details.duration
+            fresh[index].year = details.year
+            if fresh[index].genreNames.isEmpty { fresh[index].genreNames = details.genreNames }
+        }
+
+        var plays = try completedPlays(near: fresh, in: context)
         var added = 0
-        for var listen in fresh {
-            if listen.duration == 0, let details = library["\(listen.sourceCompositeKey)|\(listen.trackKey)"] {
-                listen.duration = details.duration
-                listen.year = details.year
-                if listen.genreNames.isEmpty { listen.genreNames = details.genreNames }
+        for listen in fresh {
+            let key = TrackKey(listen)
+            if listen.origin != .appleCountDelta, let starts = plays[key] {
+                let window = doubleCountWindow(for: listen)
+                let range = listen.startedAt.addingTimeInterval(-window)...listen.startedAt.addingTimeInterval(window)
+                if starts.contains(where: range.contains) { continue }
             }
-            if listen.origin != .appleCountDelta, try hasCompletedEnsembleListen(covering: listen, in: context) { continue }
             fill(CDListen(context: context), from: listen)
+            if listen.origin == .ensemble && listen.completed {
+                plays[key, default: []].append(listen.startedAt)
+            }
             added += 1
         }
         if context.hasChanges {
@@ -631,11 +642,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         let year: Int
     }
 
-    /// Library rows for listens that lack a duration, keyed `source|ratingKey`.
     private static func libraryDetails(
         for listens: [ListenRecord],
         in context: NSManagedObjectContext
-    ) throws -> [String: LibraryDetails] {
+    ) throws -> [TrackKey: LibraryDetails] {
         let needing = listens.filter { $0.duration == 0 }
         guard !needing.isEmpty else { return [:] }
         let request = CDTrack.fetchRequest()
@@ -645,10 +655,10 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
             Set(needing.map(\.trackKey))
         )
         request.relationshipKeyPathsForPrefetching = ["album"]
-        var details: [String: LibraryDetails] = [:]
+        var details: [TrackKey: LibraryDetails] = [:]
         for track in try context.fetch(request) {
             guard let source = track.sourceCompositeKey else { continue }
-            details["\(source)|\(track.ratingKey)"] = LibraryDetails(
+            details[TrackKey(source, track.ratingKey)] = LibraryDetails(
                 duration: track.durationSeconds,
                 genreNames: track.genreNames.map { $0.components(separatedBy: ListenRecord.genreSeparator) } ?? [],
                 year: Int(track.album?.year ?? 0)
@@ -687,22 +697,47 @@ public final class ListeningHistoryRepository: ListeningHistoryRepositoryProtoco
         row.origin = listen.origin.rawValue
     }
 
-    /// Plex scrobbles a completed Ensemble play, so the same play arrives again in the server's
-    /// history, stamped near the time Ensemble started it. A skip is never scrobbled and so
-    /// never suppresses a server row.
-    private static func hasCompletedEnsembleListen(covering listen: ListenRecord, in context: NSManagedObjectContext) throws -> Bool {
-        let window = doubleCountWindow(for: listen)
+    private struct TrackKey: Hashable {
+        let source: String
+        let track: String
+
+        init(_ source: String, _ track: String) {
+            self.source = source
+            self.track = track
+        }
+
+        init(_ listen: ListenRecord) {
+            self.init(listen.sourceCompositeKey, listen.trackKey)
+        }
+    }
+
+    private static func completedPlays(
+        near listens: [ListenRecord],
+        in context: NSManagedObjectContext
+    ) throws -> [TrackKey: [Date]] {
+        let candidates = listens.filter { $0.origin != .appleCountDelta }
+        guard !candidates.isEmpty else { return [:] }
+        var earliest = Date.distantFuture
+        var latest = Date.distantPast
+        for listen in candidates {
+            let window = doubleCountWindow(for: listen)
+            earliest = min(earliest, listen.startedAt.addingTimeInterval(-window))
+            latest = max(latest, listen.startedAt.addingTimeInterval(window))
+        }
+
         let request = CDListen.fetchRequest()
+        request.fetchBatchSize = 256
         request.predicate = NSPredicate(
-            format: "origin == %@ AND completed == YES AND sourceCompositeKey == %@ AND trackKey == %@ AND startedAt >= %@ AND startedAt <= %@",
-            ListenOrigin.ensemble.rawValue,
-            listen.sourceCompositeKey,
-            listen.trackKey,
-            listen.startedAt.addingTimeInterval(-window) as NSDate,
-            listen.startedAt.addingTimeInterval(window) as NSDate
+            format:
+                "origin == %@ AND completed == YES AND sourceCompositeKey IN %@ AND trackKey IN %@ AND startedAt >= %@ AND startedAt <= %@",
+            ListenOrigin.ensemble.rawValue, Set(candidates.map(\.sourceCompositeKey)), Set(candidates.map(\.trackKey)),
+            earliest as NSDate, latest as NSDate
         )
-        request.fetchLimit = 1
-        return try context.count(for: request) > 0
+        var plays: [TrackKey: [Date]] = [:]
+        for row in try context.fetch(request) {
+            plays[TrackKey(row.sourceCompositeKey, row.trackKey), default: []].append(row.startedAt)
+        }
+        return plays
     }
 
     /// The imported row that duplicates a play Ensemble just completed, when it came first.

@@ -285,7 +285,9 @@ final class StreamingAudioPipelineTests: XCTestCase {
         let result = try await run(
             payload: wav, replies: [.ranged(dropAfter: wav.count / 3), .ranged(dropAfter: nil)],
             duration: 12, artifactKey: key, artifactCache: cache
-        )
+        ) { pipeline in
+            _ = try await pipeline.downloadedFile()
+        }
         XCTAssertNil(result.failure)
         XCTAssertEqual(result.requests.count, 2)
         let cached = try XCTUnwrap(cache.completedArtifact(

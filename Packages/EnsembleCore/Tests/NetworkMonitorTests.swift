@@ -21,7 +21,7 @@ final class NetworkMonitorTests: XCTestCase {
     func testCachedStateIsNotLiveUntilTheMonitorDeliversAPath() async {
         let sut = NetworkMonitor(
             defaults: .isolated(),
-            debounceNanoseconds: 0,
+            debounceNanoseconds: 1_000_000_000,
             monitorQueue: DispatchQueue(label: "test.network.live"),
             monitorFactory: { FakePathMonitor() }
         )
@@ -31,8 +31,9 @@ final class NetworkMonitorTests: XCTestCase {
         XCTAssertFalse(sut.hasLivePath)
 
         sut.injectNetworkStateForTesting(.online(.wifi))
-        for _ in 0..<50 where !sut.hasLivePath { try? await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(sut.hasLivePath)
+        sut.injectNetworkStateForTesting(.offline)
+        XCTAssertEqual(sut.networkState, .online(.wifi))
 
         sut.stopMonitoring()
         sut.startMonitoring()

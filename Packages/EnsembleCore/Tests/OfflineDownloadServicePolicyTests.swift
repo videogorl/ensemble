@@ -733,6 +733,101 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         await waitUntil { service.currentDownloadWorkMode == .foregroundIdle }
     }
 
+    func testVerifiedDownloadRequiresMatchingSizeModificationTimeAndAppBuild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = directory.appendingPathComponent("track.m4a")
+        let store = root.appendingPathComponent("verification.plist")
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        func write(_ size: Int, modified: Date) throws {
+            try Data(repeating: 1, count: size).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
+        }
+
+        try write(4, modified: date)
+        let cache = DownloadVerificationCache(url: store, build: "1")
+        let first = try await cache.inspect(in: directory)
+        XCTAssertTrue(first.verified.isEmpty)
+        _ = await cache.recordInstall(url, duration: 30_000)
+        await cache.save()
+
+        let restored = DownloadVerificationCache(url: store, build: "1")
+        let hit = try await restored.inspect(in: directory)
+        XCTAssertEqual(hit.verified[url.lastPathComponent]?.duration, 30_000)
+        XCTAssertFalse(hit.recentlyHealed)
+        await restored.finish(hit)
+        let repeated = try await restored.inspect(in: directory)
+        XCTAssertTrue(repeated.recentlyHealed)
+        let updated = try await DownloadVerificationCache(url: store, build: "2").inspect(in: directory)
+        XCTAssertTrue(updated.verified.isEmpty)
+
+        try write(5, modified: date)
+        let resized = try await restored.inspect(in: directory)
+        XCTAssertTrue(resized.verified.isEmpty)
+        XCTAssertFalse(resized.recentlyHealed)
+        _ = await restored.recordInstall(url, duration: 30_000)
+        try write(5, modified: date.addingTimeInterval(1))
+        let touched = try await restored.inspect(in: directory)
+        XCTAssertTrue(touched.verified.isEmpty)
+        _ = await restored.recordInstall(url, duration: 30_000)
+        try FileManager.default.removeItem(at: url)
+        let deleted = try await restored.inspect(in: directory)
+        XCTAssertTrue(deleted.verified.isEmpty)
+        await restored.save()
+        try write(4, modified: date)
+        let reloaded = try await DownloadVerificationCache(url: store, build: "1").inspect(in: directory)
+        XCTAssertTrue(reloaded.verified.isEmpty)
+    }
+
+    func testRemovingArtworkOrLyricStateOnlyInvalidatesArtifactVerification() async throws {
+        let id = UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        let directory = root.appendingPathComponent("Downloads")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let audio = directory.appendingPathComponent("song.mp3")
+        try Data([1]).write(to: audio)
+        let source = "plex:test"
+        let reference = OfflineTrackReference(trackRatingKey: id, trackSourceCompositeKey: source)
+        let artwork = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
+            ArtworkDownloadManager.cacheFilename(ratingKey: id, type: .album, sourceCompositeKey: source)
+        )
+        let lyrics = URL.applicationSupportDirectory.appendingPathComponent("Ensemble/LyricsCache")
+            .appendingPathComponent(lyricsCacheFilenamePrefix(for: reference) + "artifact-state.json")
+        try FileManager.default.createDirectory(
+            at: lyrics.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: lyrics)
+            try? FileManager.default.removeItem(at: artwork)
+        }
+        try Data([2]).write(to: artwork)
+        try Data([3]).write(to: lyrics)
+        let store = root.appendingPathComponent("verification.plist")
+        let cache = DownloadVerificationCache(url: store)
+        let name = audio.lastPathComponent
+        let identity = DownloadVerificationCache.Artifacts(
+            source: source, track: id, modified: nil, trackThumb: "art", album: nil, albumThumb: nil
+        )
+        let stamp = try DownloadFileStamp(at: audio)
+        await cache.recordAudio(name, stamp: stamp, duration: 30_000)
+        await cache.recordArtifacts(identity, for: name, stamp: stamp, artworkKeys: [id])
+        await cache.save()
+        for file in [lyrics, artwork] {
+            let restored = DownloadVerificationCache(url: store)
+            let hit = try await restored.inspect(in: directory)
+            XCTAssertEqual(hit.verified[name]?.artifacts, identity)
+            await restored.finish(hit)
+            try FileManager.default.removeItem(at: file)
+            let miss = try await restored.inspect(in: directory)
+            XCTAssertEqual(miss.verified[name]?.stamp, stamp)
+            XCTAssertNil(miss.verified[name]?.artifacts)
+            XCTAssertFalse(miss.recentlyHealed)
+            try Data([1]).write(to: file)
+        }
+    }
+
     func testLaunchRecoveryDoesNotRunHeavyDownloadHealingBeforeFirstInteraction() async {
         let downloadManager = MockDownloadManager()
         let service = await makeService(downloadManager: downloadManager)

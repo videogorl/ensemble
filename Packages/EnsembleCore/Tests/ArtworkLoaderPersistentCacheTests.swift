@@ -440,8 +440,23 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
 
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
-        let resolvedImage = await artworkLoader.resolvedImage(for: request)
-        XCTAssertNotNil(resolvedImage)
+        async let first = artworkLoader.resolvedImage(for: request)
+        async let second = artworkLoader.resolvedImage(for: request)
+        let images = await (first, second)
+        let resolvedImage = try XCTUnwrap(images.0)
+        XCTAssertTrue(resolvedImage.image === images.1?.image)
+        XCTAssertEqual(
+            artworkManager.strictRequests,
+            [
+                RecordedArtworkRequest(ratingKey: "album-1", type: .album, sourceCompositeKey: request.sourceKey)
+            ])
+        XCTAssertTrue(artworkManager.staleRequests.isEmpty)
+        #if canImport(UIKit)
+        let pixels = resolvedImage.image.cgImage?.width
+        #else
+        let pixels = resolvedImage.image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
+        #endif
+        XCTAssertEqual(pixels, request.tier.rawValue)
         XCTAssertNotNil(artworkLoader.synchronouslyCachedImage(for: request))
 
         try await artworkLoader.resetTransientCaches()

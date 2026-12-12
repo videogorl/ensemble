@@ -74,8 +74,6 @@ public final class HomeViewModel {
     
     // Debounce interval to prevent rapid successive loads
     private let debounceInterval: TimeInterval = 2.0
-    private let startupHealthCheckPollNanoseconds: UInt64 = 100_000_000
-    private let startupHealthCheckWaitTimeout: TimeInterval = 12.0
     private let feedCacheStaleInterval: TimeInterval = 6 * 60 * 60
 
     // Rotating count for hub requests — different counts cause PMS to select
@@ -311,10 +309,18 @@ public final class HomeViewModel {
             isLoading = true
             error = nil
 
+            let startedEmpty = hubs.isEmpty
             let snapshot = await hubLoader.loadSnapshot(
                 applySavedOrder: applySavedOrder,
-                hubCount: self.currentHubCount
-            )
+                hubCount: self.currentHubCount,
+                cachedHubs: unfilteredHubs
+            ) { [self] partial in
+                guard generation == contentGeneration, !Task.isCancelled, isViewVisible || startedEmpty else { return }
+                await applyHubSnapshot(partial, source: "partial-network", generation: generation)
+                guard generation == contentGeneration, !Task.isCancelled, !hubs.isEmpty else { return }
+                isLoading = false
+                appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: true)
+            }
             guard generation == contentGeneration, !Task.isCancelled else { return }
 
             guard let snapshot else {
@@ -351,7 +357,7 @@ public final class HomeViewModel {
 
             currentSourceName = snapshot.metadata.currentSourceName
             appReadinessCoordinator?.updateCachedFeedReadiness(hasContent: true)
-            if isViewVisible || hubs.isEmpty {
+            if isViewVisible || startedEmpty {
                 await applyHubSnapshot(
                     snapshot.orderedHubs,
                     source: "network",
@@ -366,7 +372,7 @@ public final class HomeViewModel {
             sharedWithYou?.refresh()
             lastNetworkHubFetchTime = snapshot.metadata.networkFetchCompletedAt
             lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
-            isFeedCacheStale = false
+            isFeedCacheStale = snapshot.metadata.freshnessState == .stale
             loadTask = nil
             markInitialLoadCompleted()
         }
@@ -379,38 +385,15 @@ public final class HomeViewModel {
     /// health checks, which can force a stale server URL to burn a full
     /// request timeout before connection failover has a working endpoint.
     private func waitForStartupHealthChecksIfNeeded() async {
-        guard !initialLoadCompleted else { return }
-
+        guard !initialLoadCompleted, !accountManager.isAppleMusicEnabled,
+            !syncCoordinator.enabledServerKeysForHealthChecks().isEmpty
+        else { return }
         if let waitForStartupHealthChecksRunnerForTesting {
             await waitForStartupHealthChecksRunnerForTesting()
             return
         }
-
-        guard syncCoordinator.lastHealthCheckCompletion == nil else { return }
-        guard !syncCoordinator.isOffline else { return }
-
-        EnsembleLogger.debug("🏠 Waiting for startup health checks before initial Feed network fetch")
-
-        let waitStart = Date()
-        while syncCoordinator.lastHealthCheckCompletion == nil && !syncCoordinator.isOffline {
-            guard !Task.isCancelled else { return }
-
-            let elapsed = Date().timeIntervalSince(waitStart)
-            if elapsed >= startupHealthCheckWaitTimeout {
-                EnsembleLogger.debug(
-                    "🏠 Startup health check wait timed out after \(String(format: "%.1f", elapsed))s; proceeding with Feed fetch"
-                )
-                return
-            }
-
-            try? await Task.sleep(nanoseconds: startupHealthCheckPollNanoseconds)
-        }
-
-        let elapsed = Date().timeIntervalSince(waitStart)
-        let reason = syncCoordinator.lastHealthCheckCompletion != nil ? "healthChecksCompleted" : "offline"
-        EnsembleLogger.debug(
-            "🏠 Initial Feed network fetch unblocked reason=\(reason) elapsed=\(String(format: "%.1f", elapsed))s"
-        )
+        guard syncCoordinator.lastHealthCheckCompletion == nil, !syncCoordinator.isOffline else { return }
+        await syncCoordinator.performStartupHealthChecks()
     }
 
     private func restoreCachedHubs(generation: UInt64) async {

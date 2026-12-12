@@ -98,7 +98,10 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             return cachedSnapshot
         }
 
-        func loadSnapshot(applySavedOrder: Bool, hubCount: String) async -> HomeHubSnapshot? {
+        func loadSnapshot(
+            applySavedOrder: Bool, hubCount: String, cachedHubs: [Hub],
+            onPartial: (@MainActor ([Hub]) async -> Void)?
+        ) async -> HomeHubSnapshot? {
             if let loadSnapshotHandler {
                 return await loadSnapshotHandler(applySavedOrder, hubCount)
             }
@@ -698,6 +701,42 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             plexSource.compositeKey,
             appleSource.compositeKey,
         ])
+    }
+
+    func testFeedPublishesAppleMusicWithCachedPlexWhilePlexIsPending() async {
+        let harness = makeHarness()
+        let gate = AsyncGate()
+        let partial = expectation(description: "Apple Music ready before Plex")
+        let apple = MusicSourceIdentifier.appleMusic
+        let plex = MusicSourceIdentifier(type: .plex, accountId: "account", serverId: "server", libraryId: "library")
+        func hub(_ source: MusicSourceIdentifier) -> Hub {
+            Hub(
+                id: source.compositeKey, title: "Recently Added", type: "album",
+                items: [hubNormalizationItem(sourceKey: source.compositeKey)], semanticKind: .recentlyAdded)
+        }
+        let plexHub = hub(plex)
+        harness.coordinator.setSyncProvidersForTesting([
+            apple.compositeKey: MockSyncProvider(sourceIdentifier: apple, homeHubs: [hub(apple)]),
+            plex.compositeKey: MockSyncProvider(
+                sourceIdentifier: plex,
+                homeHubsHandler: {
+                    await gate.enterAndWait()
+                    return [plexHub]
+                }),
+        ])
+        let task = Task {
+            await harness.hubLoader.loadSnapshot(applySavedOrder: true, hubCount: "12", cachedHubs: [plexHub]) { hubs in
+                XCTAssertEqual(
+                    Set(hubs.flatMap(\.items).map(\.sourceCompositeKey)), [apple.compositeKey, plex.compositeKey])
+                partial.fulfill()
+            }
+        }
+        await gate.waitUntilEntered()
+        await fulfillment(of: [partial], timeout: 2)
+        XCTAssertNil(harness.hubRepository.cachedSnapshot)
+        await gate.release()
+        let snapshot = await task.value
+        XCTAssertEqual(snapshot?.metadata.freshnessState, .fresh)
     }
 
     func testFeedLoaderDoesNotSaveDelayedOldProviderResultAfterSameKeyRemoveAndReadd() async {

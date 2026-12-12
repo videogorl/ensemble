@@ -281,6 +281,22 @@ extension LibraryRepository {
         }
     }
 
+    public func mapFavoriteTracks<Value: Sendable>(
+        _ transform: @escaping @Sendable ([CDTrack]) -> [Value]
+    ) async throws -> [Value] {
+        try await coreDataStack.performBackgroundContext { context in
+            let request = CDTrack.fetchRequest()
+            request.predicate = Self.favoriteTrackPredicate
+            request.sortDescriptors = [
+                NSSortDescriptor(
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
+            ]
+            request.fetchBatchSize = 512
+            request.relationshipKeyPathsForPrefetching = ["album", "album.artist", "download"]
+            return try transform(context.fetch(request))
+        }
+    }
+
     public func fetchFavoriteTracks() async throws -> [CDTrack] {
         try await fetchTracks { request in
             // Rating 8+ is 4+ stars

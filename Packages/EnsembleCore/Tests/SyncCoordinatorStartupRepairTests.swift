@@ -188,14 +188,24 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
         coordinator.installSyncProviderForTesting(provider)
 
+        let recent = MusicSourceIdentifier(type: .plex, accountId: "account-1", serverId: "server-1", libraryId: "2")
+        _ = try await libraryRepository.upsertMusicSource(
+            compositeKey: recent.compositeKey, type: "plex", accountId: recent.accountId,
+            serverId: recent.serverId, libraryId: recent.libraryId, displayName: "Recent", accountName: "tester"
+        )
+        try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: recent.compositeKey)
+        let recentProvider = RecordingSyncProvider(sourceIdentifier: recent)
+        coordinator.installSyncProviderForTesting(recentProvider)
         await coordinator.performStartupSync()
 
+        XCTAssertEqual(recentProvider.incrementalLibrarySyncCount, 1)
+        XCTAssertEqual(recentProvider.fullLibrarySyncCount, 0)
         XCTAssertEqual(provider.fullLibrarySyncCount, 1)
         XCTAssertEqual(provider.incrementalLibrarySyncCount, 0)
         XCTAssertNotNil(coordinator.lastStartupSyncCompletion)
     }
 
-    func testStartupSyncWaitsForHealthChecksAndInvalidatesPlexReconciliationCursors() async throws {
+    func testStartupSyncWaitsForHealthChecksAndKeepsFreshPlexReconciliationCursors() async throws {
         let stack = CoreDataStack.inMemory()
         let libraryRepository = LibraryRepository(coreDataStack: stack)
         let syncCursorRepository = SyncCursorRepository(coreDataStack: stack)
@@ -256,10 +266,11 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             accountName: "tester"
         )
         try await libraryRepository.updateMusicSourceSyncTimestamp(compositeKey: sourceKey)
+        let fullSync = Date(timeIntervalSinceNow: -3600)
         try await syncCursorRepository.recordFullSync(
             scopeKey: sourceKey,
             scopeType: .library,
-            at: Date()
+            at: fullSync
         )
 
         let provider = RecordingSyncProvider(sourceIdentifier: sourceId)
@@ -284,8 +295,7 @@ final class SyncCoordinatorStartupRepairTests: XCTestCase {
             scopeKey: sourceKey,
             scopeType: .library
         )
-        // The pass after the invalidation owes a complete inventory and records only its own date.
-        XCTAssertNil(cursor?.lastInventorySyncAt)
-        XCTAssertNil(cursor?.lastFullSyncAt)
+        XCTAssertEqual(cursor?.lastInventorySyncAt, fullSync)
+        XCTAssertEqual(cursor?.lastFullSyncAt, fullSync)
     }
 }

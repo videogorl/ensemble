@@ -80,6 +80,17 @@ final class StreamingPCMBufferTests: XCTestCase {
         XCTAssertEqual(samples(second, channel: 1), [7, 8])
     }
 
+    func testFirstRenderDoesNotWaitForTheMidstreamReserve() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)
+        let output = try emptyBuffer(format: format, capacity: 2)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), 0)
+        _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [3, 4]))
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), 2)
+        XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
+        XCTAssertFalse(ring.renderProgress.isRebuffering)
+    }
+
     func testRebufferingPreservesContentPositionAndDrainsCompletedTail() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)

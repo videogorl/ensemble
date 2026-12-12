@@ -210,7 +210,7 @@ public struct RootView: View {
             #if os(macOS)
             await deps.accountManager.loadAccountsAsync()
             #else
-            deps.accountManager.loadAccounts()
+            if deps.accountManager.credentialLoadState != .loaded { deps.accountManager.loadAccounts() }
             #endif
             #if DEBUG
             await applyAutomationSignInIfNeeded()
@@ -496,7 +496,11 @@ public struct RootView: View {
                 }
                 // Debug links can arrive within a second of a cold launch, before the Plex connection is
                 // resolved; settle it first so the request tests playback, not launch timing.
-                try? await dependencies.syncCoordinator.refreshConnection()
+                if tracks.indices.contains(startIndex),
+                    let serverKey = MediaSourceIdentity.serverSourceKey(from: tracks[startIndex].sourceCompositeKey)
+                {
+                    try? await dependencies.syncCoordinator.refreshConnection(forServerKey: serverKey)
+                }
                 if let collection {
                     await playback.play(tracks: tracks, startingAt: startIndex, context: .media(
                         source: collection.source, id: collection.id, sourceCompositeKey: nil, displayName: "Automation"))

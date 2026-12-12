@@ -235,6 +235,8 @@ final class StreamingAudioPipeline: NSObject {
     private var cancelled = false
     private var receivedByteCount: Int64 = 0
     private var payloadPrefix = Data()
+    private var expectedBytes: Int64?
+    private var downloadStart: TimeInterval?
     private var lastByteUptime: TimeInterval?
     private var lastPCMUptime: TimeInterval?
     private var decodedFrameCount: AVAudioFramePosition = 0
@@ -338,6 +340,7 @@ final class StreamingAudioPipeline: NSObject {
             return
         }
         downloadStarted = true
+        downloadStart = ProcessInfo.processInfo.systemUptime
         do {
             let growingFile = try GrowingAudioFile(url: configuration.cacheURL)
             self.growingFile = growingFile
@@ -404,6 +407,17 @@ final class StreamingAudioPipeline: NSObject {
         }
     }
 
+    func seekWaitBudget(limit: TimeInterval) -> TimeInterval {
+        stateLock.withLock {
+            guard downloadResult == nil else { return limit }
+            guard let downloadStart, let expectedBytes, receivedByteCount > 0 else { return min(0.25, limit) }
+            let elapsed = ProcessInfo.processInfo.systemUptime - downloadStart
+            let remaining = max(0, expectedBytes - receivedByteCount)
+            let estimate = elapsed * Double(remaining) / Double(receivedByteCount)
+            return estimate <= limit ? limit : 0
+        }
+    }
+
     func downloadedFile() async throws -> URL {
         let waiterID = UUID()
         try Task.checkCancellation()
@@ -461,6 +475,7 @@ final class StreamingAudioPipeline: NSObject {
         stateLock.lock()
         let pcmBuffer = self.pcmBuffer
         let hasDrainedFailure = drainedFailure != nil
+        let isComplete = completed
         stateLock.unlock()
         guard let pcmBuffer else { return 0 }
         let read = pcmBuffer.read(into: audioBufferList, frameCount: frameCount,
@@ -502,11 +517,13 @@ final class StreamingAudioPipeline: NSObject {
         }
         decoder.onFirstPacket = { [weak self] in self?.onFirstPacket?() }
         decoder.onFirstPCM = { [weak self] in self?.onFirstPCM?() }
+        var lastProgressTime = -TimeInterval.infinity
         decoder.onPCMBuffer = { [weak self] buffer in
             guard let self else { return }
             stateLock.lock()
             let ring = pcmBuffer
-            lastPCMUptime = ProcessInfo.processInfo.systemUptime
+            let now = ProcessInfo.processInfo.systemUptime
+            lastPCMUptime = now
             decodedFrameCount += AVAudioFramePosition(buffer.frameLength)
             let progress = decodedFrameTarget
                 .flatMap { $0 > 0 ? Double(self.decodedFrameCount) / Double($0) : nil }
@@ -516,7 +533,8 @@ final class StreamingAudioPipeline: NSObject {
                 try ring?.writeBlocking(buffer) { [weak self] in
                     self?.isActiveForWrites == true
                 }
-                if let progress {
+                if let progress, now - lastProgressTime >= 0.1 {
+                    lastProgressTime = now
                     onBufferedProgress?(progress)
                 }
             } catch {
@@ -570,16 +588,17 @@ final class StreamingAudioPipeline: NSObject {
             return
         }
         let receivedByteCount = self.receivedByteCount
+        let payloadPrefix = self.payloadPrefix
+        let growingFile = self.growingFile
+        stateLock.unlock()
         guard receivedByteCount >= 256,
               !EnsembleAudioPayloadValidator.isClearlyInvalidLeadingText(
                   payloadPrefix,
                   rejectingServiceUnavailable: true
               ) else {
-            stateLock.unlock()
             fail(ProgressiveStreamError.invalidPayload(bytesReceived: receivedByteCount))
             return
         }
-        // Close the writer for validation, then expose EOF only after registration succeeds.
         growingFile?.closeWriter()
         if let key = configuration.artifactKey, key.delivery == .direct, key.isCompleteTrack {
             // An original is decoded start to end before it is registered or reported complete. The
@@ -597,11 +616,10 @@ final class StreamingAudioPipeline: NSObject {
                 }
                 self.finishMediaCheck(result, receivedByteCount: receivedByteCount)
             }
-            stateLock.unlock()
             DispatchQueue.global(qos: .utility).async(execute: work)
             return
         }
-        completeDownloadLocked(mediaVerified: false, receivedByteCount: receivedByteCount)
+        completeDownload(mediaVerified: false, receivedByteCount: receivedByteCount)
     }
 
     /// The verified original is registered and reported. A damaged one is never cached. Before the
@@ -616,7 +634,8 @@ final class StreamingAudioPipeline: NSObject {
         }
         switch result {
         case .success:
-            completeDownloadLocked(mediaVerified: true, receivedByteCount: receivedByteCount)
+            stateLock.unlock()
+            completeDownload(mediaVerified: true, receivedByteCount: receivedByteCount)
         case .failure(let error) where error is CancellationError:
             stateLock.unlock()
         case .failure(let error):
@@ -640,8 +659,7 @@ final class StreamingAudioPipeline: NSObject {
         }
     }
 
-    /// Registers the file, ends the download and reports it. Called with `stateLock` held; releases it.
-    private func completeDownloadLocked(mediaVerified: Bool, receivedByteCount: Int64) {
+    private func completeDownload(mediaVerified: Bool, receivedByteCount: Int64) {
         do {
             if let key = configuration.artifactKey, key.isCompleteTrack {
                 try configuration.artifactCache.recordCompleted(
@@ -653,17 +671,27 @@ final class StreamingAudioPipeline: NSObject {
                 )
             }
         } catch {
-            stateLock.unlock()
             fail(error)
             return
         }
-        growingFile?.finish()
+        stateLock.lock()
+        guard downloadResult == nil, !cancelled, earlyEnd == nil else {
+            let failure = earlyEnd
+            stateLock.unlock()
+            if configuration.artifactKey?.isCompleteTrack == true {
+                configuration.artifactCache.removeArtifact(at: configuration.cacheURL)
+            }
+            if let failure { fail(failure) }
+            return
+        }
+        let growingFile = self.growingFile
         downloadResult = .success(configuration.cacheURL)
         let waiters = Array(downloadWaiters.values)
         downloadWaiters.removeAll()
         let timeout = downloadTimeoutWorkItem
         downloadTimeoutWorkItem = nil
         stateLock.unlock()
+        growingFile?.finish()
         timeout?.cancel()
         session?.finishTasksAndInvalidate()
         EnsembleLogger.debug("[StreamingPipeline] downloadComplete trackId=\(configuration.trackID ?? "unknown") bytes=\(receivedByteCount)")
@@ -737,8 +765,6 @@ final class StreamingAudioPipeline: NSObject {
         )
     }
 
-    /// Network EOF registered this stream's file for replay. Read with `stateLock` held: a file
-    /// whose audio is then rejected must be removed, and registration also happens under the lock.
     private var hasRegisteredArtifactLocked: Bool {
         guard case .success = downloadResult else { return false }
         return configuration.artifactKey?.isCompleteTrack == true
@@ -746,8 +772,6 @@ final class StreamingAudioPipeline: NSObject {
 
     private func fail(_ error: Error) {
         stateLock.lock()
-        // Bytes the decoder rejected are never replayed from the cache. Decided under the lock
-        // that stops registration, so a registration racing this failure is still undone.
         // A decoder error counts as media damage only on bytes that could be media: an error page or a
         // tiny body is a bad delivery, a network condition, and keeps the plain failure.
         let couldBeMedia = receivedByteCount >= 256
@@ -1024,10 +1048,10 @@ extension StreamingAudioPipeline: URLSessionDataDelegate {
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         stateLock.lock()
         responseSummary = "status=\(statusCode) expectedBytes=\(response.expectedContentLength) framing=\(framing)"
-        stateLock.unlock()
-
-        stateLock.lock()
         let isCurrent = dataTask === task
+        if isCurrent, self.resumeOffset == nil, framing == "contentLength", response.expectedContentLength > 0 {
+            expectedBytes = response.expectedContentLength
+        }
         let resumeOffset = self.resumeOffset
         let validator = resumeValidator
         stateLock.unlock()

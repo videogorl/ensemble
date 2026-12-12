@@ -520,25 +520,40 @@ public final class PlaylistRepository: PlaylistRepositoryProtocol, @unchecked Se
         try await fetchPlaylists(sourceCompositeKey: nil)
     }
 
-    public func fetchPlaylistsSnapshot(sourceCompositeKey: String? = nil) throws -> [CDPlaylist] {
-        let context = self.coreDataStack.viewContext
-        var result: Result<[CDPlaylist], Error>!
-        context.performAndWait {
+    public func mapPlaylists<Value: Sendable>(
+        sourceCompositeKeys: Set<String>?,
+        _ transform: @escaping @Sendable (CDPlaylist) -> Value
+    ) async throws -> [Value] {
+        try await backfillPlaylistFallbackArtwork(sourceCompositeKeys: sourceCompositeKeys)
+        return try await coreDataStack.performBackgroundContext { context in
             let request = CDPlaylist.fetchRequest()
-            if let sourceCompositeKey {
-                request.predicate = NSPredicate(format: "sourceCompositeKey == %@", sourceCompositeKey)
+            if let sourceCompositeKeys {
+                request.predicate = NSPredicate(format: "sourceCompositeKey IN %@", Array(sourceCompositeKeys))
             }
             request.sortDescriptors = [
                 NSSortDescriptor(
-                    key: "title",
-                    ascending: true,
-                    selector: #selector(NSString.localizedCaseInsensitiveCompare(_:))
-                )
+                    key: "title", ascending: true, selector: #selector(NSString.localizedCaseInsensitiveCompare(_:)))
             ]
             request.fetchBatchSize = 100
-            result = Result { try context.fetch(request) }
+            return try context.fetch(request).map(transform)
         }
-        return try result.get()
+    }
+
+    public func mapPlaylist<Value: Sendable>(
+        ratingKey: String, sourceCompositeKey: String?,
+        _ transform: @escaping @Sendable (CDPlaylist) -> Value
+    ) async throws -> Value? {
+        guard let sourceCompositeKey else { return nil }
+        return try await coreDataStack.performBackgroundContext { context in
+            let request = CDPlaylist.fetchRequest()
+            request.predicate = RepositoryPredicates.ratingKey(ratingKey, sourceCompositeKey: sourceCompositeKey)
+            request.fetchLimit = 1
+            request.relationshipKeyPathsForPrefetching = [
+                "playlistTracks", "playlistTracks.track", "playlistTracks.track.album",
+                "playlistTracks.track.album.artist", "playlistTracks.track.download",
+            ]
+            return try context.fetch(request).first.map(transform)
+        }
     }
 
     public func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] {

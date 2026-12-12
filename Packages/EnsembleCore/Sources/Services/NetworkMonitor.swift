@@ -204,9 +204,11 @@ public final class NetworkMonitor {
         guard !isMonitoring else { return false }
 
         let newMonitor = monitorFactory()
+        let generation = monitorGeneration + 1
         newMonitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor [weak self] in
-                self?.debounceStateUpdate(path: path)
+                guard let self, self.isMonitoring, self.monitorGeneration == generation else { return }
+                self.debounceStateUpdate(path: path)
             }
         }
         newMonitor.start(queue: monitorQueue)
@@ -294,19 +296,27 @@ public final class NetworkMonitor {
     private func debounceStateUpdate(state: NetworkState, isConstrained: Bool = false) {
         debounceTask?.cancel()
 
+        if isMonitoring && !hasReceivedLivePath, case .online = state {
+            applyLivePath(state, isConstrained: isConstrained)
+            return
+        }
         debounceTask = Task { @MainActor [weak self] in
             if let self, self.debounceNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: self.debounceNanoseconds)
             }
 
             guard !Task.isCancelled, let self else { return }
-            self.updateState(to: state, isConstrained: isConstrained)
-            self.hasReceivedLivePath = true
-            if self.pathChangePending {
-                self.pathChangePending = false
-                self.pathGeneration &+= 1
-                self.pathBroadcast.send(self.pathGeneration)
-            }
+            self.applyLivePath(state, isConstrained: isConstrained)
+        }
+    }
+
+    private func applyLivePath(_ state: NetworkState, isConstrained: Bool) {
+        hasReceivedLivePath = true
+        updateState(to: state, isConstrained: isConstrained)
+        if pathChangePending {
+            pathChangePending = false
+            pathGeneration &+= 1
+            pathBroadcast.send(pathGeneration)
         }
     }
 
