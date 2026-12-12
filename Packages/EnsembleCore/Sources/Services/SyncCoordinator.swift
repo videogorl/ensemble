@@ -3606,8 +3606,8 @@ private extension SyncCoordinator {
         let changes = combineLatest(serverHealthChecker.snapshots(), snapshots())
         Task { [weak self] in
             for await _ in changes {
-                guard let self, !self.isOffline else { return }
-                guard !self.isSyncing else { continue }
+                guard let self else { return }
+                guard !self.isOffline, !self.isSyncing else { continue }
                 pending = await self.syncReadyStartupSources(pending)
                 if pending.isEmpty { return }
             }
@@ -3623,11 +3623,10 @@ private extension SyncCoordinator {
             let source = registration.provider.sourceIdentifier
             if source.type == .plex {
                 let state = serverHealthChecker.getServerState(accountId: source.accountId, serverId: source.serverId)
-                if !state.isAvailable, refreshOrchestrator.hasScheduledHealthRefresh {
+                if !state.isAvailable, state == .offline || refreshOrchestrator.hasScheduledHealthRefresh {
                     pending.append(registration)
                     continue
                 }
-                if state == .offline { continue }
             }
             ready.append(registration)
         }
