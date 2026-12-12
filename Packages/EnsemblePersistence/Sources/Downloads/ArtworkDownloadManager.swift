@@ -123,10 +123,12 @@ public struct ArtworkIdentity: Sendable, Codable, Equatable {
 public struct LocalArtworkMatch: Sendable {
     public let url: URL
     public let satisfiesRequest: Bool
+    public let minimumPixelDimension: Int?
 
-    public init(url: URL, satisfiesRequest: Bool) {
+    public init(url: URL, satisfiesRequest: Bool, minimumPixelDimension: Int? = nil) {
         self.url = url
         self.satisfiesRequest = satisfiesRequest
+        self.minimumPixelDimension = minimumPixelDimension
     }
 }
 
@@ -175,7 +177,8 @@ public extension ArtworkDownloadManagerProtocol {
         let url = URL(fileURLWithPath: path, isDirectory: false)
         guard let dimension = ArtworkFileInspector.minimumDimension(at: url) else { return nil }
         return LocalArtworkMatch(
-            url: url, satisfiesRequest: current != nil && dimension >= (identity.requestedPixelDimension ?? 0)
+            url: url, satisfiesRequest: current != nil && dimension >= (identity.requestedPixelDimension ?? 0),
+            minimumPixelDimension: dimension
         )
     }
 
@@ -464,7 +467,8 @@ public final class ArtworkDownloadManager: ArtworkDownloadManagerProtocol, @unch
             let sufficient =
                 dimension >= (identity.requestedPixelDimension ?? 0)
                 || stored?.satisfiesAttemptedPixelDimension(identity.requestedPixelDimension) == true
-            return LocalArtworkMatch(url: url, satisfiesRequest: current && sufficient)
+            return LocalArtworkMatch(
+                url: url, satisfiesRequest: current && sufficient, minimumPixelDimension: dimension)
         }
     }
 
