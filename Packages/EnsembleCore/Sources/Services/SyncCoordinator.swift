@@ -447,7 +447,7 @@ public final class SyncCoordinator {
     }
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
-    private var isCheckingHealth = false
+    @ObservationIgnored private var startupHealthReadiness: Task<Void, Never>?
     private var enabledServerRevisions: [String: UInt64] = [:]
     /// Timestamp of last sourceStatuses progress update per source — used to throttle
     /// snapshot updates during sync so SwiftUI doesn't re-render on every item.
@@ -2955,14 +2955,10 @@ public final class SyncCoordinator {
             },
             didComplete: { [weak self] completionTime in
                 guard let self else { return }
-                self.isCheckingHealth = self.refreshOrchestrator.hasScheduledHealthRefresh
                 self.lastHealthCheckCompletion = completionTime
             }
         )
 
-        if didSchedule {
-            isCheckingHealth = true
-        }
         EnsembleLogger.debug(
             "🌐 SyncCoordinator: Health refresh request reason=\(reason.description) force=\(forceServerRefresh) scheduled=\(didSchedule)"
         )
@@ -3082,17 +3078,24 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Run early health checks at startup and update source connection states.
-    /// Routes through the same cooldown tracking as `scheduleHealthRefresh` so
-    /// the initial Unknown→Online network transition won't trigger a duplicate pass.
     public func performStartupHealthChecks() async {
-        let didRun = await runStartupHealthChecksIfNeeded(
-            reason: "early health checks",
-            completionMessage: "🏥 SyncCoordinator: Startup health checks complete"
-        )
-        if !didRun {
-            EnsembleLogger.debug("🏥 SyncCoordinator: Skipping early health checks — startup sync already handling them")
+        if let startupHealthReadiness {
+            await startupHealthReadiness.value
+            return
         }
+        let revisions = serverRevisionsForHealthChecks()
+        guard lastHealthCheckCompletion == nil, !revisions.isEmpty else { return }
+        let readiness = Task {
+            let finished = await SharedRestoration().ensure(timeout: .milliseconds(1500)) {
+                await self.runStartupHealthChecksIfNeeded(revisions: revisions)
+            }
+            if !finished {
+                updateSourceConnectionStates()
+                EnsembleLogger.debug("🏥 SyncCoordinator: Startup health budget elapsed, remaining checks continue")
+            }
+        }
+        startupHealthReadiness = readiness
+        await readiness.value
     }
 
     /// Update source statuses with current connection states from health checker
@@ -3384,22 +3387,17 @@ public final class SyncCoordinator {
         eventBroadcast.send(event)
     }
 
-    private func runStartupHealthChecksIfNeeded(
-        reason: String,
-        completionMessage: String
-    ) async -> Bool {
-        let revisions = serverRevisionsForHealthChecks()
+    private func runStartupHealthChecksIfNeeded(revisions: [String: UInt64]) async {
         let eligibleServers = Set(revisions.keys)
-        guard !eligibleServers.isEmpty else { return false }
-        isCheckingHealth = true
 
-        let didRun = await refreshOrchestrator.runStartupHealthChecksIfNeeded(
+        await refreshOrchestrator.runStartupHealthChecksIfNeeded(
             now: nowProviderForTesting,
             onStart: { self.enabledServerRevisions = revisions },
             runRefresh: { [weak self] in
                 guard let self else { return }
                 let healthCheckStart = self.nowProviderForTesting()
-                EnsembleLogger.debug("🏥 SyncCoordinator: Running \(reason) for \(eligibleServers.count) server(s)...")
+                EnsembleLogger.debug(
+                    "🏥 SyncCoordinator: Running startup health checks for \(eligibleServers.count) server(s)")
 
                 let preCheckStates = self.serverHealthChecker.serverStates
                 let summary = await self.runHealthChecks(
@@ -3408,22 +3406,17 @@ public final class SyncCoordinator {
                 )
                 await self.completeHealthRefresh(
                     preCheckStates: preCheckStates,
-                    reasonDescription: reason,
+                    reasonDescription: "startup",
                     summary: summary,
                     startedAt: healthCheckStart,
-                    completionMessage: completionMessage
+                    completionMessage: "🏥 SyncCoordinator: Startup health checks complete"
                 )
             },
             didComplete: { [weak self] completionTime in
                 guard let self else { return }
-                self.isCheckingHealth = self.refreshOrchestrator.hasScheduledHealthRefresh
                 self.lastHealthCheckCompletion = completionTime
             }
         )
-        if !didRun {
-            isCheckingHealth = false
-        }
-        return didRun
     }
 
     private func completeHealthRefresh(
@@ -3603,17 +3596,45 @@ private extension SyncCoordinator {
             return
         }
 
-        let ranStartupHealthChecks = await runStartupHealthChecksIfNeeded(
-            reason: "startup sync",
-            completionMessage: "🏥 Startup health checks complete"
-        )
-        if !enabledServerKeysForHealthChecks().isEmpty && !ranStartupHealthChecks {
-            EnsembleLogger.debug("🏥 Skipping startup sync health checks — already handled by the early startup path")
-            updateSourceConnectionStates()
-        }
+        await performStartupHealthChecks()
+        guard !Task.isCancelled, !isOffline, !isSyncing else { return }
 
-        await syncAllIncremental(registrations: registrations, startup: true)
+        var pending = await syncReadyStartupSources(registrations)
         lastStartupSyncCompletion = Date()
+
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+        let changes = combineLatest(serverHealthChecker.snapshots(), snapshots())
+        Task { [weak self] in
+            for await _ in changes {
+                guard let self, !self.isOffline else { return }
+                guard !self.isSyncing else { continue }
+                pending = await self.syncReadyStartupSources(pending)
+                if pending.isEmpty { return }
+            }
+        }
+    }
+
+    private func syncReadyStartupSources(_ registrations: [ConfiguredSourceProvider]) async
+        -> [ConfiguredSourceProvider]
+    {
+        var ready: [ConfiguredSourceProvider] = []
+        var pending: [ConfiguredSourceProvider] = []
+        for registration in registrations {
+            let source = registration.provider.sourceIdentifier
+            if source.type == .plex {
+                let state = serverHealthChecker.getServerState(accountId: source.accountId, serverId: source.serverId)
+                if !state.isAvailable, refreshOrchestrator.hasScheduledHealthRefresh {
+                    pending.append(registration)
+                    continue
+                }
+                if state == .offline { continue }
+            }
+            ready.append(registration)
+        }
+        if !ready.isEmpty {
+            await syncAllIncremental(registrations: ready, startup: true)
+        }
+        return pending
     }
 
     private func syncSingleSource(

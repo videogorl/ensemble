@@ -143,6 +143,7 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         var homeHubs: [Hub] = []
         var homeFetchFails = false
         var failedHomeHubKinds: Set<HubSemanticKind> = []
+        var onLibraryFetch: (@Sendable () -> Void)?
         var homeHubsHandler: (@Sendable () async throws -> [Hub])?
 
         func getHomeHubs(limit: Int) async throws -> [Hub] {
@@ -158,7 +159,10 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             )
         }
 
-        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
+        func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch {
+            onLibraryFetch?()
+            return LibraryBatch(queryStartedAt: Date())
+        }
 
         func fetchPlaylistHeaders() async throws -> PlaylistHeaderList { try playlistResult.get() }
         func fetchPlaylistBodies(for headers: [PlaylistUpsertInput]) async throws -> [PlaylistEntry] { [] }
@@ -192,13 +196,14 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
     private func makeHarness(
         accounts: [PlexAccountConfig] = [],
         cachedHubs: [Hub] = [],
-        credentialReadUnavailable: Bool = false
+        credentialReadUnavailable: Bool = false,
+        session: URLSession? = nil
     ) -> Harness {
         let keychain = TestKeychain()
         if credentialReadUnavailable {
             keychain.localReadFailure = .unavailable
         }
-        let accountManager = AccountManager(keychain: keychain)
+        let accountManager = AccountManager(keychain: keychain, urlSession: session)
         accountManager.loadAccounts()
         for account in accounts {
             accountManager.addPlexAccount(account)
@@ -1964,6 +1969,87 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertEqual(filtered[0].items[0].subtitle, "Artist One")
         XCTAssertEqual(filtered[0].items[0].thumbPath, "/library/metadata/album-1/thumb/123")
         XCTAssertEqual(filtered[0].items[0].album?.thumbPath, "/library/metadata/album-1/thumb/123")
+    }
+
+    func testFeedAndLaunchShareHealthBudgetAndSyncLateServerWhileAnotherIsOffline() async {
+        let slowProbe = DispatchSemaphore(value: 0)
+        let offlineProbe = DispatchSemaphore(value: 0)
+        let started = expectation(description: "Inventory refresh started")
+        let fixture = AccountConnectionFixture { request in
+            switch request.url?.host {
+            case "plex.tv": return [] as [[String: Any]]
+            case "late.invalid":
+                started.fulfill()
+                guard slowProbe.wait(timeout: .now() + 6) == .success else { throw URLError(.timedOut) }
+            case "offline.invalid":
+                _ = offlineProbe.wait(timeout: .now() + 6)
+                throw URLError(.timedOut)
+            default: break
+            }
+            return AccountConnectionFixture.sectionsResponse(request)
+        }
+        defer { fixture.close() }
+        let servers = ["late", "offline", "ready"].map { id in
+            PlexServerConfig(
+                id: id, name: id, url: "https://\(id).invalid", token: "token",
+                libraries: [PlexLibraryConfig(id: "1", key: "1", title: "Music", isEnabled: true)]
+            )
+        }
+        let harness = makeHarness(
+            accounts: [PlexAccountConfig(id: "a", authToken: "auth", servers: servers)], session: fixture.session
+        )
+        let coordinator = harness.coordinator
+        let ready = expectation(description: "Healthy library synced")
+        let late = expectation(description: "Late library synced")
+        for server in servers {
+            let source = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: server.id, libraryId: "1")
+            coordinator.installSyncProviderForTesting(
+                MockSyncProvider(
+                    sourceIdentifier: source,
+                    onLibraryFetch: {
+                        switch server.id {
+                        case "ready": ready.fulfill()
+                        case "late": late.fulfill()
+                        default: XCTFail("Offline library should not sync")
+                        }
+                    }))
+        }
+        let refresh = Task { await coordinator.refreshServerHealthStates() }
+        await fulfillment(of: [started], timeout: 2)
+        let feed = expectation(description: "Feed starts fetching")
+        harness.viewModel.loadHubsRunnerForTesting = { _ in feed.fulfill() }
+        let load = Task { await harness.viewModel.loadHubs() }
+        let sockets = PlexWebSocketCoordinator(
+            accountManager: harness.accountManager, networkMonitor: coordinator.networkMonitor, clientIdentifier: "test"
+        )
+        defer { sockets.stop() }
+        let startup = Task {
+            await coordinator.performStartupHealthChecks()
+            sockets.start()
+            await coordinator.performStartupSync()
+        }
+        await fulfillment(of: [feed, ready], timeout: 2.5)
+        let socketStarted = await eventually { sockets.connectedServerKeys.contains("a:ready") }
+        XCTAssertTrue(socketStarted)
+        XCTAssertNil(coordinator.lastHealthCheckCompletion)
+        let checker = coordinator.serverHealthChecker
+        XCTAssertTrue(checker.getServerState(accountId: "a", serverId: "ready").isAvailable)
+        XCTAssertEqual(checker.getServerState(accountId: "a", serverId: "late"), .connecting)
+
+        slowProbe.signal()
+        await fulfillment(of: [late], timeout: 2)
+        XCTAssertEqual(
+            checker.getServerState(accountId: "a", serverId: "late"), .connected(url: "https://late.invalid"))
+        let lateSocketStarted = await eventually { sockets.connectedServerKeys.contains("a:late") }
+        XCTAssertTrue(lateSocketStarted)
+        XCTAssertNil(coordinator.lastHealthCheckCompletion)
+        offlineProbe.signal()
+        await refresh.value
+        await load.value
+        await startup.value
+        XCTAssertNotNil(coordinator.lastHealthCheckCompletion)
+        XCTAssertEqual(checker.getServerState(accountId: "a", serverId: "offline"), .offline)
+        XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, 3)
     }
 
     func testInitialLoadWaitsForStartupHealthChecksBeforeFetchingNetworkHubs() async {
