@@ -116,13 +116,11 @@ public struct AlbumsView: View {
 
     private var albumGridView: some View {
         LibraryIndexedScroll(
-            sections: albumSnapshot.sections,
-            items: albumSnapshot.albums,
+            letters: isSortIndexed ? albumSnapshot.sections.map(\.letter) : [],
+            count: albumSnapshot.albums.count,
             singular: "album",
             plural: "albums",
-            isSectioned: isSortIndexed,
-            showsIndex: isSortIndexed,
-            chipBar: AnyView(albumGenreChipBar),
+            chipBar: albumGenreChipBar,
             decoration: { proxy, size in
                 AlbumScrollTracking(
                     proxy: proxy,
@@ -132,11 +130,15 @@ public struct AlbumsView: View {
                     visibleAlbumID: $visibleAlbumID,
                     selectedAlbum: $selectedAlbum
                 )
-            },
-            group: { albums in
-                AlbumGrid(albums: albums, nowPlayingVM: nowPlayingVM, navigationCoordinator: navigationCoordinator)
             }
-        )
+        ) {
+            AlbumGrid(
+                albums: albumSnapshot.albums,
+                sections: isSortIndexed ? albumSnapshot.sections : nil,
+                nowPlayingVM: nowPlayingVM,
+                navigationCoordinator: navigationCoordinator
+            )
+        }
     }
 
     private var stageFlowView: some View {
@@ -183,38 +185,38 @@ private struct AlbumScrollTracking: ViewModifier {
     @Binding var selectedAlbum: DisplayAlbum?
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.tracksAlbumGridPosition, true)
-            .overlayPreferenceValue(AlbumGridBoundsKey.self) { bounds in
-                GeometryReader { viewport in
-                    let visibleID = bounds.compactMap { id, anchor -> (String, CGRect)? in
-                        let frame = viewport[anchor]
-                        return frame.intersects(CGRect(origin: .zero, size: viewport.size)) ? (id, frame) : nil
-                    }.min {
-                        $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
-                    }?.0
-                    Color.clear
-                        .onAppear {
-                            if !isStageFlowActive, let visibleID { visibleAlbumID = visibleID }
-                        }
-                        .onChange(of: visibleID) { id in
-                            // Rotation can briefly collapse the viewport before StageFlow activates.
-                            guard !isStageFlowActive, let id else { return }
-                            visibleAlbumID = id
-                        }
+        if MainTabStageFlowPolicy.isSupportedDevice {
+            content
+                .environment(\.tracksAlbumGridPosition, true)
+                .overlayPreferenceValue(AlbumGridBoundsKey.self) { bounds in
+                    GeometryReader { viewport in
+                        let visibleID = bounds.compactMap { id, anchor -> (String, CGRect)? in
+                            let frame = viewport[anchor]
+                            return frame.intersects(CGRect(origin: .zero, size: viewport.size)) ? (id, frame) : nil
+                        }.min {
+                            $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
+                        }?.0
+                        Color.clear
+                            .onChange(of: visibleID, initial: true) {
+                                guard !isStageFlowActive, let visibleID else { return }
+                                visibleAlbumID = visibleID
+                            }
+                    }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
-            }
-            .onChange(of: isStageFlowActive) { active in
-                if active {
-                    selectedAlbum = albums.first { $0.id == visibleAlbumID }
-                } else if let id = selectedAlbum?.id {
-                    proxy.scrollTo(id, anchor: .top)
+                .onChange(of: isStageFlowActive) {
+                    if isStageFlowActive {
+                        selectedAlbum = albums.first { $0.id == visibleAlbumID }
+                    } else if let id = selectedAlbum?.id {
+                        proxy.scrollTo(id, anchor: .top)
+                    }
                 }
-            }
-            .onChange(of: size) { _ in
-                if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
-            }
+                .onChange(of: size) {
+                    if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
+                }
+        } else {
+            content
+        }
     }
 }
 
@@ -640,16 +642,16 @@ public struct AlbumDetailView: View {
             alignment: .leading,
             spacing: AlbumCardLayoutMetrics.shelf.rowSpacing
         ) {
-            ForEach(AlbumBrowseItem.identify(displayAlbums)) { item in
-                albumCardLink(for: item.displayAlbum)
+            ForEach(displayAlbums) { displayAlbum in
+                albumCardLink(for: displayAlbum)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
-                ForEach(AlbumBrowseItem.identify(displayAlbums)) { item in
-                    albumCardLink(for: item.displayAlbum)
+                ForEach(displayAlbums) { displayAlbum in
+                    albumCardLink(for: displayAlbum)
                 }
             }
         }

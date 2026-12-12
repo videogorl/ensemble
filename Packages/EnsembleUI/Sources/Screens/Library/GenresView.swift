@@ -266,22 +266,10 @@ struct GenreDetailContentView: View {
 
                         if albums.isEmpty {
                             LargeScreenPlaceholderView(systemImage: EnsembleDesign.Icon.album, title: "No Matching Albums")
-                        } else if isSortIndexed {
-                            ForEach(sections) { section in
-                                VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                                    sectionHeader(section.letter)
-                                        .id(section.letter)
-
-                                    AlbumGrid(
-                                        albums: section.albums,
-                                        nowPlayingVM: nowPlayingVM,
-                                        navigationCoordinator: navigationCoordinator
-                                    )
-                                }
-                            }
                         } else {
                             AlbumGrid(
                                 albums: albums,
+                                sections: isSortIndexed ? sections : nil,
                                 nowPlayingVM: nowPlayingVM,
                                 navigationCoordinator: navigationCoordinator
                             )
@@ -425,10 +413,6 @@ struct GenreDetailContentView: View {
 
     private func availableArtists(from albums: [Album]) -> [String] {
         Array(Set(albums.compactMap { $0.artistName ?? $0.albumArtist })).sorted()
-    }
-
-    private func sectionHeader(_ letter: String) -> some View {
-        EnsembleBrowseSectionHeader(letter)
     }
 }
 
