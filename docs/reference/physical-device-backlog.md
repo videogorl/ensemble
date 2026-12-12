@@ -1913,3 +1913,14 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
 - On the SE, play a downloaded Plex track and hold Previous for two seconds from the middle of the song. The
   elapsed time decreases during the hold and resumes advancing on release. Try a quick tap and a hold while
   paused to confirm both fall back to the normal Previous action.
+
+## Indexed album browsing, `perf/improve-app-speed` at `43dd4d46` (2026-12-12)
+
+- After independent review, repeat Songs → Albums on the iPad Pro with the same 1,266-album library.
+  Compare the Instruments hang and hitch with the 894 ms and 733.6 ms baseline. Check header spacing,
+  artwork and the last row in Albums and Genres, then switch to a nonalphabetical sort.
+- On iPhone SE, tap and drag the index to distant letters in Albums, Artists and a genre. Check that each
+  header reaches the top when enough content follows it. Rotate from Albums into StageFlow, change albums,
+  then rotate back and check that the selected album returns in the first visible row.
+- Open album context menus under different letters. Check the playlist picker, info and metadata sheets,
+  then open and cancel delete confirmation and confirm the selected album stays in the library.
