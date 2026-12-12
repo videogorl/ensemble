@@ -20,11 +20,9 @@ public struct AlbumsView: View {
         self.nowPlayingVM = nowPlayingVM
         self.albumSnapshotCache = libraryVM.albumBrowse
     }
-    
-    // Get unique artist names for filter
+
     private var availableArtists: [String] {
-        let artists = albumSnapshot.albums.compactMap { $0.artistName }
-        return Array(Set(artists))
+        Array(Set(albumSnapshot.albums.compactMap(\.artistName)))
     }
 
     private var albumSnapshot: AlbumBrowseSnapshot {
@@ -175,7 +173,6 @@ public struct AlbumsView: View {
     }
 }
 
-/// Keeps StageFlow and the album grid on the same album across rotation and mode switches.
 private struct AlbumScrollTracking: ViewModifier {
     let proxy: ScrollViewProxy
     let size: CGSize
@@ -190,9 +187,10 @@ private struct AlbumScrollTracking: ViewModifier {
                 .environment(\.tracksAlbumGridPosition, true)
                 .overlayPreferenceValue(AlbumGridBoundsKey.self) { bounds in
                     GeometryReader { viewport in
-                        let visibleID = bounds.compactMap { id, anchor -> (String, CGRect)? in
+                        let viewportBounds = CGRect(origin: .zero, size: viewport.size)
+                        let visibleID = bounds.lazy.compactMap { id, anchor -> (String, CGRect)? in
                             let frame = viewport[anchor]
-                            return frame.intersects(CGRect(origin: .zero, size: viewport.size)) ? (id, frame) : nil
+                            return frame.intersects(viewportBounds) ? (id, frame) : nil
                         }.min {
                             $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
                         }?.0
