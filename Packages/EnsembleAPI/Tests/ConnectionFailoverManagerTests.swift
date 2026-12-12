@@ -570,6 +570,32 @@ final class ConnectionFailoverManagerTests: XCTestCase {
         XCTAssertEqual(lastProbe?.failureCategory, .timeout)
     }
 
+    func testOnlyImmediateWiFiTimeoutRetryUsesShorterRemoteBudgetAndStillRecovers() async {
+        let endpoint = PlexEndpointDescriptor(url: "https://remote.example", local: false, relay: false)
+        for (context, priorTimeout, expected) in [
+            (NetworkReachabilityContext.localNetwork, false, 5.0),
+            (.localNetwork, true, 3.0),
+            (.remoteNetwork, true, 4.0),
+        ] {
+            let manager = ConnectionFailoverManager(timeout: 5) { request in
+                XCTAssertEqual(request.timeoutInterval, expected)
+                let url = try XCTUnwrap(request.url)
+                return (
+                    Data(),
+                    try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                )
+            }
+            if priorTimeout {
+                await manager.recordConnectionFailure(endpoint: endpoint, error: URLError(.timedOut))
+            }
+            let result = await manager.findBestConnection(
+                endpoints: [endpoint], token: "token", selectionPolicy: .plexSpecBalanced,
+                allowInsecure: .sameNetwork, networkContext: context
+            )
+            XCTAssertEqual(result.selected, endpoint)
+        }
+    }
+
     func testTLSCooledEndpointIsRetriedWhenNoFallbackExists() async throws {
         let network = TLSCooldownNetwork()
         let manager = ConnectionFailoverManager(timeout: 0.2) { request in

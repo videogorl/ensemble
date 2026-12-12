@@ -181,7 +181,7 @@ public actor ConnectionFailoverManager {
             var graceStarted = false
 
             func start(_ endpoint: PlexEndpointDescriptor) {
-                let limit = endpoint.local ? min(1.5, adaptiveTimeout) : adaptiveTimeout
+                let limit = probeTimeout(for: endpoint, context: networkContext)
                 group.addTask {
                     .probe(await self.probeConnection(endpoint: endpoint, token: token, probeTimeout: limit))
                 }
@@ -315,15 +315,20 @@ public actor ConnectionFailoverManager {
         }
     }
 
-    /// Compute probe timeout based on network context.
-    /// Uses shorter timeout on cellular to reduce worst-case probe time.
+    private func probeTimeout(for endpoint: PlexEndpointDescriptor, context: NetworkReachabilityContext) -> TimeInterval
+    {
+        let limit = probeTimeout(for: context)
+        if endpoint.local { return min(1.5, limit) }
+        guard context == .localNetwork,
+            lastProbeResultsByURL[endpoint.url]?.failureCategory == .timeout,
+            let lastAttempt = connectionHealth[endpoint.url]?.lastAttempt,
+            Date().timeIntervalSince(lastAttempt) < 10
+        else { return limit }
+        return min(3, limit)
+    }
+
     private func probeTimeout(for context: NetworkReachabilityContext) -> TimeInterval {
-        switch context {
-        case .remoteNetwork:
-            return 4.0  // Shorter timeout on cellular
-        case .localNetwork, .unknown:
-            return timeout  // Use default timeout on local network
-        }
+        context == .remoteNetwork ? 4 : timeout
     }
 
     /// Check if a URL is in TLS cooldown (had recent TLS failures)
@@ -467,7 +472,8 @@ public actor ConnectionFailoverManager {
         request.setValue(token, forHTTPHeaderField: "X-Plex-Token")
         request.timeoutInterval = probeTimeout ?? timeout
 
-        EnsembleLogger.debug("🔄 ConnectionTest \(logDescription): Testing...")
+        EnsembleLogger.debug(
+            "🔄 ConnectionTest \(logDescription): Testing timeoutMs=\(Int(request.timeoutInterval * 1000))")
 
         if Task.isCancelled || isRetired {
             let result = ConnectionProbeResult(
