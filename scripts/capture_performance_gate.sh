@@ -96,10 +96,12 @@ Examples:
     --simulator-udid booted --device "iPhone 17 Pro" --flows feed-launch
 
 Notes:
-  - The script records all processes for feed-launch so launch work is not missed.
+  - Device feed-launch uses xctrace to launch the bundle. With --no-launch it
+    attaches to the running app. Simulator feed-launch records all processes.
   - Other flows attach to the app process. Keep the app foregrounded and drive the
     printed steps while the time-limited recording runs.
-  - Table exports are best effort because Instruments schemas vary by template,
+  - Metrics require a time-profile table with samples for the target process.
+  - Other exports are best effort because Instruments schemas vary by template,
     OS version, and device. Missing tables are recorded in export-errors.log.
 EOF
 }
@@ -152,7 +154,7 @@ flow_steps() {
       echo "Exercise mini-player play/pause, swipe/expand/dismiss, and menu actions while staying in the root shell."
       ;;
     feed-launch)
-      echo "The script records all processes and launches the app. Let Feed render from cache, then lightly scroll."
+      echo "Let Feed render from cache, then lightly scroll."
       ;;
     feed-refresh)
       echo "Start on Feed, trigger refresh, keep existing content visible, then scroll while reconciliation runs."
@@ -275,25 +277,28 @@ install_app_if_requested() {
   esac
 }
 
-launch_app_for_flow() {
-  local flow="$1"
+launch_app() {
   [[ "$LAUNCH_APP" -eq 1 ]] || return 0
-
   case "$PLATFORM" in
-    simulator)
-      if [[ "$flow" == "feed-launch" ]]; then
-        xcrun simctl terminate "$SIMULATOR_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-      fi
-      xcrun simctl launch "$SIMULATOR_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
-      ;;
-    device)
-      if [[ "$flow" == "feed-launch" ]]; then
-        xcrun devicectl device process launch --device "$DEVICE_SELECTOR" --terminate-existing "$BUNDLE_ID" >/dev/null 2>&1 || true
-      else
-        xcrun devicectl device process launch --device "$DEVICE_SELECTOR" "$BUNDLE_ID" >/dev/null 2>&1 || true
-      fi
-      ;;
+    simulator) xcrun simctl launch "$SIMULATOR_UDID" "$BUNDLE_ID" ;;
+    device) xcrun devicectl device process launch --device "$DEVICE_SELECTOR" "$BUNDLE_ID" ;;
   esac
+}
+
+attach_device() {
+  if [[ "$PLATFORM" != device || ! "$DEVICE_SELECTOR" =~ ^([[:xdigit:]]{8}-[[:xdigit:]]{16}|[[:xdigit:]]{40})$ ]]; then
+    echo "$DEVICE_SELECTOR"
+    return
+  fi
+  xcrun xctrace list devices | python3 -c '
+import re, sys
+devices = sys.stdin.read().split("== Devices ==")[-1].split("==")[0]
+rows = re.findall(r"^(.+) \([^)]+\) \(([0-9a-fA-F-]+)\)\s*$", devices, re.M)
+matches = [name for name, uid in rows if uid.lower() == sys.argv[1].lower()]
+if len(matches) != 1 or sum(name == matches[0] for name, uid in rows) != 1:
+    sys.exit(f"Cannot resolve a unique connected xctrace device name for {sys.argv[1]}")
+print(matches[0])
+' "$DEVICE_SELECTOR"
 }
 
 latest_run_number() {
@@ -322,8 +327,7 @@ export_trace_tables() {
 
   local toc_path="$export_dir/trace-toc.xml"
   if ! xcrun xctrace export --input "$trace_path" --toc --output "$toc_path" >>"$errors_path" 2>&1; then
-    log "TOC export failed for $trace_path; see $errors_path"
-    return 0
+    die "TOC export failed for $trace_path; see $errors_path"
   fi
 
   local run_number
@@ -358,16 +362,50 @@ write_flow_metrics() {
   local trace_path="$3"
   local export_dir="$4"
   local metrics_path="$5"
+  local duration="$6"
+  local target="$7"
 
-  python3 - "$flow" "$template" "$trace_path" "$export_dir" "$metrics_path" <<'PY'
+  python3 - "$flow" "$template" "$trace_path" "$export_dir" "$metrics_path" "$duration" "$target" "$DEVICE_SELECTOR" "$PLATFORM" <<'PY'
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
 flow, template, trace_path, export_dir, metrics_path = sys.argv[1:6]
 export_path = Path(export_dir)
+duration, target, device, platform = sys.argv[6:]
+run = ET.parse(export_path / "trace-toc.xml").findall("run")[-1]
+reason = run.findtext("info/summary/end-reason")
+elapsed = float(run.findtext("info/summary/duration", "0"))
+if reason != "Time limit reached" or elapsed < float(duration):
+    sys.exit(f"Incomplete trace ({reason}, {elapsed}s of {duration}s): {trace_path}")
+if platform == "device":
+    recorded = run.find("info/target/device")
+    if recorded is None or (device != recorded.get("name") and device.lower() != recorded.get("uuid", "").lower()):
+        sys.exit(f"Trace does not match device {device}: {trace_path}")
+
+key = "pid" if target.isdigit() else "name"
+processes = {f"{p.get('name')} ({p.get('pid')})" for p in run.findall("processes/process") if p.get(key) == target}
+if not processes:
+    sys.exit(f"Missing process {target}: {trace_path}")
+
+profile = export_path / "time-profile.xml"
+if not profile.exists():
+    sys.exit(f"Missing time-profile export for {target}: {trace_path}")
+samples = 0
+process_ids = set()
+for _, element in ET.iterparse(profile):
+    if element.tag == "process" and element.get("fmt") in processes:
+        process_ids.add(element.attrib["id"])
+    elif element.tag == "row":
+        process = element.find("process")
+        if process is not None and process.get("ref", process.get("id")) in process_ids:
+            samples += 1
+        element.clear()
+if not samples:
+    sys.exit(f"No CPU samples for {target}: {trace_path}")
 
 row_counts = {}
 thermal_states = []
@@ -435,6 +473,7 @@ result = {
     "template": template,
     "tracePath": trace_path,
     "exportDirectory": str(export_path),
+    "processSamples": samples,
     "rowCounts": row_counts,
     "thermalStates": sorted(set(thermal_states)),
     "memoryTables": memory_tables,
@@ -467,45 +506,45 @@ record_flow_template() {
     read -r -p "[perf-gate] Prepare '$flow', then press Return to start recording." _
   fi
 
-  if [[ "$flow" == "feed-launch" ]]; then
-    if [[ "$PLATFORM" == "simulator" && "$LAUNCH_APP" -eq 1 ]]; then
+  [[ ! -e "$trace_path" && ! -e "$export_dir" && ! -e "$metrics_path" ]] || die "Use a fresh output directory for $flow/$template"
+  local target="$ATTACH_NAME"
+  local record=(xcrun xctrace record --template "$template" --time-limit "${duration}s" --output "$trace_path" --no-prompt)
+  local status=0
+  if [[ "$flow" == feed-launch && "$PLATFORM" == device && "$LAUNCH_APP" -eq 1 ]]; then
+    target="$APP_NAME"
+    "${record[@]}" --device "$DEVICE_SELECTOR" --launch -- "$BUNDLE_ID" >"$record_log" 2>&1 || status=$?
+  elif [[ "$flow" == feed-launch && "$PLATFORM" == simulator ]]; then
+    target="$APP_NAME"
+    if [[ "$LAUNCH_APP" -eq 1 ]]; then
       xcrun simctl terminate "$SIMULATOR_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
     fi
-
-    xcrun xctrace record \
-      --template "$template" \
-      --device "$DEVICE_SELECTOR" \
-      --time-limit "${duration}s" \
-      --output "$trace_path" \
-      --all-processes \
-      --no-prompt >"$record_log" 2>&1 &
+    "${record[@]}" --device "$DEVICE_SELECTOR" --all-processes >"$record_log" 2>&1 &
     local record_pid=$!
     sleep 3
-    launch_app_for_flow "$flow"
-    wait "$record_pid" || {
-      log "Recording returned non-zero for $flow/$template; see $record_log"
-    }
+    if ! launch_app; then
+      kill "$record_pid" 2>/dev/null || true
+      wait "$record_pid" || true
+      die "Launch failed for $BUNDLE_ID"
+    fi
+    wait "$record_pid" || status=$?
   else
-    launch_app_for_flow "$flow"
+    local device
+    device="$(attach_device)"
+    launch_app || die "Launch failed for $BUNDLE_ID"
     sleep 2
-    xcrun xctrace record \
-      --template "$template" \
-      --device "$DEVICE_SELECTOR" \
-      --time-limit "${duration}s" \
-      --output "$trace_path" \
-      --attach "$ATTACH_NAME" \
-      --no-prompt >"$record_log" 2>&1 || {
-        log "Recording returned non-zero for $flow/$template; see $record_log"
-      }
+    "${record[@]}" --device "$device" --attach "$ATTACH_NAME" >"$record_log" 2>&1 || status=$?
   fi
 
-  if [[ ! -d "$trace_path" && ! -f "$trace_path" ]]; then
-    log "Trace missing for $flow/$template; skipping exports"
-    return 0
+  if grep -qi 'Device got disconnected' "$record_log"; then
+    die "Device got disconnected during $flow/$template; see $record_log"
+  fi
+  if [[ "$status" -ne 0 || ! -e "$trace_path" ]]; then
+    tail -n 10 "$record_log" >&2
+    die "Recording failed for $flow/$template; see $record_log"
   fi
 
   export_trace_tables "$trace_path" "$export_dir"
-  write_flow_metrics "$flow" "$template" "$trace_path" "$export_dir" "$metrics_path"
+  write_flow_metrics "$flow" "$template" "$trace_path" "$export_dir" "$metrics_path" "$duration" "$target"
   log "Metrics: $metrics_path"
 }
 

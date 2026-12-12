@@ -505,7 +505,7 @@ public final class SystemMediaIntegrationService {
     private func performSiriCatalogRefresh() async -> Bool {
         do {
             try RefreshExecution.checkCancellation()
-            let hadSpotlightBaseline = await siriMediaIndexStore.loadSpotlightAppliedIndex() != nil
+            let hadSpotlightBaseline = await siriMediaIndexStore.hasSpotlightAppliedIndex()
             if !hadSpotlightBaseline {
                 UserDefaults.standard.removeObject(forKey: Self.spotlightLastFullRefreshKey)
             }
@@ -551,7 +551,7 @@ public final class SystemMediaIntegrationService {
         }
 
         spotlightRefreshDeferred = false
-        let hadSpotlightBaseline = await siriMediaIndexStore.loadSpotlightAppliedIndex() != nil
+        let hadSpotlightBaseline = await siriMediaIndexStore.hasSpotlightAppliedIndex()
         _ = await refreshSiriCatalog()
         guard let fullIndex = await siriMediaIndexStore.loadIndexUnbounded() else {
             EnsembleLogger.debug("[SystemMedia] Spotlight refresh skipped; no media index")
@@ -587,9 +587,11 @@ public final class SystemMediaIntegrationService {
         }
 
         let lastFullRefresh = UserDefaults.standard.object(forKey: Self.spotlightLastFullRefreshKey) as? Date
-        let requiresFullRefresh = !hadSpotlightBaseline || (lastFullRefresh.map {
-            Date().timeIntervalSince($0) >= Self.spotlightFullRefreshInterval
-        } ?? true)
+        let refreshDue =
+            lastFullRefresh.map {
+                Date().timeIntervalSince($0) >= Self.spotlightFullRefreshInterval
+            } ?? true
+        let requiresFullRefresh = !hadSpotlightBaseline || appliedIndex == nil || refreshDue
         var indexItems = Self.spotlightItemsToIndex(
             previous: appliedIndex,
             current: index,

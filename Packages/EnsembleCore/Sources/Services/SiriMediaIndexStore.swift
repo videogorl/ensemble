@@ -35,6 +35,7 @@ enum SystemMediaSourceScope {
 public final class SiriMediaIndexStore {
     nonisolated private static let appGroupIdentifier = SiriSharedConstants.appGroupIdentifier
     nonisolated private static let filename = SiriSharedConstants.indexFilename
+    nonisolated private static let spotlightCache = SiriMediaIndexCache()
     nonisolated private static let spotlightAppliedFilename = "ensemble.spotlight.applied-index.json"
 
     /// Playlists are few and small, and Voice Add must be able to name any editable one. The repository returns them
@@ -71,34 +72,37 @@ public final class SiriMediaIndexStore {
     /// Loads the latest Siri index from disk without staleness checks.
     public func loadIndexUnbounded() async -> SiriMediaIndex? {
         await Task.detached(priority: .utility) {
-            Self.loadIndexFromDisk(filename: Self.filename)
+            guard let url = Self.indexURL(filename: Self.filename) else { return nil }
+            return SiriMediaIndexCache.catalog.load(from: url)
         }.value
     }
 
     func loadSpotlightAppliedIndex() async -> SiriMediaIndex? {
         await Task.detached(priority: .utility) {
-            Self.loadIndexFromDisk(filename: Self.spotlightAppliedFilename)
+            guard let url = Self.indexURL(filename: Self.spotlightAppliedFilename) else { return nil }
+            return Self.spotlightCache.load(from: url)
+        }.value
+    }
+
+    func hasSpotlightAppliedIndex() async -> Bool {
+        await Task.detached(priority: .utility) {
+            guard let url = Self.indexURL(filename: Self.spotlightAppliedFilename) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
         }.value
     }
 
     /// Captures the last shared catalog as Spotlight's initial baseline before a
     /// catalog refresh can replace it. An empty baseline also records the first
     /// catalog publication when no prior Siri index exists.
-    func seedSpotlightAppliedIndexIfNeeded(from index: SiriMediaIndex?) async throws -> Bool {
+    private func seedSpotlightAppliedIndexIfNeeded(from index: SiriMediaIndex?) async throws {
         try RefreshExecution.checkCancellation()
-        guard await loadSpotlightAppliedIndex() == nil else { return false }
+        guard await !hasSpotlightAppliedIndex() else { return }
         try RefreshExecution.checkCancellation()
         try await save(index ?? SiriMediaIndex(items: []), filename: Self.spotlightAppliedFilename)
-        return true
     }
 
     func saveSpotlightAppliedIndex(_ index: SiriMediaIndex) async throws {
         try await save(index, filename: Self.spotlightAppliedFilename)
-    }
-
-    nonisolated private static func loadIndexFromDisk(filename: String) -> SiriMediaIndex? {
-        guard let url = indexURL(filename: filename), let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SiriMediaIndex.self, from: data)
     }
 
     /// Rebuilds and writes a compact searchable index.
@@ -197,7 +201,8 @@ public final class SiriMediaIndexStore {
         let directory = indexURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        try JSONEncoder().encode(index).write(to: indexURL, options: .atomic)
+        let cache = filename == spotlightAppliedFilename ? spotlightCache : SiriMediaIndexCache.catalog
+        try cache.save(index, to: indexURL)
     }
 
     /// Friendly server names per playlist (`ratingKey||sourceCompositeKey`). Where two sources would share a name for one title, the
