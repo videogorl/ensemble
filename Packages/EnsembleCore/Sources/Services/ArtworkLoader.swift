@@ -342,7 +342,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             guard !Task.isCancelled else { return .unavailable(.noArtworkURL) }
             let local = await localMatch(for: candidate)
             if let local, local.satisfiesRequest,
-                let resolved = await image(at: local.url, for: candidate)
+                let resolved = await image(at: local.url, for: candidate, localMinimum: local.minimumPixelDimension)
             {
                 return .resolved(resolved)
             }
@@ -437,26 +437,20 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
     private func image(
         at url: URL,
         for request: ArtworkRequest,
+        localMinimum: Int? = nil,
         policy: ArtworkResolutionPolicy = .allowRemote
     ) async -> ArtworkResolvedImage? {
-        let dimension = request.tier.rawValue
         let isTransient = policy == .transient
         var imageRequest = ArtworkImageRequest.resized(
             url: url,
-            size: CGSize(width: dimension, height: dimension),
-            unit: .pixels,
+            size: request.tier.decodeDimension(forLocalMinimum: localMinimum),
             contentMode: isTransient ? .aspectFit : .aspectFill,
             priority: request.priority.nukePriority
         )
         if isTransient {
             imageRequest.options.formUnion([.disableMemoryCacheWrites, .disableDiskCacheWrites])
         }
-        let image: PlatformImage?
-        if let cached = ImagePipeline.shared.cache.cachedImage(for: imageRequest)?.image {
-            image = cached
-        } else {
-            image = try? await ImagePipeline.shared.image(for: imageRequest)
-        }
+        let image = try? await ArtworkImageRequest.image(for: imageRequest)
         return image.map {
             ArtworkResolvedImage(
                 url: url,

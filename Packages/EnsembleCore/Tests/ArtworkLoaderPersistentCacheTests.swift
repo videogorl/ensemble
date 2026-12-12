@@ -412,8 +412,32 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
     }
 
+    func testCachedOriginalSuppliesDistinctArtworkSizesWithoutNetwork() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = ImagePipeline.Configuration()
+        let cache = try DataCache(path: directory)
+        configuration.dataCache = cache
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+        let url = try XCTUnwrap(URL(string: "offline-artwork://album/cover"))
+        pipeline.cache.storeCachedData(try Data(contentsOf: jpeg), for: ImageRequest(url: url))
+        cache.flush()
+
+        for tier in [ArtworkRequest.Tier.thumbnail, .standard, .hero] {
+            let request = ArtworkImageRequest.resized(url: url, size: tier.rawValue)
+            let image = try await ArtworkImageRequest.image(for: request, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), tier.rawValue)
+            XCTAssertTrue(pipeline.cache[request]?.image === image)
+        }
+    }
+
     func testResolvedArtworkRemainsSynchronouslyAvailableUntilTransientCacheReset() async throws {
-        let localURL = try makeTemporaryJPEG(width: 300, height: 300)
+        let localURL = try makeTemporaryJPEG(width: 1_000, height: 1_000)
         defer { try? FileManager.default.removeItem(at: localURL) }
 
         let artworkManager = RecordingArtworkDownloadManager(strictPath: localURL.path, stalePath: nil)
@@ -422,23 +446,26 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             syncCoordinator: syncCoordinator,
             artworkDownloadManager: artworkManager
         )
-        let request = ArtworkRequest(
-            path: "/library/metadata/album-1/thumb",
-            sourceKey: "plex:account-1:server-1:1",
-            ratingKey: "album-1",
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            identity: ArtworkRequest.Identity(
+        func artworkRequest(_ tier: ArtworkRequest.Tier) -> ArtworkRequest {
+            ArtworkRequest(
+                path: "/library/metadata/album-1/thumb",
+                sourceKey: "plex:account-1:server-1:1",
                 ratingKey: "album-1",
-                kind: .album,
-                sourcePath: "/library/metadata/album-1/thumb",
-                sourceCompositeKey: "plex:account-1:server-1:1"
-            ),
-            fallbackIdentity: nil,
-            tier: .thumbnail,
-            priority: .low
-        )
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: ArtworkRequest.Identity(
+                    ratingKey: "album-1",
+                    kind: .album,
+                    sourcePath: "/library/metadata/album-1/thumb",
+                    sourceCompositeKey: "plex:account-1:server-1:1"
+                ),
+                fallbackIdentity: nil,
+                tier: tier,
+                priority: .low
+            )
+        }
 
+        let request = artworkRequest(.thumbnail)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
         async let first = artworkLoader.resolvedImage(for: request)
         async let second = artworkLoader.resolvedImage(for: request)
@@ -451,12 +478,11 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
                 RecordedArtworkRequest(ratingKey: "album-1", type: .album, sourceCompositeKey: request.sourceKey)
             ])
         XCTAssertTrue(artworkManager.staleRequests.isEmpty)
-        #if canImport(UIKit)
-        let pixels = resolvedImage.image.cgImage?.width
-        #else
-        let pixels = resolvedImage.image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
-        #endif
-        XCTAssertEqual(pixels, request.tier.rawValue)
+        XCTAssertEqual(pixelWidth(of: resolvedImage.image), request.tier.rawValue)
+        let standard = await artworkLoader.cachedImage(for: artworkRequest(.standard))
+        let hero = await artworkLoader.cachedImage(for: artworkRequest(.hero))
+        XCTAssertEqual(standard.flatMap { pixelWidth(of: $0.image) }, 500)
+        XCTAssertEqual(hero.flatMap { pixelWidth(of: $0.image) }, 1_000)
         XCTAssertNotNil(artworkLoader.synchronouslyCachedImage(for: request))
 
         try await artworkLoader.resetTransientCaches()
@@ -855,6 +881,14 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         syncCoordinator.refreshProviders()
         await syncCoordinator.handleAppWillEnterForeground()
         return syncCoordinator
+    }
+
+    private func pixelWidth(of image: EnsembleCore.PlatformImage) -> Int? {
+        #if canImport(UIKit)
+        image.cgImage?.width
+        #else
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
+        #endif
     }
 
     private func makeTemporaryJPEG(width: Int, height: Int) throws -> URL {

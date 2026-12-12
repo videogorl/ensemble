@@ -14,6 +14,13 @@ public struct ArtworkRequest: Sendable {
         case thumbnail = 160
         case standard = 512
         case hero = 1_000
+
+        func decodeDimension(forLocalMinimum minimum: Int?) -> Int {
+            if self == .standard, minimum == Tier.hero.rawValue {
+                return Tier.hero.rawValue / 2
+            }
+            return rawValue
+        }
     }
 
     public struct Identity: Sendable, Hashable {
@@ -327,28 +334,32 @@ struct SendableArtworkPlatformImage: @unchecked Sendable {
 }
 
 enum ArtworkImageRequest {
-    static func resized(
-        url: URL,
-        size: Int,
-        priority: ImageRequest.Priority = .normal
-    ) -> ImageRequest {
-        resized(
-            url: url,
-            size: CGSize(width: size, height: size),
-            priority: priority
-        )
+    static func image(for request: ImageRequest, pipeline: ImagePipeline = .shared) async throws -> PlatformImage {
+        if let cached = pipeline.cache[request] { return cached.image }
+        if let url = request.url, !url.isFileURL, !request.options.contains(.disableDiskCacheReads),
+            let data = pipeline.cache.cachedData(for: ImageRequest(url: url))
+        {
+            let cached = ImageRequest(
+                id: url.absoluteString, data: { data }, priority: request.priority,
+                options: request.options.union(.disableDiskCache), userInfo: request.userInfo
+            )
+            if let image = try? await pipeline.image(for: cached) { return image }
+            try Task.checkCancellation()
+        }
+        var source = request
+        source.options.insert(.disableDiskCacheReads)
+        return try await pipeline.image(for: source)
     }
 
     static func resized(
         url: URL,
-        size: CGSize,
-        unit: ImageProcessingOptions.Unit = .pixels,
+        size: Int,
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
         var request = ImageRequest(url: url, priority: priority)
         request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
-            size: size, unit: unit, contentMode: contentMode
+            size: CGSize(width: size, height: size), unit: .pixels, contentMode: contentMode
         )
         return request
     }
