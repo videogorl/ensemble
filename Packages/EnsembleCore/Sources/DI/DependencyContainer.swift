@@ -859,8 +859,9 @@ public final class DependencyContainer: @unchecked Sendable {
                             restoreOutcome = "history-only(\(count))"
                         case .skippedBecausePlaybackAlreadyActive:
                             restoreOutcome = "skipped-because-playback-already-active"
-                        case .restored(let trackID, let time, let mode):
-                            restoreOutcome = "restored(track=\(trackID),time=\(String(format: "%.1f", time)),mode=\(mode))"
+                        case .restored(let trackID, let time):
+                            let elapsed = String(format: "%.1f", time)
+                            restoreOutcome = "restored(track=\(trackID),time=\(elapsed),mode=onDemand)"
                         }
                     }
 

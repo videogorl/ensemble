@@ -365,11 +365,9 @@ final class PlaybackNowPlayingBridge {
             artwork = MPMediaItemArtwork(boundsSize: cached.image.size) { _ in cached.image }
         }
         let artworkForMetadata: MPMediaItemArtwork?
-        if hasArtworkPath,
-           artworkRequestKey == nextArtworkRequestKey,
-           let artwork {
+        if artworkRequestKey == nextArtworkRequestKey {
             artworkForMetadata = artwork
-        } else if hasArtworkPath {
+        } else if hasArtworkPath || state.playbackState == .paused {
             artworkForMetadata = nil
         } else {
             artworkForMetadata = Self.fallbackArtwork(for: track)
@@ -400,12 +398,12 @@ final class PlaybackNowPlayingBridge {
         artworkRequestKey = nextArtworkRequestKey
         artwork = artworkForMetadata
 
-        guard hasArtworkPath else { return }
+        guard hasArtworkPath || artworkForMetadata == nil else { return }
 
         artworkTask = Task { [weak self] in
             guard let self else { return }
 
-            let image = await self.resolvedArtworkImage(for: artworkRequest)
+            let image = hasArtworkPath ? await self.resolvedArtworkImage(for: artworkRequest) : nil
             guard !Task.isCancelled else { return }
             guard let image else {
                 EnsembleLogger.debug("[NowPlaying] Artwork unavailable for '\(track.title)'; applying generated fallback")

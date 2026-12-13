@@ -412,6 +412,29 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
     }
 
+    func testLocalThumbnailSurvivesMemoryEvictionAndRespectsArtworkRevisions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let cache = try ArtworkThumbnailCache(directory: directory)
+        var configuration = ImagePipeline.Configuration()
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+
+        for revision in ["first", "first", "second"] {
+            configuration.imageCache?.removeAll()
+            let image = try await cache.image(at: jpeg, revision: revision, priority: .normal, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), 160)
+            await flushThumbnails(cache, pipeline: pipeline)
+            XCTAssertEqual(cache.disk.totalCount, revision == "first" ? 1 : 2)
+        }
+        cache.clear()
+        XCTAssertEqual(cache.disk.totalCount, 0)
+    }
+
     func testCachedOriginalSuppliesDistinctArtworkSizesWithoutNetwork() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
@@ -465,6 +488,8 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             )
         }
 
+        let thumbnails = try XCTUnwrap(ArtworkThumbnailCache.shared)
+        thumbnails.clear()
         let request = artworkRequest(.thumbnail)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
         async let first = artworkLoader.resolvedImage(for: request)
@@ -485,7 +510,10 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         XCTAssertEqual(hero.flatMap { pixelWidth(of: $0.image) }, 1_000)
         XCTAssertNotNil(artworkLoader.synchronouslyCachedImage(for: request))
 
+        await flushThumbnails(thumbnails, pipeline: .shared)
+        XCTAssertEqual(thumbnails.disk.totalCount, 1)
         try await artworkLoader.resetTransientCaches()
+        XCTAssertEqual(thumbnails.disk.totalCount, 0)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
     }
 
@@ -649,6 +677,11 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         let memoryCache = try XCTUnwrap(newPipeline.configuration.imageCache as? ImageCache)
         XCTAssertEqual(memoryCache.costLimit, 20 * 1024 * 1024)
         XCTAssertEqual(memoryCache.countLimit, 40)
+        #if os(macOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 4)
+        #elseif os(iOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 2)
+        #endif
     }
 
     func testLocalArtworkExistsRequiresRequestedDimension() async throws {
@@ -881,6 +914,15 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         syncCoordinator.refreshProviders()
         await syncCoordinator.handleAppWillEnterForeground()
         return syncCoordinator
+    }
+
+    private func flushThumbnails(_ cache: ArtworkThumbnailCache, pipeline: ImagePipeline) async {
+        await withCheckedContinuation { completion in
+            pipeline.configuration.imageEncodingQueue.addBarrierBlock {
+                cache.disk.flush()
+                completion.resume()
+            }
+        }
     }
 
     private func pixelWidth(of image: EnsembleCore.PlatformImage) -> Int? {

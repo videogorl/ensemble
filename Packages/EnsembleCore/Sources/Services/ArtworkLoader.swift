@@ -68,6 +68,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
     private static let maximumArtworkRequestDimension = ArtworkSize.detail.rawValue
     private static let minimumPersistentArtworkWriteDimension = 500
     static let transientCacheDirectoryNames = [
+        ArtworkThumbnailCache.directoryName,
         "com.ensemble.artwork",
         "com.github.kean.Nuke"
     ]
@@ -441,16 +442,23 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         policy: ArtworkResolutionPolicy = .allowRemote
     ) async -> ArtworkResolvedImage? {
         let isTransient = policy == .transient
-        var imageRequest = ArtworkImageRequest.resized(
-            url: url,
-            size: request.tier.decodeDimension(forLocalMinimum: localMinimum),
-            contentMode: isTransient ? .aspectFit : .aspectFill,
-            priority: request.priority.nukePriority
-        )
-        if isTransient {
-            imageRequest.options.formUnion([.disableMemoryCacheWrites, .disableDiskCacheWrites])
+        let image: PlatformImage?
+        if !isTransient, request.tier == .thumbnail, url.isFileURL, let cache = ArtworkThumbnailCache.shared {
+            image = try? await cache.image(
+                at: url, revision: request.stableIdentityKey, priority: request.priority.nukePriority, pipeline: .shared
+            )
+        } else {
+            var imageRequest = ArtworkImageRequest.resized(
+                url: url,
+                size: request.tier.decodeDimension(forLocalMinimum: localMinimum),
+                contentMode: isTransient ? .aspectFit : .aspectFill,
+                priority: request.priority.nukePriority
+            )
+            if isTransient {
+                imageRequest.options.formUnion([.disableMemoryCacheWrites, .disableDiskCacheWrites])
+            }
+            image = try? await ArtworkImageRequest.image(for: imageRequest)
         }
-        let image = try? await ArtworkImageRequest.image(for: imageRequest)
         return image.map {
             ArtworkResolvedImage(
                 url: url,
@@ -485,6 +493,11 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         memoryCache.costLimit = 20 * 1024 * 1024  // 20 MB in memory
         memoryCache.countLimit = 40  // Max 40 decoded images in memory
         config.imageCache = memoryCache
+        #if os(macOS)
+        config.imageDecodingQueue.maxConcurrentOperationCount = 4
+        #elseif os(iOS)
+        config.imageDecodingQueue.maxConcurrentOperationCount = 2
+        #endif
 
         return ImagePipeline(configuration: config)
     }
@@ -497,7 +510,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            ImagePipeline.shared.cache.removeAll()
+            ImagePipeline.shared.configuration.imageCache?.removeAll()
             self?.resolvedImageCache.removeAllObjects()
             ArtworkBlurRenderer.clearMemoryCache()
             EnsembleLogger.debug("⚠️ Memory warning: Cleared artwork and blur caches")
@@ -526,6 +539,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
         let barrierURL = URL(fileURLWithPath: "/dev/null")
         _ = try? await oldPipeline.image(for: ImageRequest(url: barrierURL))
         oldPipeline.cache.removeAll()
+        ArtworkThumbnailCache.shared?.clear()
         if let dataCache = oldPipeline.configuration.dataCache as? DataCache {
             dataCache.flush()
         }

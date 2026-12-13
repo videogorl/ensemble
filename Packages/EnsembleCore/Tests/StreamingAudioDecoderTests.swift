@@ -51,22 +51,22 @@ final class StreamingAudioDecoderTests: XCTestCase {
 
         for chunkStart in stride(from: 0, to: data.count, by: 1024) {
             let chunkEnd = min(chunkStart + 1024, data.count)
-            try decoder.append(data[chunkStart ..< chunkEnd])
             bytesFed = chunkEnd
+            try decoder.append(data[chunkStart..<chunkEnd])
             if decodedFrames > 0 { break }
         }
 
         XCTAssertGreaterThan(decodedFrames, 0)
-        XCTAssertNotNil(firstPCMByteOffset)
-        XCTAssertLessThan(firstPCMByteOffset ?? data.count, data.count)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(firstPCMByteOffset), 6 * 1024)
     }
 
-    func testDecoderDrainsFullMP3ToExpectedDuration() throws {
+    func testDecoderDrainsFullMP3AcrossSplitID3Tag() throws {
         let fixtureDuration: TimeInterval = 5
         let fixtureURL = try makeMP3Fixture(duration: fixtureDuration)
         defer { try? FileManager.default.removeItem(at: fixtureURL) }
 
-        let data = try Data(contentsOf: fixtureURL)
+        let header = Data([0x49, 0x44, 0x33, 4, 0, 0, 0, 8, 54, 16])
+        let data = try header + Data(repeating: 0, count: 138_000) + Data(contentsOf: fixtureURL)
         let decoder = try StreamingAudioDecoder(fileExtension: "mp3")
         var decodedFrames: AVAudioFrameCount = 0
         var outputSampleRate: Double?
@@ -74,11 +74,16 @@ final class StreamingAudioDecoderTests: XCTestCase {
         decoder.onFormatReady = { format in outputSampleRate = format.sampleRate }
         decoder.onPCMBuffer = { buffer in decodedFrames += buffer.frameLength }
 
-        for chunkStart in stride(from: 0, to: data.count, by: 1024) {
-            let chunkEnd = min(chunkStart + 1024, data.count)
+        for chunkStart in stride(from: 0, to: data.count, by: 8192) {
+            let chunkEnd = min(chunkStart + 8192, data.count)
             try decoder.append(data[chunkStart ..< chunkEnd])
         }
 
+        let reference = try StreamingAudioDecoder(fileExtension: "mp3")
+        var referenceFrames: AVAudioFrameCount = 0
+        reference.onPCMBuffer = { referenceFrames += $0.frameLength }
+        try reference.append(Data(contentsOf: fixtureURL))
+        XCTAssertEqual(decodedFrames, referenceFrames)
         let sampleRate = try XCTUnwrap(outputSampleRate)
         let decodedDuration = Double(decodedFrames) / sampleRate
         XCTAssertGreaterThan(decodedDuration, fixtureDuration - 0.5)

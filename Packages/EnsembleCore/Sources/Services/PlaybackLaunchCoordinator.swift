@@ -3,17 +3,15 @@ import EnsembleSupport
 import Foundation
 
 /// Owns the success path after a playable source has been resolved.
-/// Keeps engine load, recovery seek, and gapless prefetch
-/// out of PlaybackService's request/retry loop.
 final class PlaybackLaunchCoordinator {
     struct PreparedSource {
         let source: PlaybackSource
         let file: AVAudioFile?
+        let fileStartTime: TimeInterval
     }
 
     struct Dependencies {
         let loadAndPlay: @MainActor (PreparedSource, Track, UInt64, Bool) async throws -> Bool
-        let seek: @MainActor (TimeInterval, UInt64) -> Bool
         let prefetchNext: @Sendable () async -> Void
     }
 
@@ -51,13 +49,10 @@ final class PlaybackLaunchCoordinator {
         generation: UInt64,
         shouldStartPlayback: Bool = true
     ) async throws {
-        let prepared = PreparedSource(source: source, file: file)
+        let prepared = PreparedSource(
+            source: source, file: file, fileStartTime: source.fileURL == nil ? 0 : recoverySeekTime ?? 0
+        )
         guard try await dependencies.loadAndPlay(prepared, track, generation, shouldStartPlayback) else { return }
-
-        if source.fileURL != nil, let recoverySeekTime, recoverySeekTime > 0 {
-            guard dependencies.seek(recoverySeekTime, generation) else { return }
-            EnsembleLogger.debug("[playCurrentQueueItem] Recovered position at \(recoverySeekTime)s")
-        }
 
         // Prefetch does not need the main actor; keep it off main as before.
         let prefetchNext = dependencies.prefetchNext

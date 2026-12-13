@@ -142,6 +142,7 @@ extension PlaybackService {
     func playCurrentQueueItem(
         forcingFreshItem: Bool = false,
         seekTo startTime: TimeInterval? = nil,
+        resumingPausedItem: Bool = false,
         shouldStartPlayback: Bool = true,
         caller: String = #function,
         recoverySlotRelease: (@MainActor () -> Void)? = nil
@@ -262,7 +263,8 @@ extension PlaybackService {
             track: track,
             forcingFreshItem: forcingFreshItem,
             requestedSeekTime: startTime,
-            effectiveTrackDuration: max(track.duration, duration)
+            effectiveTrackDuration: max(track.duration, duration),
+            resumingPausedItem: resumingPausedItem
         )
 
         let hasLocalFile = track.localFilePath != nil
@@ -277,7 +279,7 @@ extension PlaybackService {
             self.updatePlaybackTimes(rawTime: request.recoverySeekTime ?? 0)
             self.bufferedProgress = 0
             self.waveformHeights = []
-            audioEngine?.pause(forReplacement: true)
+            audioEngine?.pause(forReplacement: shouldStartPlayback)
             playbackState = .loading
             self.updateNowPlayingInfo()
         }
@@ -797,6 +799,7 @@ extension PlaybackService {
         try await engine.load(
             source: source,
             validatedFile: prepared.file,
+            fileStartTime: prepared.fileStartTime,
             trackId: trackId,
             playbackGeneration: generation,
             preparedPipeline: transportCoordinator.takePreparedPipeline(for: source, trackID: trackId)
@@ -1270,6 +1273,7 @@ extension PlaybackService {
         // CRITICAL: If the audio session is currently interrupted or a route change
         // is in progress, do NOT attempt to play yet.
         if shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance {
+            engine.pause()
             EnsembleLogger.debug("[loadAndPlaySource] deferred: \(handoffStateSnapshot())")
             do {
                 PlaybackJourneyLogger.mark("engineLoadStarted", trackId: trackIdentity, detail: source.journeyDescription)
@@ -1369,66 +1373,6 @@ extension PlaybackService {
             EnsembleLogger.playback("ENGINE: load/play failed -- \(error.localizedDescription)")
             engine.stop()
             throw error
-        }
-    }
-
-    /// Pre-buffer the current paused track after restore: load it paused at the paused playhead.
-    /// Called either immediately (local files) or after health check confirms server reachable.
-    /// Restore sets the playhead to the saved time; a paused Next, Previous, or seek
-    /// before this runs moves it, so the saved time alone may belong to another track.
-    @MainActor
-    func preBufferRestoredTrack() async {
-        ensureAudioSessionConfigured()
-        guard isPreBufferPending,
-              playbackState == .paused,
-              audioEngine?.currentTrackId == nil,
-              let track = currentTrack
-        else {
-            isPreBufferPending = false
-            return
-        }
-
-        isPreBufferPending = false
-        let pausedTime = currentTime
-        let generation = sessionGeneration
-
-        guard prepareAudioEngineForPlaybackIfNeeded() else {
-            return
-        }
-
-        EnsembleLogger.debug("[preBuffer] Pre-buffering restored track: \(track.title)")
-
-        do {
-            let fileURL = try await resolveAudioFile(for: track)
-
-            guard playbackState == .paused,
-                  generation == sessionGeneration,
-                  currentTrack?.playbackIdentity == track.playbackIdentity else { return }
-
-            // Load into engine without playing
-            nativeEngineAdapter?.willLoad(trackID: track.playbackIdentity)
-            try audioEngine?.load(
-                fileURL: fileURL,
-                trackId: track.playbackIdentity,
-                playbackGeneration: generation
-            )
-            let restoredTime = Self.restoredPausedSeekTime(
-                savedTime: pausedTime,
-                duration: Self.effectiveDuration(
-                    metadataDuration: track.duration,
-                    itemDuration: audioEngine?.fileDuration
-                )
-            )
-
-            // Seek to saved position
-            if restoredTime > 0 {
-                try audioEngine?.seek(to: restoredTime)
-                updatePlaybackTimes(rawTime: restoredTime)
-            }
-
-            EnsembleLogger.debug("[preBuffer] Complete for \(track.title)")
-        } catch {
-            EnsembleLogger.debug("[preBuffer] Failed (will retry on play): \(error)")
         }
     }
 }

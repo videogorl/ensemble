@@ -1427,89 +1427,51 @@ extension PlaybackService {
         guard playbackState == .paused || playbackState == .buffering else { return }
 
         #if os(iOS) || os(tvOS)
-            if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
-                let shouldRebuildQueue = isPreBufferPending
-                    || appleMusicPlaybackController?.activeQueueGeneration == nil
-                isPreBufferPending = false
-                playbackState = .buffering
-                updateNowPlayingInfo()
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if shouldRebuildQueue {
-                        await playCurrentQueueItem(
-                            seekTo: currentTime,
-                            caller: "resumeAppleMusic-rebuild"
-                        )
-                        return
-                    }
-                    let generation = sessionGeneration
-                    do {
-                        guard ensureAudioSessionConfigured(mixWithOthers: true) else {
-                            throw AppleMusicSourceError.musicKitPlaybackRequired
-                        }
-                        try await appleMusicPlaybackController?.resume()
-                        guard generation == sessionGeneration,
-                              currentTrack?.isAppleMusic == true else { return }
-                        playbackState = .playing
-                        updateNowPlayingInfo()
-                    } catch {
-                        guard generation == sessionGeneration,
-                              currentTrack?.isAppleMusic == true else { return }
-                        await playCurrentQueueItem(
-                            seekTo: currentTime,
-                            caller: "resumeAppleMusic-recovery"
-                        )
-                    }
+        if #available(iOS 18, *), currentTrack?.isAppleMusic == true {
+            let shouldRebuildQueue = appleMusicPlaybackController?.activeQueueGeneration == nil
+            playbackState = .buffering
+            updateNowPlayingInfo()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if shouldRebuildQueue {
+                    await playCurrentQueueItem(
+                        seekTo: currentTime,
+                        caller: "resumeAppleMusic-rebuild"
+                    )
+                    return
                 }
-                return
+                let generation = sessionGeneration
+                do {
+                    guard ensureAudioSessionConfigured(mixWithOthers: true) else {
+                        throw AppleMusicSourceError.musicKitPlaybackRequired
+                    }
+                    try await appleMusicPlaybackController?.resume()
+                    guard generation == sessionGeneration,
+                        currentTrack?.isAppleMusic == true
+                    else { return }
+                    playbackState = .playing
+                    updateNowPlayingInfo()
+                } catch {
+                    guard generation == sessionGeneration,
+                        currentTrack?.isAppleMusic == true
+                    else { return }
+                    await playCurrentQueueItem(
+                        seekTo: currentTime,
+                        caller: "resumeAppleMusic-recovery"
+                    )
+                }
             }
+            return
+        }
         #endif
 
-        // Clear pre-buffer flag — user is taking action now
-        isPreBufferPending = false
-
-        // If no track is loaded in the engine (e.g., after state restoration where
-        // pre-buffer hasn't completed yet), check if a pre-buffer is in progress.
         if let currentTrack, audioEngine?.currentTrackId != currentTrack.playbackIdentity {
-            if let task = preBufferTask {
-                // Pre-buffer is downloading — await it instead of starting a duplicate
-                playbackState = .buffering
-                let generation = sessionGeneration
-                Task { @MainActor [weak self] in
-                    await task.value
-                    guard let self, generation == self.sessionGeneration,
-                          self.playbackState == .buffering else { return }
-                    self.preBufferTask = nil
-                    if self.audioEngine?.currentTrackId == self.currentTrack?.playbackIdentity {
-                        do {
-                            self.audioEngine?.adoptPlaybackGeneration(self.sessionGeneration)
-                            try self.audioEngine?.resume()
-                            self.refreshPresentationLatencyEstimate()
-                            self.playbackState = .playing
-                            self.updateNowPlayingInfo()
-                            Task { await self.prefetchNextItem() }
-                            Task { await self.checkAndRefreshAutoplayQueue() }
-                            if let track = self.currentTrack {
-                                self.reportingController.reportState(
-                                    track: track,
-                                    state: "playing",
-                                    time: self.currentTime
-                                )
-                            }
-                        } catch {
-                            EnsembleLogger.playback("ENGINE: resume after pre-buffer failed -- \(error.localizedDescription)")
-                            await self.playCurrentQueueItem(seekTo: self.currentTime, caller: "resume-after-prebuffer-fail")
-                        }
-                    } else {
-                        await self.playCurrentQueueItem(seekTo: self.currentTime, caller: "resume-after-prebuffer-fail")
-                    }
-                }
-                return
-            }
-
-            // No pre-buffer in progress — start fresh
-            Task { @MainActor in
-                await playCurrentQueueItem(seekTo: currentTime, caller: "restorePlaybackState")
+            let generation = sessionGeneration
+            playbackState = .buffering
+            updateNowPlayingInfo()
+            Task { @MainActor [weak self] in
+                guard let self, generation == sessionGeneration, playbackState == .buffering else { return }
+                await playCurrentQueueItem(seekTo: currentTime, resumingPausedItem: true, caller: "resume")
             }
             return
         }

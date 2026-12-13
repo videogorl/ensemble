@@ -196,15 +196,15 @@ extension PlaybackService {
         }
         EnsembleLogger.debug("🔄 Decoded \(snapshot.queue.count) queue items from queue store")
         EnsembleLogger.debug("🔄 Restoring: index \(snapshot.currentIndex), time \(snapshot.currentTime)s")
-        let serverReady = syncCoordinator.lastHealthCheckCompletion != nil
-        guard let decision = startupCoordinator.makeRestoreDecision(
-            snapshot: snapshot,
-            resolvedTrack: track,
-            playbackState: playbackState,
-            existingQueueCount: queue.count,
-            isShuffleEnabled: isShuffleEnabled,
-            serverReady: serverReady
-        ) else {
+        guard
+            let decision = startupCoordinator.makeRestoreDecision(
+                snapshot: snapshot,
+                resolvedTrack: track,
+                playbackState: playbackState,
+                existingQueueCount: queue.count,
+                isShuffleEnabled: isShuffleEnabled
+            )
+        else {
             EnsembleLogger.debug(
                 "🔄 restorePlaybackState: skipping — playback already active (state=\(playbackState), queue=\(queue.count))"
             )
@@ -229,39 +229,18 @@ extension PlaybackService {
             reason: "restore"
         )
         currentTrack = decision.track
-        // The restored item is a paused load. Its pre-buffer and resume carry this
-        // session to the engine; session 0 events are never delivered.
         beginSession()
         updatePlaybackTimes(rawTime: decision.restoredTime)
         waveformHeights = []
         generateWaveform(for: decision.track.playbackIdentity)
         playbackState = .paused
         updateNowPlayingInfo()
-        isPreBufferPending = true
 
         if decision.removedAutoplayCount > 0 {
             savePlaybackState()
         }
 
-        startupRestoreStatus = .restored(
-            trackID: decision.track.id,
-            time: decision.restoredTime,
-            mode: decision.prebufferMode
-        )
-
-        switch decision.prebufferMode {
-        case .none, .waitForHealthCheck:
-            break
-        case .immediateLocal:
-            await preBufferRestoredTrack()
-        case .deferredAfterDelay:
-            EnsembleLogger.debug("🔄 Scheduling deferred pre-buffer (3s delay, server already reachable)")
-            preBufferTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                await self?.preBufferRestoredTrack()
-                self?.preBufferTask = nil
-            }
-        }
+        startupRestoreStatus = .restored(trackID: decision.track.id, time: decision.restoredTime)
 
         if isAutoplayEnabled {
             Task { @MainActor [weak self] in

@@ -708,6 +708,7 @@ final class StreamingAudioPipeline: NSObject {
             while let data = try growingFile.read(maxLength: 64 * 1024) {
                 try decoder.append(data)
             }
+            try decoder.flushInitialData()
             completeDecodedStream()
         } catch {
             stateLock.lock()

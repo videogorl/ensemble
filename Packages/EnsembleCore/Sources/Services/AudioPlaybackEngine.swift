@@ -1,7 +1,9 @@
 import AudioToolbox
 import AVFoundation
 import Combine
+import EnsembleSupport
 import QuartzCore
+import os
 
 /// General-purpose AVAudioEngine wrapper for file-based audio playback.
 /// Replaces AVQueuePlayer with direct PCM scheduling for gapless transitions,
@@ -31,6 +33,9 @@ public final class AudioPlaybackEngine {
     private let smartMixPlayerNode = AVAudioPlayerNode()
     private let primarySourceMixer = AVAudioMixerNode()
     private var streamingSourceNode: AVAudioSourceNode?
+    private var loadedStreamingRender: AVAudioSourceNodeRenderBlock?
+    private let streamingRender = OSAllocatedUnfairLock(initialState: AVAudioSourceNodeRenderBlock?.none)
+    @MainActor private lazy var streamSuspension = Debouncer(delay: .milliseconds(300), clock: ContinuousClock())
     var onStreamingBufferPressureChanged: ((Bool) -> Void)?
     var onStreamingRebufferingChanged: ((Bool, UInt64) -> Void)?
     private static let streamingLowReserveSeconds: TimeInterval = 3
@@ -1093,23 +1098,24 @@ public final class AudioPlaybackEngine {
     // MARK: - File Loading
 
     /// Load an audio file for playback through the fixed source mixer.
-    /// Schedules the full file so it's ready for `resume()` without a separate `play(from:)` call.
     /// (`play(from:)` and `seek(to:)` call `playerNode.stop()` first, which clears this schedule.)
     func load(
         fileURL: URL,
         validatedFile: AVAudioFile? = nil,
+        startTime: TimeInterval = 0,
         trackId: String,
         playbackGeneration: UInt64 = 0
     ) throws {
         let file = try validatedFile ?? AVAudioFile(forReading: fileURL)
         endScanning()
-        load(file: file, trackId: trackId, playbackGeneration: playbackGeneration)
+        load(file: file, trackId: trackId, playbackGeneration: playbackGeneration, startTime: startTime)
     }
 
     private func load(
         file: AVAudioFile,
         trackId: String,
         playbackGeneration: UInt64,
+        startTime: TimeInterval = 0,
         preservingScan: Bool = false
     ) {
         let reuseGraph =
@@ -1142,24 +1148,20 @@ public final class AudioPlaybackEngine {
         currentContentStartFrame = contentStart
         currentContentFrameCount = contentFrames
         fileDuration = Double(contentFrames) / sampleRate
-        seekFrameOffset = 0
+        let position = PlaybackService.restoredPausedSeekTime(savedTime: startTime, duration: fileDuration)
+        seekFrameOffset = contentFrames == 0 ? 0 : AVAudioFramePosition(position * sampleRate)
         playerTimeBaseOffset = 0
-        updateDurablePlaybackPosition(0)
+        updateDurablePlaybackPosition(position)
 
         // Clear any previously scheduled gapless files
         scheduleGeneration &+= 1
         let myGeneration = scheduleGeneration
         scheduledFiles.removeAll()
 
-        // Schedule the content portion of the file (skipping encoder delay/padding)
-        // so resume() works without a prior play(from:).
-        // This is critical for restore-to-paused: load() is called but play(from:)
-        // is not, so without this the playerNode has nothing queued and resume()
-        // would produce silence (or play prefetched gapless tracks instead).
         activePlayerNode.scheduleSegment(
             file,
-            startingFrame: AVAudioFramePosition(contentStart),
-            frameCount: contentFrames,
+            startingFrame: AVAudioFramePosition(contentStart) + seekFrameOffset,
+            frameCount: contentFrames - AVAudioFrameCount(seekFrameOffset),
             at: nil
         ) { [weak self] in
             DispatchQueue.main.async {
@@ -1175,6 +1177,7 @@ public final class AudioPlaybackEngine {
     func load(
         source: PlaybackSource,
         validatedFile: AVAudioFile? = nil,
+        fileStartTime: TimeInterval = 0,
         trackId: String,
         playbackGeneration: UInt64 = 0,
         preparedPipeline: StreamingAudioPipeline? = nil
@@ -1182,7 +1185,8 @@ public final class AudioPlaybackEngine {
         switch source {
         case let .localFile(url), let .cachedFile(url, _):
             try load(
-                fileURL: url, validatedFile: validatedFile, trackId: trackId, playbackGeneration: playbackGeneration)
+                fileURL: url, validatedFile: validatedFile, startTime: fileStartTime,
+                trackId: trackId, playbackGeneration: playbackGeneration)
         case let .directHTTP(request, metadata), let .transcodedHTTP(request, metadata):
             try await loadStreamingSource(
                 request: request,
@@ -1203,8 +1207,14 @@ public final class AudioPlaybackEngine {
         preparedPipeline: StreamingAudioPipeline?
     ) async throws {
         cancelSmartMixTransition()
-        engine.stop()
-        clearStreamingPipeline()
+        if streamingSourceNode == nil {
+            engine.stop()
+        } else if wasPlaying {
+            engine.pause()
+        }
+        wasPlaying = false
+        stopTimeUpdates()
+        clearStreamingPipeline(keepingSourceNode: true)
         activePlaybackDeck = .primary
         playerNode.stop()
         smartMixPlayerNode.stop()
@@ -1289,8 +1299,7 @@ public final class AudioPlaybackEngine {
         let completionGeneration = streamingCompletionGeneration
 
         var didLogFirstAudibleRender = false
-        let sourceNode = AVAudioSourceNode(format: format) { [weak self, weak pipeline] _, _, frameCount, audioBufferList in
-            guard let self, let pipeline else { return noErr }
+        loadedStreamingRender = { [weak self, pipeline] _, _, frameCount, audioBufferList in
             let read = pipeline.render(into: audioBufferList, frameCount: frameCount)
             if read > 0, !didLogFirstAudibleRender {
                 didLogFirstAudibleRender = true
@@ -1309,9 +1318,7 @@ public final class AudioPlaybackEngine {
             }
             return noErr
         }
-        streamingSourceNode = sourceNode
-        engine.attach(sourceNode)
-        engine.connect(sourceNode, to: primarySourceMixer, format: format)
+        connectStreamingSourceIfNeeded(format: format)
 
         EnsembleLogger.debug(
             "[AudioEngine][Graph] sourceAttached kind=stream trackId=\(trackId)"
@@ -1426,12 +1433,10 @@ public final class AudioPlaybackEngine {
         return min(max(startProgress + boundedStreamProgress, startProgress), 1)
     }
 
-    private func clearStreamingPipeline() {
-        if streamingSourceNode != nil {
-            // A paused engine is not stopped: it retains prepared graph resources.
-            // Stop unconditionally before removing the dynamic upstream source.
-            engine.stop()
-        }
+    private func clearStreamingPipeline(keepingSourceNode: Bool = false) {
+        streamingRender.withLockUnchecked { $0 = nil }
+        loadedStreamingRender = nil
+        if !keepingSourceNode { detachStreamingSource() }
         streamingPipeline?.cancel()
         streamingPipeline = nil
         streamingRebufferStartedAt = nil
@@ -1439,18 +1444,33 @@ public final class AudioPlaybackEngine {
         lastReportedMissingFrames = 0
         setStreamingBufferPressure(false)
         streamingStartTime = 0
-        if let streamingSourceNode {
-            engine.disconnectNodeOutput(streamingSourceNode)
-            engine.detach(streamingSourceNode)
-            EnsembleLogger.debug(
-                "[AudioEngine][Graph] sourceDetached kind=stream"
-                    + " engineStopped=\(!engine.isRunning)"
-                    + " downstreamRevision=\(downstreamTopologyRevision)"
-                    + " downstreamMutation=false"
-            )
-        }
-        streamingSourceNode = nil
         streamingCompletionNotified = false
+    }
+
+    private func connectStreamingSourceIfNeeded(format: AVAudioFormat) {
+        guard streamingSourceNode?.outputFormat(forBus: 0) != format else { return }
+        detachStreamingSource()
+        let sourceNode = AVAudioSourceNode(format: format) { [streamingRender] silent, time, frames, buffers in
+            guard let render = streamingRender.withLockIfAvailableUnchecked({ $0 }) ?? nil else {
+                for buffer in UnsafeMutableAudioBufferListPointer(buffers) {
+                    if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+                }
+                silent.pointee = true
+                return noErr
+            }
+            return render(silent, time, frames, buffers)
+        }
+        streamingSourceNode = sourceNode
+        engine.attach(sourceNode)
+        engine.connect(sourceNode, to: primarySourceMixer, format: format)
+    }
+
+    private func detachStreamingSource() {
+        guard let node = streamingSourceNode else { return }
+        engine.stop()
+        engine.disconnectNodeOutput(node)
+        engine.detach(node)
+        streamingSourceNode = nil
     }
 
     // MARK: - Gapless Scheduling
@@ -1911,7 +1931,7 @@ public final class AudioPlaybackEngine {
     }
 
     func playLoadedSource() throws {
-        try play(from: 0, useLoadedSegment: true)
+        try play(from: durablePlaybackPosition, useLoadedSegment: true)
     }
 
     private func play(from time: TimeInterval, useLoadedSegment: Bool) throws {
@@ -1923,8 +1943,9 @@ public final class AudioPlaybackEngine {
             playerTimeBaseOffset = 0
             if !engine.isRunning {
                 try engine.start()
+                applyIsolationParameters()
             }
-            applyIsolationParameters()
+            streamingRender.withLockUnchecked { $0 = loadedStreamingRender }
             wasPlaying = true
             startTimeUpdates(from: startPosition)
             EnsembleLogger.debug("[AudioEngine] Streaming play from \(String(format: "%.1f", startPosition))s")
@@ -1994,6 +2015,7 @@ public final class AudioPlaybackEngine {
     /// Streaming keeps its prepared render graph so AirPlay can resume the source node
     /// without rebuilding released engine resources. File playback retains the full
     /// stop used by its player-node resume path.
+    @MainActor
     func pause(forReplacement: Bool = false) {
         streamingRebufferStartedAt = nil
         reportedStreamingStall = false
@@ -2004,6 +2026,10 @@ public final class AudioPlaybackEngine {
         wasPlaying = false
         stopTimeUpdates()
         if engine.isRunning {
+            if forReplacement, streamingSourceNode != nil, !isIsolationActive {
+                silenceStreamForReplacement()
+                return
+            }
             if streamingPipeline != nil || forReplacement {
                 engine.pause()
             } else {
@@ -2012,6 +2038,15 @@ public final class AudioPlaybackEngine {
         }
         let suspension = streamingPipeline == nil && !forReplacement ? "stopped" : "paused"
         EnsembleLogger.debug("[AudioEngine] Paused (engine \(suspension)) at \(String(format: "%.1f", position))s")
+    }
+
+    @MainActor
+    private func silenceStreamForReplacement() {
+        streamingRender.withLockUnchecked { $0 = nil }
+        streamSuspension.schedule { [weak self, weak node = streamingSourceNode] in
+            guard let self, let node, node === streamingSourceNode, !wasPlaying, engine.isRunning else { return }
+            engine.pause()
+        }
     }
 
     /// Resume playback after pause.
@@ -2025,6 +2060,7 @@ public final class AudioPlaybackEngine {
             applyIsolationParameters()
         }
         if streamingPipeline != nil {
+            streamingRender.withLockUnchecked { $0 = loadedStreamingRender }
             let observedPosition = currentTimeSubject.value.time
             wasPlaying = true
             startTimeUpdates(from: observedPosition)
