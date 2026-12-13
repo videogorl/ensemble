@@ -36,6 +36,7 @@ public final class AudioPlaybackEngine {
     private var loadedStreamingRender: AVAudioSourceNodeRenderBlock?
     private let streamingRender = OSAllocatedUnfairLock(initialState: AVAudioSourceNodeRenderBlock?.none)
     @MainActor private lazy var streamSuspension = Debouncer(delay: .milliseconds(300), clock: ContinuousClock())
+    private var streamSuspensionGeneration: UInt64 = 0
     var onStreamingBufferPressureChanged: ((Bool) -> Void)?
     var onStreamingRebufferingChanged: ((Bool, UInt64) -> Void)?
     private static let streamingLowReserveSeconds: TimeInterval = 3
@@ -112,6 +113,7 @@ public final class AudioPlaybackEngine {
     var isRunningForDiagnostics: Bool { engine.isRunning }
     private var streamingPipeline: StreamingAudioPipeline?
     var isStreamingSourceActive: Bool { streamingPipeline != nil }
+    var isCurrentSourceLoaded: Bool { streamingPipeline != nil ? loadedStreamingRender != nil : currentFile != nil }
     /// A path change restarts the current stream's ranged download on the new path.
     func networkPathChanged() { streamingPipeline?.networkPathChanged() }
     var currentPlaybackFileURL: URL? { currentFile?.url ?? streamingPipeline?.cacheURL }
@@ -1299,7 +1301,14 @@ public final class AudioPlaybackEngine {
         let completionGeneration = streamingCompletionGeneration
 
         var didLogFirstAudibleRender = false
-        loadedStreamingRender = { [weak self, pipeline] _, _, frameCount, audioBufferList in
+        loadedStreamingRender = { [weak self, weak pipeline] silent, _, frameCount, audioBufferList in
+            guard let pipeline else {
+                for buffer in UnsafeMutableAudioBufferListPointer(audioBufferList) {
+                    if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+                }
+                silent.pointee = true
+                return noErr
+            }
             let read = pipeline.render(into: audioBufferList, frameCount: frameCount)
             if read > 0, !didLogFirstAudibleRender {
                 didLogFirstAudibleRender = true
@@ -1451,14 +1460,17 @@ public final class AudioPlaybackEngine {
         guard streamingSourceNode?.outputFormat(forBus: 0) != format else { return }
         detachStreamingSource()
         let sourceNode = AVAudioSourceNode(format: format) { [streamingRender] silent, time, frames, buffers in
-            guard let render = streamingRender.withLockIfAvailableUnchecked({ $0 }) ?? nil else {
+            let status = streamingRender.withLockIfAvailableUnchecked { render in
+                render?(silent, time, frames, buffers)
+            }
+            guard let result = status ?? nil else {
                 for buffer in UnsafeMutableAudioBufferListPointer(buffers) {
                     if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
                 }
                 silent.pointee = true
                 return noErr
             }
-            return render(silent, time, frames, buffers)
+            return result
         }
         streamingSourceNode = sourceNode
         engine.attach(sourceNode)
@@ -1935,6 +1947,7 @@ public final class AudioPlaybackEngine {
     }
 
     private func play(from time: TimeInterval, useLoadedSegment: Bool) throws {
+        streamSuspensionGeneration &+= 1
         cancelSmartMixTransition()
         if streamingPipeline != nil {
             pendingRouteRecovery = nil
@@ -2017,6 +2030,8 @@ public final class AudioPlaybackEngine {
     /// stop used by its player-node resume path.
     @MainActor
     func pause(forReplacement: Bool = false) {
+        streamSuspensionGeneration &+= 1
+        streamSuspension.cancel()
         streamingRebufferStartedAt = nil
         reportedStreamingStall = false
         cancelSmartMixTransition(continueIncoming: hasPromotedSmartMixTransition)
@@ -2042,9 +2057,15 @@ public final class AudioPlaybackEngine {
 
     @MainActor
     private func silenceStreamForReplacement() {
+        streamSuspensionGeneration &+= 1
+        let suspensionGeneration = streamSuspensionGeneration
         streamingRender.withLockUnchecked { $0 = nil }
         streamSuspension.schedule { [weak self, weak node = streamingSourceNode] in
-            guard let self, let node, node === streamingSourceNode, !wasPlaying, engine.isRunning else { return }
+            guard let self,
+                suspensionGeneration == streamSuspensionGeneration,
+                let node, node === streamingSourceNode,
+                !wasPlaying, engine.isRunning
+            else { return }
             engine.pause()
         }
     }
@@ -2054,12 +2075,15 @@ public final class AudioPlaybackEngine {
     /// The engine may have been paused or stopped during `pause()`, so we restart it here.
     /// Restarting a stopped engine can reset AU state, so re-apply isolation parameters.
     func resume() throws {
-        if !engine.isRunning {
-            try engine.start()
-            // Engine restart can reset AU state — re-apply isolation parameters
-            applyIsolationParameters()
-        }
+        streamSuspensionGeneration &+= 1
         if streamingPipeline != nil {
+            guard let loadedStreamingRender else {
+                throw AudioPlaybackEngineError.noFileLoaded
+            }
+            if !engine.isRunning {
+                try engine.start()
+                applyIsolationParameters()
+            }
             streamingRender.withLockUnchecked { $0 = loadedStreamingRender }
             let observedPosition = currentTimeSubject.value.time
             wasPlaying = true
@@ -2067,6 +2091,11 @@ public final class AudioPlaybackEngine {
             updateDurablePlaybackPosition(observedPosition)
             EnsembleLogger.debug("[AudioEngine] Streaming resumed")
             return
+        }
+        if !engine.isRunning {
+            try engine.start()
+            // Engine restart can reset AU state — re-apply isolation parameters
+            applyIsolationParameters()
         }
         let observedPosition = currentTimeSubject.value.time
         let resumePosition = Self.resolvedRouteRecoveryPosition(
@@ -2087,6 +2116,7 @@ public final class AudioPlaybackEngine {
 
     /// Stop playback, reset position, and stop the engine.
     func stop() {
+        streamSuspensionGeneration &+= 1
         cancelSmartMixTransition()
         scheduleGeneration &+= 1
         stopTimeUpdates()

@@ -1465,7 +1465,10 @@ extension PlaybackService {
         }
         #endif
 
-        if let currentTrack, audioEngine?.currentTrackId != currentTrack.playbackIdentity {
+        if let currentTrack,
+            audioEngine?.currentTrackId != currentTrack.playbackIdentity
+                || audioEngine?.isCurrentSourceLoaded != true
+        {
             let generation = sessionGeneration
             playbackState = .buffering
             updateNowPlayingInfo()

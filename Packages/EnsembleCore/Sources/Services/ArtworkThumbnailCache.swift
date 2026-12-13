@@ -74,20 +74,26 @@ final class ArtworkThumbnailCache: Sendable {
     }
 
     private func decode(_ key: String, queue: OperationQueue) async -> PlatformImage? {
-        await withCheckedContinuation { continuation in
-            queue.addOperation { [disk] in
-                guard let data = disk.cachedData(for: key),
-                    let source = CGImageSourceCreateWithData(data as CFData, nil),
-                    let image = CGImageSourceCreateImageAtIndex(
-                        source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-                    )
-                else { return continuation.resume(returning: nil) }
-                #if canImport(UIKit)
-                continuation.resume(returning: UIImage(cgImage: image))
-                #else
-                continuation.resume(returning: NSImage(cgImage: image, size: .zero))
-                #endif
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.addOperation { [disk] in
+                    guard !cancelled.withLock({ $0 }),
+                        let data = disk.cachedData(for: key),
+                        let source = CGImageSourceCreateWithData(data as CFData, nil),
+                        let image = CGImageSourceCreateImageAtIndex(
+                            source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+                        )
+                    else { return continuation.resume(returning: nil) }
+                    #if canImport(UIKit)
+                    continuation.resume(returning: UIImage(cgImage: image))
+                    #else
+                    continuation.resume(returning: NSImage(cgImage: image, size: .zero))
+                    #endif
+                }
             }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 }
