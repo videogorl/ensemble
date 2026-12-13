@@ -164,6 +164,7 @@ enum TrackListChange: Equatable {
         var hasHeader = false
         var headerRevision: String?
         var hasFooter = false
+        var footerRevision: String?
         /// The AppKit table draws the bottom inset as a spacer row.
         var bottomSpacer: CGFloat = 0
         var rowState: RowState

@@ -21,6 +21,7 @@ public struct TrackListHost: View {
     /// AppKit table reconfigures the header on every update.
     private let tableHeaderRevision: String?
     private let tableFooterContent: AnyView?
+    private let tableFooterRevision: String?
     private let onRefresh: (() async -> Void)?
     /// Gets the track, its global index and its row ID when the section supplies one.
     private let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
@@ -38,6 +39,7 @@ public struct TrackListHost: View {
         tableHeaderContent: AnyView? = nil,
         tableHeaderRevision: String? = nil,
         tableFooterContent: AnyView? = nil,
+        tableFooterRevision: String? = nil,
         onRefresh: (() async -> Void)? = nil,
         onRemoveFromPlaylist: ((Track, Int, String?) -> Void)? = nil,
         onRowTap: ((Track, Int, String?) -> Void)? = nil,
@@ -49,6 +51,7 @@ public struct TrackListHost: View {
             tableHeaderContent: tableHeaderContent,
             tableHeaderRevision: tableHeaderRevision,
             tableFooterContent: tableFooterContent,
+            tableFooterRevision: tableFooterRevision,
             onRefresh: onRefresh,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             onRowTap: onRowTap,
@@ -62,6 +65,7 @@ public struct TrackListHost: View {
         tableHeaderContent: AnyView? = nil,
         tableHeaderRevision: String? = nil,
         tableFooterContent: AnyView? = nil,
+        tableFooterRevision: String? = nil,
         onRefresh: (() async -> Void)? = nil,
         onRemoveFromPlaylist: ((Track, Int, String?) -> Void)? = nil,
         onRowTap: ((Track, Int, String?) -> Void)? = nil,
@@ -72,6 +76,7 @@ public struct TrackListHost: View {
         self.tableHeaderContent = tableHeaderContent
         self.tableHeaderRevision = tableHeaderRevision
         self.tableFooterContent = tableFooterContent
+        self.tableFooterRevision = tableFooterRevision
         self.onRefresh = onRefresh
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
         self.onRowTap = onRowTap
@@ -128,6 +133,7 @@ public struct TrackListHost: View {
             tableHeaderContent: tableHeaderContent,
             tableHeaderRevision: tableHeaderRevision,
             tableFooterContent: tableFooterContent,
+            tableFooterRevision: tableFooterRevision,
             onRefresh: onRefresh,
             sectionScrollRequest: sectionScrollRequest,
             onRemoveFromPlaylist: onRemoveFromPlaylist,

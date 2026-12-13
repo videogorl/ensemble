@@ -74,14 +74,24 @@ class DeferredLayoutTableView: UITableView {
 }
 
 private final class HostedContentCell: UITableViewCell {
-    static let reuseIdentifier = "HostedContentCell"
+    static let headerReuseIdentifier = "HostedHeaderCell"
+    static let footerReuseIdentifier = "HostedFooterCell"
+    private var appliedKey: String?
 
-    func configureHeader(_ header: AnyView, tableView: UITableView) {
+    func configureHeader(_ header: AnyView, revision: String?, tableView: UITableView) {
         let width = tableView.bounds.width > 1 ? tableView.bounds.width : (tableView.superview?.bounds.width ?? 0)
-        configure(content: AnyView(header.nativeTrackListHeaderWidth(width)), tableView: tableView)
+        let key = revision.map { "\($0)|\(Int(width.rounded()))" }
+        configure(content: AnyView(header.nativeTrackListHeaderWidth(width)), key: key, tableView: tableView)
     }
 
-    func configure(content: AnyView, tableView: UITableView) {
+    func configure(content: AnyView, revision: String? = nil, tableView: UITableView) {
+        let key = revision.map { "\($0)|\(Int(tableView.bounds.width.rounded()))" }
+        configure(content: content, key: key, tableView: tableView)
+    }
+
+    private func configure(content: AnyView, key: String?, tableView: UITableView) {
+        if let key, appliedKey == key { return }
+        appliedKey = key
         selectionStyle = .none
         backgroundColor = .clear
         contentView.backgroundColor = .clear
@@ -488,12 +498,14 @@ struct MediaTrackList: UIViewRepresentable {
     /// Optional SwiftUI content embedded as the table's last row, used for
     /// loading and empty states below the rows.
     let tableFooterContent: AnyView?
+    let tableFooterRevision: String?
     let onRefresh: (() async -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
     let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let onTrackTap: (Track, Int, String?) -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
+    @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
 
     init(
         sections: [NativeTrackListSection],
@@ -501,6 +513,7 @@ struct MediaTrackList: UIViewRepresentable {
         tableHeaderContent: AnyView?,
         tableHeaderRevision: String?,
         tableFooterContent: AnyView?,
+        tableFooterRevision: String? = nil,
         onRefresh: (() async -> Void)?,
         sectionScrollRequest: TrackSectionScrollRequest?,
         onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?,
@@ -511,6 +524,7 @@ struct MediaTrackList: UIViewRepresentable {
         self.tableHeaderContent = tableHeaderContent
         self.tableHeaderRevision = tableHeaderRevision
         self.tableFooterContent = tableFooterContent
+        self.tableFooterRevision = tableFooterRevision
         self.onRefresh = onRefresh
         self.sectionScrollRequest = sectionScrollRequest
         self.onRemoveFromPlaylist = onRemoveFromPlaylist
@@ -527,7 +541,8 @@ struct MediaTrackList: UIViewRepresentable {
         tableView.delegate = context.coordinator
         tableView.dataSource = context.coordinator
         tableView.register(TrackTableViewCell.self, forCellReuseIdentifier: "TrackCell")
-        tableView.register(HostedContentCell.self, forCellReuseIdentifier: HostedContentCell.reuseIdentifier)
+        tableView.register(HostedContentCell.self, forCellReuseIdentifier: HostedContentCell.headerReuseIdentifier)
+        tableView.register(HostedContentCell.self, forCellReuseIdentifier: HostedContentCell.footerReuseIdentifier)
         tableView.separatorStyle = .singleLine
         tableView.separatorInset = UIEdgeInsets(
             top: 0,
@@ -603,6 +618,8 @@ struct MediaTrackList: UIViewRepresentable {
 
         let newState = makeState()
         let headerChanged = coordinator.state.headerRevision != newState.headerRevision
+        let footerChanged =
+            coordinator.state.footerRevision != newState.footerRevision || newState.footerRevision == nil
         let change = TrackListChange.between(coordinator.state, newState)
         if change != .none {
             EnsembleLogger.debug("Track table \(change) (\(newState.rows.sections.count) sections)")
@@ -619,6 +636,7 @@ struct MediaTrackList: UIViewRepresentable {
         coordinator.toastCenter = dependencies.toastCenter
         coordinator.settingsManager = dependencies.settingsManager
         coordinator.trackAvailabilityResolver = dependencies.trackAvailabilityResolver
+        coordinator.collapsingToolbarScrollState = collapsingToolbarScrollState
         // Hosted cells are separate SwiftUI roots and do not inherit the environment.
         coordinator.tableHeaderContent = tableHeaderContent.map { AnyView($0.environment(dependencies)) }
         coordinator.tableFooterContent = tableFooterContent.map { AnyView($0.environment(dependencies)) }
@@ -637,14 +655,14 @@ struct MediaTrackList: UIViewRepresentable {
         } else if headerChanged, let header = coordinator.tableHeaderContent,
             let cell = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? HostedContentCell
         {
-            cell.configureHeader(header, tableView: tableView)
+            cell.configureHeader(header, revision: newState.headerRevision, tableView: tableView)
         }
 
-        if let tableFooterContent = coordinator.tableFooterContent,
+        if footerChanged, let tableFooterContent = coordinator.tableFooterContent,
            let footerCell = tableView.cellForRow(
                at: IndexPath(row: 0, section: coordinator.footerSection)
            ) as? HostedContentCell {
-            footerCell.configure(content: tableFooterContent, tableView: tableView)
+            footerCell.configure(content: tableFooterContent, revision: newState.footerRevision, tableView: tableView)
         }
 
         // Skip remaining work when the table isn't in a window yet — DeferredLayoutTableView
@@ -684,6 +702,7 @@ struct MediaTrackList: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ tableView: UITableView, coordinator: Coordinator) {
+        coordinator.collapsingToolbarScrollState?.isTitleVisible = false
         coordinator.unregisterContentScrollView(tableView)
     }
 
@@ -698,6 +717,7 @@ struct MediaTrackList: UIViewRepresentable {
             toastCenter: dependencies.toastCenter,
             settingsManager: dependencies.settingsManager,
             trackAvailabilityResolver: dependencies.trackAvailabilityResolver,
+            collapsingToolbarScrollState: collapsingToolbarScrollState,
             tableHeaderContent: tableHeaderContent.map { AnyView($0.environment(dependencies)) },
             tableFooterContent: tableFooterContent.map { AnyView($0.environment(dependencies)) },
             onRefresh: onRefresh
@@ -713,6 +733,7 @@ struct MediaTrackList: UIViewRepresentable {
             hasHeader: tableHeaderContent != nil,
             headerRevision: tableHeaderRevision,
             hasFooter: tableFooterContent != nil,
+            footerRevision: tableFooterRevision,
             // Network state is read, not observed: the parent drives updates.
             rowState: TrackListChange.RowState(
                 configuration: configuration,
@@ -734,11 +755,14 @@ struct MediaTrackList: UIViewRepresentable {
         var toastCenter: ToastCenter
         var settingsManager: SettingsManager
         var trackAvailabilityResolver: TrackAvailabilityResolver
+        var collapsingToolbarScrollState: CollapsingToolbarScrollState?
         var tableFooterContent: AnyView?
         var tableHeaderContent: AnyView?
         var onRefresh: (() async -> Void)?
         weak var contentScrollViewOwner: UIViewController?
         weak var tableView: UITableView?
+        private var cachedHeaderHeight: CGFloat?
+        private var cachedFooterHeight: CGFloat?
         private var artworkRecoveryObserver: StreamSubscription?
 
         fileprivate init(
@@ -751,6 +775,7 @@ struct MediaTrackList: UIViewRepresentable {
             toastCenter: ToastCenter,
             settingsManager: SettingsManager,
             trackAvailabilityResolver: TrackAvailabilityResolver,
+            collapsingToolbarScrollState: CollapsingToolbarScrollState?,
             tableHeaderContent: AnyView?,
             tableFooterContent: AnyView?,
             onRefresh: (() async -> Void)?
@@ -764,6 +789,7 @@ struct MediaTrackList: UIViewRepresentable {
             self.toastCenter = toastCenter
             self.settingsManager = settingsManager
             self.trackAvailabilityResolver = trackAvailabilityResolver
+            self.collapsingToolbarScrollState = collapsingToolbarScrollState
             self.tableHeaderContent = tableHeaderContent
             self.tableFooterContent = tableFooterContent
             self.onRefresh = onRefresh
@@ -883,19 +909,19 @@ struct MediaTrackList: UIViewRepresentable {
         public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
             if tableHeaderContent != nil, indexPath.section == 0, let tableHeaderContent {
                 let cell = tableView.dequeueReusableCell(
-                    withIdentifier: HostedContentCell.reuseIdentifier,
+                        withIdentifier: HostedContentCell.headerReuseIdentifier,
                     for: indexPath
                 ) as! HostedContentCell
-                cell.configureHeader(tableHeaderContent, tableView: tableView)
+                cell.configureHeader(tableHeaderContent, revision: state.headerRevision, tableView: tableView)
                 return cell
             }
 
             if indexPath.section == footerSection, let tableFooterContent {
                 let cell = tableView.dequeueReusableCell(
-                    withIdentifier: HostedContentCell.reuseIdentifier,
+                        withIdentifier: HostedContentCell.footerReuseIdentifier,
                     for: indexPath
                 ) as! HostedContentCell
-                cell.configure(content: tableFooterContent, tableView: tableView)
+                cell.configure(content: tableFooterContent, revision: state.footerRevision, tableView: tableView)
                 return cell
             }
 
@@ -974,6 +1000,54 @@ struct MediaTrackList: UIViewRepresentable {
 
         public func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
             rowSection(forTableSection: indexPath.section) == nil ? UITableView.automaticDimension : configuration.rowHeight
+        }
+
+        public func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+            if tableHeaderContent != nil, indexPath.section == 0 {
+                return cachedHeaderHeight ?? 360
+            }
+            if indexPath.section == footerSection, tableFooterContent != nil {
+                return cachedFooterHeight ?? 120
+            }
+            return configuration.rowHeight
+        }
+
+        public func tableView(
+            _ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath
+        ) {
+            recordHostedCellHeight(cell, at: indexPath)
+        }
+
+        public func tableView(
+            _ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath
+        ) {
+            recordHostedCellHeight(cell, at: indexPath)
+        }
+
+        private func recordHostedCellHeight(_ cell: UITableViewCell, at indexPath: IndexPath) {
+            let height = cell.bounds.height
+            guard height > 1 else { return }
+            if tableHeaderContent != nil, indexPath.section == 0 {
+                cachedHeaderHeight = height
+            } else if indexPath.section == footerSection, tableFooterContent != nil {
+                cachedFooterHeight = height
+            }
+        }
+
+        public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard let toolbarState = collapsingToolbarScrollState,
+                let tableView = scrollView as? UITableView,
+                tableHeaderContent != nil,
+                tableView.numberOfSections > 0,
+                tableView.numberOfRows(inSection: 0) > 0
+            else { return }
+            let headerRect = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+            guard headerRect.height > 1 else { return }
+            let visibleHeaderBottom = headerRect.maxY - scrollView.contentOffset.y
+            let scrolledPastTitle = visibleHeaderBottom < (scrollView.adjustedContentInset.top + 96)
+            if scrolledPastTitle != toolbarState.isTitleVisible {
+                toolbarState.isTitleVisible = scrolledPastTitle
+            }
         }
 
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {

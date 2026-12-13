@@ -401,6 +401,7 @@ public struct AlbumDetailView: View {
                 includesHidden: includesHidden,
                 menuInfo: .albums(displayAlbum.albums, deps: deps),
                 footerContent: AnyView(albumMetadataFooter),
+                footerRevision: albumMetadataFooterRevision,
                 supplementalLoad: {
                     await viewModel.loadAlbumDetail()
                     await viewModel.loadRelatedAlbums()
@@ -537,6 +538,25 @@ public struct AlbumDetailView: View {
 
     // MARK: - Album Metadata Footer
 
+    private var albumMetadataFooterRevision: String {
+        let detail = viewModel.albumDetail
+        let relatedIDs = viewModel.relatedAlbums.map(\.sourceScopedID).joined(separator: ",")
+        let similarIDs = viewModel.similarAlbums.map(\.sourceScopedID).joined(separator: ",")
+        let mergePrefs = deps.settingsManager.mergingPreferences
+        return [
+            detail == nil ? "no-detail" : "detail",
+            detail?.genres.joined(separator: ",") ?? "",
+            detail?.styles.joined(separator: ",") ?? "",
+            detail?.studio ?? "",
+            detail?.summary ?? "",
+            detail?.wikipediaURL?.absoluteString ?? "",
+            isBioExpanded ? "bio-expanded" : "bio-collapsed",
+            relatedIDs,
+            similarIDs,
+            "\(mergePrefs)",
+        ].joined(separator: "|")
+    }
+
     @ViewBuilder
     private var albumMetadataFooter: some View {
         let hasDetail = viewModel.albumDetail != nil
@@ -647,7 +667,7 @@ public struct AlbumDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         #else
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
+            LazyHStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
                 ForEach(displayAlbums) { displayAlbum in
                     albumCardLink(for: displayAlbum)
                 }
