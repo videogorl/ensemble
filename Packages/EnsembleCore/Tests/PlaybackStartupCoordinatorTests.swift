@@ -37,14 +37,13 @@ final class PlaybackStartupCoordinatorTests: XCTestCase {
             resolvedTrack: makeTrack(id: "track-1"),
             playbackState: .playing,
             existingQueueCount: 1,
-            isShuffleEnabled: false,
-            serverReady: true
+            isShuffleEnabled: false
         )
 
         XCTAssertNil(decision)
     }
 
-    func testRestoreDecisionRequestsImmediatePrebufferForLocalTrack() {
+    func testRestoreDecisionPreservesLocalPlayheadAndShuffle() {
         let coordinator = PlaybackStartupCoordinator()
         let localTrack = makeTrack(id: "track-1", localFilePath: "/tmp/local.mp3")
         let snapshot = PlaybackQueueSnapshot(
@@ -59,60 +58,14 @@ final class PlaybackStartupCoordinatorTests: XCTestCase {
             resolvedTrack: localTrack,
             playbackState: .stopped,
             existingQueueCount: 0,
-            isShuffleEnabled: true,
-            serverReady: false
+            isShuffleEnabled: true
         )
 
-        XCTAssertEqual(decision?.prebufferMode, .immediateLocal)
         XCTAssertEqual(decision?.restoredTime, 88)
         XCTAssertEqual(decision?.shuffleEnabled, true)
     }
 
-    func testRestoreDecisionRequestsDeferredPrebufferForStreamingTrackWhenServerReady() {
-        let coordinator = PlaybackStartupCoordinator()
-        let track = makeTrack(id: "track-1")
-        let snapshot = PlaybackQueueSnapshot(
-            queue: [QueueItem(track: track)],
-            history: [],
-            currentIndex: 0,
-            currentTime: 12
-        )
-
-        let decision = coordinator.makeRestoreDecision(
-            snapshot: snapshot,
-            resolvedTrack: track,
-            playbackState: .stopped,
-            existingQueueCount: 0,
-            isShuffleEnabled: false,
-            serverReady: true
-        )
-
-        XCTAssertEqual(decision?.prebufferMode, .deferredAfterDelay)
-    }
-
-    func testRestoreDecisionWaitsForHealthCheckWhenStreamingServerNotReady() {
-        let coordinator = PlaybackStartupCoordinator()
-        let track = makeTrack(id: "track-1")
-        let snapshot = PlaybackQueueSnapshot(
-            queue: [QueueItem(track: track)],
-            history: [],
-            currentIndex: 0,
-            currentTime: 12
-        )
-
-        let decision = coordinator.makeRestoreDecision(
-            snapshot: snapshot,
-            resolvedTrack: track,
-            playbackState: .stopped,
-            existingQueueCount: 0,
-            isShuffleEnabled: false,
-            serverReady: false
-        )
-
-        XCTAssertEqual(decision?.prebufferMode, .waitForHealthCheck)
-    }
-
-    func testRestoreDecisionDoesNotPrebufferAppleMusicTrack() {
+    func testRestoreDecisionPreservesAppleMusicTrack() {
         let coordinator = PlaybackStartupCoordinator()
         let track = makeTrack(
             id: "apple-track",
@@ -130,11 +83,11 @@ final class PlaybackStartupCoordinatorTests: XCTestCase {
             resolvedTrack: track,
             playbackState: .stopped,
             existingQueueCount: 0,
-            isShuffleEnabled: false,
-            serverReady: true
+            isShuffleEnabled: false
         )
 
-        XCTAssertEqual(decision?.prebufferMode, PlaybackStartupPrebufferMode.none)
+        XCTAssertEqual(decision?.track, track)
+        XCTAssertEqual(decision?.restoredTime, 12)
     }
 
     private func makeTrack(

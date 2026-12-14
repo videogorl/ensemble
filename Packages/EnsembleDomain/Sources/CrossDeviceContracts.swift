@@ -97,23 +97,57 @@ public enum EnsembleMergeIdentity {
 
     public static func normalized(_ value: String?) -> String? {
         guard let value else { return nil }
-        let normalized = value
-            .replacingOccurrences(of: "’", with: "'")
-            .replacingOccurrences(of: "‘", with: "'")
-            .replacingOccurrences(of: "”", with: "\"")
-            .replacingOccurrences(of: "“", with: "\"")
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(value.utf8.count)
+        var needsSpace = false
+        for byte in value.utf8 {
+            guard byte < 128 else { return normalizedUnicode(value) }
+            if byte == UInt8(ascii: " ") || (9...13).contains(byte) {
+                needsSpace = !bytes.isEmpty
+                continue
+            }
+            if byte == UInt8(ascii: "I") {
+                let locale = Locale.current.identifier
+                if locale.hasPrefix("tr") || locale.hasPrefix("az") {
+                    return normalizedUnicode(value)
+                }
+            }
+            if needsSpace {
+                bytes.append(UInt8(ascii: " "))
+                needsSpace = false
+            }
+            bytes.append((UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) ? byte + 32 : byte)
+        }
+        return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func normalizedUnicode(_ value: String) -> String? {
+        var text = value
+        if value.utf8.contains(0xE2) {
+            let quotes: [(Unicode.Scalar, String)] = [("’", "'"), ("‘", "'"), ("”", "\""), ("“", "\"")]
+            for (quote, replacement) in quotes where value.unicodeScalars.contains(quote) {
+                text = text.replacingOccurrences(of: String(quote), with: replacement)
+            }
+        }
+        let normalized =
+            text
             .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-            .lowercased()
-        return normalized.isEmpty ? nil : normalized
+        guard !normalized.isEmpty else { return nil }
+        return normalized.unicodeScalars.contains { $0.properties.changesWhenLowercased }
+            ? normalized.lowercased() : normalized
     }
 
+    private static let artistSeparator = try? NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}])[•·](?=[\p{L}\p{N}])"#)
+
     public static func normalizedArtist(_ value: String?) -> String? {
-        normalized(value)?.replacingOccurrences(
-            of: "(?<=[\\p{L}\\p{N}])[•·](?=[\\p{L}\\p{N}])",
-            with: "-",
-            options: .regularExpression
+        guard let name = normalized(value) else { return nil }
+        guard name.unicodeScalars.contains(where: { $0 == "•" || $0 == "·" }),
+            let artistSeparator
+        else { return name }
+        return artistSeparator.stringByReplacingMatches(
+            in: name, range: NSRange(name.startIndex..., in: name), withTemplate: "-"
         )
     }
 

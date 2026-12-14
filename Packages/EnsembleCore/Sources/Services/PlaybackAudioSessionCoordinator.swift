@@ -1,7 +1,10 @@
-import Foundation
 #if !os(macOS)
 import AVFoundation
 #endif
+#if os(iOS)
+import AVKit
+#endif
+import Foundation
 
 /// Owns AVAudioSession configuration, activation helpers, and notification
 /// observation so playback lifecycle policy is not split between AppDelegate and
@@ -14,6 +17,8 @@ final class PlaybackAudioSessionCoordinator {
     private var interruptionObserver: Any?
     private var routeChangeObserver: Any?
     private var configuredMixing: Bool?
+    private var activeForPlayback = false
+    private var mediaResetObserver: Any?
 
     #if !os(macOS)
     init(
@@ -38,7 +43,8 @@ final class PlaybackAudioSessionCoordinator {
             forName: AVAudioSession.interruptionNotification,
             object: nil,
             queue: .main
-        ) { notification in
+        ) { [weak self] notification in
+            self?.activeForPlayback = false
             Task { @MainActor in
                 onInterruption(notification)
             }
@@ -48,10 +54,17 @@ final class PlaybackAudioSessionCoordinator {
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
             queue: .main
-        ) { notification in
+        ) { [weak self] notification in
+            self?.activeForPlayback = false
             Task { @MainActor in
                 onRouteChange(notification)
             }
+        }
+        mediaResetObserver = notificationCenter.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.activeForPlayback = false
+            self?.configuredMixing = nil
         }
         #endif
     }
@@ -63,6 +76,11 @@ final class PlaybackAudioSessionCoordinator {
         if let routeChangeObserver {
             notificationCenter.removeObserver(routeChangeObserver)
         }
+        if let mediaResetObserver {
+            notificationCenter.removeObserver(mediaResetObserver)
+        }
+        mediaResetObserver = nil
+        activeForPlayback = false
         interruptionObserver = nil
         routeChangeObserver = nil
     }
@@ -80,6 +98,7 @@ final class PlaybackAudioSessionCoordinator {
             && (mixWithOthers || session.routeSharingPolicy == .longFormAudio)
         guard configuredMixing != mixWithOthers || !isCurrentConfiguration else { return true }
 
+        activeForPlayback = false
         do {
             if mixWithOthers {
                 try session.setCategory(
@@ -129,7 +148,9 @@ final class PlaybackAudioSessionCoordinator {
         #endif
     }
 
+    @MainActor
     func prepareRouteSelectionForPlayback() async -> Bool {
+        activeForPlayback = false
         // Route-selection preparation is an iOS API; tvOS and macOS activate directly.
         #if os(iOS)
         let session = sessionProvider()
@@ -146,48 +167,37 @@ final class PlaybackAudioSessionCoordinator {
         #endif
     }
 
+    @MainActor
+    func activateIfNeeded(force: Bool = false) throws {
+        #if !os(macOS)
+        if !force && activeForPlayback { return }
+        try sessionProvider().setActive(true)
+        activeForPlayback = true
+        #endif
+    }
+
+    @MainActor
     @discardableResult
     func activateForPlayback(shouldStartPlayback: Bool) async -> Bool {
-        #if !os(macOS)
-        let session = sessionProvider()
-        if shouldStartPlayback {
-            do {
-                try session.setActive(true)
-                EnsembleLogger.debug("[AudioSession] Active route=\(currentRouteDescription())")
-                return true
-            } catch {
-                let nsError = error as NSError
-                EnsembleLogger.debug(
-                    "⚠️ Audio session setActive failed; retrying once "
-                        + "(domain=\(nsError.domain), code=\(nsError.code)): \(error)"
-                )
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                guard !Task.isCancelled else { return false }
-                do {
-                    try session.setActive(true)
-                    EnsembleLogger.debug("[AudioSession] Active after retry route=\(currentRouteDescription())")
-                    return true
-                } catch {
-                    let nsError = error as NSError
-                    EnsembleLogger.debug(
-                        "⚠️ Audio session setActive failed after retry "
-                            + "(domain=\(nsError.domain), code=\(nsError.code)): \(error)"
-                    )
-                    return false
-                }
-            }
-        } else {
-            do {
-                try session.setActive(true)
-                return true
-            } catch {
+        do {
+            try activateIfNeeded()
+            return true
+        } catch {
+            guard shouldStartPlayback else {
                 EnsembleLogger.debug("⚠️ Audio session setActive failed: \(error)")
                 return false
             }
+            do {
+                EnsembleLogger.debug("[AudioSession] Retrying activation after \(error)")
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled else { return false }
+                try activateIfNeeded()
+                return true
+            } catch {
+                EnsembleLogger.debug("[AudioSession] Activation retry failed: \(error)")
+                return false
+            }
         }
-        #else
-        return true
-        #endif
     }
 
     func currentRouteDescription() -> String {

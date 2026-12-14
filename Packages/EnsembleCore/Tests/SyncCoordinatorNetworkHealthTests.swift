@@ -412,6 +412,22 @@ final class SyncCoordinatorNetworkHealthTests: XCTestCase {
         XCTAssertEqual(startedCount, 2)
     }
 
+    func testStartupCoversInventoryPublishedJustBeforeHealthPass() async throws {
+        let (coordinator, _) = makeCoordinator(initialState: .online(.wifi))
+        let account = try XCTUnwrap(coordinator.accountManager.plexAccounts.first)
+        coordinator.accountManager.removePlexAccount(id: account.id)
+        await coordinator.awaitSourceConfigurationHealthRefreshForTesting()
+        var invocations: [Set<String>] = []
+        coordinator.healthCheckRunnerForTesting = { _, keys in
+            invocations.append(keys)
+            return .init(checkedCount: keys.count, skippedCount: 0)
+        }
+        coordinator.accountManager.addPlexAccount(account)
+        await coordinator.performStartupHealthChecks()
+        await coordinator.awaitSourceConfigurationHealthRefreshForTesting()
+        XCTAssertEqual(invocations, [["account-1:server-1"]])
+    }
+
     func testStartupHealthChecksCoalesceWithForegroundRefresh() async {
         let (coordinator, networkMonitor) = makeCoordinator()
         let now = Date(timeIntervalSince1970: 55_000)

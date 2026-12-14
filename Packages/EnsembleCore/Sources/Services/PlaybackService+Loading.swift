@@ -45,6 +45,7 @@ extension PlaybackService {
     /// Not MainActor-isolated — called from resolveAudioFile's background Task.
     @MainActor
     func cacheFileURL(_ url: URL, for trackId: String) {
+        guard resolvedFileCache.cachedFileURL(for: trackId) != url else { return }
         prefetchController.cacheFileURL(
             url,
             for: trackId,
@@ -141,6 +142,7 @@ extension PlaybackService {
     func playCurrentQueueItem(
         forcingFreshItem: Bool = false,
         seekTo startTime: TimeInterval? = nil,
+        resumingPausedItem: Bool = false,
         shouldStartPlayback: Bool = true,
         caller: String = #function,
         recoverySlotRelease: (@MainActor () -> Void)? = nil
@@ -261,7 +263,8 @@ extension PlaybackService {
             track: track,
             forcingFreshItem: forcingFreshItem,
             requestedSeekTime: startTime,
-            effectiveTrackDuration: max(track.duration, duration)
+            effectiveTrackDuration: max(track.duration, duration),
+            resumingPausedItem: resumingPausedItem
         )
 
         let hasLocalFile = track.localFilePath != nil
@@ -276,7 +279,7 @@ extension PlaybackService {
             self.updatePlaybackTimes(rawTime: request.recoverySeekTime ?? 0)
             self.bufferedProgress = 0
             self.waveformHeights = []
-            audioEngine?.pause()
+            audioEngine?.pause(forReplacement: shouldStartPlayback)
             playbackState = .loading
             self.updateNowPlayingInfo()
         }
@@ -317,16 +320,12 @@ extension PlaybackService {
                     PlaybackJourneyLogger.mark("sourceDecisionCompleted", trackId: trackIdentity, detail: source.journeyDescription)
                 }
 
-                // Validate cached file isn't truncated (interrupted download or stale cache).
-                // A truncated file causes premature track completion and stale gapless state.
-                let expectedDuration = request.track.duration
+                var validatedFile: AVAudioFile?
                 if let fileURL = source.fileURL,
-                   PlaybackLocalFilePolicy.shouldCheckForTruncation(expectedDuration: expectedDuration) {
-                    let probeFile = try AVAudioFile(forReading: fileURL)
-                    let fileDuration = Double(probeFile.length) / probeFile.processingFormat.sampleRate
-                    if PlaybackLocalFilePolicy.shouldTreatAsTruncated(fileDuration: fileDuration, expectedDuration: expectedDuration) {
-                        EnsembleLogger.debug("[playCurrentQueueItem] Truncated file for '\(request.track.title)': file=\(String(format: "%.1f", fileDuration))s expected=\(String(format: "%.1f", expectedDuration))s — re-downloading")
-                        await evictTruncatedFile(fileURL: fileURL, track: request.track, fileDuration: fileDuration, expectedDuration: expectedDuration)
+                    PlaybackLocalFilePolicy.shouldCheckForTruncation(expectedDuration: request.track.duration)
+                {
+                    validatedFile = try await validatedAudioFile(at: fileURL, for: request.track)
+                    if validatedFile == nil {
                         source = try await resolvePlaybackSource(for: request.track, startTime: request.recoverySeekTime ?? 0)
                     }
                 }
@@ -346,6 +345,7 @@ extension PlaybackService {
                 try await launchCoordinator.completeLaunch(
                     for: request.track,
                     source: source,
+                    file: validatedFile,
                     recoverySeekTime: request.recoverySeekTime,
                     generation: requestGeneration,
                     shouldStartPlayback: shouldStartPlayback
@@ -373,7 +373,7 @@ extension PlaybackService {
                 await MainActor.run { removeCachedPlayerItem(for: trackIdentity) }
                 transportCoordinator.evict(trackId: trackIdentity, includeDecision: true, cancelTask: true)
                 do {
-                    try await syncCoordinator.refreshConnection()
+                    try await transportCoordinator.refreshConnection(for: request.track)
                 } catch {
                     guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error) else {
                         endTrackTransitionBackgroundTask(for: requestGeneration)
@@ -531,13 +531,14 @@ extension PlaybackService {
 
         if forceConnectionRefresh, track.localFilePath == nil {
             do {
-                try await syncCoordinator.refreshConnection()
+                try await transportCoordinator.refreshConnection(for: track)
             } catch {
+                guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error) else { return }
                 EnsembleLogger.debug("⚠️ Failed to refresh connection before retry (\(reason)): \(error.localizedDescription)")
             }
         }
 
-        guard currentRetryBinding == binding else { return }
+        guard !Task.isCancelled, currentRetryBinding == binding else { return }
         await playCurrentQueueItem(
             forcingFreshItem: true,
             seekTo: recoveryTime,
@@ -585,7 +586,7 @@ extension PlaybackService {
         // Force a connection refresh to find a working endpoint
         transportCoordinator.evict(trackId: track.playbackIdentity, includeDecision: true, cancelTask: true)
         do {
-            try await syncCoordinator.refreshConnection()
+            try await transportCoordinator.refreshConnection(for: track)
         } catch {
             guard !Task.isCancelled, !PlaybackSessionStateMachine.isCancellation(error),
                   generation == sessionGeneration else { return }
@@ -742,6 +743,15 @@ extension PlaybackService {
         )
     }
 
+    private func validatedAudioFile(at url: URL, for track: Track) async throws -> AVAudioFile? {
+        let file = try AVAudioFile(forReading: url)
+        let duration = Double(file.length) / file.processingFormat.sampleRate
+        guard PlaybackLocalFilePolicy.shouldTreatAsTruncated(fileDuration: duration, expectedDuration: track.duration)
+        else { return file }
+        await evictTruncatedFile(fileURL: url, track: track, fileDuration: duration, expectedDuration: track.duration)
+        return nil
+    }
+
     /// Evict a truncated audio file — clears stream cache and, if the file came from an
     /// offline download, marks the CDDownload as failed and deletes the file on disk.
     /// After calling this, `resolveAudioFile` will fall through to streaming.
@@ -781,11 +791,15 @@ extension PlaybackService {
     /// superseded first must not leave the reservation behind.
     @MainActor
     private func loadEngine(
-        _ engine: AudioPlaybackEngine, source: PlaybackSource, trackId: String, generation: UInt64
+        _ engine: AudioPlaybackEngine, prepared: PlaybackLaunchCoordinator.PreparedSource, trackId: String,
+        generation: UInt64
     ) async throws {
         defer { transportCoordinator.releaseDirectReservation(trackID: trackId) }
+        let source = prepared.source
         try await engine.load(
             source: source,
+            validatedFile: prepared.file,
+            fileStartTime: prepared.fileStartTime,
             trackId: trackId,
             playbackGeneration: generation,
             preparedPipeline: transportCoordinator.takePreparedPipeline(for: source, trackID: trackId)
@@ -882,10 +896,7 @@ extension PlaybackService {
     }
 
     func prefetchUpcomingItems(depth: Int) async {
-        while networkWorkDeferred {
-            do { try await Task.sleep(nanoseconds: 250_000_000) }
-            catch { return }
-        }
+        await launchCoordinator.waitForNetworkCapacity(in: self)
         guard !Task.isCancelled else { return }
         guard let engine = audioEngine else { return }
 
@@ -983,16 +994,10 @@ extension PlaybackService {
                 fileURL = try await resolveAudioFileFallingBack(for: track, shouldContinue: shouldContinue)
             }
 
-            // Validate file duration against metadata to catch truncated cached files.
-            // An interrupted download or aggressive cache cleanup can leave a partial file
-            // on disk. Scheduling it for gapless causes a premature track advance.
-            let expectedDuration = track.duration
-            if PlaybackLocalFilePolicy.shouldCheckForTruncation(expectedDuration: expectedDuration) {
-                let probeFile = try AVAudioFile(forReading: fileURL)
-                let fileDuration = Double(probeFile.length) / probeFile.processingFormat.sampleRate
-                if PlaybackLocalFilePolicy.shouldTreatAsTruncated(fileDuration: fileDuration, expectedDuration: expectedDuration) {
-                    EnsembleLogger.debug("[prefetch] Truncated file for '\(track.title)': file=\(String(format: "%.1f", fileDuration))s expected=\(String(format: "%.1f", expectedDuration))s — evicting and re-downloading")
-                    await evictTruncatedFile(fileURL: fileURL, track: track, fileDuration: fileDuration, expectedDuration: expectedDuration)
+            var validatedFile: AVAudioFile?
+            if PlaybackLocalFilePolicy.shouldCheckForTruncation(expectedDuration: track.duration) {
+                validatedFile = try await validatedAudioFile(at: fileURL, for: track)
+                if validatedFile == nil {
                     fileURL = try await resolveAudioFileFallingBack(for: track, shouldContinue: shouldContinue)
                 }
             }
@@ -1098,12 +1103,14 @@ extension PlaybackService {
                         EnsembleLogger.debug("[prefetch] Cached '\(track.title)' for later SmartMix scheduling")
                         return
                     }
-                    guard try await schedulePrefetchedTrackIfStillUpcoming(
+                    guard
+                        try schedulePrefetchedTrackIfStillUpcoming(
                         trackIdentity,
                         depth: depth,
                         engine: engine,
                         schedule: {
-                            try engine.scheduleSmartMixNext(fileURL: fileURL, trackId: trackIdentity, plan: plan)
+                                try engine.scheduleSmartMixNext(
+                                    fileURL: fileURL, validatedFile: validatedFile, trackId: trackIdentity, plan: plan)
                         }
                     ) else {
                         EnsembleLogger.debug("[prefetch] '\(track.title)' changed before SmartMix scheduling")
@@ -1114,12 +1121,14 @@ extension PlaybackService {
                     duration: smartMixContext.currentDuration,
                     playbackState: playbackState
                 ) {
-                    guard try await schedulePrefetchedTrackIfStillUpcoming(
+                    guard
+                        try schedulePrefetchedTrackIfStillUpcoming(
                         trackIdentity,
                         depth: depth,
                         engine: engine,
                         schedule: {
-                            try engine.scheduleNext(fileURL: fileURL, trackId: trackIdentity)
+                                try engine.scheduleNext(
+                                    fileURL: fileURL, validatedFile: validatedFile, trackId: trackIdentity)
                         }
                     ) else {
                         EnsembleLogger.debug("[prefetch] '\(track.title)' changed before gapless scheduling")
@@ -1158,12 +1167,14 @@ extension PlaybackService {
                     EnsembleLogger.debug("[prefetch] Cached '\(track.title)' for later gapless scheduling")
                     return
                 }
-                guard try await schedulePrefetchedTrackIfStillUpcoming(
+                guard
+                    try schedulePrefetchedTrackIfStillUpcoming(
                     trackIdentity,
                     depth: depth,
                     engine: engine,
                     schedule: {
-                        try engine.scheduleNext(fileURL: fileURL, trackId: trackIdentity)
+                            try engine.scheduleNext(
+                                fileURL: fileURL, validatedFile: validatedFile, trackId: trackIdentity)
                     }
                 ) else {
                     EnsembleLogger.debug("[prefetch] '\(track.title)' changed before gapless scheduling")
@@ -1197,11 +1208,12 @@ extension PlaybackService {
 
     @MainActor
     func loadAndPlaySource(
-        _ source: PlaybackSource,
+        _ prepared: PlaybackLaunchCoordinator.PreparedSource,
         track: Track,
         generation: UInt64,
         shouldStartPlayback: Bool
     ) async throws -> Bool {
+        let source = prepared.source
         guard let engine = audioEngine else {
             EnsembleLogger.playback("ENGINE: loadAndPlaySource called with no engine")
             playbackState = .failed("Audio engine not initialized")
@@ -1256,18 +1268,12 @@ extension PlaybackService {
             #endif
         #endif
 
-        if let fileURL = source.fileURL {
-            cacheFileURL(fileURL, for: trackIdentity)
-        }
-
-        // Clear any scheduled gapless files from the previous track
-        engine.clearScheduledFiles()
-
         bufferedProgress = source.initialBufferedProgress
 
         // CRITICAL: If the audio session is currently interrupted or a route change
         // is in progress, do NOT attempt to play yet.
         if shouldStartPlayback && handoffCoordinator.shouldSuppressAutomaticAdvance {
+            engine.pause()
             EnsembleLogger.debug("[loadAndPlaySource] deferred: \(handoffStateSnapshot())")
             do {
                 PlaybackJourneyLogger.mark("engineLoadStarted", trackId: trackIdentity, detail: source.journeyDescription)
@@ -1279,8 +1285,8 @@ extension PlaybackService {
                     endTrackTransitionBackgroundTask(for: generation)
                     return false
                 }
-                                nativeEngineAdapter?.willLoad(trackID: trackIdentity)
-                try await loadEngine(engine, source: source, trackId: trackIdentity, generation: generation)
+                nativeEngineAdapter?.willLoad(trackID: trackIdentity)
+                try await loadEngine(engine, prepared: prepared, trackId: trackIdentity, generation: generation)
                 guard generation == sessionGeneration else {
                     if engine.playbackRequestGeneration == generation { engine.stop() }
                     endTrackTransitionBackgroundTask(for: generation)
@@ -1321,8 +1327,8 @@ extension PlaybackService {
                 endTrackTransitionBackgroundTask(for: generation)
                 return false
             }
-                        nativeEngineAdapter?.willLoad(trackID: trackIdentity)
-            try await loadEngine(engine, source: source, trackId: trackIdentity, generation: generation)
+            nativeEngineAdapter?.willLoad(trackID: trackIdentity)
+            try await loadEngine(engine, prepared: prepared, trackId: trackIdentity, generation: generation)
             guard generation == sessionGeneration else {
                 if engine.playbackRequestGeneration == generation { engine.stop() }
                 endTrackTransitionBackgroundTask(for: generation)
@@ -1340,7 +1346,7 @@ extension PlaybackService {
                 endTrackTransitionBackgroundTask(for: generation)
                 return true
             }
-            try engine.play()
+            try engine.playLoadedSource()
             refreshPresentationLatencyEstimate()
             trackStartWallTime = CACurrentMediaTime()
             let isStreamingSource = source.fileURL == nil
@@ -1367,66 +1373,6 @@ extension PlaybackService {
             EnsembleLogger.playback("ENGINE: load/play failed -- \(error.localizedDescription)")
             engine.stop()
             throw error
-        }
-    }
-
-    /// Pre-buffer the current paused track after restore: load it paused at the paused playhead.
-    /// Called either immediately (local files) or after health check confirms server reachable.
-    /// Restore sets the playhead to the saved time; a paused Next, Previous, or seek
-    /// before this runs moves it, so the saved time alone may belong to another track.
-    @MainActor
-    func preBufferRestoredTrack() async {
-        ensureAudioSessionConfigured()
-        guard isPreBufferPending,
-              playbackState == .paused,
-              audioEngine?.currentTrackId == nil,
-              let track = currentTrack
-        else {
-            isPreBufferPending = false
-            return
-        }
-
-        isPreBufferPending = false
-        let pausedTime = currentTime
-        let generation = sessionGeneration
-
-        guard prepareAudioEngineForPlaybackIfNeeded() else {
-            return
-        }
-
-        EnsembleLogger.debug("[preBuffer] Pre-buffering restored track: \(track.title)")
-
-        do {
-            let fileURL = try await resolveAudioFile(for: track)
-
-            guard playbackState == .paused,
-                  generation == sessionGeneration,
-                  currentTrack?.playbackIdentity == track.playbackIdentity else { return }
-
-            // Load into engine without playing
-            nativeEngineAdapter?.willLoad(trackID: track.playbackIdentity)
-            try audioEngine?.load(
-                fileURL: fileURL,
-                trackId: track.playbackIdentity,
-                playbackGeneration: generation
-            )
-            let restoredTime = Self.restoredPausedSeekTime(
-                savedTime: pausedTime,
-                duration: Self.effectiveDuration(
-                    metadataDuration: track.duration,
-                    itemDuration: audioEngine?.fileDuration
-                )
-            )
-
-            // Seek to saved position
-            if restoredTime > 0 {
-                try audioEngine?.seek(to: restoredTime)
-                updatePlaybackTimes(rawTime: restoredTime)
-            }
-
-            EnsembleLogger.debug("[preBuffer] Complete for \(track.title)")
-        } catch {
-            EnsembleLogger.debug("[preBuffer] Failed (will retry on play): \(error)")
         }
     }
 }

@@ -32,10 +32,10 @@ struct DetailScreen<Actions: View, Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @State private var showToolbarTitle = false
+    @State private var trackListToolbarState = CollapsingToolbarScrollState()
 
     var body: some View {
-        surface
-            .coordinateSpace(name: Self.scrollSpace)
+        chromeContent
             .navigationTitle("")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -45,9 +45,29 @@ struct DetailScreen<Actions: View, Content: View>: View {
                     actions()
                 }
             }
+            .modifier(MiniPlayerSpacing(isEnabled: style == .artist))
+    }
+
+    @ViewBuilder
+    private var chromeContent: some View {
+        #if os(iOS)
+        if style == .trackList {
+            surface
+                .environment(\.collapsingToolbarScrollState, trackListToolbarState)
+                .collapsingToolbarTitle(title, scrollState: trackListToolbarState)
+                .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: false)
+        } else {
+            surface
+                .coordinateSpace(name: Self.scrollSpace)
+                .collapsingToolbarTitle(title, threshold: 0, showToolbarTitle: $showToolbarTitle)
+                .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
+        }
+        #else
+        surface
+            .coordinateSpace(name: Self.scrollSpace)
             .collapsingToolbarTitle(title, threshold: 0, showToolbarTitle: $showToolbarTitle)
             .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: style == .artist && !showToolbarTitle)
-            .modifier(MiniPlayerSpacing(isEnabled: style == .artist))
+        #endif
     }
 
     @ViewBuilder

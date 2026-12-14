@@ -236,6 +236,9 @@ extension PlaybackService {
     public func setInstrumentalMode(_ enabled: Bool) {
         guard InstrumentalModeCapability.isSupported else { return }
         guard enabled != isInstrumentalModeActive else { return }
+        if enabled, audioEngine == nil {
+            guard prepareAudioEngineForPlaybackIfNeeded() else { return }
+        }
         guard audioEngine != nil else { return }
 
         do {

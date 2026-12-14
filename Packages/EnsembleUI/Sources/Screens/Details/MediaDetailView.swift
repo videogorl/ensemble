@@ -1460,7 +1460,11 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Text(headerData.title)
                 .font(EnsembleDesign.Typography.sectionTitle)
                 .multilineTextAlignment(textAlignment)
+                #if os(iOS)
+            .modifier(TrackListTitleMeasurement())
+                #else
                 .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
+                #endif
                 .if(headerData.titleIdentifier != nil) { $0.accessibilityIdentifier(headerData.titleIdentifier ?? "") }
 
             subtitleView(alignment: textAlignment)
@@ -1753,6 +1757,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 emptyStateFooter
                 if let additionalFooterContent { additionalFooterContent }
             }),
+            tableFooterRevision: tableFooterRevision,
             onRemoveFromPlaylist: playlistTrackRemovalHandler,
             onRowTap: cloudViewModel.map { cloud in
                 // The tapped row starts, not the first row holding the same song.
@@ -1801,8 +1806,19 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             isDescriptionExpanded ? "expanded" : "collapsed",
             headerArtworkLoadKey,
             resolvedHeaderBlurCacheKey ?? "",
-            artworkImage == nil ? "placeholder" : "artwork",
+            artworkImage.map { String(describing: ObjectIdentifier($0)) } ?? "placeholder",
             playableTracks.isEmpty ? "disabled" : "enabled"
+        ].joined(separator: "|")
+    }
+
+    private var tableFooterRevision: String {
+        [
+            viewModel.isLoading ? "loading" : "idle",
+            viewModel.hasLoadedTracks ? "loaded" : "unloaded",
+            viewModel.tracks.isEmpty ? "empty" : "tracks",
+            viewModel.filteredTracks.isEmpty ? "filtered-empty" : "filtered-tracks",
+            canAddSongsToPlaylist ? "can-add" : "no-add",
+            configuration.footerRevision ?? "none"
         ].joined(separator: "|")
     }
 
@@ -1830,6 +1846,9 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 wideActionButtons(availableWidth: availableWidth)
             }
         )
+        #if os(iOS)
+        .coordinateSpace(name: TrackListTitleMeasurement.headerSpace)
+        #endif
     }
 
     private func updateTrackListSupplementalMetadataWidth(_ newWidth: CGFloat) {
@@ -1838,6 +1857,25 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 }
+
+#if os(iOS)
+private struct TrackListTitleMeasurement: ViewModifier {
+    static let headerSpace = "trackListHeader"
+    @Environment(\.collapsingToolbarScrollState) private var state
+
+    func body(content: Content) -> some View {
+        if let state {
+            content.onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .named(Self.headerSpace)).maxY
+            } action: { bottom in
+                state.titleBottom = bottom
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct MediaHeaderDescription: View {
     let text: String

@@ -8,8 +8,6 @@ import Foundation
 /// any other row keeps its place or is moved past the playlist's last position, never
 /// deleted. Rows without a playlist are unreachable cache.
 ///
-/// Rows missing keys are the durable record of unfinished work, so a pass that fails
-/// is repeated at the next launch and a finished store costs one cheap query.
 /// Everything runs as SQL batch statements per playlist: memory is bounded by the
 /// largest playlist's attribute rows and no managed objects are materialized. Each
 /// statement leaves the store valid and the pass repeatable, so a failure between
@@ -43,6 +41,11 @@ enum PlaylistMembershipBackfill {
             summary.playlistsFilled += 1
             context.reset()
         }
+        let remaining = NSFetchRequest<NSManagedObjectID>(entityName: "CDPlaylistTrack")
+        remaining.resultType = .managedObjectIDResultType
+        remaining.predicate = NSPredicate(format: "playlistRatingKey == nil OR playlist == nil")
+        remaining.fetchLimit = 1
+        guard try context.fetch(remaining).isEmpty else { throw CoreDataStack.MembershipBackfillPendingError() }
         return summary
     }
 

@@ -20,11 +20,9 @@ public struct AlbumsView: View {
         self.nowPlayingVM = nowPlayingVM
         self.albumSnapshotCache = libraryVM.albumBrowse
     }
-    
-    // Get unique artist names for filter
+
     private var availableArtists: [String] {
-        let artists = albumSnapshot.albums.compactMap { $0.artistName }
-        return Array(Set(artists))
+        Array(Set(albumSnapshot.albums.compactMap(\.artistName)))
     }
 
     private var albumSnapshot: AlbumBrowseSnapshot {
@@ -116,13 +114,11 @@ public struct AlbumsView: View {
 
     private var albumGridView: some View {
         LibraryIndexedScroll(
-            sections: albumSnapshot.sections,
-            items: albumSnapshot.albums,
+            letters: isSortIndexed ? albumSnapshot.sections.map(\.letter) : [],
+            count: albumSnapshot.albums.count,
             singular: "album",
             plural: "albums",
-            isSectioned: isSortIndexed,
-            showsIndex: isSortIndexed,
-            chipBar: AnyView(albumGenreChipBar),
+            chipBar: albumGenreChipBar,
             decoration: { proxy, size in
                 AlbumScrollTracking(
                     proxy: proxy,
@@ -132,11 +128,15 @@ public struct AlbumsView: View {
                     visibleAlbumID: $visibleAlbumID,
                     selectedAlbum: $selectedAlbum
                 )
-            },
-            group: { albums in
-                AlbumGrid(albums: albums, nowPlayingVM: nowPlayingVM, navigationCoordinator: navigationCoordinator)
             }
-        )
+        ) {
+            AlbumGrid(
+                albums: albumSnapshot.albums,
+                sections: isSortIndexed ? albumSnapshot.sections : nil,
+                nowPlayingVM: nowPlayingVM,
+                navigationCoordinator: navigationCoordinator
+            )
+        }
     }
 
     private var stageFlowView: some View {
@@ -173,7 +173,6 @@ public struct AlbumsView: View {
     }
 }
 
-/// Keeps StageFlow and the album grid on the same album across rotation and mode switches.
 private struct AlbumScrollTracking: ViewModifier {
     let proxy: ScrollViewProxy
     let size: CGSize
@@ -183,38 +182,43 @@ private struct AlbumScrollTracking: ViewModifier {
     @Binding var selectedAlbum: DisplayAlbum?
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        if MainTabStageFlowPolicy.isSupportedDevice {
+            content
+                .environment(\.tracksAlbumGridPosition, true)
+                .overlayPreferenceValue(AlbumGridBoundsKey.self) { bounds in
+                    GeometryReader { viewport in
+                        let viewportBounds = CGRect(origin: .zero, size: viewport.size)
+                        let visibleID = bounds.lazy.compactMap { id, anchor -> (String, CGRect)? in
+                            let frame = viewport[anchor]
+                            return frame.intersects(viewportBounds) ? (id, frame) : nil
+                        }.min {
+                            $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
+                        }?.0
+                        Color.clear
+                            .onChange(of: visibleID, initial: true) {
+                                guard !isStageFlowActive, let visibleID else { return }
+                                visibleAlbumID = visibleID
+                            }
+                    }
+                    .allowsHitTesting(false)
+                }
+                .onChange(of: isStageFlowActive) {
+                    if isStageFlowActive {
+                        selectedAlbum = albums.first { $0.id == visibleAlbumID }
+                    } else if let id = selectedAlbum?.id {
+                        proxy.scrollTo(id, anchor: .top)
+                    }
+                }
+                .onChange(of: size) {
+                    if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
+                }
+        } else {
+            content
+        }
+        #else
         content
-            .environment(\.tracksAlbumGridPosition, true)
-            .overlayPreferenceValue(AlbumGridBoundsKey.self) { bounds in
-                GeometryReader { viewport in
-                    let visibleID = bounds.compactMap { id, anchor -> (String, CGRect)? in
-                        let frame = viewport[anchor]
-                        return frame.intersects(CGRect(origin: .zero, size: viewport.size)) ? (id, frame) : nil
-                    }.min {
-                        $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
-                    }?.0
-                    Color.clear
-                        .onAppear {
-                            if !isStageFlowActive, let visibleID { visibleAlbumID = visibleID }
-                        }
-                        .onChange(of: visibleID) { id in
-                            // Rotation can briefly collapse the viewport before StageFlow activates.
-                            guard !isStageFlowActive, let id else { return }
-                            visibleAlbumID = id
-                        }
-                }
-                .allowsHitTesting(false)
-            }
-            .onChange(of: isStageFlowActive) { active in
-                if active {
-                    selectedAlbum = albums.first { $0.id == visibleAlbumID }
-                } else if let id = selectedAlbum?.id {
-                    proxy.scrollTo(id, anchor: .top)
-                }
-            }
-            .onChange(of: size) { _ in
-                if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
-            }
+        #endif
     }
 }
 
@@ -401,6 +405,7 @@ public struct AlbumDetailView: View {
                 includesHidden: includesHidden,
                 menuInfo: .albums(displayAlbum.albums, deps: deps),
                 footerContent: AnyView(albumMetadataFooter),
+                footerRevision: albumMetadataFooterRevision,
                 supplementalLoad: {
                     await viewModel.loadAlbumDetail()
                     await viewModel.loadRelatedAlbums()
@@ -537,6 +542,25 @@ public struct AlbumDetailView: View {
 
     // MARK: - Album Metadata Footer
 
+    private var albumMetadataFooterRevision: String {
+        let detail = viewModel.albumDetail
+        let mergePrefs = deps.settingsManager.mergingPreferences
+        return [
+            detail == nil ? "no-detail" : "detail",
+            detail?.genres.joined(separator: ",") ?? "",
+            detail?.styles.joined(separator: ",") ?? "",
+            detail?.studio ?? "",
+            detail?.summary ?? "",
+            detail?.wikipediaURL?.absoluteString ?? "",
+            isBioExpanded ? "bio-expanded" : "bio-collapsed",
+            album.title,
+            album.artistName ?? "",
+            album.year.map(String.init) ?? "",
+            String(viewModel.footerMetadataRevision),
+            "\(mergePrefs)",
+        ].joined(separator: "|")
+    }
+
     @ViewBuilder
     private var albumMetadataFooter: some View {
         let hasDetail = viewModel.albumDetail != nil
@@ -640,16 +664,16 @@ public struct AlbumDetailView: View {
             alignment: .leading,
             spacing: AlbumCardLayoutMetrics.shelf.rowSpacing
         ) {
-            ForEach(AlbumBrowseItem.identify(displayAlbums)) { item in
-                albumCardLink(for: item.displayAlbum)
+            ForEach(displayAlbums) { displayAlbum in
+                albumCardLink(for: displayAlbum)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         #else
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
-                ForEach(AlbumBrowseItem.identify(displayAlbums)) { item in
-                    albumCardLink(for: item.displayAlbum)
+            LazyHStack(spacing: AlbumCardLayoutMetrics.shelf.gridSpacing) {
+                ForEach(displayAlbums) { displayAlbum in
+                    albumCardLink(for: displayAlbum)
                 }
             }
         }

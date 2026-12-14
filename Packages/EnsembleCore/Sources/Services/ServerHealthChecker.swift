@@ -139,24 +139,34 @@ public final class ServerHealthChecker {
     }
 
     func checkServer(accountId: String, serverId: String, forceRefresh: Bool) async -> ServerConnectionState {
+        prepopulateUnknownStates()
         _ = await check(accountId: accountId, serverId: serverId, force: forceRefresh)
         return getServerState(accountId: accountId, serverId: serverId)
     }
 
     private func check(accountId: String, serverId: String, force: Bool) async -> Bool {
-        prepopulateUnknownStates()
         let key = "\(accountId):\(serverId)"
         guard let client = observations[key]?.client else { return false }
         if !force, let lastCheck = observations[key]?.checkedAt,
            nowProvider().timeIntervalSince(lastCheck) < cacheTTL(for: serverStates[key] ?? .unknown) { return false }
         observations[key]?.checkedAt = nowProvider()
-        if force { _ = await accountManager.refreshServerResources(accountId: accountId, serverId: serverId, force: true) }
+        func discover() async {
+            guard !Task.isCancelled,
+                accountManager.makeAPIClient(accountId: accountId, serverId: serverId) === client,
+                await accountManager.refreshServerResources(accountId: accountId, serverId: serverId, force: force)
+            else { return }
+            _ = try? await client.refreshConnection()
+        }
+        let discovery = force ? Task { await discover() } : nil
         do {
             _ = try await client.refreshConnection()
         } catch {
-            if PlexErrorClassification.classify(error) != .cancelled,
-               await accountManager.refreshServerResources(accountId: accountId, serverId: serverId) {
-                _ = try? await client.refreshConnection()
+            if Task.isCancelled {
+                discovery?.cancel()
+            } else if let discovery {
+                await discovery.value
+            } else if PlexErrorClassification.classify(error) != .cancelled {
+                await discover()
             }
         }
         guard !Task.isCancelled, observations[key]?.client === client,
@@ -216,7 +226,7 @@ public final class ServerHealthChecker {
         if serverFailureReasons[key] != failure {
             serverFailureReasons[key] = failure
         }
-        if previous?.revision != snapshot.revision || previous?.endpoint != snapshot.endpoint {
+        if let previous, previous.revision != snapshot.revision || previous.endpoint != snapshot.endpoint {
             await onConnectionsChanged?()
         }
     }

@@ -38,7 +38,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertNil(info[MPNowPlayingInfoPropertyPlaybackProgress])
     }
 
-    func testBridgeUpdatesCenterAndCommandState() {
+    func testBridgeUpdatesCenterAndCommandState() async {
         let nowPlayingCenter = FakeNowPlayingInfoCenter()
         let commandCenter = FakeRemoteCommandCenter()
         let bridge = PlaybackNowPlayingBridge(
@@ -49,7 +49,7 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
 
         bridge.updateNowPlayingInfo(
             makeState(
-                track: makeTrack(),
+                track: makeTrack(thumbPath: nil, fallbackThumbPath: nil, fallbackRatingKey: nil),
                 playbackState: .paused,
                 queueIndex: 0,
                 queueCount: 1,
@@ -75,6 +75,10 @@ final class PlaybackNowPlayingBridgeTests: XCTestCase {
         XCTAssertFalse(commandCenter.dislike.isActive)
         XCTAssertEqual(commandCenter.changeShuffle.currentShuffleType, .items)
         XCTAssertEqual(commandCenter.changeRepeat.currentRepeatType, .one)
+        XCTAssertNil(nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork])
+        await waitUntil("generated cover after paused metadata") {
+            nowPlayingCenter.nowPlayingInfo?[MPMediaItemPropertyArtwork] is MPMediaItemArtwork
+        }
     }
 
     func testAppleMusicPublishesEnsembleSystemState() {

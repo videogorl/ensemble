@@ -200,8 +200,8 @@ public struct SongsView: View {
                     tableHeaderContent: songsTableHeaderContent,
                     tableFooterContent: songsCountFooterContent,
                     onRefresh: refreshLibrary
-                ) { track, _ in
-                    playAvailableTrack(track)
+                ) { track, index in
+                    playAvailableTrack(track, index: index)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -308,8 +308,8 @@ public struct SongsView: View {
             tableHeaderContent: tableHeaderContent,
             tableFooterContent: songsCountFooterContent,
             onRefresh: refreshLibrary
-        ) { track, _ in
-            playTrack(track)
+        ) { track, index in
+            playTrack(track, index: index)
         }
     }
 
@@ -324,8 +324,8 @@ public struct SongsView: View {
             tableHeaderContent: tableHeaderContent,
             tableFooterContent: songsCountFooterContent,
             onRefresh: refreshLibrary
-        ) { track, _ in
-            playTrack(track)
+        ) { track, index in
+            playTrack(track, index: index)
         }
     }
 
@@ -377,22 +377,21 @@ public struct SongsView: View {
         }
     }
 
-    private func playTrack(_ track: Track) {
+    private func playbackIndex(for track: Track, proposed index: Int, matching identity: KeyPath<Track, String>) -> Int?
+    {
         let tracks = trackSnapshot.tracks
-        if let globalIndex = tracks.firstIndex(where: { $0.playbackIdentity == track.playbackIdentity }) {
-            nowPlayingVM.play(tracks: tracks, startingAt: globalIndex)
-        }
+        let id = track[keyPath: identity]
+        if tracks.indices.contains(index), tracks[index][keyPath: identity] == id { return index }
+        return tracks.firstIndex { $0[keyPath: identity] == id }
     }
 
-    private func playAvailableTrack(_ track: Track) {
-        guard let globalIndex = trackSnapshot.tracks.firstIndex(where: { $0.sourceScopedID == track.sourceScopedID }) else {
-            return
-        }
-
-        playAvailableTrack(track, index: globalIndex)
+    private func playTrack(_ track: Track, index: Int) {
+        guard let index = playbackIndex(for: track, proposed: index, matching: \.playbackIdentity) else { return }
+        nowPlayingVM.play(tracks: trackSnapshot.tracks, startingAt: index)
     }
 
     private func playAvailableTrack(_ track: Track, index: Int) {
+        guard let index = playbackIndex(for: track, proposed: index, matching: \.sourceScopedID) else { return }
         let availability = deps.trackAvailabilityResolver.availability(for: track)
         guard availability.canPlay else {
             deps.toastCenter.show(

@@ -268,6 +268,59 @@ extension PlexAPIClient {
         try await mediaContainerItems(path: "/library/sections/\(sectionKey)/genre")
     }
 
+    private struct GenreEntry: Codable, Sendable {
+        let genre: PlexGenre?
+
+        init(from decoder: Decoder) {
+            genre = try? PlexGenre(from: decoder)
+        }
+    }
+
+    public func getGenreInventory(sectionKey: String) async throws -> (items: [PlexGenre], ids: Set<String>?) {
+        var genres: [PlexGenre] = []
+        var ids = Set<String>()
+        var keys = Set<String>()
+        var expectedTotal: Int?
+        while true {
+            try Task.checkCancellation()
+            let start = genres.count
+            let response: PlexMediaContainer<GenreEntry>
+            do {
+                let data = try await serverRequest(
+                    path: "/library/sections/\(sectionKey)/genre",
+                    query: [
+                        "X-Plex-Container-Start": String(start), "X-Plex-Container-Size": String(Self.libraryPageSize),
+                    ]
+                )
+                response = try JSONDecoder().decode(PlexMediaContainer<GenreEntry>.self, from: data)
+            } catch {
+                try Task.checkCancellation()
+                return (genres, nil)
+            }
+            let page = response.mediaContainer
+            let items = page.directory ?? page.metadata ?? []
+            for entry in items {
+                guard let genre = entry.genre,
+                    !genre.key.isEmpty, genre.key == genre.key.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !genre.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    keys.insert(genre.key).inserted
+                else { continue }
+                if let id = genre.ratingKey {
+                    guard !id.isEmpty, id == id.trimmingCharacters(in: .whitespacesAndNewlines) else { continue }
+                    ids.insert(id)
+                }
+                genres.append(genre)
+            }
+            guard !items.isEmpty, page.offset == start, page.size == items.count,
+                page.directory == nil || page.metadata == nil, page.playlist == nil, page.hub == nil,
+                let total = page.totalSize, expectedTotal == nil || expectedTotal == total,
+                genres.count == start + items.count, genres.count <= total
+            else { return (genres, nil) }
+            if genres.count == total { return (genres, ids.count == total ? ids : nil) }
+            expectedTotal = total
+        }
+    }
+
     /// Get all album ratingKeys in a library section (minimal response)
     public func getAlbumInventory(sectionKey: String) async throws -> [PlexInventoryItem] {
         return try await getPagedSectionItems(

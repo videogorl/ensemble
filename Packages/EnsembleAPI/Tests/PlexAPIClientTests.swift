@@ -412,6 +412,48 @@ final class PlexAPIClientTests: XCTestCase {
 
     /// A forced transcode turns off PMS's direct streaming, so a compatible original cannot come
     /// back as its own bytes ("copy" or a direct part), at offset zero or from a seek offset.
+    func testOriginalReusesOnlyMatchingPartMetadata() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = PlexAPIClient(
+            connection: PlexServerConnection(
+                url: "https://example.com", token: "test", identifier: "server", name: "Server"),
+            keychain: TestKeychain(), urlSession: session
+        )
+        let part = "/library/parts/1/123/file.flac"
+        var paths: [String] = []
+        PlexAPIClientURLProtocol.install { request in
+            paths.append(request.url?.path ?? "")
+            if request.url?.path == "/library/metadata/42" {
+                return (
+                    200,
+                    Data(
+                        #"{"MediaContainer":{"Metadata":[{"ratingKey":"42","key":"/library/metadata/42","title":"Song","Media":[{"audioCodec":"flac","container":"flac","Part":[{"key":"\#(part)"}]}]}]}}"#
+                            .utf8)
+                )
+            }
+            return (
+                200, Data(#"{"MediaContainer":{"Metadata":[{"Media":[{"Part":[{"decision":"transcode"}]}]}]}}"#.utf8)
+            )
+        }
+        for key in [part, part, "/library/parts/1/456/file.flac"] {
+            let decision = try await client.makeStreamDecision(
+                ratingKey: "42", trackStreamKey: key, quality: .original, metadataDurationSeconds: 123
+            )
+            switch decision {
+            case let .directStream(actual):
+                XCTAssertEqual(actual, part)
+                XCTAssertEqual(key, part)
+            case .progressiveTranscode:
+                XCTAssertNotEqual(key, part)
+            }
+        }
+        XCTAssertEqual(
+            paths, ["/library/metadata/42", "/library/metadata/42", "/music/:/transcode/universal/decision"])
+    }
+
     func testForcedTranscodeDecisionNeverReturnsTheOriginal() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
@@ -758,6 +800,34 @@ final class PlexAPIClientTests: XCTestCase {
         )
         XCTAssertTrue(try XCTUnwrap(request.url?.absoluteString).contains("updatedAt%3E=999"))
         XCTAssertFalse(try XCTUnwrap(request.url?.absoluteString).contains("updatedAt%3E%3D=999"))
+    }
+
+    func testGenreInventoryRequiresConsistentPagesAndUniqueIDs() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = PlexAPIClient(
+            connection: PlexServerConnection(
+                url: "https://example.com", token: "test", identifier: "server", name: "Server"),
+            keychain: TestKeychain(), urlSession: session
+        )
+        for (offset, total, id, complete) in [
+            (1, 2, "B", true), (0, 2, "B", false), (1, 3, "B", false), (1, 2, "A", false),
+        ] {
+            PlexAPIClientURLProtocol.install { request in
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+                let start = query?.first { $0.name == "X-Plex-Container-Start" }?.value
+                let json =
+                    start == "0"
+                    ? #"{"MediaContainer":{"offset":0,"size":1,"totalSize":2,"Directory":[{"ratingKey":"A","key":"1","title":"Rock"}]}}"#
+                    : #"{"MediaContainer":{"offset":\#(offset),"size":1,"totalSize":\#(total),"Directory":[{"ratingKey":"\#(id)","key":"2","title":"Jazz"}]}}"#
+                return (200, Data(json.utf8))
+            }
+            let result = try await client.getGenreInventory(sectionKey: "1")
+            XCTAssertEqual(result.items.map(\.key), ["1", "2"])
+            XCTAssertEqual(result.ids, complete ? ["A", "B"] : nil)
+        }
     }
 
     func testPagedLibraryInventoryRejectsPrematureEmptyPage() async throws {

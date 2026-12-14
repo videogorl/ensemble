@@ -101,6 +101,14 @@ public final class CoreDataStack: @unchecked Sendable {
         membershipKeysLock.lock()
         defer { membershipKeysLock.unlock() }
         if membershipKeysComplete { return true }
+        let coordinator = persistentContainer.persistentStoreCoordinator
+        guard let store = coordinator.persistentStores.first else { return false }
+        let marker = "Ensemble.PlaylistMembershipBackfill.v1"
+        let model = persistentContainer.managedObjectModel.entityVersionHashesByName
+        if coordinator.metadata(for: store)[marker] as? [String: Data] == model {
+            membershipKeysComplete = true
+            return true
+        }
         let context = newBackgroundContext()
         context.performAndWait {
             do {
@@ -108,6 +116,10 @@ public final class CoreDataStack: @unchecked Sendable {
                 if summary != PlaylistMembershipBackfill.Summary() {
                     EnsembleLogger.debug("Playlist membership backfill: keysFilled=\(summary.keysFilled) duplicateRowsRemoved=\(summary.rowsRemoved) playlists=\(summary.playlistsFilled)")
                 }
+                var metadata = coordinator.metadata(for: store)
+                metadata[marker] = model
+                coordinator.setMetadata(metadata, for: store)
+                try context.save()
                 membershipKeysComplete = true
             } catch {
                 EnsembleLogger.debug("Playlist membership backfill incomplete; it will run again at the next launch or track deletion: \(error)")

@@ -412,8 +412,155 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         )
     }
 
+    func testCustomTrackCoverWinsOfflineWithAndWithoutAlbumFallback() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let manager = ArtworkDownloadManager(storageDirectory: directory)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: jpeg)
+        }
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let source = "plex:account-1:server-1:1"
+        let modified = Date(timeIntervalSince1970: 123)
+        func install(_ identity: ArtworkIdentity) throws -> URL {
+            let url = directory.appendingPathComponent(
+                ArtworkDownloadManager.cacheFilename(
+                    ratingKey: identity.ratingKey, type: identity.type, sourceCompositeKey: source
+                ))
+            try FileManager.default.copyItem(at: jpeg, to: url)
+            try JSONEncoder().encode(identity).write(
+                to: url.deletingPathExtension().appendingPathExtension("identity.json"))
+            return url
+        }
+        let albumPath = "/library/metadata/7/thumb/100"
+        let albumURL = try install(
+            ArtworkIdentity(
+                ratingKey: "7", type: .album, sourcePath: albumPath, dateModifiedSeconds: nil,
+                sourceCompositeKey: source
+            ))
+        enum Cover: String { case track, legacy, wrongPath, wrongSource }
+        for coverType in [Cover.track, .legacy, .wrongPath, .wrongSource] {
+            let id = coverType.rawValue
+            let path = "/library/metadata/\(id)/thumb/123"
+            let artifacts = DownloadVerificationCache.Artifacts(
+                source: source, track: id, modified: modified, trackThumb: path, album: "7", albumThumb: albumPath
+            )
+            XCTAssertEqual(artifacts.artwork.map(\.type), [.track, .album])
+            XCTAssertEqual(artifacts.artwork.map(\.dateModifiedSeconds), [123, nil])
+            let cover = try install(
+                coverType == .track
+                    ? artifacts.artwork[0]
+                    : ArtworkIdentity(
+                        ratingKey: id, type: .album, sourcePath: coverType == .wrongPath ? albumPath : path,
+                        dateModifiedSeconds: nil, sourceCompositeKey: coverType == .wrongSource ? "other" : source
+                    ))
+            for fallback in [nil, albumPath] {
+                let track = Track(
+                    id: id, key: "/library/metadata/\(id)", title: "Track", duration: 30,
+                    thumbPath: path, fallbackThumbPath: fallback, fallbackRatingKey: "7",
+                    dateModified: modified, sourceCompositeKey: source
+                )
+                let image = await loader.cachedImage(for: ArtworkRequest(track: track, tier: .hero, priority: .normal))
+                let matches = coverType == .track || coverType == .legacy
+                let expected = matches ? cover : (fallback == nil ? nil : albumURL)
+                XCTAssertEqual(image?.url, expected, "track \(id) fallback \(fallback ?? "none")")
+            }
+        }
+    }
+
+    func testLocalStandardAndHeroReloadReplacementAtSameURLWithoutClearingNuke() async throws {
+        let url = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        let replacement = try makeTemporaryJPEG(width: 1_000, height: 1_000, red: 0.9)
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: replacement)
+        }
+        let manager = RecordingArtworkDownloadManager(strictPath: url.path, stalePath: nil)
+        let sync = await makeOfflineSyncCoordinator(artworkManager: manager)
+        let loader = ArtworkLoader(syncCoordinator: sync, artworkDownloadManager: manager)
+        let cache = try XCTUnwrap(ImagePipeline.shared.configuration.imageCache as? ImageCache)
+        let previousLimit = cache.entryCostLimit
+        cache.entryCostLimit = 0.5
+        defer { cache.entryCostLimit = previousLimit }
+        func load(_ tier: ArtworkRequest.Tier, revision: Int) async throws -> Data {
+            let path = "/library/metadata/7/thumb/\(revision)"
+            let track = Track(
+                id: "42", key: "/library/metadata/42", title: "Track", duration: 30,
+                thumbPath: path, fallbackThumbPath: path, fallbackRatingKey: "7",
+                sourceCompositeKey: "plex:account-1:server-1:1"
+            )
+            let request = ArtworkRequest(track: track, tier: tier, priority: .normal)
+            let resolved = await loader.cachedImage(for: request)
+            let image = try XCTUnwrap(resolved?.image)
+            let size = tier == .standard ? 500 : 1_000
+            XCTAssertEqual(pixelWidth(of: image), size)
+            let cached = ArtworkImageRequest.resized(url: url, size: size, revision: request.stableIdentityKey)
+            XCTAssertTrue(ImagePipeline.shared.cache[cached]?.image === image, "tier \(tier), revision \(revision)")
+            return try XCTUnwrap(ImageEncoders.Default().encode(image))
+        }
+        let standard = try await load(.standard, revision: 1)
+        let hero = try await load(.hero, revision: 1)
+        let old = ArtworkImageRequest.resized(url: url, size: 500, revision: "same")
+        try Data(contentsOf: replacement).write(to: url, options: .atomic)
+        let current = ArtworkImageRequest.resized(url: url, size: 500, revision: "same")
+        XCTAssertNotEqual(old.userInfo[.imageIdKey] as? String, current.userInfo[.imageIdKey] as? String)
+        let newStandard = try await load(.standard, revision: 2)
+        let newHero = try await load(.hero, revision: 2)
+        XCTAssertNotEqual(standard, newStandard)
+        XCTAssertNotEqual(hero, newHero)
+    }
+
+    func testLocalThumbnailSurvivesMemoryEvictionAndRespectsArtworkRevisions() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let cache = try ArtworkThumbnailCache(directory: directory)
+        var configuration = ImagePipeline.Configuration()
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+
+        for revision in ["first", "first", "second"] {
+            configuration.imageCache?.removeAll()
+            let image = try await cache.image(at: jpeg, revision: revision, priority: .normal, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), 160)
+            await flushThumbnails(cache, pipeline: pipeline)
+            XCTAssertEqual(cache.disk.totalCount, revision == "first" ? 1 : 2)
+        }
+        cache.clear()
+        XCTAssertEqual(cache.disk.totalCount, 0)
+    }
+
+    func testCachedOriginalSuppliesDistinctArtworkSizesWithoutNetwork() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let jpeg = try makeTemporaryJPEG(width: 1_000, height: 1_000)
+        defer {
+            try? FileManager.default.removeItem(at: jpeg)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        var configuration = ImagePipeline.Configuration()
+        let cache = try DataCache(path: directory)
+        configuration.dataCache = cache
+        configuration.imageCache = ImageCache()
+        let pipeline = ImagePipeline(configuration: configuration)
+        let url = try XCTUnwrap(URL(string: "offline-artwork://album/cover"))
+        pipeline.cache.storeCachedData(try Data(contentsOf: jpeg), for: ImageRequest(url: url))
+        cache.flush()
+
+        for tier in [ArtworkRequest.Tier.thumbnail, .standard, .hero] {
+            let request = ArtworkImageRequest.resized(url: url, size: tier.rawValue)
+            let image = try await ArtworkImageRequest.image(for: request, pipeline: pipeline)
+            XCTAssertEqual(pixelWidth(of: image), tier.rawValue)
+            XCTAssertTrue(pipeline.cache[request]?.image === image)
+        }
+    }
+
     func testResolvedArtworkRemainsSynchronouslyAvailableUntilTransientCacheReset() async throws {
-        let localURL = try makeTemporaryJPEG(width: 300, height: 300)
+        let localURL = try makeTemporaryJPEG(width: 1_000, height: 1_000)
         defer { try? FileManager.default.removeItem(at: localURL) }
 
         let artworkManager = RecordingArtworkDownloadManager(strictPath: localURL.path, stalePath: nil)
@@ -422,29 +569,51 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
             syncCoordinator: syncCoordinator,
             artworkDownloadManager: artworkManager
         )
-        let request = ArtworkRequest(
-            path: "/library/metadata/album-1/thumb",
-            sourceKey: "plex:account-1:server-1:1",
-            ratingKey: "album-1",
-            fallbackPath: nil,
-            fallbackRatingKey: nil,
-            identity: ArtworkRequest.Identity(
+        func artworkRequest(_ tier: ArtworkRequest.Tier) -> ArtworkRequest {
+            ArtworkRequest(
+                path: "/library/metadata/album-1/thumb",
+                sourceKey: "plex:account-1:server-1:1",
                 ratingKey: "album-1",
-                kind: .album,
-                sourcePath: "/library/metadata/album-1/thumb",
-                sourceCompositeKey: "plex:account-1:server-1:1"
-            ),
-            fallbackIdentity: nil,
-            tier: .thumbnail,
-            priority: .low
-        )
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: ArtworkRequest.Identity(
+                    ratingKey: "album-1",
+                    kind: .album,
+                    sourcePath: "/library/metadata/album-1/thumb",
+                    sourceCompositeKey: "plex:account-1:server-1:1"
+                ),
+                fallbackIdentity: nil,
+                tier: tier,
+                priority: .low
+            )
+        }
 
+        let thumbnails = try XCTUnwrap(ArtworkThumbnailCache.shared)
+        thumbnails.clear()
+        let request = artworkRequest(.thumbnail)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
-        let resolvedImage = await artworkLoader.resolvedImage(for: request)
-        XCTAssertNotNil(resolvedImage)
+        async let first = artworkLoader.resolvedImage(for: request)
+        async let second = artworkLoader.resolvedImage(for: request)
+        let images = await (first, second)
+        let resolvedImage = try XCTUnwrap(images.0)
+        XCTAssertTrue(resolvedImage.image === images.1?.image)
+        XCTAssertEqual(
+            artworkManager.strictRequests,
+            [
+                RecordedArtworkRequest(ratingKey: "album-1", type: .album, sourceCompositeKey: request.sourceKey)
+            ])
+        XCTAssertTrue(artworkManager.staleRequests.isEmpty)
+        XCTAssertEqual(pixelWidth(of: resolvedImage.image), request.tier.rawValue)
+        let standard = await artworkLoader.cachedImage(for: artworkRequest(.standard))
+        let hero = await artworkLoader.cachedImage(for: artworkRequest(.hero))
+        XCTAssertEqual(standard.flatMap { pixelWidth(of: $0.image) }, 500)
+        XCTAssertEqual(hero.flatMap { pixelWidth(of: $0.image) }, 1_000)
         XCTAssertNotNil(artworkLoader.synchronouslyCachedImage(for: request))
 
+        await flushThumbnails(thumbnails, pipeline: .shared)
+        XCTAssertEqual(thumbnails.disk.totalCount, 1)
         try await artworkLoader.resetTransientCaches()
+        XCTAssertEqual(thumbnails.disk.totalCount, 0)
         XCTAssertNil(artworkLoader.synchronouslyCachedImage(for: request))
     }
 
@@ -608,6 +777,11 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         let memoryCache = try XCTUnwrap(newPipeline.configuration.imageCache as? ImageCache)
         XCTAssertEqual(memoryCache.costLimit, 20 * 1024 * 1024)
         XCTAssertEqual(memoryCache.countLimit, 40)
+        #if os(macOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 4)
+        #elseif os(iOS)
+        XCTAssertEqual(newPipeline.configuration.imageDecodingQueue.maxConcurrentOperationCount, 2)
+        #endif
     }
 
     func testLocalArtworkExistsRequiresRequestedDimension() async throws {
@@ -842,7 +1016,24 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         return syncCoordinator
     }
 
-    private func makeTemporaryJPEG(width: Int, height: Int) throws -> URL {
+    private func flushThumbnails(_ cache: ArtworkThumbnailCache, pipeline: ImagePipeline) async {
+        await withCheckedContinuation { completion in
+            pipeline.configuration.imageEncodingQueue.addBarrierBlock {
+                cache.disk.flush()
+                completion.resume()
+            }
+        }
+    }
+
+    private func pixelWidth(of image: EnsembleCore.PlatformImage) -> Int? {
+        #if canImport(UIKit)
+        image.cgImage?.width
+        #else
+        image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.width
+        #endif
+    }
+
+    private func makeTemporaryJPEG(width: Int, height: Int, red: CGFloat = 0.2) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension("jpg")
@@ -857,7 +1048,7 @@ final class ArtworkLoaderPersistentCacheTests: XCTestCase {
         ) else {
             throw TestImageError.context
         }
-        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        context.setFillColor(CGColor(red: red, green: 0.4, blue: 0.8, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         guard let image = context.makeImage() else {
             throw TestImageError.image

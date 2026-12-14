@@ -244,6 +244,35 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(EnsembleMergingPreferences.default.ordered(sources, sourceKey: { $0 }), sources)
     }
 
+    func testMergeNormalizationPreservesFoldedUTF8() {
+        let inputs = [
+            "", " \t\r\n\u{B}\u{C}", "  A\tB\nC\r\nD\u{B}E\u{C}F  ", "I + i", "VOL. 2 (LIVE)",
+            String(decoding: 0...127, as: UTF8.self), "‘Don’t’ “Go”", "CAFÉ\u{a0}de\u{301}jà\u{300}",
+            "ＦＵＬＬ　ＷＩＤＴＨ", "Straße İΣ Ꭰ", "half•ALIVE", "a·2•山", "•one · two·", "a••b",
+        ]
+        for input in inputs {
+            let folded =
+                input
+                .replacingOccurrences(of: "’", with: "'")
+                .replacingOccurrences(of: "‘", with: "'")
+                .replacingOccurrences(of: "”", with: "\"")
+                .replacingOccurrences(of: "“", with: "\"")
+                .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+                .split(whereSeparator: \.isWhitespace)
+                .joined(separator: " ")
+                .lowercased()
+            let expected = folded.isEmpty ? nil : folded
+            let artist = expected?.replacingOccurrences(
+                of: #"(?<=[\p{L}\p{N}])[•·](?=[\p{L}\p{N}])"#, with: "-", options: .regularExpression
+            )
+            XCTAssertEqual(
+                EnsembleMergeIdentity.normalized(input).map { Array($0.utf8) }, expected.map { Array($0.utf8) }, input)
+            XCTAssertEqual(
+                EnsembleMergeIdentity.normalizedArtist(input).map { Array($0.utf8) }, artist.map { Array($0.utf8) },
+                input)
+        }
+    }
+
     func testMergeIdentityNormalizesCaseAndTypographicQuotes() {
         let expected = EnsembleMergeIdentity.normalized("Don't Judge Me")
 

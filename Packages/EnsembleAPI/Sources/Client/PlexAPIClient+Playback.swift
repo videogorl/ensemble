@@ -1,6 +1,27 @@
 import Foundation
 
 extension PlexAPIClient {
+    private static let compatibleParts: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    private func supportsDirectPlayback(ratingKey: String, streamKey: String) async -> Bool {
+        let key = "\(instanceID)|\(serverConnection.revision)|\(ratingKey)|\(streamKey)" as NSString
+        if Self.compatibleParts.object(forKey: key) != nil { return true }
+        guard let track = try? await getTrack(trackKey: ratingKey),
+            track.ratingKey == ratingKey, track.streamURL == streamKey,
+            let media = track.media?.first, let part = media.part?.first,
+            let codec = part.stream?.first(where: { $0.streamType == 2 })?.codec ?? media.audioCodec,
+            let container = part.container ?? media.container,
+            !codec.isEmpty, !container.isEmpty,
+            PlexAudioFormatSupport.supportsIncrementalPlayback(track)
+        else { return false }
+        Self.compatibleParts.setObject(true, forKey: key)
+        return true
+    }
+
     // MARK: - Playback URLs
 
     /// Generate streaming URL for a track using its stream key.
@@ -71,8 +92,7 @@ extension PlexAPIClient {
         let normalizedStartTime = Self.normalizedTranscodeOffset(startTime)
         if !forceTranscode, normalizedStartTime == 0, quality == .original,
            let streamKey = trackStreamKey, !streamKey.isEmpty {
-            if let track = try? await getTrack(trackKey: ratingKey),
-               PlexAudioFormatSupport.supportsIncrementalPlayback(track) {
+            if await supportsDirectPlayback(ratingKey: ratingKey, streamKey: streamKey) {
                 EnsembleLogger.debug("[makeStreamDecision] compatible original → directStream(partKey)")
                 return .directStream(partKey: streamKey)
             }

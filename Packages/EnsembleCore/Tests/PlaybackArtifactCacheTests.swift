@@ -1,7 +1,33 @@
+import EnsembleAPI
 @testable import EnsembleCore
 import XCTest
 
 final class PlaybackArtifactCacheTests: XCTestCase {
+    func testQueueSnapshotRejectsEvictedAndTruncatedPayloadsAndUsesCurrentFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = PlaybackArtifactCache(directory: directory)
+        let track = Track(id: "42", key: "/library/metadata/42", title: "Track", duration: 30)
+        let key = PlaybackArtifactKey(
+            trackIdentity: track.playbackIdentity, sourceFingerprint: PlaybackArtifactKey.sourceFingerprint(for: track),
+            requestedQuality: StreamingQuality.high.rawValue, delivery: .transcode, fileExtension: "mp3", startTime: 0
+        )
+        func record() throws -> URL {
+            let url = try cache.partialURL(for: key)
+            try Data(repeating: 1, count: 8).write(to: url)
+            return try cache.recordCompleted(fileURL: url, key: key, expectedDuration: nil)
+        }
+        let original = try record()
+        let snapshot = cache.snapshot()
+        XCTAssertEqual(snapshot.validatedURL(for: track, quality: .high, in: cache), original)
+        try FileManager.default.removeItem(at: original)
+        XCTAssertNil(snapshot.validatedURL(for: track, quality: .high, in: cache))
+        let replacement = try record()
+        XCTAssertEqual(snapshot.validatedURL(for: track, quality: .high, in: cache), replacement)
+        try Data([1]).write(to: replacement)
+        XCTAssertNil(snapshot.validatedURL(for: track, quality: .high, in: cache))
+    }
+
     func testExactQualityAndFingerprintLookupWithLRUEviction() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("playback-artifacts-\(UUID().uuidString)", isDirectory: true)

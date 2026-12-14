@@ -56,6 +56,7 @@ enum OriginalMediaCheck {
             guard shouldContinue() else { throw CancellationError() }
             do { try decoder.append(chunk) } catch { throw classify(decoderError: error) ?? error }
         }
+        do { try decoder.flushInitialData() } catch { throw classify(decoderError: error) ?? error }
         guard sampleRate > 0 else { throw ProgressiveStreamError.damagedOriginal(reason: "no audio format") }
         if let verdict = classify(
             decodedFrames: frames, sampleRate: sampleRate, containerSeconds: containerSeconds(of: fileURL),

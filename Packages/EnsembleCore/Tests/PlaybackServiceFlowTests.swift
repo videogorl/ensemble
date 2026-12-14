@@ -16,26 +16,29 @@ final class PlaybackServiceFlowTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Next while paused after relaunch, before the deferred pre-buffer runs,
-    /// must not carry the restored track's saved position to the new track.
-    func testPausedNextBeforeRestoredPreBufferStartsNewTrackAtZero() async throws {
+    func testRestoreDefersAudioUntilResumeAndUsesCurrentPausedPosition() async throws {
         let service = await makeService()
+        defer { service.audioEngine?.stop() }
         let restored = try makeTrack("restored")
         let next = try makeTrack("next")
-        service.queue = [QueueItem(track: restored), QueueItem(track: next)]
-        service.currentQueueIndex = 0
-        service.currentTrack = restored
-        service.playbackState = .paused
-        service.updatePlaybackTimes(rawTime: 6)
-        service.isPreBufferPending = true
+        service.queueStore.save(
+            queue: [QueueItem(track: restored), QueueItem(track: next)], history: [], currentIndex: 0, currentTime: 6
+        )
+        service.queueStore.flush()
+        await service.restorePlaybackState()
+        XCTAssertEqual(service.playbackState, .paused)
+        XCTAssertEqual(service.currentTime, 6, accuracy: 0.01)
+        XCTAssertNil(service.audioEngine)
 
         service.selectQueueItemWhilePaused(at: 1, caller: "test")
-        await service.preBufferRestoredTrack()
-
-        XCTAssertEqual(service.audioEngine?.currentTrackId, next.playbackIdentity)
-        XCTAssertEqual(service.audioEngine?.currentTimeSubject.value.time ?? -1, 0, accuracy: 0.01)
         XCTAssertEqual(service.currentTime, 0, accuracy: 0.01)
-        service.audioEngine?.stop()
+        service.seek(to: 0.75)
+        await service.handleHealthCheckCompletion()
+        XCTAssertNil(service.audioEngine)
+        service.resume()
+        await waitUntil(timeout: 3) { service.playbackState == .playing }
+        XCTAssertEqual(service.audioEngine?.currentTrackId, next.playbackIdentity)
+        XCTAssertEqual(service.audioEngine?.currentTimeSubject.value.time ?? -1, 0.75, accuracy: 0.1)
     }
 
     /// The reel's pause holds a token that only that pause's own end can use; an interruption giving it up leaves
@@ -356,7 +359,7 @@ final class PlaybackServiceFlowTests: XCTestCase {
                             }
                         }
                     },
-                    refreshConnection: {},
+                    refreshConnection: { _ in },
                     shouldRetryStreamURLRequest: { _ in false },
                     mapToPlaybackError: { .unknown($0) }
                 ),

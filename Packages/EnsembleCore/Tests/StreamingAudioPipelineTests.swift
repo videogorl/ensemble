@@ -239,6 +239,35 @@ final class StreamingAudioPipelineTests: XCTestCase {
         XCTAssertEqual(result.requests.first?.timeoutInterval, 15)
     }
 
+    func testRenderDuringNetworkRecoveryReturnsSilenceAndResumePreservesSamples() async throws {
+        let wav = Self.wavFixture(seconds: 2)
+        let expected = wav.dropFirst(44).withUnsafeBytes { bytes in
+            bytes.bindMemory(to: Int16.self).map { Float(Int16(littleEndian: $0)) / 32_768 }
+        }
+        let recovering = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let result = try await run(
+            payload: wav, replies: [.ranged(dropAfter: wav.count / 2), .ranged(dropAfter: nil)],
+            onDrop: {
+                recovering.signal()
+                _ = resume.wait(timeout: .now() + 3)
+            }
+        ) { pipeline in
+            defer { resume.signal() }
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8))
+            output.frameLength = 8
+            output.floatChannelData?[0].update(repeating: 1, count: 8)
+            XCTAssertEqual(recovering.wait(timeout: .now() + 2), .success)
+            XCTAssertEqual(pipeline.render(into: output.mutableAudioBufferList, frameCount: 8), .contended)
+            XCTAssertEqual(output.floatChannelData?[0][0], 0)
+        }
+        XCTAssertNil(result.failure)
+        XCTAssertEqual(result.requests.count, 2)
+        XCTAssertTrue(result.completed)
+        assertSamples(result.samples, expected, "contended resume")
+    }
+
     /// A path change restarts a download that has gone quiet at once (the retry pause is far longer than the
     /// test), leaves one that is still receiving alone, and does not retry a resume that cannot connect.
     func testPathChangeRestartsOnlyAStalledDownload() async throws {
@@ -285,7 +314,9 @@ final class StreamingAudioPipelineTests: XCTestCase {
         let result = try await run(
             payload: wav, replies: [.ranged(dropAfter: wav.count / 3), .ranged(dropAfter: nil)],
             duration: 12, artifactKey: key, artifactCache: cache
-        )
+        ) { pipeline in
+            _ = try await pipeline.downloadedFile()
+        }
         XCTAssertNil(result.failure)
         XCTAssertEqual(result.requests.count, 2)
         let cached = try XCTUnwrap(cache.completedArtifact(
@@ -473,6 +504,7 @@ final class StreamingAudioPipelineTests: XCTestCase {
         artifactKey: PlaybackArtifactKey? = nil,
         artifactCache: PlaybackArtifactCache = .shared,
         fileExtension: String = "wav",
+        onDrop: (() -> Void)? = nil,
         during: ((StreamingAudioPipeline) async throws -> Void)? = nil
     ) async throws -> RunResult {
         let clock = ScriptedURLProtocol.configure(payload: payload, etag: etag, replies: replies)
@@ -481,20 +513,26 @@ final class StreamingAudioPipelineTests: XCTestCase {
         let cacheURL = try artifactKey.map { try artifactCache.partialURL(for: $0) }
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID().uuidString).wav")
         defer { if artifactKey == nil { try? FileManager.default.removeItem(at: cacheURL) } }
-        let pipeline = StreamingAudioPipeline(configuration: .init(
-            request: URLRequest(url: try XCTUnwrap(URL(string: "https://audio.test/file.\(fileExtension)"))),
-            fileExtension: fileExtension,
-            cacheURL: cacheURL,
-            duration: duration,
-            sessionConfiguration: configuration,
-            artifactKey: artifactKey,
-            artifactCache: artifactCache,
-            idleTimeout: idleTimeout ?? 15,
-            resumeWindow: 30,
-            resumeRetryInterval: retryInterval,
-            healthyWindow: healthyWindow,
-            now: { clock.now }
-        ))
+        var onDrop = onDrop
+        let pipeline = StreamingAudioPipeline(
+            configuration: .init(
+                request: URLRequest(url: try XCTUnwrap(URL(string: "https://audio.test/file.\(fileExtension)"))),
+                fileExtension: fileExtension,
+                cacheURL: cacheURL,
+                duration: duration,
+                sessionConfiguration: configuration,
+                artifactKey: artifactKey,
+                artifactCache: artifactCache,
+                idleTimeout: idleTimeout ?? 15,
+                resumeWindow: 30,
+                resumeRetryInterval: retryInterval,
+                healthyWindow: healthyWindow,
+                now: {
+                    onDrop?()
+                    onDrop = nil
+                    return clock.now
+                }
+            ))
         let state = RunState()
         pipeline.onFormatReady = { state.format = $0 }
         pipeline.onFailure = { state.failure = $0 }
@@ -510,15 +548,15 @@ final class StreamingAudioPipelineTests: XCTestCase {
         while Date() < deadline, !drained {
             guard let format = state.format,
                   let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512) else {
-                drained = state.finished || pipeline.isComplete
+                drained = state.failure != nil
                 try await Task.sleep(nanoseconds: 2_000_000)
                 continue
             }
             buffer.frameLength = 512
-            let read = pipeline.render(into: buffer.mutableAudioBufferList, frameCount: 512)
-            samples += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: read)
-            if read == 0 {
-                drained = state.finished || pipeline.isComplete
+            let result = pipeline.render(into: buffer.mutableAudioBufferList, frameCount: 512)
+            samples += UnsafeBufferPointer(start: buffer.floatChannelData![0], count: result.frameCount)
+            if result.frameCount == 0 {
+                drained = result == .drained || state.failure != nil
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
         }
@@ -539,7 +577,6 @@ final class StreamingAudioPipelineTests: XCTestCase {
         var completed: Bool { get { lock.lock(); defer { lock.unlock() }; return _completed } set { lock.lock(); _completed = newValue; lock.unlock() } }
         var damageFound: Bool { get { lock.lock(); defer { lock.unlock() }; return _damageFound } set { lock.lock(); _damageFound = newValue; lock.unlock() } }
         private var _damageFound = false
-        var finished: Bool { failure != nil || completed }
     }
 
     /// 22.05 kHz mono 16-bit PCM WAV of a deterministic tone.

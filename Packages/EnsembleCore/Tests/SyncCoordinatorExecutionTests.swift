@@ -459,34 +459,103 @@ final class SyncCoordinatorExecutionTests: XCTestCase {
         }
     }
 
-    func testReconciliationPreparationFinishesBeforeProviderCapture() async throws {
-        for startup in [false, true] {
-            let stack = CoreDataStack.inMemory()
-            let source = makeSourceIdentifier()
-            let gate = AsyncGate()
-            let cursors = GatedCursorRepository(stack: stack, gate: gate)
-            let coordinator = makeCoordinator(stack: stack, sources: [source], cursors: cursors)
-            let oldRecorder = EventRecorder()
-            let newRecorder = EventRecorder()
-            coordinator.setSyncProvidersForTesting([
-                source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: oldRecorder)
-            ])
-            let task = Task {
-                if startup { await coordinator.performStartupSync() }
-                else { await coordinator.syncAllIncremental(reconcileMissedPlexEvents: true) }
-            }
-            await gate.waitUntilEntered()
-            coordinator.setSyncProvidersForTesting([
-                source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: newRecorder)
-            ])
-            await gate.release()
-            await value(of: task)
-            let oldEvents = await oldRecorder.snapshot()
-            let newEvents = await newRecorder.snapshot()
-            XCTAssertTrue(oldEvents.isEmpty)
-            XCTAssertEqual(newEvents.filter { $0 == "library" }.count, 1)
-            XCTAssertEqual(newEvents.filter { $0 == "playlists" }.count, 1)
+    func testDeferredStartupWaitsThroughTargetedCheckAndUsesReenabledProvider() async {
+        let source = makeSourceIdentifier()
+        let other = MusicSourceIdentifier(
+            type: .plex, accountId: source.accountId, serverId: "server-2", libraryId: "library-2")
+        let coordinator = makeCoordinator(sources: [source, other])
+        let checker = coordinator.serverHealthChecker
+        func setState(_ state: ServerConnectionState, for target: MusicSourceIdentifier) {
+            checker.setServerStateForTesting(state, accountId: target.accountId, serverId: target.serverId)
         }
+        let old = EventRecorder()
+        let gate = AsyncGate()
+        let otherProvider = RecordingProvider(sourceIdentifier: other, recorder: EventRecorder()) { _ in
+            await gate.enterAndWait()
+            return .writing(albums: 1)
+        }
+        coordinator.setSyncProvidersForTesting([
+            source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: old),
+            other.compositeKey: otherProvider,
+        ])
+        setState(.offline, for: source)
+        setState(.offline, for: other)
+        await coordinator.performStartupSync()
+
+        setState(.connecting, for: source)
+        setState(.connected(url: "https://example.com"), for: other)
+        await gate.waitUntilEntered()
+        let attempts = await old.snapshot()
+        XCTAssertTrue(attempts.isEmpty)
+        setState(.offline, for: source)
+        let recovered = expectation(description: "Replacement synced after recovery")
+        coordinator.setSyncProvidersForTesting([other.compositeKey: otherProvider])
+        coordinator.setSyncProvidersForTesting([
+            source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: EventRecorder()) { _ in
+                recovered.fulfill()
+                return .writing(albums: 1)
+            },
+            other.compositeKey: otherProvider,
+        ])
+        await gate.release()
+        setState(.connected(url: "https://example.com"), for: source)
+        await fulfillment(of: [recovered], timeout: 5)
+        let staleEvents = await old.snapshot()
+        XCTAssertTrue(staleEvents.isEmpty)
+    }
+
+    func testStartupReconcilesOnlyPlexLibrariesWithExpiredFullReads() async throws {
+        let stack = CoreDataStack.inMemory()
+        let cursors = SyncCursorRepository(coreDataStack: stack)
+        let fresh = makeSourceIdentifier()
+        let stale = MusicSourceIdentifier(
+            type: .plex, accountId: fresh.accountId, serverId: fresh.serverId, libraryId: "library-2")
+        let coordinator = makeCoordinator(stack: stack, sources: [fresh, stale], cursors: cursors)
+        let since = Date(timeIntervalSinceNow: -60)
+        var providers: [String: RecordingProvider] = [:]
+        for (source, hours) in [(fresh, 23), (stale, 25)] {
+            let key = source.compositeKey
+            try await recordPreviousSync(stack: stack, source: source)
+            try await cursors.recordFullSync(scopeKey: key, scopeType: .library, at: since - Double(hours * 3600))
+            try await cursors.recordIncrementalSync(scopeKey: key, scopeType: .library, at: since)
+            providers[key] = RecordingProvider(sourceIdentifier: source, recorder: EventRecorder()) { plan in
+                XCTAssertEqual(plan.inventoryDue, source == stale)
+                XCTAssertEqual(plan.fullMetadataDue, source == stale)
+                return LibraryBatch(queryStartedAt: Date())
+            }
+        }
+        coordinator.setSyncProvidersForTesting(providers)
+        await coordinator.performStartupSync()
+
+        for source in [fresh, stale] {
+            let start = try XCTUnwrap(providers[source.compositeKey]?.lastIncrementalSince)
+            XCTAssertEqual(start, since.timeIntervalSince1970 - 5, accuracy: 1)
+        }
+    }
+
+    func testMissedEventReconciliationFinishesBeforeProviderCapture() async throws {
+        let stack = CoreDataStack.inMemory()
+        let source = makeSourceIdentifier()
+        let gate = AsyncGate()
+        let cursors = GatedCursorRepository(stack: stack, gate: gate)
+        let coordinator = makeCoordinator(stack: stack, sources: [source], cursors: cursors)
+        let oldRecorder = EventRecorder()
+        let newRecorder = EventRecorder()
+        coordinator.setSyncProvidersForTesting([
+            source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: oldRecorder)
+        ])
+        let task = Task { await coordinator.syncAllIncremental(reconcileMissedPlexEvents: true) }
+        await gate.waitUntilEntered()
+        coordinator.setSyncProvidersForTesting([
+            source.compositeKey: RecordingProvider(sourceIdentifier: source, recorder: newRecorder)
+        ])
+        await gate.release()
+        await value(of: task)
+        let oldEvents = await oldRecorder.snapshot()
+        let newEvents = await newRecorder.snapshot()
+        XCTAssertTrue(oldEvents.isEmpty)
+        XCTAssertEqual(newEvents.filter { $0 == "library" }.count, 1)
+        XCTAssertEqual(newEvents.filter { $0 == "playlists" }.count, 1)
     }
 
     func testAllSourcePlaylistDeduplicationKeepsProviderAndAccountScope() async {

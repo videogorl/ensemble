@@ -302,77 +302,38 @@ extension GenreFilterHeader where Supplementary == EmptyView {
 
 // MARK: - Indexed scroll
 
-/// A browse snapshot section: a letter and the items under it.
-protocol LibraryLetterSection: Identifiable {
-    associatedtype Item
-    var letter: String { get }
-    var items: [Item] { get }
-}
-
-extension LibraryViewModel.ArtistSection: LibraryLetterSection {
-    var items: [DisplayArtist] { artists }
-}
-
-extension LibraryViewModel.AlbumSection: LibraryLetterSection {
-    var items: [DisplayAlbum] { albums }
-}
-
-/// The scrolling body of an alphabetised browse list: genre chip bar, items (in
-/// lettered sections or flat), count footer and the scroll index.
-struct LibraryIndexedScroll<Section: LibraryLetterSection, Group: View, Decoration: ViewModifier>: View {
-    let sections: [Section]
-    let items: [Section.Item]
+struct LibraryIndexedScroll<ChipBar: View, Content: View, Decoration: ViewModifier>: View {
+    let letters: [String]
+    let count: Int
     let singular: String
     let plural: String
-    /// Lays items out under letter headers instead of one flat run.
-    let isSectioned: Bool
-    /// Shows the letter index when the container is wide enough and there are items.
-    let showsIndex: Bool
-    let chipBar: AnyView
+    let chipBar: ChipBar
     let decoration: (ScrollViewProxy, CGSize) -> Decoration
-    /// Renders one run of items: a grid or rows.
-    @ViewBuilder let group: ([Section.Item]) -> Group
+    @ViewBuilder let content: Content
 
     var body: some View {
         ScrollViewReader { proxy in
             GeometryReader { geometry in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                        chipBar
-
-                        if isSectioned {
-                            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                                ForEach(sections) { section in
-                                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                                        EnsembleBrowseSectionHeader(section.letter)
-                                            .id(section.letter)
-
-                                        group(section.items)
-                                    }
-                                }
-                            }
-                            .padding(.vertical)
-                        } else {
-                            VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                                group(items)
-                            }
-                            .padding(.vertical)
-                        }
+                    LazyVStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                        chipBar.padding(.bottom)
+                        content
 
                         LibraryBrowseCountFooter(
-                            count: items.count,
+                            count: count,
                             singular: singular,
                             plural: plural,
                             bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
                         )
+                        .padding(.top)
                     }
                 }
                 .modifier(decoration(proxy, geometry.size))
                 .miniPlayerBottomSpacing()
                 .libraryScrollIndexOverlay {
-                    if showsIndex && !items.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
+                    if !letters.isEmpty && count > 0 && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(
-                            letters: sections.map(\.letter),
+                            letters: letters,
                             currentLetter: .constant(nil),
                             onLetterTap: { letter in
                                 proxy.scrollTo(letter, anchor: .top)
@@ -384,30 +345,5 @@ struct LibraryIndexedScroll<Section: LibraryLetterSection, Group: View, Decorati
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-    }
-}
-
-extension LibraryIndexedScroll where Decoration == EmptyModifier {
-    init(
-        sections: [Section],
-        items: [Section.Item],
-        singular: String,
-        plural: String,
-        isSectioned: Bool,
-        showsIndex: Bool,
-        chipBar: AnyView,
-        @ViewBuilder group: @escaping ([Section.Item]) -> Group
-    ) {
-        self.init(
-            sections: sections,
-            items: items,
-            singular: singular,
-            plural: plural,
-            isSectioned: isSectioned,
-            showsIndex: showsIndex,
-            chipBar: chipBar,
-            decoration: { _, _ in EmptyModifier() },
-            group: group
-        )
     }
 }

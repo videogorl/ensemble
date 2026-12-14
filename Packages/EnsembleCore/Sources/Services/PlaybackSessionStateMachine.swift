@@ -28,16 +28,16 @@ enum PlaybackSessionStateMachine {
         track: Track,
         forcingFreshItem: Bool,
         requestedSeekTime: TimeInterval?,
-        effectiveTrackDuration: TimeInterval
+        effectiveTrackDuration: TimeInterval,
+        resumingPausedItem: Bool = false
     ) -> SessionRequest {
         SessionRequest(
             generation: generation,
             track: track,
             forcingFreshItem: forcingFreshItem,
-            recoverySeekTime: validatedRecoverySeekTime(
-                requestedSeekTime,
-                effectiveTrackDuration: effectiveTrackDuration
-            )
+            recoverySeekTime: resumingPausedItem
+                ? requestedSeekTime
+                : validatedRecoverySeekTime(requestedSeekTime, effectiveTrackDuration: effectiveTrackDuration)
         )
     }
 

@@ -162,9 +162,9 @@ enum TrackListChange: Equatable {
         /// Equal non-nil revisions are the caller's promise of equal tracks.
         var contentRevision: UInt64?
         var hasHeader = false
-        /// The UIKit table reloads its hosted header row when this changes.
         var headerRevision: String?
         var hasFooter = false
+        var footerRevision: String?
         /// The AppKit table draws the bottom inset as a spacer row.
         var bottomSpacer: CGFloat = 0
         var rowState: RowState
@@ -206,7 +206,6 @@ enum TrackListChange: Equatable {
 
     static func between(_ old: State, _ new: State) -> TrackListChange {
         guard old.hasHeader == new.hasHeader,
-              old.headerRevision == new.headerRevision,
               old.hasFooter == new.hasFooter,
               old.bottomSpacer == new.bottomSpacer,
               old.rows.hasSameSections(as: new.rows) else { return .reload }

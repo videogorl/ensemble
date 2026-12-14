@@ -211,7 +211,6 @@ public final class PlaylistViewModel {
         }
 
         seedFromLastGoodSnapshotIfAvailable()
-        seedFromPersistentCacheIfAvailable()
         updateCloudPlaylists()
     }
 
@@ -593,19 +592,6 @@ public final class PlaylistViewModel {
         isShowingStaleSnapshot = true
     }
 
-    private func seedFromPersistentCacheIfAvailable() {
-        guard playlists.isEmpty,
-              let repository = playlistRepository as? PlaylistRepository,
-              let snapshot = try? repository.fetchPlaylistsSnapshot().map({ Playlist(from: $0) }) else {
-            return
-        }
-        let filteredSnapshot = filterPlaylistsForSourceConfiguration(snapshot)
-        guard !filteredSnapshot.isEmpty else { return }
-        allPlaylists = filteredSnapshot
-        applyVisibilityToPublishedPlaylists()
-        updateLastGoodSnapshotIfNeeded(filteredSnapshot)
-    }
-
     private func updateLastGoodSnapshotIfNeeded(_ playlists: [Playlist]) {
         guard !playlists.isEmpty, !playlists.contains(where: { $0.title.isEmpty }) else { return }
         if Self.lastGoodPlaylistsSnapshot != playlists {
@@ -889,27 +875,27 @@ public final class PlaylistViewModel {
     }
 
     private func fetchCachedPlaylists() async throws -> [Playlist] {
-        guard let accountManager else {
-            return try await playlistRepository.fetchPlaylists().map { Playlist(from: $0) }
+        var sourceKeys: Set<String>?
+        if let configuration = accountManager?.sourceConfigurationSnapshot,
+            configuration.isAuthoritative,
+            configuration.hasAnySources || !preservesAuthoritativeEmptySourceSnapshot
+        {
+            let keys = configuration.enabledSourceKeys.union(
+                configuration.enabledSources.map { MediaSourceIdentity.serverSourceKey(for: $0) }
+            )
+            guard !keys.isEmpty else { return [] }
+            sourceKeys = keys
         }
-
-        let configuration = accountManager.sourceConfigurationSnapshot
         let cachedPlaylists: [Playlist]
-        if configuration.isAuthoritative &&
-            (configuration.hasAnySources || !preservesAuthoritativeEmptySourceSnapshot) {
-            var sourceKeys = configuration.enabledSourceKeys
-            sourceKeys.formUnion(configuration.enabledSources.map { MediaSourceIdentity.serverSourceKey(for: $0) })
-            guard !sourceKeys.isEmpty else { return [] }
-            cachedPlaylists = try await playlistRepository.fetchPlaylists(sourceCompositeKeys: sourceKeys)
-                .map(Playlist.init(from:))
+        if let repository = playlistRepository as? PlaylistRepository {
+            cachedPlaylists = try await repository.mapPlaylists(sourceCompositeKeys: sourceKeys) { Playlist(from: $0) }
+        } else if let sourceKeys {
+            cachedPlaylists = try await playlistRepository.fetchPlaylists(sourceCompositeKeys: sourceKeys).map(
+                Playlist.init(from:))
         } else {
             cachedPlaylists = try await playlistRepository.fetchPlaylists().map(Playlist.init(from:))
         }
-
-        return filterPlaylistsForSourceConfiguration(
-            cachedPlaylists,
-            configuration: accountManager.sourceConfigurationSnapshot
-        )
+        return filterPlaylistsForSourceConfiguration(cachedPlaylists)
     }
 
     private func filterPlaylistsForSourceConfiguration(
@@ -1079,6 +1065,34 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         await task.value
     }
 
+    private struct CachedPlaylist: Sendable {
+        let playlist: Playlist
+        let items: [PlaylistItem]
+        let tracks: [Track]
+        let hasUnavailableTracks: Bool
+
+        init(_ row: CDPlaylist) {
+            let mapper = TrackBatchMapper()
+            playlist = Playlist(from: row)
+            items = row.playlistItemsArray.map {
+                PlaylistItem(from: $0, track: $0.track.map(mapper.track))
+            }
+            tracks = items.map(\.track)
+            hasUnavailableTracks = row.hasUnavailableTracks
+        }
+    }
+
+    private func cachedPlaylist(for playlist: Playlist) async throws -> CachedPlaylist? {
+        if let repository = playlistRepository as? PlaylistRepository {
+            return try await repository.mapPlaylist(
+                ratingKey: playlist.id, sourceCompositeKey: playlist.sourceCompositeKey
+            ) { CachedPlaylist($0) }
+        }
+        return try await playlistRepository.fetchPlaylist(
+            ratingKey: playlist.id, sourceCompositeKey: playlist.sourceCompositeKey
+        ).map(CachedPlaylist.init)
+    }
+
     private func performTrackLoad() async {
         if shouldSkipNextLoadAfterLocalEdit {
             shouldSkipNextLoadAfterLocalEdit = false
@@ -1091,26 +1105,17 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         }
 
         do {
-            if let cachedPlaylist = try await playlistRepository.fetchPlaylist(
-                ratingKey: playlistSnapshot.id,
-                sourceCompositeKey: playlistSnapshot.sourceCompositeKey
-            ) {
+            if let cached = try await cachedPlaylist(for: playlistSnapshot) {
                 guard isCurrentSnapshot() else { return }
-                // Refresh playlist metadata from cache so title/count stays current after edits.
-                let loadedItems = cachedPlaylist.playlistItemsArray.map(PlaylistItem.init(from:))
-                let nextPlaylist = Playlist(from: cachedPlaylist)
-                let nextTracks = loadedItems.map(\.track)
-                if playlist != nextPlaylist { playlist = nextPlaylist }
-                if hasUnavailableTracks != cachedPlaylist.hasUnavailableTracks {
-                    hasUnavailableTracks = cachedPlaylist.hasUnavailableTracks
+                if playlist != cached.playlist { playlist = cached.playlist }
+                if hasUnavailableTracks != cached.hasUnavailableTracks {
+                    hasUnavailableTracks = cached.hasUnavailableTracks
                 }
-                if shouldPublishTrackSnapshot(nextTracks, cachedTrackCount: Int(cachedPlaylist.trackCount)) {
-                    publishLoadedItems(loadedItems, tracks: nextTracks)
+                if shouldPublishTrackSnapshot(cached.tracks, cachedTrackCount: cached.playlist.trackCount) {
+                    publishLoadedItems(cached.items, tracks: cached.tracks)
                 } else {
                     EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': preserving \(self.tracks.count) tracks during empty intermediate reload")
                 }
-                let ptCount = (cachedPlaylist.playlistTracks as? Set<AnyHashable>)?.count ?? -1
-                EnsembleLogger.debug("📋 PlaylistDetailVM.loadTracks '\(playlist.title)': trackCount=\(cachedPlaylist.trackCount), playlistTracks=\(ptCount), items=\(loadedItems.count), tracks=\(tracks.count)")
             } else {
                 guard isCurrentSnapshot() else { return }
                 hasUnavailableTracks = false

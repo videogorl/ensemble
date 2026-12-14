@@ -24,26 +24,23 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         }
     }
 
-    func testCompleteLaunchLoadsTrackSeeksAndPrefetches() async throws {
+    func testCompleteLaunchLoadsTrackAtOffsetAndPrefetches() async throws {
         let track = Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200)
         let url = URL(fileURLWithPath: "/tmp/test.mp3")
 
         let loadedTrackID = LockedBox<String?>(nil)
         let loadedURL = LockedBox<URL?>(nil)
-        let soughtTime = LockedBox<TimeInterval?>(nil)
+        let fileStartTime = LockedBox<TimeInterval?>(nil)
         let prefetchCount = LockedBox(0)
         let loadedGeneration = LockedBox<UInt64?>(nil)
 
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
                 loadAndPlay: { source, track, generation, _ in
-                    loadedURL.set(source.fileURL)
+                    loadedURL.set(source.source.fileURL)
+                    fileStartTime.set(source.fileStartTime)
                     loadedTrackID.set(track.id)
                     loadedGeneration.set(generation)
-                    return true
-                },
-                seek: { time, _ in
-                    soughtTime.set(time)
                     return true
                 },
                 prefetchNext: {
@@ -64,14 +61,14 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         XCTAssertEqual(loadedTrackID.withValue { $0 }, "1")
         XCTAssertEqual(loadedURL.withValue { $0 }, url)
         XCTAssertEqual(loadedGeneration.withValue { $0 }, 7)
-        XCTAssertEqual(soughtTime.withValue { $0 } ?? 0, 42, accuracy: 0.001)
+        XCTAssertEqual(fileStartTime.withValue { $0 } ?? 0, 42, accuracy: 0.001)
         XCTAssertEqual(prefetchCount.withValue { $0 }, 1)
     }
 
     func testCompleteLaunchDoesNotPostSeekStreamingSources() async throws {
         let track = Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200)
         let loadedTrackID = LockedBox<String?>(nil)
-        let soughtTime = LockedBox<TimeInterval?>(nil)
+        let fileStartTime = LockedBox<TimeInterval?>(nil)
         let prefetchCount = LockedBox(0)
         let source = PlaybackSource.transcodedHTTP(
             URLRequest(url: URL(string: "https://example.test/start.mp3")!),
@@ -88,12 +85,9 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
 
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
-                loadAndPlay: { _, track, _, _ in
+                loadAndPlay: { prepared, track, _, _ in
+                    fileStartTime.set(prepared.fileStartTime)
                     loadedTrackID.set(track.id)
-                    return true
-                },
-                seek: { time, _ in
-                    soughtTime.set(time)
                     return true
                 },
                 prefetchNext: {
@@ -112,20 +106,15 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         await waitUntil(timeout: 5) { prefetchCount.withValue { $0 } == 1 }
 
         XCTAssertEqual(loadedTrackID.withValue { $0 }, "1")
-        XCTAssertNil(soughtTime.withValue { $0 })
+        XCTAssertEqual(fileStartTime.withValue { $0 }, 0)
         XCTAssertEqual(prefetchCount.withValue { $0 }, 1)
     }
 
-    func testSupersededLaunchDoesNotSeekOrPrefetch() async throws {
-        let soughtTime = LockedBox<TimeInterval?>(nil)
+    func testSupersededLaunchDoesNotPrefetch() async throws {
         let prefetchCount = LockedBox(0)
         let coordinator = PlaybackLaunchCoordinator(
             dependencies: .init(
                 loadAndPlay: { _, _, _, _ in false },
-                seek: { time, _ in
-                    soughtTime.set(time)
-                    return true
-                },
                 prefetchNext: {
                     prefetchCount.set(prefetchCount.withValue { $0 + 1 })
                 }
@@ -140,7 +129,6 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         )
         await Task.yield()
 
-        XCTAssertNil(soughtTime.withValue { $0 })
         XCTAssertEqual(prefetchCount.withValue { $0 }, 0)
     }
 
@@ -164,18 +152,17 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
         for source in [streamingSource, cachedSource] {
             for shouldStartPlayback in [false, true] {
                 var loadedIntent: Bool?
-                var soughtTime: TimeInterval?
-                let coordinator = PlaybackLaunchCoordinator(dependencies: .init(
-                    loadAndPlay: { _, _, _, intent in
-                        loadedIntent = intent
-                        return true
-                    },
-                    seek: { time, _ in
-                        soughtTime = time
-                        return true
-                    },
-                    prefetchNext: {}
-                ))
+                var fileStartTime: TimeInterval?
+                let coordinator = PlaybackLaunchCoordinator(
+                    dependencies: .init(
+                        loadAndPlay: { prepared, _, _, intent in
+                            fileStartTime = prepared.fileStartTime
+                            loadedIntent = intent
+                            return true
+                        },
+                        prefetchNext: {}
+                    )
+                )
                 try await coordinator.completeLaunch(
                     for: track,
                     source: source,
@@ -184,36 +171,8 @@ final class PlaybackLaunchCoordinatorTests: XCTestCase {
                     shouldStartPlayback: shouldStartPlayback
                 )
                 XCTAssertEqual(loadedIntent, shouldStartPlayback)
-                XCTAssertEqual(soughtTime, source.fileURL == nil ? nil : 42)
+                XCTAssertEqual(fileStartTime, source.fileURL == nil ? 0 : 42)
             }
         }
-    }
-
-    func testSupersededRecoverySeekDoesNotPrefetch() async throws {
-        let seekGeneration = LockedBox<UInt64?>(nil)
-        let prefetchCount = LockedBox(0)
-        let coordinator = PlaybackLaunchCoordinator(
-            dependencies: .init(
-                loadAndPlay: { _, _, _, _ in true },
-                seek: { _, generation in
-                    seekGeneration.set(generation)
-                    return false
-                },
-                prefetchNext: {
-                    prefetchCount.set(prefetchCount.withValue { $0 + 1 })
-                }
-            )
-        )
-
-        try await coordinator.completeLaunch(
-            for: Track(id: "1", key: "/library/metadata/1", title: "Test", duration: 200),
-            source: .localFile(URL(fileURLWithPath: "/tmp/test.mp3")),
-            recoverySeekTime: 42,
-            generation: 7
-        )
-        await Task.yield()
-
-        XCTAssertEqual(seekGeneration.withValue { $0 }, 7)
-        XCTAssertEqual(prefetchCount.withValue { $0 }, 0)
     }
 }

@@ -13,14 +13,14 @@ import Observation
 @Observable
 public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     private static var lastGoodTracksSnapshot: [Track] = []
+    private static var latestLoadRevision = 0
+    @ObservationIgnored private var loadRevision = 0
 
     static func resetLastGoodSnapshotForTesting() {
         lastGoodTracksSnapshot = []
     }
 
-    public private(set) var tracks: [Track] = [] {
-        didSet { scheduleFilteredTracks() }
-    }
+    public private(set) var tracks: [Track] = []
     public var filterOptions: FilterOptions {
         didSet {
             FilterPersistence.save(filterOptions, for: "Favorites")
@@ -77,7 +77,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         }
 
         seedFromLastGoodSnapshotIfAvailable()
-        seedFromPersistentCacheIfAvailable()
     }
 
     /// Starts filtering, change observation, and the initial load. Safe to
@@ -90,8 +89,11 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
             model.scheduleFilteredTracks()
         })
-        scheduleFilteredTracks()
-        Task { await loadTracks() }
+        let revisionAtStart = loadRevision
+        Task {
+            guard loadRevision == revisionAtStart else { return }
+            await loadTracks()
+        }
     }
 
     /// Reactive pipeline: recompute filteredTracks whenever inputs change.
@@ -123,20 +125,31 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     /// Loads favorite tracks directly from CoreData (offline-first)
     /// Fetches all provider-normalized favorite tracks across all sources.
     public func loadTracks() async {
+        Self.latestLoadRevision += 1
+        let revision = Self.latestLoadRevision
+        loadRevision = revision
         if tracks.isEmpty {
             isLoading = true
         }
         error = nil
 
         do {
-            // Favorites can reopen while the view context still holds stale sync placeholders.
-            await libraryRepository.refreshContext()
-            let favoriteTracks = try await libraryRepository.fetchFavoriteTracks()
-            let nextTracks = favoriteTracks.map { Track(from: $0) }
+            let nextTracks: [Track]
+            if let repository = libraryRepository as? LibraryRepository {
+                nextTracks = try await repository.mapFavoriteTracks { rows in
+                    rows.map(TrackBatchMapper().track)
+                }
+            } else {
+                await libraryRepository.refreshContext()
+                nextTracks = try await libraryRepository.fetchFavoriteTracks().map(Track.init(from:))
+            }
+            guard revision == loadRevision else { return }
             publishTracksIfChanged(nextTracks)
-            updateLastGoodSnapshot(nextTracks)
+            if revision == Self.latestLoadRevision {
+                Self.lastGoodTracksSnapshot = nextTracks
+            }
         } catch {
-            // Silently fail - offline-first means we show what we have
+            guard revision == loadRevision else { return }
             self.error = error.localizedDescription
             if allTracks.isEmpty {
                 publishTracksIfChanged([])
@@ -229,19 +242,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         hasLoadedTracks = true
     }
 
-    private func seedFromPersistentCacheIfAvailable() {
-        guard tracks.isEmpty,
-              let repository = libraryRepository as? LibraryRepository,
-              let snapshot = try? repository.fetchFavoriteTracksSnapshot().map({ Track(from: $0) }),
-              !snapshot.isEmpty else {
-            return
-        }
-        publishTracksIfChanged(snapshot)
-        updateLastGoodSnapshot(snapshot)
-        hasLoadedTracks = true
-        isLoading = false
-    }
-
     private func publishTracksIfChanged(_ nextTracks: [Track]) {
         if allTracks != nextTracks {
             allTracks = nextTracks
@@ -266,6 +266,7 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         if tracks != visibleTracks {
             tracks = visibleTracks
         }
+        filterTask?.cancel()
         applyFilteredTracks(visibleTracks)
     }
 
@@ -280,16 +281,6 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         let duration = MediaFormatters.trackCollectionDuration(filtered)
         if totalDuration != duration {
             totalDuration = duration
-        }
-    }
-
-    private func updateLastGoodSnapshot(_ nextTracks: [Track]) {
-        guard !nextTracks.isEmpty else {
-            Self.lastGoodTracksSnapshot = []
-            return
-        }
-        if Self.lastGoodTracksSnapshot != nextTracks {
-            Self.lastGoodTracksSnapshot = nextTracks
         }
     }
 }

@@ -22,6 +22,8 @@ final class StreamingAudioDecoder {
     private var maximumPacketSize: UInt32 = 0
     private let fileExtension: String
     private var pendingInitialData = Data()
+    private var remainingID3Bytes: Int?
+    private static let initialMP3AudioBytes = 5 * 1024
     private struct RawPacketBatch {
         let data: Data
         let packetCount: UInt32
@@ -58,31 +60,35 @@ final class StreamingAudioDecoder {
     }
 
     func append(_ data: Data) throws {
-        if shouldBufferInitialData {
-            pendingInitialData.append(data)
-            guard pendingInitialData.count >= Self.minimumMP3InitialParseBytes else { return }
-            let buffered = pendingInitialData
-            pendingInitialData.removeAll(keepingCapacity: true)
-            try parse(buffered)
+        guard fileExtension == "mp3", !hasReportedFirstPacket else {
+            try parse(data)
             return
         }
 
-        if !pendingInitialData.isEmpty {
-            pendingInitialData.append(data)
-            let buffered = pendingInitialData
-            pendingInitialData.removeAll(keepingCapacity: true)
-            try parse(buffered)
-            return
-        }
-
-        try parse(data)
+        pendingInitialData.append(data)
+        guard pendingInitialData.count >= 10 else { return }
+        let tagBytes = remainingID3Bytes ?? Self.id3ByteCount(in: pendingInitialData)
+        let audioBytes = pendingInitialData.count - tagBytes
+        guard audioBytes <= 0 || audioBytes >= Self.initialMP3AudioBytes else { return }
+        remainingID3Bytes = max(0, -audioBytes)
+        try flushInitialData()
     }
 
-    private var shouldBufferInitialData: Bool {
-        fileExtension == "mp3" && !hasReportedFirstPacket && pendingInitialData.count < Self.minimumMP3InitialParseBytes
+    private static func id3ByteCount(in data: Data) -> Int {
+        guard data.starts(with: "ID3".utf8), (2...4).contains(data[3]),
+            data[6...9].allSatisfy({ $0 < 128 })
+        else { return 0 }
+        let bodySize = data[6...9].reduce(0) { ($0 << 7) | Int($1) }
+        let hasFooter = data[3] == 4 && data[5] & 0x10 != 0
+        return 10 + bodySize + (hasFooter ? 10 : 0)
     }
 
-    private static let minimumMP3InitialParseBytes = 16 * 1024
+    func flushInitialData() throws {
+        guard !pendingInitialData.isEmpty else { return }
+        let buffered = pendingInitialData
+        pendingInitialData = Data()
+        try parse(buffered)
+    }
 
     private func parse(_ data: Data) throws {
         guard let streamID else { throw DecoderError.missingFormat }

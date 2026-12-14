@@ -58,6 +58,27 @@ final class ListeningHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(total, 3)
     }
 
+    func testImportedPlaysUseInclusivePerSourceWindowsAndSeeEarlierRowsInBatch() async throws {
+        let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
+        try await repository.record(listen("local", at: 1_000, origin: .ensemble))
+        let other = ListenRecord(
+            id: "other", sourceCompositeKey: "other", trackKey: "t1", title: "Song",
+            startedAt: Date(timeIntervalSince1970: 1_000), completed: true, origin: .plexHistory
+        )
+        let added = try await repository.importListens([
+            listen("lower", at: 800, origin: .plexHistory),
+            listen("upper", at: 1_200, origin: .plexHistory),
+            listen("outside", at: 1_200.1, origin: .plexHistory),
+            listen("fallback", at: 1_600, duration: 0, origin: .plexHistory),
+            other,
+            listen("new", at: 3_000, origin: .ensemble),
+            listen("duplicate", at: 3_001, origin: .plexHistory),
+        ])
+        XCTAssertEqual(added, 3)
+        let stored = try await repository.fetchListens(limit: 10)
+        XCTAssertEqual(Set(stored.map(\.id)), ["local", "outside", "other", "new"])
+    }
+
     func testCountRowsAreReconciledByWindowNotByTimestamp() async throws {
         let repository = ListeningHistoryRepository(coreDataStack: .inMemory())
         try await repository.record(listen("local", track: "t1", at: 10_000, origin: .ensemble))

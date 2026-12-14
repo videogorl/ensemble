@@ -32,6 +32,35 @@ public extension AudioFileInfo {
     }
 }
 
+final class TrackBatchMapper {
+    private lazy var filenames = Set(
+        (try? FileManager.default.contentsOfDirectory(atPath: DownloadManager.downloadsDirectory.path)) ?? []
+    )
+    private var capabilities: [Data: MusicItemActionCapabilities] = [:]
+    private var genres: [String: [String]] = [:]
+
+    func track(_ row: CDTrack) -> Track {
+        let actions = row.actionCapabilitiesData.flatMap { data -> MusicItemActionCapabilities? in
+            if let cached = capabilities[data] { return cached }
+            let decoded = MusicItemActionCapabilities(persistenceData: data)
+            if capabilities.count < 128 { capabilities[data] = decoded }
+            return decoded
+        }
+        let names = row.genreNames ?? row.album?.genreNames ?? ""
+        let parsed: [String]
+        if let cached = genres[names] {
+            parsed = cached
+        } else {
+            parsed = names.components(separatedBy: ", ").filter { !$0.isEmpty }
+            if genres.count < 1024 { genres[names] = parsed }
+        }
+        return Track(
+            from: row, downloadedFilenames: row.localFilePath == nil ? nil : filenames,
+            genres: parsed, capabilities: actions
+        )
+    }
+}
+
 // MARK: - Plex API to Domain Model Mappers
 
 public extension Track {
@@ -100,20 +129,32 @@ public extension Track {
     /// Batch-optimized initializer that checks a pre-computed set of downloaded filenames
     /// instead of calling FileManager.fileExists() per track.
     init(from cd: CDTrack, downloadedFilenames: Set<String>?) {
+        self.init(
+            from: cd, downloadedFilenames: downloadedFilenames,
+            genres: (cd.genreNames ?? cd.album?.genreNames)?.components(separatedBy: ", ").filter { !$0.isEmpty } ?? [],
+            capabilities: MusicItemActionCapabilities(persistenceData: cd.actionCapabilitiesData)
+        )
+    }
+
+    fileprivate init(
+        from cd: CDTrack, downloadedFilenames: Set<String>?,
+        genres: [String], capabilities: MusicItemActionCapabilities?
+    ) {
         // Resolve stored filename to absolute path in the current sandbox.
         // CoreData stores just the filename; we reconstruct the full path here
         // so all downstream code gets a valid, current absolute path.
         let resolvedLocalFilePath: String? = cd.localFilePath.flatMap { stored in
             guard !stored.isEmpty else { return nil }
             let filename = DownloadManager.extractFilename(from: stored)
-            let absolute = DownloadManager.absolutePath(forFilename: filename)
-            if let knownFiles = downloadedFilenames {
-                return knownFiles.contains(filename) ? absolute : nil
+            if let downloadedFilenames {
+                guard downloadedFilenames.contains(filename) else { return nil }
+                return DownloadManager.absolutePath(forFilename: filename)
             }
+            let absolute = DownloadManager.absolutePath(forFilename: filename)
             return FileManager.default.fileExists(atPath: absolute) ? absolute : nil
         }
         let downloadedQuality: String? = resolvedLocalFilePath.flatMap { path in
-            if let quality = AudioQualityPreference.fileQuality(at: URL(fileURLWithPath: path)) {
+            if let quality = AudioQualityPreference.fileQuality(at: URL(fileURLWithPath: path, isDirectory: false)) {
                 return quality
             }
             if let download = cd.download,
@@ -124,25 +165,24 @@ public extension Track {
             return nil
         }
 
-        // Parse genre names: stored as comma-separated string, fall back to album's genres
-        let genreString = cd.genreNames ?? cd.album?.genreNames
-        let trackGenres: [String] = genreString?.components(separatedBy: ", ").filter { !$0.isEmpty } ?? []
-
+        let album = cd.album
+        let artist = album?.artist
+        let albumID = album?.ratingKey
         self.init(
             id: cd.ratingKey,
             key: cd.key,
             title: cd.title,
             artistName: cd.artistName,
-            albumArtistName: cd.album?.artist?.name,  // Album artist from artist entity
+            albumArtistName: artist?.name,  // Album artist from artist entity
             albumName: cd.albumName,
-            albumRatingKey: cd.album?.ratingKey,
-            artistRatingKey: cd.album?.artist?.ratingKey,
+            albumRatingKey: albumID,
+            artistRatingKey: artist?.ratingKey,
             trackNumber: Int(cd.trackNumber),
             discNumber: Int(cd.discNumber),
             duration: cd.durationSeconds,
             thumbPath: cd.thumbPath,
-            fallbackThumbPath: cd.album?.thumbPath,  // Album artwork as fallback
-            fallbackRatingKey: cd.album?.ratingKey,  // Album ratingKey
+            fallbackThumbPath: album?.thumbPath,  // Album artwork as fallback
+            fallbackRatingKey: albumID,  // Album ratingKey
             streamKey: cd.streamKey,
             streamId: cd.streamId > 0 ? Int(cd.streamId) : nil,
             localFilePath: resolvedLocalFilePath,
@@ -154,20 +194,24 @@ public extension Track {
             rating: Int(cd.rating),
             favoriteState: cd.isFavorite?.boolValue,
             playCount: Int(cd.playCount),
-            genres: trackGenres,
+            genres: genres,
             sourceCompositeKey: cd.sourceCompositeKey,
-            actionCapabilities: MusicItemActionCapabilities(
-                persistenceData: cd.actionCapabilitiesData
-            )
+            actionCapabilities: capabilities
         )
     }
 }
 
 public extension PlaylistItem {
     init(from membership: CDPlaylistTrack) {
-        let ratingKey = membership.track?.ratingKey ?? membership.trackRatingKey ?? "unknown"
-        let sourceKey = membership.track?.sourceCompositeKey ?? membership.trackSourceCompositeKey
-        let track = membership.track.map(Track.init(from:)) ?? Track(
+        self.init(from: membership, track: membership.track.map(Track.init(from:)))
+    }
+
+    internal init(from membership: CDPlaylistTrack, track linkedTrack: Track?) {
+        let ratingKey = linkedTrack?.id ?? membership.trackRatingKey ?? "unknown"
+        let sourceKey = linkedTrack?.sourceCompositeKey ?? membership.trackSourceCompositeKey
+        let track =
+            linkedTrack
+            ?? Track(
             id: ratingKey,
             key: membership.trackKey ?? "/library/metadata/\(ratingKey)",
             title: membership.trackTitle ?? "Unavailable Track",

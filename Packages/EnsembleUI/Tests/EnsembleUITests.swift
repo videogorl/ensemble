@@ -1683,6 +1683,33 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(selections.map(\.includesAll), [false, true])
     }
 
+    @MainActor
+    func testNativeTrackListToolbarTracksTitleLayoutAndOnlyPublishesVisibilityChanges() {
+        let state = CollapsingToolbarScrollState()
+        state.updateVisibleTop(300)
+        XCTAssertFalse(state.isTitleVisible)
+        state.titleBottom = 300.5
+        XCTAssertFalse(state.isTitleVisible)
+        state.updateVisibleTop(300.5)
+        XCTAssertTrue(state.isTitleVisible)
+
+        state.titleBottom = 345
+        XCTAssertFalse(state.isTitleVisible)
+        state.titleBottom = 140
+        XCTAssertTrue(state.isTitleVisible)
+        state.updateVisibleTop(139)
+        XCTAssertFalse(state.isTitleVisible)
+
+        withObservationTracking {
+            _ = state.isTitleVisible
+        } onChange: {
+            XCTFail("Scrolling and remeasuring on the same side of the title must not publish a change")
+        }
+        state.updateVisibleTop(120)
+        state.titleBottom = 165
+        state.updateVisibleTop(164.5)
+    }
+
     func testTrackListChangeReloadsOnStructureAndRedrawsOnDetailsOrRowState() {
         let source = "plex:subscriber:server:music"
         let a = Track(id: "a", key: "/tracks/a", title: "A", sourceCompositeKey: source)
@@ -1734,7 +1761,6 @@ final class EnsembleUITests: XCTestCase {
                 NativeTrackListSection(id: "more", title: "", tracks: [b])
             ]), .reload),
             ("header added", state(one(tracks), hasHeader: true), .reload),
-            ("header revision", state(one(tracks), headerRevision: "loaded"), .reload),
             ("bottom spacer", state(one(tracks), bottomSpacer: 20), .reload),
             ("current track", state(one(tracks), currentTrackId: a.playbackIdentity), .reconfigureVisibleRows),
             ("offline", state(one(tracks), isOffline: true), .reconfigureVisibleRows),
@@ -1743,6 +1769,10 @@ final class EnsembleUITests: XCTestCase {
         for (name, new, expected) in cases {
             XCTAssertEqual(TrackListChange.between(base, new), expected, name)
         }
+
+        let withHeader = state(one(tracks), hasHeader: true)
+        let artworkLoaded = state(one(tracks), hasHeader: true, headerRevision: "loaded")
+        XCTAssertEqual(TrackListChange.between(withHeader, artworkLoaded), .none)
 
         // An unchanged revision skips the track comparison; a new one compares.
         let revised = state(one(tracks), revision: 1)

@@ -9,7 +9,9 @@ final class StreamingPCMBuffer {
     let format: AVAudioFormat
     let capacityFrames: Int
 
-    private let condition = NSCondition()
+    private let lock = NSLock()
+    private let spaceAvailable = DispatchSemaphore(value: 0)
+    private var writerWaiting = false
     private var channels: [[Float]]
     private var readIndex = 0
     private var writeIndex = 0
@@ -26,8 +28,8 @@ final class StreamingPCMBuffer {
     }
 
     var renderProgress: RenderProgress {
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return RenderProgress(consumedFrames: consumedFrames, missingFrames: missingFrames,
                               bufferedFrames: storedFrames, isRebuffering: rebuffering)
     }
@@ -49,14 +51,14 @@ final class StreamingPCMBuffer {
     }
 
     var availableFrames: Int {
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return storedFrames
     }
 
     var remainingCapacity: Int {
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return capacityFrames - storedFrames
     }
 
@@ -69,14 +71,13 @@ final class StreamingPCMBuffer {
             throw BufferError.unsupportedFormat
         }
 
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
 
         let framesToWrite = min(Int(buffer.frameLength), capacityFrames - storedFrames)
         guard framesToWrite > 0 else { return 0 }
 
         writeLocked(sourceChannels: sourceChannels, sourceOffset: 0, frameCount: framesToWrite)
-        condition.signal()
         return framesToWrite
     }
 
@@ -94,56 +95,56 @@ final class StreamingPCMBuffer {
         let totalFrames = Int(buffer.frameLength)
         var writtenFrames = 0
 
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
 
         while writtenFrames < totalFrames, shouldContinue() {
             let freeFrames = capacityFrames - storedFrames
             if freeFrames == 0 {
-                condition.wait(until: Date().addingTimeInterval(0.05))
+                writerWaiting = true
+                lock.unlock()
+                spaceAvailable.wait()
+                lock.lock()
                 continue
             }
 
             let framesToWrite = min(totalFrames - writtenFrames, freeFrames)
             writeLocked(sourceChannels: sourceChannels, sourceOffset: writtenFrames, frameCount: framesToWrite)
             writtenFrames += framesToWrite
-            condition.signal()
         }
     }
 
     @discardableResult
     func read(into buffer: AVAudioPCMBuffer, frameCount: AVAudioFrameCount) throws -> Int {
         guard buffer.format.commonFormat == .pcmFormatFloat32,
-              !buffer.format.isInterleaved,
-              buffer.format.channelCount == format.channelCount,
-              let targetChannels = buffer.floatChannelData else {
+            !buffer.format.isInterleaved,
+            buffer.format.channelCount == format.channelCount,
+            buffer.floatChannelData != nil
+        else {
             throw BufferError.unsupportedFormat
         }
 
-        condition.lock()
-        defer { condition.unlock() }
+        buffer.frameLength = min(frameCount, buffer.frameCapacity)
+        return read(into: buffer.mutableAudioBufferList, frameCount: buffer.frameLength).frameCount
+    }
 
-        let requestedFrames = min(Int(frameCount), Int(buffer.frameCapacity))
-        let framesToRead = min(requestedFrames, storedFrames)
+    enum RenderResult: Equatable {
+        case frames(Int)
+        case contended
+        case drained
 
-        for frameOffset in 0 ..< requestedFrames {
-            for channelIndex in channels.indices {
-                if frameOffset < framesToRead {
-                    let sourceIndex = (readIndex + frameOffset) % capacityFrames
-                    targetChannels[channelIndex][frameOffset] = channels[channelIndex][sourceIndex]
-                } else {
-                    targetChannels[channelIndex][frameOffset] = 0
-                }
+        var frameCount: Int {
+            if case .frames(let count) = self { return count }
+            return 0
+        }
+    }
+
+    static func silence(_ audioBufferList: UnsafeMutablePointer<AudioBufferList>, frameCount: AVAudioFrameCount) {
+        for buffer in UnsafeMutableAudioBufferListPointer(audioBufferList) {
+            if let data = buffer.mData {
+                memset(data, 0, min(Int(buffer.mDataByteSize), Int(frameCount) * MemoryLayout<Float>.size))
             }
         }
-
-        readIndex = (readIndex + framesToRead) % capacityFrames
-        storedFrames -= framesToRead
-        buffer.frameLength = AVAudioFrameCount(requestedFrames)
-        if framesToRead > 0 {
-            condition.signal()
-        }
-        return framesToRead
     }
 
     @discardableResult
@@ -152,12 +153,16 @@ final class StreamingPCMBuffer {
         frameCount: AVAudioFrameCount,
         resumeFrames: Int = 0,
         isComplete: Bool = false
-    ) -> Int {
-        condition.lock()
-        defer { condition.unlock() }
+    ) -> RenderResult {
+        guard lock.try() else {
+            Self.silence(audioBufferList, frameCount: frameCount)
+            return .contended
+        }
+        defer { lock.unlock() }
 
         let requestedFrames = Int(frameCount)
-        if isComplete || storedFrames >= min(capacityFrames, resumeFrames) {
+        let threshold = consumedFrames == 0 ? min(requestedFrames, resumeFrames) : resumeFrames
+        if isComplete || storedFrames >= min(capacityFrames, threshold) {
             rebuffering = false
         }
         let framesToRead = rebuffering ? 0 : min(requestedFrames, storedFrames)
@@ -171,40 +176,49 @@ final class StreamingPCMBuffer {
         for channelIndex in 0 ..< min(buffers.count, channels.count) {
             let audioBuffer = buffers[channelIndex]
             guard let data = audioBuffer.mData?.assumingMemoryBound(to: Float.self) else { continue }
-            for frameOffset in 0 ..< requestedFrames {
-                if frameOffset < framesToRead {
-                    let sourceIndex = (readIndex + frameOffset) % capacityFrames
-                    data[frameOffset] = channels[channelIndex][sourceIndex]
-                } else {
-                    data[frameOffset] = 0
-                }
-            }
+            copy(channelIndex, into: data, count: framesToRead, requested: requestedFrames)
         }
 
         readIndex = (readIndex + framesToRead) % capacityFrames
         storedFrames -= framesToRead
         if framesToRead > 0 {
-            condition.signal()
+            wakeWriterLocked()
         }
-        return framesToRead
+        return isComplete && framesToRead == 0 && storedFrames == 0 ? .drained : .frames(framesToRead)
+    }
+
+    private func wakeWriterLocked() {
+        guard writerWaiting else { return }
+        writerWaiting = false
+        spaceAvailable.signal()
     }
 
     func clear() {
-        condition.lock()
-        defer { condition.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         readIndex = 0
         writeIndex = 0
         storedFrames = 0
         consumedFrames = 0
         missingFrames = 0
         rebuffering = false
-        condition.broadcast()
+        wakeWriterLocked()
     }
 
     func wakeWaiters() {
-        condition.lock()
-        condition.broadcast()
-        condition.unlock()
+        lock.lock()
+        wakeWriterLocked()
+        lock.unlock()
+    }
+
+    private func copy(_ channel: Int, into target: UnsafeMutablePointer<Float>, count: Int, requested: Int) {
+        let first = min(count, capacityFrames - readIndex)
+        channels[channel].withUnsafeBufferPointer { buffer in
+            guard let source = buffer.baseAddress else { return }
+            target.update(from: source + readIndex, count: first)
+            if first < count { (target + first).update(from: source, count: count - first) }
+        }
+        if count < requested { (target + count).update(repeating: 0, count: requested - count) }
     }
 
     private func writeLocked(
@@ -212,10 +226,13 @@ final class StreamingPCMBuffer {
         sourceOffset: Int,
         frameCount: Int
     ) {
-        for frameOffset in 0 ..< frameCount {
-            let targetIndex = (writeIndex + frameOffset) % capacityFrames
-            for channelIndex in channels.indices {
-                channels[channelIndex][targetIndex] = sourceChannels[channelIndex][sourceOffset + frameOffset]
+        let first = min(frameCount, capacityFrames - writeIndex)
+        for channel in channels.indices {
+            let source = sourceChannels[channel] + sourceOffset
+            channels[channel].withUnsafeMutableBufferPointer { buffer in
+                guard let target = buffer.baseAddress else { return }
+                (target + writeIndex).update(from: source, count: first)
+                if first < frameCount { target.update(from: source + first, count: frameCount - first) }
             }
         }
 

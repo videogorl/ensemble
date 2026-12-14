@@ -520,12 +520,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
     var networkPathObservation: StreamSubscription?
     var accountSourcesObservation: StreamSubscription?
     var healthCheckCompletionObservation: StreamSubscription?
-    /// Set during queue restoration; cleared after pre-buffer completes or user taps play.
-    /// The pre-buffer loads the current track at the current paused playhead.
-    var isPreBufferPending = false
-    /// Tracks the in-progress pre-buffer task so resume() can await it instead of
-    /// starting a redundant transcode download.
-    var preBufferTask: Task<Void, Never>?
     var qualityDebounceTask: Task<Void, Never>?
     var gaplessScheduleRequestTask: Task<Void, Never>?
     public var onNetworkWorkPressureChanged: ((Bool) -> Void)?
@@ -713,11 +707,11 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
                 }
                 return try await self.syncCoordinator.assembleStreamResolution(for: track, from: decision)
             },
-            refreshConnection: { [weak self] in
+            refreshConnection: { [weak self] serverKey in
                 guard let self else {
                     throw PlaybackError.unknown(NSError(domain: "PlaybackService", code: -1))
                 }
-                try await self.syncCoordinator.refreshConnection()
+                try await self.syncCoordinator.refreshConnection(forServerKey: serverKey)
             },
             shouldRetryStreamURLRequest: { [weak self] error in
                 self?.shouldRetryStreamURLRequest(after: error) ?? false
@@ -740,11 +734,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
                     generation: generation,
                     shouldStartPlayback: shouldStartPlayback
                 ) ?? false
-            },
-            seek: { [weak self] time, generation in
-                guard let self, generation == self.sessionGeneration else { return false }
-                self.seek(to: time)
-                return true
             },
             prefetchNext: { [weak self] in
                 await self?.prefetchNextItem()
@@ -968,30 +957,12 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
 
     /// Called when SyncCoordinator completes health checks.
     /// Auto-resumes playback if it was previously failed due to server unavailability.
-    /// Also triggers pre-buffering of restored tracks once a server is confirmed reachable.
     /// Does NOT rebuild the prefetch queue — proactively destroying prefetched items
     /// on every health check breaks gapless playback. Stale URLs (rare) are handled
     /// reactively by the network transition handler and error recovery paths.
     @MainActor
     func handleHealthCheckCompletion() async {
         guard !queue.isEmpty else { return }
-
-        // Defer pre-buffer for restored streaming tracks by 3s so the critical
-        // launch path (health checks, UI rendering, sync) has time to complete.
-        // If the user taps play before the timer fires, resume() handles it
-        // directly and clears isPreBufferPending, so the deferred task no-ops.
-        if isPreBufferPending, currentTrack?.isAppleMusic != true {
-            EnsembleLogger.debug("🏥 Health check complete — deferring pre-buffer by 3s")
-            preBufferTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                // preBufferRestoredTrack guards on isPreBufferPending,
-                // playbackState == .paused, and player?.currentItem == nil —
-                // so it safely no-ops if the user already started playing.
-                await self?.preBufferRestoredTrack()
-                self?.preBufferTask = nil
-            }
-            return
-        }
 
         // Auto-resume: if playback halted because a server was unreachable, retry once
         // the check has found the current track's server available again.

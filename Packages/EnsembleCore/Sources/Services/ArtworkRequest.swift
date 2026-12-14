@@ -14,6 +14,13 @@ public struct ArtworkRequest: Sendable {
         case thumbnail = 160
         case standard = 512
         case hero = 1_000
+
+        func decodeDimension(forLocalMinimum minimum: Int?) -> Int {
+            if self == .standard, minimum == Tier.hero.rawValue {
+                return Tier.hero.rawValue / 2
+            }
+            return rawValue
+        }
     }
 
     public struct Identity: Sendable, Hashable {
@@ -208,6 +215,13 @@ public struct ArtworkRequest: Sendable {
         return fallbackSourceKey ?? fallbackIdentity?.sourceCompositeKey ?? sourceKey
     }
 
+    var resolutionKey: String {
+        guard fallbackPath?.isEmpty == false,
+            identity != fallbackIdentity || fallbackPath != path || (fallbackSourceKey ?? sourceKey) != sourceKey
+        else { return stableBlurCacheKey }
+        return candidates.map(\.stableBlurCacheKey).joined(separator: "|fallback|")
+    }
+
     public var stableBlurCacheKey: String {
         "\(stableIdentityKey)|\(tier.rawValue)"
     }
@@ -216,7 +230,7 @@ public struct ArtworkRequest: Sendable {
         if let identity = effectiveIdentity {
             return [
                 "hint",
-                identity.sourceCompositeKey ?? effectiveSourceKey ?? "no-source",
+                effectiveSourceKey ?? identity.sourceCompositeKey ?? "no-source",
                 identity.kind.rawValue,
                 identity.ratingKey,
                 ArtworkPathIdentity.of(identity.sourcePath) ?? identity.sourcePath,
@@ -305,7 +319,7 @@ public enum ArtworkImageResolutionUnavailableReason: Sendable, Equatable {
     case imageLoadFailed(URL)
 }
 
-public enum ArtworkResolutionPolicy: Sendable, Equatable {
+public enum ArtworkResolutionPolicy: Sendable, Hashable {
     case cachedOnly
     case allowRemote
     case transient
@@ -320,37 +334,46 @@ struct SendableArtworkPlatformImage: @unchecked Sendable {
 }
 
 enum ArtworkImageRequest {
-    static func resized(
-        url: URL,
-        size: Int,
-        priority: ImageRequest.Priority = .normal
-    ) -> ImageRequest {
-        resized(
-            url: url,
-            size: CGSize(width: size, height: size),
-            priority: priority
-        )
+    static func image(for request: ImageRequest, pipeline: ImagePipeline = .shared) async throws -> PlatformImage {
+        if let cached = pipeline.cache[request] { return cached.image }
+        if let url = request.url, !url.isFileURL, !request.options.contains(.disableDiskCacheReads),
+            let data = pipeline.cache.cachedData(for: ImageRequest(url: url))
+        {
+            let cached = ImageRequest(
+                id: url.absoluteString, data: { data }, priority: request.priority,
+                options: request.options.union(.disableDiskCache), userInfo: request.userInfo
+            )
+            if let image = try? await pipeline.image(for: cached) { return image }
+            try Task.checkCancellation()
+        }
+        var source = request
+        source.options.insert(.disableDiskCacheReads)
+        return try await pipeline.image(for: source)
     }
 
     static func resized(
         url: URL,
-        size: CGSize,
-        unit: ImageProcessingOptions.Unit = .points,
+        size: Int,
+        revision: String = "",
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
-        ImageRequest(
-            url: url,
-            processors: [
-                ImageProcessors.Resize(
-                    size: size,
-                    unit: unit,
-                    contentMode: contentMode,
-                    upscale: false
-                )
-            ],
-            priority: priority
+        var request = ImageRequest(url: url, priority: priority)
+        if url.isFileURL {
+            if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                let modified = attributes[.modificationDate] as? Date,
+                let inode = attributes[.systemFileNumber] as? NSNumber
+            {
+                request.userInfo[.imageIdKey] =
+                    "v1|\(url.absoluteString)|\(inode)|\(modified.timeIntervalSinceReferenceDate.bitPattern)|\(revision)|\(size)"
+            } else {
+                request.options.insert(.disableMemoryCache)
+            }
+        }
+        request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
+            size: CGSize(width: size, height: size), unit: .pixels, contentMode: contentMode
         )
+        return request
     }
 }
 

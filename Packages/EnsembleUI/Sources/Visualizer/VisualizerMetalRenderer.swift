@@ -18,15 +18,56 @@ import AppKit
 /// trail technique the early-2000s desktop visualizers used. Bars draws the
 /// spectrum directly with falling peak caps.
 final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
-    static let isAvailable: Bool = {
-        guard let device = MTLCreateSystemDefaultDevice(),
-            let library = try? device.makeLibrary(source: VisualizerMetalShader.source, options: nil)
-        else {
-            return false
+    fileprivate struct Pipelines: Sendable {
+        let library: MTLLibrary
+        let field: MTLRenderPipelineState
+        let present: MTLRenderPipelineState
+        let sampler: MTLSamplerState
+
+        init?(device: MTLDevice) {
+            guard let library = try? device.makeLibrary(source: VisualizerMetalShader.source, options: nil),
+                let vertex = library.makeFunction(name: "visualizerVertex")
+            else { return nil }
+            func pipeline(_ name: String, format: MTLPixelFormat) -> MTLRenderPipelineState? {
+                guard let fragment = library.makeFunction(name: name) else { return nil }
+                let descriptor = MTLRenderPipelineDescriptor()
+                descriptor.vertexFunction = vertex
+                descriptor.fragmentFunction = fragment
+                descriptor.colorAttachments[0].pixelFormat = format
+                return try? device.makeRenderPipelineState(descriptor: descriptor)
+            }
+            let descriptor = MTLSamplerDescriptor()
+            descriptor.minFilter = .linear
+            descriptor.magFilter = .linear
+            descriptor.sAddressMode = .clampToZero
+            descriptor.tAddressMode = .clampToZero
+            guard let field = pipeline("visualizerField", format: VisualizerMetalRenderer.fieldFormat),
+                let present = pipeline("visualizerPresent", format: .bgra8Unorm),
+                let sampler = device.makeSamplerState(descriptor: descriptor)
+            else { return nil }
+            self.library = library
+            self.field = field
+            self.present = present
+            self.sampler = sampler
         }
-        return ["visualizerVertex", "visualizerField", "visualizerPresent"]
-            .allSatisfy { library.makeFunction(name: $0) != nil }
-    }()
+    }
+
+    @MainActor @Observable
+    fileprivate final class PipelineCache {
+        static let shared = PipelineCache()
+        private(set) var pipelines: Pipelines?
+
+        private init() {
+            guard let device = MTLCreateSystemDefaultDevice() else { return }
+            Task {
+                pipelines = await Task.detached(priority: .userInitiated) {
+                    Pipelines(device: device)
+                }.value
+            }
+        }
+    }
+
+    @MainActor static var isAvailable: Bool { PipelineCache.shared.pipelines != nil }
 
     private typealias Uniforms = VisualizerMetalShader.Uniforms
     private static let barCount = VisualizerMetalShader.barCount
@@ -37,9 +78,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private let analyzer: LiveAudioAnalyzer
     private let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?
-    private let fieldPipeline: MTLRenderPipelineState?
-    private let presentPipeline: MTLRenderPipelineState?
-    private let sampler: MTLSamplerState?
+    private let pipelines: Pipelines?
 
     private var fieldTextures: [MTLTexture] = []
     private var currentField = 0
@@ -63,40 +102,11 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private var lastPublishedVariant: UInt32?
     private static let colorPublishInterval: Double = 1.0
 
-    init(feed: LiveAudioFeed) {
+    @MainActor init(feed: LiveAudioFeed) {
         analyzer = LiveAudioAnalyzer(feed: feed)
-        let device = MTLCreateSystemDefaultDevice()
-        self.device = device
+        pipelines = PipelineCache.shared.pipelines
+        device = pipelines?.library.device
         commandQueue = device?.makeCommandQueue()
-
-        if let device,
-            let library = try? device.makeLibrary(source: VisualizerMetalShader.source, options: nil),
-           let vertex = library.makeFunction(name: "visualizerVertex"),
-           let field = library.makeFunction(name: "visualizerField"),
-           let present = library.makeFunction(name: "visualizerPresent") {
-            let fieldDescriptor = MTLRenderPipelineDescriptor()
-            fieldDescriptor.vertexFunction = vertex
-            fieldDescriptor.fragmentFunction = field
-            fieldDescriptor.colorAttachments[0].pixelFormat = Self.fieldFormat
-            fieldPipeline = try? device.makeRenderPipelineState(descriptor: fieldDescriptor)
-
-            let presentDescriptor = MTLRenderPipelineDescriptor()
-            presentDescriptor.vertexFunction = vertex
-            presentDescriptor.fragmentFunction = present
-            presentDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            presentPipeline = try? device.makeRenderPipelineState(descriptor: presentDescriptor)
-
-            let samplerDescriptor = MTLSamplerDescriptor()
-            samplerDescriptor.minFilter = .linear
-            samplerDescriptor.magFilter = .linear
-            samplerDescriptor.sAddressMode = .clampToZero
-            samplerDescriptor.tAddressMode = .clampToZero
-            sampler = device.makeSamplerState(descriptor: samplerDescriptor)
-        } else {
-            fieldPipeline = nil
-            presentPipeline = nil
-            sampler = nil
-        }
         super.init()
     }
 
@@ -130,7 +140,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         let accentChanged = nextAccent != accent
         accent = nextAccent
         view.preferredFramesPerSecond = framesPerSecond
-        let hasPipelines = fieldPipeline != nil && presentPipeline != nil
+        let hasPipelines = pipelines != nil
         let shouldPause = isPaused || !hasPipelines
         let pauseChanged = view.isPaused != shouldPause
         if pauseChanged {
@@ -162,9 +172,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         prepareFieldTextures(size: size)
 
         guard fieldTextures.count == 2,
-              let fieldPipeline,
-              let presentPipeline,
-              let sampler,
+            let pipelines,
               let commandQueue,
               let commandBuffer = commandQueue.makeCommandBuffer() else { return }
 
@@ -188,13 +196,13 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         fieldPass.colorAttachments[0].storeAction = .store
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: fieldPass) {
             encoder.label = "Visualizer field"
-            encoder.setRenderPipelineState(fieldPipeline)
+            encoder.setRenderPipelineState(pipelines.field)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
             analyzer.waveform.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 1) }
             bars.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 2) }
             peaks.withUnsafeBytes { encoder.setFragmentBytes($0.baseAddress!, length: $0.count, index: 3) }
             encoder.setFragmentTexture(previous, index: 0)
-            encoder.setFragmentSamplerState(sampler, index: 0)
+            encoder.setFragmentSamplerState(pipelines.sampler, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
@@ -207,10 +215,10 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
             return
         }
         encoder.label = "Visualizer present"
-        encoder.setRenderPipelineState(presentPipeline)
+        encoder.setRenderPipelineState(pipelines.present)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.setFragmentTexture(next, index: 0)
-        encoder.setFragmentSamplerState(sampler, index: 0)
+        encoder.setFragmentSamplerState(pipelines.sampler, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
 

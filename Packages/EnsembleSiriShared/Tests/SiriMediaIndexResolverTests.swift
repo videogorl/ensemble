@@ -2,6 +2,26 @@ import XCTest
 @testable import EnsembleSiriShared
 
 final class SiriMediaIndexResolverTests: XCTestCase {
+    func testIndexCacheReusesSavedItemsAndDetectsExternalReplacement() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let first = SiriMediaIndex(items: [.init(kind: .album, id: "1", displayName: "One")])
+        let second = SiriMediaIndex(
+            generatedAt: first.generatedAt, items: [.init(kind: .album, id: "2", displayName: "Two")])
+        try SiriMediaIndexCache.catalog.save(first, to: url)
+        let loaded = try XCTUnwrap(SiriMediaIndexResolver.loadIndex(from: url))
+        first.items.withUnsafeBufferPointer { saved in
+            loaded.items.withUnsafeBufferPointer { XCTAssertEqual($0.baseAddress, saved.baseAddress) }
+        }
+
+        try JSONEncoder().encode(second).write(to: url, options: .atomic)
+        XCTAssertEqual(SiriMediaIndexResolver.loadIndex(from: url), second)
+        try Data("broken".utf8).write(to: url)
+        XCTAssertNil(SiriMediaIndexResolver.loadIndex(from: url))
+        try FileManager.default.removeItem(at: url)
+        XCTAssertNil(SiriMediaIndexResolver.loadIndex(from: url))
+    }
+
     func testResolverRanksByMatchThenRecency() {
         let older = SiriMediaIndexItem(
             kind: .album,

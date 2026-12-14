@@ -163,20 +163,6 @@ public struct AlbumCard: View {
 
 // MARK: - Album Grid
 
-struct AlbumBrowseItem: Identifiable {
-    let id: String
-    let displayAlbum: DisplayAlbum
-
-    init(displayAlbum: DisplayAlbum) {
-        self.id = displayAlbum.id
-        self.displayAlbum = displayAlbum
-    }
-
-    static func identify(_ albums: [DisplayAlbum]) -> [AlbumBrowseItem] {
-        albums.map(AlbumBrowseItem.init(displayAlbum:))
-    }
-}
-
 struct AlbumGridBoundsKey: PreferenceKey {
     static let defaultValue: [String: Anchor<CGRect>] = [:]
 
@@ -198,6 +184,7 @@ extension EnvironmentValues {
 
 public struct AlbumGrid: View {
     let albums: [DisplayAlbum]
+    let sections: [LibraryViewModel.AlbumSection]?
     let rawAlbums: [Album]?
     let nowPlayingVM: NowPlayingViewModel
     let navigationCoordinator: NavigationCoordinator
@@ -216,6 +203,7 @@ public struct AlbumGrid: View {
 
     public init(
         albums: [DisplayAlbum],
+        sections: [LibraryViewModel.AlbumSection]? = nil,
         nowPlayingVM: NowPlayingViewModel,
         navigationCoordinator: NavigationCoordinator,
         layout: AlbumCardLayoutMetrics = .prominent,
@@ -224,6 +212,7 @@ public struct AlbumGrid: View {
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
         self.albums = albums
+        self.sections = sections
         self.rawAlbums = nil
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
@@ -243,6 +232,7 @@ public struct AlbumGrid: View {
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
         self.albums = []
+        self.sections = nil
         self.rawAlbums = albums
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
@@ -257,36 +247,23 @@ public struct AlbumGrid: View {
     }
 
     public var body: some View {
-        LazyVGrid(columns: layout.gridColumns, spacing: layout.rowSpacing) {
-            ForEach(AlbumBrowseItem.identify(displayedAlbums)) { item in
-                let displayAlbum = item.displayAlbum
-                Group {
-                    if let onAlbumTap {
-                        Button {
-                            onAlbumTap(displayAlbum)
-                        } label: {
-                            AlbumCard(displayAlbum: displayAlbum, layout: layout)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            albumContextMenu(for: displayAlbum)
-                        }
-                    } else {
-                        navigationCoordinator.routeLink(
-                            to: .albumDetail(displayAlbum, includesHidden: includesHidden)
-                        ) {
-                            AlbumCard(displayAlbum: displayAlbum, layout: layout)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            albumContextMenu(for: displayAlbum)
-                        }
+        LazyVGrid(
+            columns: layout.gridColumns,
+            spacing: sections == nil ? layout.rowSpacing : EnsembleDesign.Spacing.none
+        ) {
+            if let sections {
+                ForEach(sections) { section in
+                    Section {
+                        cards(section.albums)
+                    } header: {
+                        EnsembleBrowseSectionHeader(section.letter)
+                            .padding(.horizontal, -horizontalPadding)
+                            .padding(.bottom, -layout.rowSpacing)
+                            .id(section.letter)
                     }
                 }
-                .id(item.id)
-                .anchorPreference(key: AlbumGridBoundsKey.self, value: .bounds) {
-                    tracksPosition ? [item.id: $0] : [:]
-                }
+            } else {
+                cards(displayedAlbums)
             }
         }
         .padding(.horizontal, horizontalPadding)
@@ -300,6 +277,37 @@ public struct AlbumGrid: View {
                 }
             }
         )
+    }
+
+    private func cards(_ albums: [DisplayAlbum]) -> some View {
+        ForEach(albums) { displayAlbum in
+            Group {
+                if let onAlbumTap {
+                    Button {
+                        onAlbumTap(displayAlbum)
+                    } label: {
+                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                    }
+                } else {
+                    navigationCoordinator.routeLink(
+                        to: .albumDetail(displayAlbum, includesHidden: includesHidden)
+                    ) {
+                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                albumContextMenu(for: displayAlbum)
+            }
+            .if(tracksPosition) { card in
+                card.id(displayAlbum.id)
+                    .anchorPreference(key: AlbumGridBoundsKey.self, value: .bounds) {
+                        [displayAlbum.id: $0]
+                    }
+            }
+            .padding(.top, sections == nil ? EnsembleDesign.Spacing.none : layout.rowSpacing)
+        }
     }
 
     @ViewBuilder

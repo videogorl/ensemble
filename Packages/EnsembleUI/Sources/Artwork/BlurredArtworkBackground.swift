@@ -139,7 +139,7 @@ public struct BlurredArtworkBackground: View {
 
     private var cachedStableBlurredImage: PlatformImage? {
         guard let preBlurredCacheKey else { return nil }
-        return ArtworkBlurRenderer.cachedBlurredImage(forStableKey: preBlurredCacheKey)
+        return ArtworkBlurRenderer.memoryCachedBlurredImage(forStableKey: preBlurredCacheKey)
     }
 
     static let imageChangeDuration = 1.1
@@ -151,6 +151,7 @@ public struct BlurredArtworkBackground: View {
         let next = currentDisplayImage
         guard next !== displayedImage else { return }
         guard let next else {
+            if preBlurredCacheKey != nil, cachedBlurredImageIdentity != blurSourceIdentity { return }
             transitionGeneration &+= 1
             previousImage = nil
             displayedImage = nil
@@ -234,9 +235,13 @@ public struct BlurredArtworkBackground: View {
             return
         }
 
-        if let cached = cachedStableBlurredImage {
-            setCachedBlurredImage(cached, identity: sourceIdentity)
-            return
+        if let preBlurredCacheKey {
+            let cached = await ArtworkBlurRenderer.loadCachedBlurredImage(forStableKey: preBlurredCacheKey)
+            guard !Task.isCancelled, sourceIdentity == blurSourceIdentity else { return }
+            if let cached {
+                setCachedBlurredImage(cached, identity: sourceIdentity)
+                return
+            }
         }
 
         guard let image else {
@@ -272,7 +277,8 @@ public struct BlurredArtworkBackground: View {
     @MainActor
     private func setCachedBlurredImage(_ image: PlatformImage?, identity: String) {
         cachedBlurredImage = image
-        cachedBlurredImageIdentity = image == nil ? nil : identity
+        cachedBlurredImageIdentity = identity
+        if image == nil { syncDisplayedImage(animate: false) }
         updateRenderedArtworkOpacityForCurrentSource()
     }
 
@@ -291,6 +297,7 @@ public struct BlurredArtworkBackground: View {
 
         if sourceChanged {
             preparedBlurSourceIdentity = sourceIdentity
+            if !hasDisplayImage, displayedImage != nil, preBlurredCacheKey != nil { return }
             if !hasDisplayImage {
                 sourceStartedWithoutRenderableImage = true
                 renderedArtworkOpacity = 0
@@ -348,7 +355,8 @@ public struct BlurredArtworkBackground: View {
             return preBlurredImage
         }
         if let preBlurredCacheKey,
-           let stableImage = ArtworkBlurRenderer.cachedBlurredImage(forStableKey: preBlurredCacheKey) {
+            let stableImage = ArtworkBlurRenderer.memoryCachedBlurredImage(forStableKey: preBlurredCacheKey)
+        {
             return stableImage
         }
         if let image,

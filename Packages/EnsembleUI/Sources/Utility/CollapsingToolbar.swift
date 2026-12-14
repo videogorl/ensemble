@@ -4,6 +4,38 @@ import SwiftUI
 import UIKit
 #endif
 
+@MainActor
+@Observable
+final class CollapsingToolbarScrollState {
+    private(set) var isTitleVisible = false
+    @ObservationIgnored private var visibleTop: CGFloat = 0
+    @ObservationIgnored var titleBottom: CGFloat? {
+        didSet { updateVisibility() }
+    }
+
+    func updateVisibleTop(_ top: CGFloat) {
+        guard visibleTop != top else { return }
+        visibleTop = top
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        let visible = titleBottom.map { $0 <= visibleTop } ?? false
+        if isTitleVisible != visible { isTitleVisible = visible }
+    }
+}
+
+private struct CollapsingToolbarScrollStateKey: EnvironmentKey {
+    static let defaultValue: CollapsingToolbarScrollState? = nil
+}
+
+extension EnvironmentValues {
+    var collapsingToolbarScrollState: CollapsingToolbarScrollState? {
+        get { self[CollapsingToolbarScrollStateKey.self] }
+        set { self[CollapsingToolbarScrollStateKey.self] = newValue }
+    }
+}
+
 // MARK: - Scroll Offset Title Preference Key
 
 /// PreferenceKey that tracks the maxY position of a title element in scroll coordinates.
@@ -45,18 +77,7 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
                             }
                         }
                     }
-                    .toolbar {
-                        ToolbarItem(placement: .principal) {
-                            Text(title)
-                                .font(EnsembleDesign.Typography.toolbarTitle)
-                                .lineLimit(1)
-                                .opacity(showToolbarTitle ? 1 : 0)
-                        }
-                    }
-                    #if os(iOS)
-                    // SwiftUI toolbarBackground respects iOS 26 Liquid Glass.
-                    .modifier(ToolbarBackgroundModifier(isTransparent: !showToolbarTitle))
-                    #endif
+                    .modifier(CollapsingToolbarChromeModifier(title: title, isVisible: showToolbarTitle))
             } else {
                 content
                     .onAppear {
@@ -64,6 +85,51 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
                     }
             }
         }
+    }
+}
+
+struct CollapsingScrollStateToolbarTitleModifier: ViewModifier {
+    let title: String
+    let state: CollapsingToolbarScrollState
+
+    private var shouldEnableCollapsingToolbarTitle: Bool {
+        #if os(macOS) || os(tvOS)
+        return false
+        #elseif os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        return true
+        #endif
+    }
+
+    func body(content: Content) -> some View {
+        if shouldEnableCollapsingToolbarTitle {
+            content
+                .modifier(CollapsingToolbarChromeModifier(title: title, isVisible: state.isTitleVisible))
+                .animation(.easeInOut(duration: 0.2), value: state.isTitleVisible)
+        } else {
+            content
+        }
+    }
+}
+
+private struct CollapsingToolbarChromeModifier: ViewModifier {
+    let title: String
+    let isVisible: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(EnsembleDesign.Typography.toolbarTitle)
+                        .lineLimit(1)
+                        .opacity(isVisible ? 1 : 0)
+                }
+            }
+            #if os(iOS)
+        .modifier(ToolbarBackgroundModifier(isTransparent: !isVisible))
+            #endif
     }
 }
 
@@ -113,6 +179,17 @@ extension View {
             threshold: threshold,
             showToolbarTitle: showToolbarTitle
         ))
+    }
+
+    func collapsingToolbarTitle(
+        _ title: String,
+        scrollState: CollapsingToolbarScrollState
+    ) -> some View {
+        self.modifier(
+            CollapsingScrollStateToolbarTitleModifier(
+                title: title,
+                state: scrollState
+            ))
     }
 
     /// Keeps top-edge content visible behind platform toolbar chrome.

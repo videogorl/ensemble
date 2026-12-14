@@ -57,7 +57,7 @@ extension AppDelegate {
             // triggering a duplicate health check pass.
             await sc.performStartupHealthChecks()
             let shc = AppRoot.container.serverHealthChecker
-            AppLogger.debug("📱 AppDelegate: Early health checks complete — serverStates: \(shc.serverStates)")
+            AppLogger.debug("📱 AppDelegate: Startup health wait finished — serverStates: \(shc.serverStates)")
         }
     }
 
@@ -88,9 +88,6 @@ extension AppDelegate {
     }
 
     func startSiriIndexAndContextRefreshAfterHealthChecks() {
-        // Siri media index and WebSocket connections are sequenced behind health checks
-        // so earlyHealthCheckTask gets uncontested MainActor time during launch.
-        // Both start immediately after health checks (~0.4s on simulator, ~3-7s on device).
         Task { @MainActor in
             await self.earlyHealthCheckTask?.value
 
@@ -114,8 +111,6 @@ extension AppDelegate {
     }
 
     func startWebSocketConnectionsAfterHealthChecks() {
-        // Start WebSocket connections after health checks complete.
-        // This enables real-time push notifications from Plex servers.
         Task { @MainActor in
             await self.earlyHealthCheckTask?.value
             AppRoot.container.webSocketCoordinator.start()
@@ -123,10 +118,6 @@ extension AppDelegate {
     }
 
     func startStartupSyncTaskAfterHealthChecks() {
-        // Perform startup sync after early health checks complete so sync requests
-        // inherit the same endpoint selection as playback restore and WebSocket setup.
-        // Without this sequencing, startup sync can race a stale local URL and spend
-        // its first request budget on a timeout before failover updates the client.
         let appGroupIdentifier = Self.appGroupIdentifier
         let pendingPlaybackFilename = Self.pendingPlaybackFilename
         startupSyncTask = Task.detached(priority: .utility) {

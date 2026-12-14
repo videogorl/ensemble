@@ -89,7 +89,7 @@ public struct MainTabView: View {
         return MainTabStageFlowPolicy.activeRootTab(
             selectedRootTab: selectedRootTab,
             navigationPath: navigationCoordinator.pathSnapshot(for: selectedRootTab),
-            isPhone: UIDevice.current.userInterfaceIdiom == .phone
+            isPhone: MainTabStageFlowPolicy.isSupportedDevice
         )
         #else
         return nil
@@ -394,6 +394,14 @@ private extension View {
 }
 
 enum MainTabStageFlowPolicy {
+    @MainActor static var isSupportedDevice: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     static func isActive(size: CGSize, hasEligibleRoot: Bool, isCompactHeight: Bool) -> Bool {
         hasEligibleRoot && isCompactHeight && size.width > size.height
     }

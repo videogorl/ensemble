@@ -8,6 +8,7 @@ extension AppDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         let launchPhaseStart = Date()
+        InstrumentalModeCapability.prewarm()
         func logLaunchPhase(_ phase: String) {
             let elapsed = Date().timeIntervalSince(launchPhaseStart)
             AppLogger.info("PERF_LAUNCH: \(phase) elapsed=\(String(format: "%.3f", elapsed))s")

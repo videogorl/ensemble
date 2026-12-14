@@ -376,11 +376,7 @@ public final class SyncCoordinator {
                 failures.append("An existing source sync owns this work.")
                 continue
             }
-            var lastSyncDate = await loadLastSyncDate(for: source)
-            if await sourceNeedsGenreMetadataRepair(source)
-                || lastSyncDate.map({ Date().timeIntervalSince($0) > 24 * 60 * 60 }) == true {
-                lastSyncDate = nil
-            }
+            let lastSyncDate = await incrementalSyncDate(for: source)
             var followUpSucceeded = true
             let libraryCommitted: (LibrarySyncResult) async -> Void = { [self] result in
                 publishCommittedLibraryChangesIfNeeded(result, source: source)
@@ -390,6 +386,7 @@ public final class SyncCoordinator {
             }
             let playlistsCommitted: (PlaylistSyncResult) async -> Void = { [self] result in
                 let serverKey = MediaSourceIdentity.serverSourceKey(for: source)
+                if result.hasMaterialChanges { libraryChanges?.send(.catalogChanged) }
                 let succeeded = await onRefreshPlaylistsCommitted?(serverKey, result.hasMaterialChanges) ?? true
                 followUpSucceeded = followUpSucceeded && succeeded
                 if succeeded && !result.isPartial && !result.rejectedAsStale { completedPlaylistServers.insert(serverKey) }
@@ -450,8 +447,8 @@ public final class SyncCoordinator {
     }
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
-    private var isCheckingHealth = false
-    private var enabledServerKeysSnapshot = Set<String>()
+    @ObservationIgnored private var startupHealthReadiness: Task<Void, Never>?
+    private var enabledServerRevisions: [String: UInt64] = [:]
     /// Timestamp of last sourceStatuses progress update per source — used to throttle
     /// snapshot updates during sync so SwiftUI doesn't re-render on every item.
     private var lastProgressUpdateTime: [MusicSourceIdentifier: CFAbsoluteTime] = [:]
@@ -562,7 +559,7 @@ public final class SyncCoordinator {
         applyNetworkState(networkMonitor.networkState)
         // Observe network state changes
         setupNetworkMonitoring()
-        enabledServerKeysSnapshot = enabledServerKeysForHealthChecks()
+        enabledServerRevisions = serverRevisionsForHealthChecks()
         setupSourceConfigurationMonitoring()
 
     }
@@ -827,6 +824,14 @@ public final class SyncCoordinator {
         ), let startedAt = [cursor.lastIncrementalSyncAt, cursor.lastFullSyncAt].compactMap({ $0 }).max()
         else { return finishedAt }
         return min(finishedAt, startedAt)
+    }
+
+    private func incrementalSyncDate(for source: MusicSourceIdentifier) async -> Date? {
+        guard let date = await loadLastSyncDate(for: source),
+            Date().timeIntervalSince(date) <= 24 * 3600,
+            !(await sourceNeedsGenreMetadataRepair(source))
+        else { return nil }
+        return date
     }
 
     /// Sync all enabled sources
@@ -1649,10 +1654,6 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Perform appropriate sync on app startup based on staleness
-    /// - If last full sync > 24 hours: full sync
-    /// - If last sync > 1 hour: incremental sync
-    /// - Otherwise: skip (data is fresh enough)
     public func performStartupSync() async {
         if hasPendingBackgroundRefresh {
             EnsembleLogger.info("Resuming background refresh handoff on launch")
@@ -1660,9 +1661,7 @@ public final class SyncCoordinator {
             lastStartupSyncCompletion = Date()
             return
         }
-        await invalidatePlexReconciliationCursors()
-        let registrations = configuredSourceProviderRegistrations
-        await performStartupSync(registrations: registrations)
+        await performStartupSync(registrations: configuredSourceProviderRegistrations)
     }
 
     private func invalidatePlexReconciliationCursors() async {
@@ -1764,24 +1763,9 @@ public final class SyncCoordinator {
         return serverHealthChecker.getServerFailureReason(accountId: identity.accountId, serverId: identity.serverId)?.userMessage
     }
 
-    /// Proactively refreshes Plex server connections across configured accounts.
-    /// Playback retry paths use this to recover from transient connection failures.
-    public func refreshConnection() async throws {
-        var refreshed = false
-        var lastError: Error?
-        for account in accountManager.plexAccounts {
-            for server in account.servers {
-                guard let client = accountManager.makeAPIClient(accountId: account.id, serverId: server.id) else { continue }
-                do {
-                    _ = try await client.refreshConnection()
-                    refreshed = true
-                } catch {
-                    if PlexErrorClassification.classify(error) == .cancelled { throw error }
-                    lastError = error
-                }
-            }
-        }
-        if !refreshed { throw lastError ?? PlexAPIError.noServerSelected }
+    public func refreshConnection(forServerKey serverKey: String) async throws {
+        let client = try accountManager.requireAPIClient(sourceKey: serverKey)
+        _ = try await client.refreshConnection()
     }
 
     /// Get the stream URL for a track, routing to the correct provider
@@ -2420,6 +2404,7 @@ public final class SyncCoordinator {
             var cached = 0
 
             for album in sourceAlbums {
+                guard !Task.isCancelled, syncProviders[sourceId.compositeKey] != nil else { return }
                 if await artworkDownloadManager.localArtworkExists(
                     for: album,
                     minimumPixelDimension: Self.fullSizeArtworkCacheDimension
@@ -2471,6 +2456,7 @@ public final class SyncCoordinator {
             var cached = 0
 
             for artist in sourceArtists {
+                guard !Task.isCancelled, syncProviders[sourceId.compositeKey] != nil else { return }
                 if await artworkDownloadManager.localArtworkExists(
                     for: artist,
                     minimumPixelDimension: Self.fullSizeArtworkCacheDimension
@@ -2525,6 +2511,7 @@ public final class SyncCoordinator {
             var cached = 0
 
             for playlist in playlists {
+                guard !Task.isCancelled, syncProviders[sourceId.compositeKey] != nil else { return }
                 let artworkSourceKey = playlist.sourceCompositeKey ?? sourceId.compositeKey
                 if await artworkDownloadManager.localArtworkExists(
                     for: playlist,
@@ -2829,11 +2816,10 @@ public final class SyncCoordinator {
     }
 
     private func refreshHealthForNewlyEnabledServers() {
-        let enabledServerKeys = enabledServerKeysForHealthChecks()
-        let newlyEnabledServerKeys = enabledServerKeys.subtracting(enabledServerKeysSnapshot)
-        enabledServerKeysSnapshot = enabledServerKeys
-
-        guard !newlyEnabledServerKeys.isEmpty else { return }
+        let revisions = serverRevisionsForHealthChecks()
+        let needsCheck = revisions.contains { enabledServerRevisions[$0.key] != $0.value }
+        enabledServerRevisions = revisions
+        guard needsCheck else { return }
         serverHealthChecker.prepopulateUnknownStates()
         scheduleHealthRefresh(reason: .accountInventoryRefresh, forceServerRefresh: true)
     }
@@ -2945,7 +2931,10 @@ public final class SyncCoordinator {
             request: request,
             now: nowProviderForTesting,
             shouldDeferForegroundHealthRefresh: shouldDeferForegroundHealthRefresh,
-            eligibleServerKeysProvider: { self.enabledServerKeysForHealthChecks() },
+            eligibleServerKeysProvider: {
+                self.enabledServerRevisions = self.serverRevisionsForHealthChecks()
+                return Set(self.enabledServerRevisions.keys)
+            },
             runRefresh: { [weak self] request, eligibleServerKeys, startedAt in
                 guard let self else { return }
 
@@ -2966,29 +2955,27 @@ public final class SyncCoordinator {
             },
             didComplete: { [weak self] completionTime in
                 guard let self else { return }
-                self.isCheckingHealth = self.refreshOrchestrator.hasScheduledHealthRefresh
                 self.lastHealthCheckCompletion = completionTime
             }
         )
 
-        if didSchedule {
-            isCheckingHealth = true
-        }
         EnsembleLogger.debug(
             "🌐 SyncCoordinator: Health refresh request reason=\(reason.description) force=\(forceServerRefresh) scheduled=\(didSchedule)"
         )
     }
 
-    private func enabledServerKeysForHealthChecks() -> Set<String> {
-        var keys = Set<String>()
-
-        for account in accountManager.plexAccounts {
-            for server in account.servers where server.libraries.contains(where: \.isEnabled) {
-                keys.insert("\(account.id):\(server.id)")
-            }
+    private func serverRevisionsForHealthChecks() -> [String: UInt64] {
+        var revisions: [String: UInt64] = [:]
+        for source in accountManager.sourceConfigurationSnapshot.enabledSources where source.type == .plex {
+            let key = "\(source.accountId):\(source.serverId)"
+            let revision = accountManager.sourceConfigurationRevision(forSourceKey: source.compositeKey)
+            revisions[key] = max(revisions[key] ?? 0, revision)
         }
+        return revisions
+    }
 
-        return keys
+    func enabledServerKeysForHealthChecks() -> Set<String> {
+        Set(serverRevisionsForHealthChecks().keys)
     }
 
     private func runHealthChecks(
@@ -3091,17 +3078,24 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Run early health checks at startup and update source connection states.
-    /// Routes through the same cooldown tracking as `scheduleHealthRefresh` so
-    /// the initial Unknown→Online network transition won't trigger a duplicate pass.
     public func performStartupHealthChecks() async {
-        let didRun = await runStartupHealthChecksIfNeeded(
-            reason: "early health checks",
-            completionMessage: "🏥 SyncCoordinator: Startup health checks complete"
-        )
-        if !didRun {
-            EnsembleLogger.debug("🏥 SyncCoordinator: Skipping early health checks — startup sync already handling them")
+        if let startupHealthReadiness {
+            await startupHealthReadiness.value
+            return
         }
+        let revisions = serverRevisionsForHealthChecks()
+        guard lastHealthCheckCompletion == nil, !revisions.isEmpty else { return }
+        let readiness = Task {
+            let finished = await SharedRestoration().ensure(timeout: .milliseconds(1500)) {
+                await self.runStartupHealthChecksIfNeeded(revisions: revisions)
+            }
+            if !finished {
+                updateSourceConnectionStates()
+                EnsembleLogger.debug("🏥 SyncCoordinator: Startup health budget elapsed, remaining checks continue")
+            }
+        }
+        startupHealthReadiness = readiness
+        await readiness.value
     }
 
     /// Update source statuses with current connection states from health checker
@@ -3393,44 +3387,36 @@ public final class SyncCoordinator {
         eventBroadcast.send(event)
     }
 
-    private func runStartupHealthChecksIfNeeded(
-        reason: String,
-        completionMessage: String
-    ) async -> Bool {
-        let eligibleServers = enabledServerKeysForHealthChecks()
-        guard !eligibleServers.isEmpty else { return false }
-        isCheckingHealth = true
+    private func runStartupHealthChecksIfNeeded(revisions: [String: UInt64]) async {
+        let eligibleServers = Set(revisions.keys)
 
-        let didRun = await refreshOrchestrator.runStartupHealthChecksIfNeeded(
+        await refreshOrchestrator.runStartupHealthChecksIfNeeded(
             now: nowProviderForTesting,
+            onStart: { self.enabledServerRevisions = revisions },
             runRefresh: { [weak self] in
                 guard let self else { return }
                 let healthCheckStart = self.nowProviderForTesting()
-                EnsembleLogger.debug("🏥 SyncCoordinator: Running \(reason) for \(eligibleServers.count) server(s)...")
+                EnsembleLogger.debug(
+                    "🏥 SyncCoordinator: Running startup health checks for \(eligibleServers.count) server(s)")
 
                 let preCheckStates = self.serverHealthChecker.serverStates
                 let summary = await self.runHealthChecks(
-                    forceServerRefresh: false,
+                    forceServerRefresh: true,
                     eligibleServerKeys: eligibleServers
                 )
                 await self.completeHealthRefresh(
                     preCheckStates: preCheckStates,
-                    reasonDescription: reason,
+                    reasonDescription: "startup",
                     summary: summary,
                     startedAt: healthCheckStart,
-                    completionMessage: completionMessage
+                    completionMessage: "🏥 SyncCoordinator: Startup health checks complete"
                 )
             },
             didComplete: { [weak self] completionTime in
                 guard let self else { return }
-                self.isCheckingHealth = self.refreshOrchestrator.hasScheduledHealthRefresh
                 self.lastHealthCheckCompletion = completionTime
             }
         )
-        if !didRun {
-            isCheckingHealth = false
-        }
-        return didRun
     }
 
     private func completeHealthRefresh(
@@ -3510,7 +3496,7 @@ private extension SyncCoordinator {
         }
     }
 
-    func syncAllIncremental(registrations: [ConfiguredSourceProvider]) async {
+    func syncAllIncremental(registrations: [ConfiguredSourceProvider], startup: Bool = false) async {
         guard !isSyncing else {
             EnsembleLogger.debug("⏳ syncAllIncremental: Already syncing, skipping")
             return
@@ -3519,14 +3505,15 @@ private extension SyncCoordinator {
         defer { isSyncing = false }
         EnsembleLogger.debug("🔄 syncAllIncremental: Starting...")
 
+        var warmup: [(ConfiguredSourceProvider, Bool)] = []
         var syncedServerKeys = Set<String>()
         for registration in registrations {
             let provider = registration.provider
             let source = provider.sourceIdentifier
             let shouldSyncPlaylists = syncedServerKeys.insert(MediaSourceIdentity.serverSourceKey(for: source)).inserted
-            guard let lastSyncDate = await loadLastSyncDate(for: source) else {
-                EnsembleLogger.debug("⚠️ No previous sync found for \(source.compositeKey), performing full sync")
-                _ = await runSourceSyncSingleFlight(source: source) {
+            let lastSync = startup ? await incrementalSyncDate(for: source) : await loadLastSyncDate(for: source)
+            guard let lastSyncDate = lastSync else {
+                let outcome = await runSourceSyncSingleFlight(source: source) {
                     await self.syncFullSource(
                         registration,
                         source: source,
@@ -3538,6 +3525,7 @@ private extension SyncCoordinator {
                         cacheArtworkAfterLibrarySync: false
                     )
                 }
+                if startup, outcome == .success { warmup.append((registration, shouldSyncPlaylists)) }
                 continue
             }
 
@@ -3550,6 +3538,19 @@ private extension SyncCoordinator {
                     logTimings: false,
                     cacheArtworkAfterSync: false
                 )
+            }
+        }
+        guard !warmup.isEmpty, !Task.isCancelled else { return }
+        Task(priority: .utility) {
+            for (registration, includePlaylists) in warmup {
+                let provider = registration.provider
+                let source = provider.sourceIdentifier
+                guard let work = beginSourcePersistenceWork(for: registration) else { continue }
+                defer { finishSourcePersistenceWork(work.lease) }
+                await cacheArtworkForSource(sourceId: source, provider: provider)
+                if includePlaylists, isSourcePersistenceWorkCurrent(work, for: source) {
+                    await cachePlaylistArtwork(sourceId: source, provider: provider)
+                }
             }
         }
     }
@@ -3595,80 +3596,51 @@ private extension SyncCoordinator {
             return
         }
 
-        await waitForStartupHealthChecksIfNeeded()
+        await performStartupHealthChecks()
+        guard !Task.isCancelled, !isOffline, !isSyncing else { return }
 
-        let ranStartupHealthChecks = await runStartupHealthChecksIfNeeded(
-            reason: "startup sync",
-            completionMessage: "🏥 Startup health checks complete"
-        )
-        if !enabledServerKeysForHealthChecks().isEmpty && !ranStartupHealthChecks {
-            EnsembleLogger.debug("🏥 Skipping startup sync health checks — already handled by the early startup path")
-            updateSourceConnectionStates()
-        }
-
-        var needsFullSync = false
-        for registration in registrations {
-            let provider = registration.provider
-            let source = provider.sourceIdentifier
-
-            if await sourceNeedsGenreMetadataRepair(source) {
-                EnsembleLogger.info("🧩 Source \(source.compositeKey) has sparse restored genre metadata - forcing full sync repair")
-                needsFullSync = true
-                break
-            }
-
-            if let lastSyncDate = await loadLastSyncDate(for: source) {
-                let hoursSinceSync = Date().timeIntervalSince(lastSyncDate) / 3600
-                if hoursSinceSync > 24 {
-                    EnsembleLogger.debug("⏰ Source \(source.compositeKey) last synced \(Int(hoursSinceSync)) hours ago - needs full sync")
-                    needsFullSync = true
-                    break
-                }
-            } else {
-                EnsembleLogger.debug("⏰ Source \(source.compositeKey) has never been synced - needs full sync")
-                needsFullSync = true
-                break
-            }
-        }
-
-        if needsFullSync {
-            EnsembleLogger.debug("🔄 Starting full sync on startup...")
-            await syncAll(registrations: registrations)
-        } else {
-            EnsembleLogger.debug("🔄 Starting incremental sync on startup...")
-            await syncAllIncremental(registrations: registrations)
-        }
-
+        var pending = await syncReadyStartupSources(registrations, initial: true)
         lastStartupSyncCompletion = Date()
+
+        guard !pending.isEmpty, !Task.isCancelled else { return }
+        let changes = combineLatest(serverHealthChecker.snapshots(), snapshots())
+        Task { [weak self] in
+            for await _ in changes {
+                guard let self else { return }
+                pending.formIntersection(self.syncProviderRevisions.keys)
+                guard !pending.isEmpty else { return }
+                guard !self.isOffline, !self.isSyncing else { continue }
+                let current = self.configuredSourceProviderRegistrations.filter {
+                    pending.contains($0.provider.sourceIdentifier.compositeKey)
+                }
+                pending = await self.syncReadyStartupSources(current, initial: false)
+                if pending.isEmpty { return }
+            }
+        }
     }
 
-    private func waitForStartupHealthChecksIfNeeded() async {
-        guard lastHealthCheckCompletion == nil,
-              isCheckingHealth else {
-            return
+    private func syncReadyStartupSources(
+        _ registrations: [ConfiguredSourceProvider],
+        initial: Bool
+    ) async -> Set<String> {
+        var ready: [ConfiguredSourceProvider] = []
+        var pending = Set<String>()
+        for registration in registrations {
+            let source = registration.provider.sourceIdentifier
+            if source.type == .plex {
+                let state = serverHealthChecker.getServerState(accountId: source.accountId, serverId: source.serverId)
+                let canTryUnchecked = initial && state == .unknown && !refreshOrchestrator.hasScheduledHealthRefresh
+                if !state.isAvailable && !canTryUnchecked {
+                    pending.insert(source.compositeKey)
+                    continue
+                }
+            }
+            ready.append(registration)
         }
-
-        let startupHealthCheckPollNanoseconds: UInt64 = 100_000_000
-        let startupHealthCheckWaitTimeout: TimeInterval = 12.0
-        let waitStart = Date()
-        EnsembleLogger.debug("🏥 SyncCoordinator: Waiting for in-flight startup health checks before sync")
-
-        while lastHealthCheckCompletion == nil,
-              isCheckingHealth,
-              Date().timeIntervalSince(waitStart) < startupHealthCheckWaitTimeout {
-            try? await Task.sleep(nanoseconds: startupHealthCheckPollNanoseconds)
+        if !ready.isEmpty {
+            await syncAllIncremental(registrations: ready, startup: true)
         }
-
-        if let completion = lastHealthCheckCompletion {
-            let elapsed = completion.timeIntervalSince(waitStart)
-            EnsembleLogger.debug(
-                "🏥 SyncCoordinator: Startup sync unblocked after health checks in \(String(format: "%.2f", max(elapsed, 0)))s"
-            )
-        } else if isCheckingHealth {
-            EnsembleLogger.debug(
-                "🏥 SyncCoordinator: Timed out waiting for startup health checks after \(String(format: "%.2f", startupHealthCheckWaitTimeout))s"
-            )
-        }
+        return pending
     }
 
     private func syncSingleSource(
@@ -3796,7 +3768,8 @@ private extension SyncCoordinator {
                 sourceWork: sourceWork,
                 currentConnectionState: currentConnectionState,
                 libraryResult: libraryResult,
-                playlistResult: playlistResult
+                playlistResult: playlistResult,
+                publishCatalogChange: libraryCommitted == nil && playlistsCommitted == nil
             )
         } catch {
             return failSourceSync(
@@ -3815,7 +3788,8 @@ private extension SyncCoordinator {
         sourceWork: (revision: SourceProviderRevision, lease: SourcePersistenceLease),
         currentConnectionState: ServerConnectionState,
         libraryResult: LibrarySyncResult?,
-        playlistResult: PlaylistSyncResult?
+        playlistResult: PlaylistSyncResult?,
+        publishCatalogChange: Bool
     ) async -> MusicSourceSyncOutcome {
         guard !Task.isCancelled else { return .failure(message: "Sync was cancelled.") }
         let syncedAt = Date()
@@ -3835,7 +3809,8 @@ private extension SyncCoordinator {
         if source == .appleMusic { accountManager.markAppleMusicInitialSyncCompleted() }
         sourceStatuses[source] = MusicSourceStatus(syncStatus: .lastSynced(syncedAt), connectionState: resolvedConnectionState)
         publishContentChangeIfNeeded(for: source, libraryResult: libraryResult, playlistResult: playlistResult, syncedAt: syncedAt)
-        if libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true {
+        if publishCatalogChange, libraryResult?.hasMaterialChanges == true || playlistResult?.hasMaterialChanges == true
+        {
             libraryChanges?.send(.catalogChanged)
         }
         // A rejected (stale) library apply wrote nothing, so there is nothing for plays to follow.
@@ -3996,7 +3971,8 @@ private extension SyncCoordinator {
                 sourceWork: sourceWork,
                 currentConnectionState: currentConnectionState,
                 libraryResult: libraryResult,
-                playlistResult: playlistResult
+                playlistResult: playlistResult,
+                publishCatalogChange: libraryCommitted == nil && playlistsCommitted == nil
             )
         } catch {
             return failSourceSync(

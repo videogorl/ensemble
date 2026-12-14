@@ -3,8 +3,8 @@ import MetalKit
 import SwiftUI
 
 /// Whether Now Playing shows the visualizer instead of its artwork backdrop.
+@MainActor
 enum NowPlayingVisualizer {
-    @MainActor
     static func isShowing(settings: SettingsManager, track: Track?) -> Bool {
         settings.visualizerEnabled && supports(track: track)
     }

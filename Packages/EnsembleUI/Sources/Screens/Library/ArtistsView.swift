@@ -157,21 +157,6 @@ public struct ArtistsView: View {
         .accessibilityIdentifier("browse.artists")
     }
 
-    private func artistScroll<Group: View>(
-        @ViewBuilder group: @escaping ([DisplayArtist]) -> Group
-    ) -> some View {
-        LibraryIndexedScroll(
-            sections: artistSnapshot.sections,
-            items: artistSnapshot.displayArtists,
-            singular: "artist",
-            plural: "artists",
-            isSectioned: libraryVM.artistSortOption == .name,
-            showsIndex: presentationMode == .compactRoot && libraryVM.artistSortOption == .name,
-            chipBar: AnyView(artistGenreChipBar),
-            group: group
-        )
-    }
-
     private func artistSelectionRow(_ displayArtist: DisplayArtist) -> some View {
         DisplayArtistRow(displayArtist: displayArtist) {
             setSelectedArtist(displayArtist)
@@ -188,8 +173,26 @@ public struct ArtistsView: View {
     }
 
     private var artistListView: some View {
-        artistScroll { artists in
-            DisplayArtistGrid(artists: artists, nowPlayingVM: nowPlayingVM)
+        let isSectioned = libraryVM.artistSortOption == .name
+        return LibraryIndexedScroll(
+            letters: isSectioned ? artistSnapshot.sections.map(\.letter) : [],
+            count: artistSnapshot.displayArtists.count,
+            singular: "artist",
+            plural: "artists",
+            chipBar: artistGenreChipBar,
+            decoration: { _, _ in EmptyModifier() }
+        ) {
+            if isSectioned {
+                ForEach(artistSnapshot.sections) { section in
+                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                        EnsembleBrowseSectionHeader(section.letter)
+                        DisplayArtistGrid(artists: section.artists, nowPlayingVM: nowPlayingVM)
+                    }
+                    .id(section.letter)
+                }
+            } else {
+                DisplayArtistGrid(artists: artistSnapshot.displayArtists, nowPlayingVM: nowPlayingVM)
+            }
         }
     }
 
