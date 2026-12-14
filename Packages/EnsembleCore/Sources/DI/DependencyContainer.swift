@@ -1038,11 +1038,17 @@ public final class DependencyContainer: @unchecked Sendable {
             guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return nil }
             return cloudPlaylistService.account(generation: generation)
         }
-        offlineDownloadService?.filterVisibleFavoriteTracks = { [visibleCatalogPool] tracks in
-            visibleCatalogPool.filterTracks(tracks)
+        offlineDownloadService?.filterVisibleFavoriteTracks = { [accountManager, hiddenMediaStore] tracks in
+            let source = accountManager.sourceConfigurationSnapshot
+            let activeSourceFilter = source.hasAnySources || !source.isAuthoritative ? source : nil
+            return LibraryVisibilityFiltering.visibleTracks(
+                tracks,
+                hiddenSourceCompositeKeys: [],
+                sourceConfiguration: activeSourceFilter,
+                hiddenMedia: hiddenMediaStore.snapshot
+            )
         }
         offlineDownloadService?.observeFavoritesVisibility(
-            visibilityStore: libraryVisibilityStore,
             hiddenMediaStore: hiddenMediaStore,
             accountManager: accountManager
         )

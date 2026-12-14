@@ -393,12 +393,14 @@ public struct DownloadTargetDetailView: View {
                     nowPlayingVM: nowPlayingVM,
                     exactSource: true
                 )
+                .hiddenPlaybackScope(nowPlayingVM, isEnabled: true)
             case .artist:
                 ArtistDetailLoader(
                     request: .reference(id: ratingKey, name: nil, sourceKey: viewModel.summary.sourceCompositeKey),
                     nowPlayingVM: nowPlayingVM,
                     exactSource: true
                 )
+                .hiddenPlaybackScope(nowPlayingVM, isEnabled: true)
             case .playlist:
                 PlaylistDetailLoader(
                     playlistId: ratingKey,

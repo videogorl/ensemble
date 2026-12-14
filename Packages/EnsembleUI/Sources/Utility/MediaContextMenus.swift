@@ -933,6 +933,7 @@ struct PlaylistActionsContextMenu: View {
     var onDelete: ((Playlist) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1120,8 +1121,12 @@ struct PlaylistActionsContextMenu: View {
         perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void
     ) {
         Task {
-            let (tracks, origins) = (try? await DisplayPlaylist.single(playlist)
+            let (rawTracks, origins) =
+                (try? await DisplayPlaylist.single(playlist)
                 .resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
+            let tracks = await MainActor.run {
+                includesHidden ? rawTracks : deps.visibleCatalogPool.filterPlaylistTracks(rawTracks)
+            }
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(
@@ -1154,6 +1159,7 @@ struct MergedPlaylistActionsContextMenu: View {
     var onDelete: ((Playlist) -> Void)? = nil
     var onUnpinAll: (() -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1316,9 +1322,13 @@ struct MergedPlaylistActionsContextMenu: View {
 
     private func withMergedTracks(perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {
         Task {
-            let (tracks, origins) = (try? await displayPlaylist.resolvedTracksWithOrigins(
+            let (rawTracks, origins) =
+                (try? await displayPlaylist.resolvedTracksWithOrigins(
                 using: deps.playlistRepository
             )) ?? ([], PlaylistQueueOrigins())
+            let tracks = await MainActor.run {
+                includesHidden ? rawTracks : deps.visibleCatalogPool.filterPlaylistTracks(rawTracks)
+            }
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(

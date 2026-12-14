@@ -786,14 +786,9 @@ public final class OfflineDownloadService {
     }
 
     func observeFavoritesVisibility(
-        visibilityStore: LibraryVisibilityStore,
         hiddenMediaStore: HiddenMediaStore,
         accountManager: AccountManager
     ) {
-        subscriptions.append(
-            visibilityStore.snapshots().dropFirst().observe(self) { service, _ in
-                service.scheduleFavoritesReconcile()
-            })
         subscriptions.append(
             hiddenMediaStore.snapshots().dropFirst().observe(self) { service, _ in
                 service.scheduleFavoritesReconcile()
