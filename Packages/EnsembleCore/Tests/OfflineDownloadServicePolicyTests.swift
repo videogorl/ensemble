@@ -792,7 +792,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         let source = "plex:test"
         let reference = OfflineTrackReference(trackRatingKey: id, trackSourceCompositeKey: source)
         let artwork = ArtworkDownloadManager.artworkDirectory.appendingPathComponent(
-            ArtworkDownloadManager.cacheFilename(ratingKey: id, type: .album, sourceCompositeKey: source)
+            ArtworkDownloadManager.cacheFilename(ratingKey: id, type: .track, sourceCompositeKey: source)
         )
         let lyrics = URL.applicationSupportDirectory.appendingPathComponent("Ensemble/LyricsCache")
             .appendingPathComponent(lyricsCacheFilenamePrefix(for: reference) + "artifact-state.json")
@@ -812,7 +812,7 @@ final class OfflineDownloadServicePolicyTests: XCTestCase {
         )
         let stamp = try DownloadFileStamp(at: audio)
         await cache.recordAudio(name, stamp: stamp, duration: 30_000)
-        await cache.recordArtifacts(identity, for: name, stamp: stamp, artworkKeys: [id])
+        await cache.recordArtifacts(identity, for: name, stamp: stamp)
         await cache.save()
         for file in [lyrics, artwork] {
             let restored = DownloadVerificationCache(url: store)

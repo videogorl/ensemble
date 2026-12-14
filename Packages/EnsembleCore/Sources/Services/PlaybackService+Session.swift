@@ -1210,8 +1210,8 @@ extension PlaybackService {
     private func resolveOfflinePlayableTrack(_ track: Track, snapshot: TrackAvailabilityResolver.QueueSnapshot) async
         -> Track?
     {
-        if let match = snapshot.artifacts.match(track, quality: snapshot.quality) {
-            return track.withLocalFilePath(artifactCache.directory.appendingPathComponent(match.fileName).path)
+        if let url = snapshot.artifacts.validatedURL(for: track, quality: snapshot.quality, in: artifactCache) {
+            return track.withLocalFilePath(url.path)
         }
 
         guard let sourceCompositeKey = track.sourceCompositeKey,

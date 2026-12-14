@@ -420,9 +420,24 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
                 }
                 return match
             }
-            guard identity.kind == .track, let path = candidate.path,
-                let albumID = Self.extractRatingKey(from: path), albumID != identity.ratingKey
-            else { return nil }
+            guard identity.kind == .track, let source = key.sourceCompositeKey else { return nil }
+            let path = identity.sourcePath
+            let legacy = ArtworkIdentity(
+                ratingKey: key.ratingKey, type: .album, sourcePath: path, dateModifiedSeconds: nil,
+                requestedPixelDimension: dimension, sourceCompositeKey: source
+            )
+            if let match = await artworkDownloadManager.localArtwork(for: legacy, allowStale: false) {
+                let metadata = match.url.deletingPathExtension().appendingPathExtension("identity.json")
+                if let data = try? Data(contentsOf: metadata),
+                    let stored = try? JSONDecoder().decode(ArtworkIdentity.self, from: data),
+                    stored.ratingKey == key.ratingKey, stored.type == .album,
+                    stored.matches(sourceCompositeKey: source),
+                    stored.matches(sourcePath: path, dateModifiedSeconds: nil)
+                {
+                    return match
+                }
+            }
+            guard let albumID = Self.extractRatingKey(from: path), albumID != identity.ratingKey else { return nil }
             let album = ArtworkIdentity(
                 ratingKey: albumID, type: .album, sourcePath: path, dateModifiedSeconds: nil,
                 requestedPixelDimension: dimension, sourceCompositeKey: key.sourceCompositeKey
@@ -451,6 +466,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             var imageRequest = ArtworkImageRequest.resized(
                 url: url,
                 size: request.tier.decodeDimension(forLocalMinimum: localMinimum),
+                revision: request.stableIdentityKey,
                 contentMode: isTransient ? .aspectFit : .aspectFill,
                 priority: request.priority.nukePriority
             )

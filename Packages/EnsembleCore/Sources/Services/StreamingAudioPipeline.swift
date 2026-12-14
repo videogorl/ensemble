@@ -254,6 +254,7 @@ final class StreamingAudioPipeline: NSObject {
     private var resumeValidator: (etag: String, totalBytes: Int64)?
     /// The offset the current task was asked to resume from; nil for the original request.
     private var resumeOffset: Int64?
+    private let recoveryQueue = DispatchQueue(label: "com.ensemble.streamRecovery", qos: .utility)
     private var resumeWorkItem: DispatchWorkItem?
     private var recoveryStartedAt: TimeInterval?
     private var resumeAttempts = 0
@@ -445,7 +446,6 @@ final class StreamingAudioPipeline: NSObject {
 
     func cancel() {
         fail(URLError(.cancelled))
-        session?.invalidateAndCancel()
     }
 
     @discardableResult
@@ -471,26 +471,28 @@ final class StreamingAudioPipeline: NSObject {
     func render(
         into audioBufferList: UnsafeMutablePointer<AudioBufferList>,
         frameCount: AVAudioFrameCount
-    ) -> Int {
-        stateLock.lock()
-        let pcmBuffer = self.pcmBuffer
-        let hasDrainedFailure = drainedFailure != nil
-        let isComplete = completed
-        stateLock.unlock()
-        guard let pcmBuffer else { return 0 }
-        let read = pcmBuffer.read(into: audioBufferList, frameCount: frameCount,
-                                  resumeFrames: Int(pcmBuffer.format.sampleRate), isComplete: isComplete)
-        if hasDrainedFailure, read < Int(frameCount) {
-            // Reported once: the real-time render thread must not keep posting work.
-            stateLock.lock()
-            let failure = drainedFailure
+    ) -> StreamingPCMBuffer.RenderResult {
+        guard stateLock.try() else {
+            StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
+            return .contended
+        }
+        guard let pcmBuffer else {
+            stateLock.unlock()
+            StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
+            return .frames(0)
+        }
+        let result = pcmBuffer.read(
+            into: audioBufferList, frameCount: frameCount,
+            resumeFrames: Int(pcmBuffer.format.sampleRate), isComplete: completed || drainedFailure != nil
+        )
+        if result == .drained, let failure = drainedFailure {
             drainedFailure = nil
             stateLock.unlock()
-            if let failure {
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.fail(failure) }
-            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.fail(failure) }
+            return .frames(0)
         }
-        return read
+        stateLock.unlock()
+        return result
     }
 
     private func wire(_ decoder: StreamingAudioDecoder) {
@@ -651,7 +653,7 @@ final class StreamingAudioPipeline: NSObject {
             downloadTimeoutWorkItem = nil
             stateLock.unlock()
             timeout?.cancel()
-            session?.finishTasksAndInvalidate()
+            recoveryQueue.async { [session] in session?.finishTasksAndInvalidate() }
             EnsembleLogger.info("[StreamingPipeline] originalFlagged trackId=\(configuration.trackID ?? "unknown") \(error.localizedDescription)")
             onDamageFound?(error)
             for waiter in waiters { waiter.resume(throwing: error) }
@@ -693,7 +695,7 @@ final class StreamingAudioPipeline: NSObject {
         stateLock.unlock()
         growingFile?.finish()
         timeout?.cancel()
-        session?.finishTasksAndInvalidate()
+        recoveryQueue.async { [session] in session?.finishTasksAndInvalidate() }
         EnsembleLogger.debug("[StreamingPipeline] downloadComplete trackId=\(configuration.trackID ?? "unknown") bytes=\(receivedByteCount)")
         onDownloadComplete?(configuration.cacheURL)
         for waiter in waiters {
@@ -808,7 +810,7 @@ final class StreamingAudioPipeline: NSObject {
         pcmBuffer?.wakeWaiters()
         growingFile?.finish(error: error)
         task?.cancel()
-        session?.invalidateAndCancel()
+        recoveryQueue.async { [session] in session?.invalidateAndCancel() }
         PlaybackArtifactCache.removePartial(at: configuration.cacheURL)
         for waiter in waiters {
             waiter.resume(throwing: error)
@@ -863,7 +865,9 @@ final class StreamingAudioPipeline: NSObject {
     /// must not be hit in a tight loop. Called with the lock held; releases it.
     private func scheduleResumeAndUnlock(now: TimeInterval) {
         let delay = max(0, configuration.resumeRetryInterval - (now - (lastResumeRequestAt ?? -.infinity)))
-        let work = DispatchWorkItem { [weak self] in self?.beginResume() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.recoveryQueue.async { [weak self] in self?.beginResume() }
+        }
         resumeWorkItem?.cancel()
         resumeWorkItem = work
         stateLock.unlock()
@@ -884,14 +888,24 @@ final class StreamingAudioPipeline: NSObject {
         recoveryStartedAt = recoveryStartedAt ?? now
         lastResumeRequestAt = now
         resumeAttempts += 1
+        let attempt = resumeAttempts
+        let sinceDrop = now - (recoveryStartedAt ?? now)
+        stateLock.unlock()
+
         var request = configuration.request
         request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let resumeTask = session.dataTask(with: request)
+        stateLock.lock()
+        guard task == nil, !cancelled, downloadResult == nil, deferredError == nil,
+            resumeWorkItem == nil, receivedByteCount == offset
+        else {
+            stateLock.unlock()
+            resumeTask.cancel()
+            return
+        }
         task = resumeTask
         resumeOffset = offset
-        let attempt = resumeAttempts
-        let sinceDrop = now - (recoveryStartedAt ?? now)
         stateLock.unlock()
         resumeTask.resume()
         EnsembleLogger.info("[StreamingPipeline] resumeRequested trackId=\(configuration.trackID ?? "unknown") offset=\(offset) attempt=\(attempt) sinceDrop=\(String(format: "%.2fs", sinceDrop))")
@@ -951,7 +965,7 @@ final class StreamingAudioPipeline: NSObject {
         stateLock.unlock()
         resumeWork?.cancel()
         oldTask?.cancel()
-        session?.invalidateAndCancel()
+        recoveryQueue.async { [session] in session?.invalidateAndCancel() }
         growingFile?.finish(error: error, drainingFirst: true)
         EnsembleLogger.info("[StreamingPipeline] downloadAbandoned trackId=\(configuration.trackID ?? "unknown") error=\((error as NSError).domain):\((error as NSError).code) reason=reloadAfterBuffer")
     }

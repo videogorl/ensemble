@@ -35,17 +35,10 @@ final class ArtworkThumbnailCache: Sendable {
         try Task.checkCancellation()
         let generation = state.withLock { $0.generation }
         let size = ArtworkRequest.Tier.thumbnail.rawValue
-        var source = ArtworkImageRequest.resized(url: url, size: size, priority: priority)
-        guard url.isFileURL,
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-            let modified = attributes[.modificationDate] as? Date,
-            let inode = attributes[.systemFileNumber] as? NSNumber
-        else {
+        let source = ArtworkImageRequest.resized(url: url, size: size, revision: revision, priority: priority)
+        guard let key = source.userInfo[.imageIdKey] as? String else {
             return try await ArtworkImageRequest.image(for: source, pipeline: pipeline)
         }
-        let key =
-            "v1|\(url.absoluteString)|\(inode)|\(modified.timeIntervalSinceReferenceDate.bitPattern)|\(revision)|\(size)"
-        source.userInfo[.imageIdKey] = key
         if let cached = pipeline.cache[source] { return cached.image }
         if let image = await decode(key, queue: pipeline.configuration.imageDecodingQueue) {
             try Task.checkCancellation()

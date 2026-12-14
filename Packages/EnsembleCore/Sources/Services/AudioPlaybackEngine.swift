@@ -1303,14 +1303,13 @@ public final class AudioPlaybackEngine {
         var didLogFirstAudibleRender = false
         loadedStreamingRender = { [weak self, weak pipeline] silent, _, frameCount, audioBufferList in
             guard let pipeline else {
-                for buffer in UnsafeMutableAudioBufferListPointer(audioBufferList) {
-                    if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
-                }
+                StreamingPCMBuffer.silence(audioBufferList, frameCount: frameCount)
                 silent.pointee = true
                 return noErr
             }
-            let read = pipeline.render(into: audioBufferList, frameCount: frameCount)
-            if read > 0, !didLogFirstAudibleRender {
+            let result = pipeline.render(into: audioBufferList, frameCount: frameCount)
+            silent.pointee = ObjCBool(result.frameCount == 0)
+            if result.frameCount > 0, !didLogFirstAudibleRender {
                 didLogFirstAudibleRender = true
                 DispatchQueue.main.async { [weak self, weak pipeline] in
                     guard let self, let pipeline, self.streamingPipeline === pipeline else { return }
@@ -1318,8 +1317,7 @@ public final class AudioPlaybackEngine {
                     self.onFirstAudibleRender?(trackId, playbackGeneration)
                 }
             }
-            let isComplete = pipeline.isComplete
-            if read == 0, isComplete {
+            if result == .drained {
                 DispatchQueue.main.async { [weak self, weak pipeline] in
                     guard let self, let pipeline, self.streamingPipeline === pipeline else { return }
                     self.handleStreamingComplete(generation: completionGeneration, earlyEnd: pipeline.earlyEndError)
@@ -1464,9 +1462,7 @@ public final class AudioPlaybackEngine {
                 render?(silent, time, frames, buffers)
             }
             guard let result = status ?? nil else {
-                for buffer in UnsafeMutableAudioBufferListPointer(buffers) {
-                    if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
-                }
+                StreamingPCMBuffer.silence(buffers, frameCount: frames)
                 silent.pointee = true
                 return noErr
             }

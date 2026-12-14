@@ -92,11 +92,17 @@ final class PlaybackArtifactCache: @unchecked Sendable {
             return transcode
         }
 
-        func match(_ track: Track, quality: StreamingQuality) -> PlaybackArtifactManifest? {
+        func validatedURL(for track: Track, quality: StreamingQuality, in cache: PlaybackArtifactCache) -> URL? {
             guard !entries.isEmpty else { return nil }
-            return match(
-                track.playbackIdentity, PlaybackArtifactKey.sourceFingerprint(for: track),
-                quality.rawValue, quality == .original)
+            let identity = track.playbackIdentity
+            let fingerprint = PlaybackArtifactKey.sourceFingerprint(for: track)
+            let direct = quality == .original
+            guard match(identity, fingerprint, quality.rawValue, direct) != nil else { return nil }
+            return PlaybackArtifactCache.fileLock.withLock {
+                guard let current = cache.validatedMatchLocked(identity, fingerprint, quality.rawValue, direct)
+                else { return nil }
+                return cache.directory.appendingPathComponent(current.fileName)
+            }
         }
     }
 

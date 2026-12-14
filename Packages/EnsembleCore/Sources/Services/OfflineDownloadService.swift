@@ -70,6 +70,25 @@ actor DownloadVerificationCache {
         let trackThumb: String?
         let album: String?
         let albumThumb: String?
+
+        var artwork: [ArtworkIdentity] {
+            var candidates: [ArtworkIdentity] = []
+            if let trackThumb, !trackThumb.isEmpty, trackThumb != albumThumb || album?.isEmpty != false {
+                candidates.append(
+                    ArtworkIdentity(
+                        ratingKey: track, type: .track, sourcePath: trackThumb, dateModified: modified,
+                        requestedPixelDimension: ArtworkSize.detail.rawValue, sourceCompositeKey: source
+                    ))
+            }
+            if let album, !album.isEmpty, let albumThumb, !albumThumb.isEmpty {
+                candidates.append(
+                    ArtworkIdentity(
+                        ratingKey: album, type: .album, sourcePath: albumThumb, dateModified: nil,
+                        requestedPixelDimension: ArtworkSize.detail.rawValue, sourceCompositeKey: source
+                    ))
+            }
+            return candidates
+        }
     }
 
     struct Snapshot: Sendable {
@@ -82,7 +101,7 @@ actor DownloadVerificationCache {
         let stamp: DownloadFileStamp
         let duration: Int64
         var artifacts: Artifacts?
-        var artwork: [String] = []
+        var verifiedArtworkFiles: [String]?
         var lyrics: String?
     }
 
@@ -127,14 +146,14 @@ actor DownloadVerificationCache {
             }
             guard let state = entry.lyrics else { continue }
             if !FileManager.default.fileExists(atPath: lyrics.appendingPathComponent(state).path)
-                || !entry.artwork.allSatisfy({ key in
+                || entry.verifiedArtworkFiles?.allSatisfy({ key in
                     if checked.contains(key) { return true }
                     guard FileManager.default.fileExists(atPath: artwork.appendingPathComponent(key).path) else {
                         return false
                     }
                     checked.insert(key)
                     return true
-                })
+                }) != true
             {
                 recordAudio(name, stamp: entry.stamp, duration: entry.duration)
                 lastPass = nil
@@ -161,14 +180,15 @@ actor DownloadVerificationCache {
         return stamp
     }
 
-    func recordArtifacts(_ artifacts: Artifacts, for name: String, stamp: DownloadFileStamp, artworkKeys: [String]) {
+    func recordArtifacts(_ artifacts: Artifacts, for name: String, stamp: DownloadFileStamp) {
         guard store.entries[name]?.stamp == stamp else { return }
         let state = "\(artifacts.track):\(artifacts.source):artifact-state"
             .replacingOccurrences(of: "[^a-zA-Z0-9_-]", with: "_", options: .regularExpression)
         store.entries[name]?.artifacts = artifacts
         store.entries[name]?.lyrics = state + ".json"
-        store.entries[name]?.artwork = artworkKeys.map {
-            ArtworkDownloadManager.cacheFilename(ratingKey: $0, type: .album, sourceCompositeKey: artifacts.source)
+        store.entries[name]?.verifiedArtworkFiles = artifacts.artwork.map {
+            ArtworkDownloadManager.cacheFilename(
+                ratingKey: $0.ratingKey, type: $0.type, sourceCompositeKey: artifacts.source)
         }
         dirty = true
     }
@@ -1640,7 +1660,11 @@ public final class OfflineDownloadService {
             }
 
             let artworkStartedAt = ProcessInfo.processInfo.systemUptime
-            let artworkMetrics = await self.cacheArtworkForDownloadedTrack(ctx: ctx)
+            let identity = DownloadVerificationCache.Artifacts(
+                source: ctx.sourceCompositeKey, track: ctx.trackRatingKey, modified: ctx.domainTrack.dateModified,
+                trackThumb: ctx.trackThumbPath, album: ctx.albumRatingKey, albumThumb: ctx.albumThumbPath
+            )
+            let artworkMetrics = await self.cacheArtworkForDownloadedTrack(identity)
             metrics.artworkElapsed = ProcessInfo.processInfo.systemUptime - artworkStartedAt
             metrics.artworkChecks = artworkMetrics.checks
             metrics.artworkHits = artworkMetrics.hits
@@ -1657,13 +1681,7 @@ public final class OfflineDownloadService {
             if let stamp, artworkMetrics.checks == artworkMetrics.hits, artworkMetrics.checkedSource,
                 lyricsMetrics.stateHits == 1
             {
-                let identity = DownloadVerificationCache.Artifacts(
-                    source: ctx.sourceCompositeKey, track: ctx.trackRatingKey, modified: ctx.domainTrack.dateModified,
-                    trackThumb: ctx.trackThumbPath, album: ctx.albumRatingKey, albumThumb: ctx.albumThumbPath
-                )
-                await self.verificationCache.recordArtifacts(
-                    identity, for: filename, stamp: stamp, artworkKeys: artworkMetrics.keys
-                )
+                await self.verificationCache.recordArtifacts(identity, for: filename, stamp: stamp)
             }
             return metrics
         }
@@ -1675,72 +1693,47 @@ public final class OfflineDownloadService {
     }
 
     /// Best-effort artwork repair for completed downloads so offline surfaces retain artwork.
-    private func cacheArtworkForDownloadedTrack(ctx: DownloadTransferContext) async -> DownloadArtworkReconciliationMetrics {
+    private func cacheArtworkForDownloadedTrack(
+        _ artifacts: DownloadVerificationCache.Artifacts
+    ) async -> DownloadArtworkReconciliationMetrics {
         var metrics = DownloadArtworkReconciliationMetrics()
-        guard let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(
-            sourceKey: ctx.sourceCompositeKey
-        ) else {
+        guard
+            let persistenceWork = syncCoordinator.beginCurrentSourcePersistenceWork(
+                sourceKey: artifacts.source
+            )
+        else {
             return metrics
         }
         defer { syncCoordinator.finishSourcePersistenceWork(persistenceWork) }
 
         metrics.checkedSource = true
-        var candidates: [(ratingKey: String, path: String)] = []
-        if let path = ctx.trackThumbPath,
-           !path.isEmpty,
-           path != ctx.albumThumbPath || ctx.albumRatingKey == nil {
-            candidates.append((ctx.trackRatingKey, path))
-        }
-        if let albumRatingKey = ctx.albumRatingKey,
-           let albumThumbPath = ctx.albumThumbPath,
-           !albumThumbPath.isEmpty {
-            candidates.append((albumRatingKey, albumThumbPath))
-        }
-
-        var seen = Set<String>()
-        for candidate in candidates where seen.insert("\(candidate.ratingKey)|\(candidate.path)").inserted {
-            metrics.keys.append(candidate.ratingKey)
-            let exists = await artworkDownloadManager.localArtworkExists(
-                ratingKey: candidate.ratingKey,
-                type: .album,
-                sourceCompositeKey: ctx.sourceCompositeKey,
-                sourcePath: candidate.path,
-                dateModifiedSeconds: nil,
-                minimumPixelDimension: ArtworkSize.detail.rawValue
-            )
-            if exists {
+        for candidate in artifacts.artwork {
+            metrics.checks += 1
+            if await artworkDownloadManager.localArtwork(for: candidate, allowStale: false)?.satisfiesRequest == true {
                 metrics.hits += 1
                 continue
             }
             metrics.attempts += 1
             do {
-                guard let artworkURL = try await syncCoordinator.getArtworkURL(
-                    path: candidate.path,
-                    sourceKey: ctx.sourceCompositeKey,
-                    size: ArtworkSize.detail.requestPixelDimension
-                ) else {
+                guard let path = candidate.sourcePath,
+                    let artworkURL = try await syncCoordinator.getArtworkURL(
+                        path: path,
+                        sourceKey: artifacts.source,
+                        size: ArtworkSize.detail.requestPixelDimension
+                    )
+                else {
                     continue
                 }
-                try await artworkDownloadManager.downloadAndCacheArtwork(
-                    from: artworkURL,
-                    identity: ArtworkIdentity(
-                        ratingKey: candidate.ratingKey,
-                        type: .album,
-                        sourcePath: candidate.path,
-                        dateModifiedSeconds: nil,
-                        requestedPixelDimension: ArtworkSize.detail.rawValue,
-                        sourceCompositeKey: ctx.sourceCompositeKey
-                    )
-                )
+                try await artworkDownloadManager.downloadAndCacheArtwork(from: artworkURL, identity: candidate)
                 EnsembleLogger.debug(
-                    "🖼️ Reconciled download artwork: track=\(ctx.trackRatingKey) artworkKey=\(candidate.ratingKey)"
+                    "🖼️ Reconciled download artwork: track=\(artifacts.track) artworkKey=\(candidate.ratingKey)"
                 )
             } catch let error as ArtworkDownloadError where error.isRequestDeferred {
                 metrics.deferred += 1
                 continue
             } catch {
                 EnsembleLogger.debug(
-                    "⚠️ Download artwork reconciliation failed for \(ctx.trackRatingKey): \(error.localizedDescription)"
+                    "⚠️ Download artwork reconciliation failed for \(artifacts.track): \(error.localizedDescription)"
                 )
             }
         }
@@ -2592,8 +2585,7 @@ public final class OfflineDownloadService {
 
 private struct DownloadArtworkReconciliationMetrics {
     var checkedSource = false
-    var keys: [String] = []
-    var checks: Int { keys.count }
+    var checks = 0
     var hits = 0
     var attempts = 0
     var deferred = 0

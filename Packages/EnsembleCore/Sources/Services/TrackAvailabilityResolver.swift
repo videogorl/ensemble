@@ -118,7 +118,8 @@ public final class TrackAvailabilityResolver {
         let local: TrackAvailability = streaming == .unavailableNetworkOffline ? .availableDownloadedOnly : .available
         if track.isDownloaded { return local }
         if let snapshot {
-            return snapshot.artifacts.match(track, quality: snapshot.quality) != nil ? local : streaming
+            let url = snapshot.artifacts.validatedURL(for: track, quality: snapshot.quality, in: artifactCache)
+            return url != nil ? local : streaming
         }
         let quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
         return artifactCache.hasCompletedArtifact(

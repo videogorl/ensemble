@@ -80,13 +80,45 @@ final class StreamingPCMBufferTests: XCTestCase {
         XCTAssertEqual(samples(second, channel: 1), [7, 8])
     }
 
+    func testRenderDuringWriteReturnsSilenceEvenAtEOF() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        let ring = try StreamingPCMBuffer(format: format, capacityFrames: 4)
+        let output = try makeBuffer(format: format, left: [1, 2], right: [3, 4])
+        let writing = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "writer finished")
+        DispatchQueue.global().async {
+            defer { finished.fulfill() }
+            do {
+                try ring.writeBlocking(try self.makeBuffer(format: format, left: [5], right: [6])) {
+                    writing.signal()
+                    return resume.wait(timeout: .now() + 2) == .success
+                }
+            } catch {
+                XCTFail("Write failed: \(error)")
+            }
+        }
+        XCTAssertEqual(writing.wait(timeout: .now() + 1), .success)
+        func read() -> StreamingPCMBuffer.RenderResult {
+            ring.read(into: output.mutableAudioBufferList, frameCount: 2, isComplete: true)
+        }
+        XCTAssertEqual(read(), .contended)
+        XCTAssertEqual(samples(output, channel: 0), [0, 0])
+        XCTAssertEqual(samples(output, channel: 1), [0, 0])
+        resume.signal()
+        wait(for: [finished], timeout: 1)
+        XCTAssertEqual(read(), .frames(1))
+        XCTAssertEqual(samples(output, channel: 0), [5, 0])
+        XCTAssertEqual(read(), .drained)
+    }
+
     func testFirstRenderDoesNotWaitForTheMidstreamReserve() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)
         let output = try emptyBuffer(format: format, capacity: 2)
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), 0)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), .frames(0))
         _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [3, 4]))
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), 2)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 2, resumeFrames: 8), .frames(2))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
         XCTAssertFalse(ring.renderProgress.isRebuffering)
     }
@@ -96,20 +128,26 @@ final class StreamingPCMBufferTests: XCTestCase {
         let ring = try StreamingPCMBuffer(format: format, capacityFrames: 8)
         let output = try emptyBuffer(format: format, capacity: 4)
         _ = try ring.write(makeBuffer(format: format, left: [1, 2], right: [1, 2]))
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), 2)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(2))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
         XCTAssertTrue(ring.renderProgress.isRebuffering)
         _ = try ring.write(makeBuffer(format: format, left: [3, 4], right: [3, 4]))
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), 0)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(0))
         XCTAssertEqual(ring.renderProgress.consumedFrames, 2)
         _ = try ring.write(makeBuffer(format: format, left: [5, 6], right: [5, 6]))
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), 4)
+        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4), .frames(4))
         XCTAssertFalse(ring.renderProgress.isRebuffering)
         XCTAssertEqual(ring.renderProgress.consumedFrames, 6)
         XCTAssertEqual(ring.renderProgress.missingFrames, 6)
         _ = ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4)
         _ = try ring.write(makeBuffer(format: format, left: [7], right: [7]))
-        XCTAssertEqual(ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4, isComplete: true), 1)
+        func read(complete: Bool) -> StreamingPCMBuffer.RenderResult {
+            ring.read(into: output.mutableAudioBufferList, frameCount: 4, resumeFrames: 4, isComplete: complete)
+        }
+        XCTAssertEqual(read(complete: false), .frames(0))
+        XCTAssertEqual(read(complete: true), .frames(1))
+        XCTAssertEqual(output.floatChannelData?[0][0], 7)
+        XCTAssertEqual(read(complete: true), .drained)
         XCTAssertEqual(ring.renderProgress.consumedFrames, 7)
         XCTAssertFalse(ring.renderProgress.isRebuffering)
     }

@@ -354,10 +354,22 @@ enum ArtworkImageRequest {
     static func resized(
         url: URL,
         size: Int,
+        revision: String = "",
         contentMode: ImageProcessingOptions.ContentMode = .aspectFill,
         priority: ImageRequest.Priority = .normal
     ) -> ImageRequest {
         var request = ImageRequest(url: url, priority: priority)
+        if url.isFileURL {
+            if let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                let modified = attributes[.modificationDate] as? Date,
+                let inode = attributes[.systemFileNumber] as? NSNumber
+            {
+                request.userInfo[.imageIdKey] =
+                    "v1|\(url.absoluteString)|\(inode)|\(modified.timeIntervalSinceReferenceDate.bitPattern)|\(revision)|\(size)"
+            } else {
+                request.options.insert(.disableMemoryCache)
+            }
+        }
         request.userInfo[.thumbnailKey] = ImageRequest.ThumbnailOptions(
             size: CGSize(width: size, height: size), unit: .pixels, contentMode: contentMode
         )
