@@ -70,6 +70,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let offlineBackgroundExecutionCoordinator: OfflineDownloadBackgroundCoordinating
     public let offlineDownloadService: OfflineDownloadService
     public let lyricsService: LyricsService
+    public let mergedAssetResolver: MergedAssetResolver
     public let mutationCoordinator: MutationCoordinator
     public let metadataMutationService: MetadataMutationService
     public let songLinkService: SongLinkService
@@ -157,6 +158,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
         let artworkLoader: ArtworkLoaderProtocol
+        let mergedAssetResolver: MergedAssetResolver
         let playbackService: PlaybackService
         let cacheManager: CacheManager
         let songLinkService: SongLinkService
@@ -281,6 +283,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
+        mergedAssetResolver = playback.mergedAssetResolver
         playbackService = playback.playbackService
         cacheManager = playback.cacheManager
         songLinkService = playback.songLinkService
@@ -563,6 +566,16 @@ public final class DependencyContainer: @unchecked Sendable {
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
+        let mergedAssetResolver = MainActor.assumeIsolated {
+            MergedAssetResolver(
+                libraryRepository: core.libraryRepository,
+                syncCoordinator: sync.syncCoordinator,
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                hiddenMediaStore: core.hiddenMediaStore,
+                settingsManager: core.settingsManager
+            )
+        }
         let trackRatingLocalStore = TrackRatingLocalStore(coreDataStack: core.coreDataStack)
         let playbackService = MainActor.assumeIsolated {
             PlaybackService(
@@ -576,7 +589,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 toastCenter: core.toastCenter,
                 listeningHistoryRepository: core.listeningHistoryRepository,
                 listeningSync: core.cloudSyncService.listeningSync,
-                settingsManager: core.settingsManager
+                settingsManager: core.settingsManager,
+                mergedAssetResolver: mergedAssetResolver
             )
         }
         let cacheManager = MainActor.assumeIsolated {
@@ -608,6 +622,7 @@ public final class DependencyContainer: @unchecked Sendable {
         return PlaybackBootstrap(
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
+            mergedAssetResolver: mergedAssetResolver,
             playbackService: playbackService,
             cacheManager: cacheManager,
             songLinkService: songLinkService,

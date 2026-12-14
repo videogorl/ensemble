@@ -94,12 +94,12 @@ public struct AlbumCard: View {
         let album = displayAlbum.primaryAlbum
         let artworkCornerRadius = ArtworkCornerRadius.square(for: layout.artworkSize)
         let artistLine = album.artistName ?? " "
-        let yearLine = album.year.map(String.init) ?? " "
+        let yearLine = displayAlbum.year.map(String.init) ?? " "
         let artworkWidth = layout.artworkSize.cgSize.width
 
         let cardContent = VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
             ArtworkView(
-                album: album,
+                displayAlbum: displayAlbum,
                 size: layout.artworkSize,
                 cornerRadius: artworkCornerRadius,
                 isResponsive: true
@@ -124,7 +124,7 @@ public struct AlbumCard: View {
                         .lineLimit(1)
                 }
 
-                if let year = album.year {
+                if let year = displayAlbum.year {
                     Text(String(year))
                         .font(EnsembleDesign.Typography.cardMetadata)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)

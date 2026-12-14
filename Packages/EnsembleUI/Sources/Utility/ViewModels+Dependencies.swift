@@ -20,7 +20,8 @@ public extension NowPlayingViewModel {
             foregroundWorkScheduler: dependencies.foregroundWorkScheduler,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             libraryChanges: dependencies.libraryChanges,
-            cloudPlaylistService: dependencies.cloudPlaylistService
+            cloudPlaylistService: dependencies.cloudPlaylistService,
+            mergedAssetResolver: dependencies.mergedAssetResolver
         )
     }
 }

@@ -17,7 +17,7 @@ public struct CompactArtistRow: View {
     public var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
             ArtworkView(
-                artist: displayArtist.primaryArtist,
+                artist: displayArtist.artworkArtist,
                 size: .tiny,
                 cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.tiny.cgSize.width)
             )
@@ -42,14 +42,21 @@ public struct CompactArtistRow: View {
 
 public struct CompactAlbumRow: View {
     let album: Album
+    let displayAlbum: DisplayAlbum
 
     public init(album: Album) {
         self.album = album
+        self.displayAlbum = .single(album)
+    }
+
+    public init(displayAlbum: DisplayAlbum) {
+        self.album = displayAlbum.primaryAlbum
+        self.displayAlbum = displayAlbum
     }
 
     public var body: some View {
         HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-            ArtworkView(album: album, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
+            ArtworkView(displayAlbum: displayAlbum, size: .tiny, cornerRadius: ArtworkCornerRadius.square(for: .tiny))
                 .mediaNavigationTransitionSource(id: album.sourceScopedID)
 
             VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.cardTextGap) {

@@ -27,7 +27,12 @@ public struct ArtworkView: View {
     @State private var serverRetryTask: Task<Void, Never>?
     
     private var loadID: String {
-        request.stableBlurCacheKey
+        let fallbackPart = [request.fallbackSourceKey, request.fallbackRatingKey]
+            .compactMap { $0 }
+            .joined(separator: ":")
+        return fallbackPart.isEmpty
+            ? request.stableBlurCacheKey
+            : "\(request.stableBlurCacheKey)|fb:\(fallbackPart)"
     }
 
     /// The load task's identity. `loadID` is stable across a re-signed URL, so a view that has no image yet also
@@ -46,6 +51,18 @@ public struct ArtworkView: View {
         case .detail:
             return .high
         }
+    }
+
+    public init(
+        request: ArtworkRequest,
+        size: ArtworkSize = .medium,
+        cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false
+    ) {
+        self.request = request
+        self.size = size
+        self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
+        self.isResponsive = isResponsive
     }
 
     public init(
@@ -271,6 +288,28 @@ public extension ArtworkView {
         )
     }
 
+    init(
+        displayAlbum: DisplayAlbum, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false
+    ) {
+        let candidates = displayAlbum.artworkCandidates
+        let primary = candidates[0]
+        let secondary = candidates.dropFirst().first
+        self.init(
+            path: primary.thumbPath,
+            sourceKey: primary.sourceCompositeKey,
+            ratingKey: primary.id,
+            fallbackPath: secondary?.thumbPath,
+            fallbackRatingKey: secondary?.id,
+            fallbackSourceKey: secondary?.sourceCompositeKey,
+            identity: ArtworkRequest.Identity(album: primary),
+            fallbackIdentity: secondary.flatMap(ArtworkRequest.Identity.init(album:)),
+            size: size,
+            cornerRadius: cornerRadius,
+            isResponsive: isResponsive
+        )
+    }
+
     init(artist: Artist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
         self.init(
             path: artist.thumbPath,
@@ -309,5 +348,30 @@ public extension ArtworkView {
             cornerRadius: cornerRadius,
             isResponsive: isResponsive
         )
+    }
+
+    init(
+        displayPlaylist: DisplayPlaylist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil,
+        isResponsive: Bool = false
+    ) {
+        let candidates = displayPlaylist.artworkCandidates
+        let primary = candidates[0]
+        if let secondary = candidates.dropFirst().first {
+            self.init(
+                path: primary.compositePath,
+                sourceKey: primary.sourceCompositeKey,
+                ratingKey: primary.id,
+                fallbackPath: secondary.compositePath,
+                fallbackRatingKey: secondary.id,
+                fallbackSourceKey: secondary.sourceCompositeKey,
+                identity: ArtworkRequest.Identity(playlist: primary),
+                fallbackIdentity: ArtworkRequest.Identity(playlist: secondary),
+                size: size,
+                cornerRadius: cornerRadius,
+                isResponsive: isResponsive
+            )
+        } else {
+            self.init(playlist: primary, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
+        }
     }
 }

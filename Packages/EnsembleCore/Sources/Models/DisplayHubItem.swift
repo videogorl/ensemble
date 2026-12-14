@@ -15,6 +15,13 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
         items.count == 1 ? primaryItem.sourceScopedID : "merged:\(identity(for: primaryItem) ?? primaryItem.sourceScopedID)"
     }
     public var primaryItem: HubItem { items[0] }
+    public var artworkItem: HubItem {
+        artworkCandidates[0]
+    }
+    public var artworkCandidates: [HubItem] {
+        let withArt = items.filter { $0.thumbPath?.isEmpty == false }
+        return withArt.isEmpty ? [primaryItem] : withArt
+    }
     public var displayAlbum: DisplayAlbum? {
         let albums = items.compactMap(\.album)
         guard albums.count == items.count else { return nil }

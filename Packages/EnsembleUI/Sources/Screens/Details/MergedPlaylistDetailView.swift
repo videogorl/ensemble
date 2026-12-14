@@ -248,6 +248,21 @@ public struct MergedPlaylistDetailView: View {
 
     private var headerData: MediaHeaderData {
         let dp = viewModel.displayPlaylist
+        let artworkPlaylist = dp.artworkPlaylist
+        let fallbackArtworkRequests = dp.artworkCandidates.dropFirst().compactMap { candidate -> ArtworkRequest? in
+            guard let path = candidate.compositePath, !path.isEmpty else { return nil }
+            return ArtworkRequest(
+                path: path,
+                sourceKey: candidate.sourceCompositeKey,
+                ratingKey: candidate.id,
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: ArtworkRequest.Identity(playlist: candidate),
+                fallbackIdentity: nil,
+                tier: .hero,
+                priority: .high
+            )
+        }
         return MediaHeaderData(
             title: dp.title,
             metadataLine: MediaHeaderData.playlistMetadataLine(
@@ -255,9 +270,12 @@ public struct MergedPlaylistDetailView: View {
                 songCount: viewModel.tracks.count,
                 duration: viewModel.totalDuration
             ),
-            description: dp.primaryPlaylist.summary,
-            artworkPath: dp.compositePath,
-            sourceKey: dp.sourceCompositeKey,
+            description: dp.summary,
+            artworkPath: artworkPlaylist.compositePath,
+            artworkSourceKey: artworkPlaylist.sourceCompositeKey,
+            artworkRatingKey: artworkPlaylist.id,
+            artworkFallbackRequests: fallbackArtworkRequests,
+            sourceKey: dp.primaryPlaylist.sourceCompositeKey,
             ratingKey: dp.primaryPlaylist.id,
             trackSourceLabels: mediaDetailTrackSourceLabels(
                 tracks: viewModel.tracks,

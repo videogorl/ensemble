@@ -236,6 +236,8 @@ public final class NowPlayingViewModel {
     private let artworkLoader: ArtworkLoaderProtocol
     private let foregroundWorkScheduler: ForegroundWorkScheduling
     private let hiddenMediaStore: HiddenMediaStore
+    private let mergedAssetResolver: MergedAssetResolver
+    public private(set) var artistAssetPoolRevision: UInt64 = 0
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var isStarted = false
@@ -286,7 +288,8 @@ public final class NowPlayingViewModel {
         foregroundWorkScheduler: ForegroundWorkScheduling,
         hiddenMediaStore: HiddenMediaStore? = nil,
         libraryChanges: LibraryChanges? = nil,
-        cloudPlaylistService: CloudPlaylistService? = nil
+        cloudPlaylistService: CloudPlaylistService? = nil,
+        mergedAssetResolver: MergedAssetResolver? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.cloudPlaylistService = cloudPlaylistService
@@ -301,7 +304,15 @@ public final class NowPlayingViewModel {
         self.lyricsService = lyricsService
         self.artworkLoader = artworkLoader
         self.foregroundWorkScheduler = foregroundWorkScheduler
-        self.hiddenMediaStore = hiddenMediaStore ?? .shared
+        let resolvedHiddenMediaStore = hiddenMediaStore ?? .shared
+        self.hiddenMediaStore = resolvedHiddenMediaStore
+        self.mergedAssetResolver =
+            mergedAssetResolver
+            ?? MergedAssetResolver(
+                libraryRepository: libraryRepository,
+                syncCoordinator: syncCoordinator,
+                hiddenMediaStore: resolvedHiddenMediaStore
+            )
         lyricsProjection = NowPlayingLyricsProjection(isInstrumentalModeSupported: InstrumentalModeCapability.isSupported)
         lastPlaylistTarget = syncCoordinator.lastPlaylistTarget
     }
@@ -354,6 +365,7 @@ public final class NowPlayingViewModel {
 
         if let libraryChanges {
             subscriptions.append(libraryChanges.events([.artworkCachesCleared]).observe(self) { model, _ in
+                    model.artistBackdrops.removeAllObjects()
                 model.artworkLoadTask?.cancel()
                     model.backdropPreparationTask?.cancel()
                 model.artworkProjection.clear(track: model.currentTrack)
@@ -361,6 +373,11 @@ public final class NowPlayingViewModel {
                     model.loadArtworkImage(for: currentTrack)
                 }
             })
+        }
+
+        subscriptions += mergedAssetResolver.observePoolChanges(for: self) { model in
+            model.artistBackdrops.removeAllObjects()
+            model.artistAssetPoolRevision &+= 1
         }
 
         // Keep duration synchronized with AVPlayer's effective item duration as playback advances.
@@ -836,7 +853,9 @@ public final class NowPlayingViewModel {
     public struct ArtistBackdropReference: Hashable, Sendable {
         let artistID: String
         let artistName: String?
+        let albumArtistName: String?
         let sourceKey: String
+        public let poolRevision: UInt64
     }
 
     public struct ArtistBackdropItem: Hashable, Sendable {
@@ -858,12 +877,12 @@ public final class NowPlayingViewModel {
         public let items: [ArtistBackdropItem]
         let request: ArtworkRequest
 
-        fileprivate init?(name: String, requests: [ArtworkRequest], sourceKey: String) {
+        fileprivate init?(name: String, requests: [ArtworkRequest]) {
             var seen = Set<String>()
             var resolvedItems: [ArtistBackdropItem] = []
             for req in requests {
                 guard let path = req.path, !path.isEmpty else { continue }
-                let key = "\(sourceKey)|\(path)"
+                let key = "\(req.sourceKey ?? "")|\(path)"
                 if seen.insert(key).inserted {
                     resolvedItems.append(ArtistBackdropItem(cacheKey: key, request: req))
                 }
@@ -874,58 +893,28 @@ public final class NowPlayingViewModel {
             self.items = resolvedItems
             self.request = first.request
         }
-
-        fileprivate convenience init?(
-            name: String, path: String?, thumb: String? = nil, reference: ArtistBackdropReference
-        ) {
-            let paths = [path, thumb].compactMap { $0 }.filter { !$0.isEmpty }
-            guard let first = paths.first else { return nil }
-            let primary = ArtworkRequest(
-                path: first,
-                sourceKey: reference.sourceKey,
-                ratingKey: reference.artistID,
-                fallbackPath: paths.dropFirst().first(where: { $0 != first }),
-                fallbackRatingKey: nil,
-                identity: nil,
-                fallbackIdentity: nil,
-                tier: .hero,
-                priority: .normal
-            )
-            var requests = [primary]
-            if let second = paths.dropFirst().first(where: { $0 != first }) {
-                requests.append(
-                    ArtworkRequest(
-                        path: second,
-                        sourceKey: reference.sourceKey,
-                        ratingKey: reference.artistID,
-                        fallbackPath: nil,
-                        fallbackRatingKey: nil,
-                        identity: nil,
-                        fallbackIdentity: nil,
-                        tier: .hero,
-                        priority: .normal
-                    )
-                )
-            }
-            self.init(name: name, requests: requests, sourceKey: reference.sourceKey)
-        }
     }
 
     public var artistBackdropReference: ArtistBackdropReference? {
         guard let track = playbackProjection.currentTrack,
             let sourceKey = track.sourceCompositeKey,
-            let sourceType = MediaSourceIdentity.parse(sourceKey)?.sourceType
+            MediaSourceIdentity.parse(sourceKey) != nil
         else { return nil }
-        switch sourceType {
-        case .plex:
-            guard let artistID = track.artistRatingKey, !artistID.isEmpty else { return nil }
-            return ArtistBackdropReference(artistID: artistID, artistName: track.artistName, sourceKey: sourceKey)
-        case .appleMusic:
-            let artistID = track.artistRatingKey ?? ""
-            let artistName = track.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !artistID.isEmpty || (artistName?.isEmpty == false) else { return nil }
-            return ArtistBackdropReference(artistID: artistID, artistName: artistName, sourceKey: sourceKey)
+        let artistID = track.artistRatingKey ?? ""
+        let artistName = track.artistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let albumArtistName = track.albumArtistName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedArtistName = artistName?.isEmpty == false ? artistName : nil
+        let normalizedAlbumArtistName = albumArtistName?.isEmpty == false ? albumArtistName : nil
+        guard !artistID.isEmpty || normalizedArtistName != nil || normalizedAlbumArtistName != nil else {
+            return nil
         }
+        return ArtistBackdropReference(
+            artistID: artistID,
+            artistName: normalizedArtistName,
+            albumArtistName: normalizedAlbumArtistName,
+            sourceKey: sourceKey,
+            poolRevision: artistAssetPoolRevision
+        )
     }
 
     public func artistBackdrop(for reference: ArtistBackdropReference) async -> ArtistBackdrop? {
@@ -933,39 +922,24 @@ public final class NowPlayingViewModel {
             reference.sourceKey,
             reference.artistID,
             reference.artistName ?? "",
+            reference.albumArtistName ?? "",
+            mergedAssetResolver.poolFingerprint,
             libraryChanges?.artworkCacheRevision ?? 0,
         ]
         if let cached = artistBackdrops.object(forKey: cacheKey) { return cached }
 
-        let backdrop: ArtistBackdrop?
-        if !reference.artistID.isEmpty,
-            let stored = try? await libraryRepository.fetchArtist(
-                ratingKey: reference.artistID, sourceCompositeKey: reference.sourceKey
-            ),
-            let local = ArtistBackdrop(
-                name: stored.name, path: stored.artPath, thumb: stored.thumbPath, reference: reference)
-        {
-            backdrop = local
-        } else if !Task.isCancelled,
-            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
-            let remote = try? await syncCoordinator.getArtistBackdrop(
-                artistId: reference.artistID, sourceKey: reference.sourceKey
-            )
-        {
-            backdrop = ArtistBackdrop(name: remote.name, path: remote.path, reference: reference)
-        } else if !Task.isCancelled,
-            MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .appleMusic,
-            let remote = try? await syncCoordinator.getArtist(
-                artistId: reference.artistID.isEmpty ? nil : reference.artistID,
-                name: reference.artistName,
+        guard
+            let resolved = await mergedAssetResolver.resolveArtistBackdrop(
+                artistID: reference.artistID,
+                artistName: reference.artistName,
+                albumArtistName: reference.albumArtistName,
                 sourceKey: reference.sourceKey
-            )
-        {
-            backdrop = ArtistBackdrop(name: remote.name, path: remote.thumbPath, reference: reference)
-        } else {
-            backdrop = nil
+            ),
+            let backdrop = ArtistBackdrop(name: resolved.name, requests: resolved.requests),
+            !Task.isCancelled
+        else {
+            return nil
         }
-        guard !Task.isCancelled, let backdrop else { return nil }
         artistBackdrops.setObject(backdrop, forKey: cacheKey)
         return backdrop
     }
@@ -975,26 +949,26 @@ public final class NowPlayingViewModel {
         existing: ArtistBackdrop,
         limit: Int = 6
     ) async -> [ArtistBackdropItem] {
-        guard MediaSourceIdentity.parse(reference.sourceKey)?.sourceType == .plex,
-            !reference.artistID.isEmpty
-        else { return existing.items }
-        let candidates = await syncCoordinator.artistArtworkCandidates(
-            artistId: reference.artistID,
+        let requests = await mergedAssetResolver.resolveArtistSlideshowRequests(
+            artistID: reference.artistID,
+            artistName: reference.artistName,
+            albumArtistName: reference.albumArtistName,
             sourceKey: reference.sourceKey,
+            existingRequests: existing.items.map(\.request),
             tier: .hero,
             limit: limit
         )
         guard !Task.isCancelled else { return existing.items }
-        var combined = existing.items
-        var seen = Set(combined.map(\.cacheKey))
-        for request in candidates.requests where combined.count < limit {
+        var seen = Set<String>()
+        var combined: [ArtistBackdropItem] = []
+        for request in requests where combined.count < limit {
             guard let path = request.path, !path.isEmpty else { continue }
-            let key = "\(reference.sourceKey)|\(path)"
+            let key = "\(request.sourceKey ?? "")|\(path)"
             if seen.insert(key).inserted {
                 combined.append(ArtistBackdropItem(cacheKey: key, request: request))
             }
         }
-        return combined
+        return combined.isEmpty ? existing.items : combined
     }
 
     public func image(for backdrop: ArtistBackdrop) async -> PlatformImage? {

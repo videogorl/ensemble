@@ -5,6 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: tvOS build hits Swift type-checker timeout in `PlaylistArtwork.swift` (2026-12-14)
+
+- Evidence: `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme EnsembleTV -destination 'generic/platform=tvOS Simulator' build` failed with `the compiler is unable to type-check this expression in reasonable time` at `Packages/EnsembleUI/Sources/Artwork/PlaylistArtwork.swift:194` (`Image(platformImage: tiles[row * columns + column])`).
+- Impact: `EnsembleTV` fails to compile for tvOS Simulator until the mosaic `ImageRenderer` expression is split into smaller sub-expressions.
+- Next step: extract the tile index/view expression in `PlaylistArtwork.swift:189-203` into a helper and re-run the `EnsembleTV` tvOS Simulator build.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.

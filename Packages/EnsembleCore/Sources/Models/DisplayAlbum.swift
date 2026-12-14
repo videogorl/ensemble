@@ -9,10 +9,18 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
 
     public var isMerged: Bool { albums.count > 1 }
     public var primaryAlbum: Album { albums[0] }
+    public var artworkAlbum: Album {
+        artworkCandidates[0]
+    }
+    public var artworkCandidates: [Album] {
+        let withThumb = albums.filter { $0.thumbPath?.isEmpty == false }
+        return withThumb.isEmpty ? [primaryAlbum] : withThumb
+    }
+    public var thumbPath: String? { artworkAlbum.thumbPath }
     public var title: String { primaryAlbum.title }
     public var artistName: String? { primaryAlbum.artistName }
     public var albumArtist: String? { primaryAlbum.albumArtist }
-    public var year: Int? { primaryAlbum.year }
+    public var year: Int? { primaryAlbum.year ?? albums.compactMap(\.year).first }
     public var dateAdded: Date? { albums.compactMap(\.dateAdded).max() }
     public var dateModified: Date? { albums.compactMap(\.dateModified).max() }
     public var sourceKeys: [String] { albums.compactMap(\.sourceCompositeKey) }

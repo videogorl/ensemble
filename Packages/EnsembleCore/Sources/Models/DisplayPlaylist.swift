@@ -22,8 +22,22 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// The Shared Playlist this row stands for, if it is one.
     public var cloudPlaylistID: CloudPlaylistID? { primaryPlaylist.cloudPlaylistID }
 
-    /// The first constituent playlist (used for artwork, primary source key, etc.)
     public var primaryPlaylist: Playlist { playlists[0] }
+
+    public var artworkPlaylist: Playlist {
+        artworkCandidates[0]
+    }
+
+    public var artworkCandidates: [Playlist] {
+        let withArt = playlists.filter { $0.compositePath?.isEmpty == false }
+        return withArt.isEmpty ? [primaryPlaylist] : withArt
+    }
+
+    public var summary: String? {
+        playlists.lazy
+            .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
 
     // MARK: - Aggregated Properties
 
@@ -42,8 +56,7 @@ public struct DisplayPlaylist: Identifiable, Equatable {
     /// Most recent lastPlayed across all constituent playlists
     public var lastPlayed: Date? { playlists.compactMap(\.lastPlayed).max() }
 
-    /// Artwork path from the primary playlist
-    public var compositePath: String? { primaryPlaylist.compositePath }
+    public var compositePath: String? { artworkPlaylist.compositePath }
 
     /// Source composite key from the primary playlist
     public var sourceCompositeKey: String? { primaryPlaylist.sourceCompositeKey }

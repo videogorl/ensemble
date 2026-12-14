@@ -2005,10 +2005,16 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtist(artistKey: artistId, name: name)
     }
 
+    func supportsArtistAssetProviding(sourceKey: String) -> Bool {
+        providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
+            is MusicSourceArtistAssetProviding
+    }
+
     func getArtistBackdrop(artistId: String, sourceKey: String) async throws -> (name: String, path: String)? {
-        let connector =
-            providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider as? PlexConnector
-        return try await connector?.getArtistBackdrop(artistKey: artistId)
+        let provider =
+            providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
+            as? MusicSourceArtistAssetProviding
+        return try await provider?.getArtistBackdrop(artistKey: artistId)
     }
 
     func artistArtworkCandidates(
@@ -2048,10 +2054,10 @@ public final class SyncCoordinator {
             append(path: artist.thumbPath)
         }
 
-        if let connector = providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
-            as? PlexConnector
+        if let provider = providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
+            as? MusicSourceArtistAssetProviding
         {
-            for path in await connector.getArtistArtworkPaths(artistKey: artistId, limit: limit) {
+            for path in await provider.getArtistArtworkPaths(artistKey: artistId, limit: limit) {
                 append(path: path)
             }
         }

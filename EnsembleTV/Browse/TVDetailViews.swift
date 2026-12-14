@@ -221,7 +221,7 @@ struct TVAlbumDetail: View {
     var body: some View {
         TVMediaDetail(
             artwork: ArtworkView(
-                album: album.primaryAlbum, size: .large,
+                displayAlbum: album, size: .large,
                 cornerRadius: TVMetrics.posterCornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
             tracks: tracks, isLoading: isLoading, showsTrackArtwork: false, playback: TVMediaPlayback(tracks: tracks, shell: shell)
@@ -257,7 +257,7 @@ struct TVPlaylistDetail: View {
     var body: some View {
         TVMediaDetail(
             artwork: ArtworkView(
-                playlist: playlist.primaryPlaylist, size: .large,
+                displayPlaylist: playlist, size: .large,
                 cornerRadius: TVMetrics.posterCornerRadius(width: TVMetrics.detailArtwork), isResponsive: true
             ),
             tracks: tracks, isLoading: isLoading, showsTrackArtwork: true, playback: TVMediaPlayback(tracks: tracks, shell: shell)

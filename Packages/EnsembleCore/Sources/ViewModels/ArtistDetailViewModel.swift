@@ -83,19 +83,26 @@ public final class ArtistDetailViewModel {
 
     /// Rich metadata loaded on-demand from the single-item metadata endpoint
     public private(set) var artistDetail: ArtistDetail?
+    public private(set) var resolvedSummary: String?
+    public private(set) var pooledArtworkCandidates: [Artist]
     /// Similar artists resolved to local library Artist objects (for navigation)
     public private(set) var resolvedSimilarArtists: [Artist] = []
     private var unfilteredSimilarArtists: [Artist] = []
     /// Whether detail metadata is still loading
     public private(set) var isLoadingDetail = false
 
+    private let constituentArtists: [Artist]
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let accountManager: AccountManager?
     private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
+    private let mergedAssetResolver: MergedAssetResolver?
     private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
+    private var detailLoadGeneration: UInt64 = 0
+    private var hasRequestedDetail = false
+    @ObservationIgnored private var detailRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
 
@@ -103,24 +110,37 @@ public final class ArtistDetailViewModel {
 
     public init(
         artist: Artist,
+        constituentArtists: [Artist]? = nil,
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
         accountManager: AccountManager? = nil,
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
+        mergedAssetResolver: MergedAssetResolver? = nil,
         includesHidden: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.libraryChanges = libraryChanges
         let hiddenMediaStore = hiddenMediaStore ?? .shared
+        let resolvedConstituents =
+            constituentArtists.flatMap { $0.isEmpty ? nil : $0 } ?? [artist]
         self.artist = artist
+        self.constituentArtists = resolvedConstituents
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore
+        self.mergedAssetResolver = mergedAssetResolver
         self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "ArtistDetail")
+        self.resolvedSummary = Self.firstSummary(in: resolvedConstituents)
+        self.pooledArtworkCandidates =
+            DisplayArtist(
+                id: artist.sourceScopedID,
+                name: artist.name,
+                artists: resolvedConstituents
+            ).artworkCandidates
     }
 
     /// Starts reloading on hidden-media, download, and metadata changes. Safe
@@ -130,24 +150,61 @@ public final class ArtistDetailViewModel {
         isStarted = true
         subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
             model.rebuildDisplaySnapshot()
-                model.applySimilarArtistsVisibility()
+                model.handleVisibilityOrPoolChange()
         })
-        if let visibilityStore {
-            subscriptions.append(
-                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
-                    model.applySimilarArtistsVisibility()
-                })
-        }
-        if let accountManager {
-            subscriptions.append(
-                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
-                    model.applySimilarArtistsVisibility()
-                })
+        if let mergedAssetResolver {
+            subscriptions += mergedAssetResolver.observePoolChanges(for: self) { model in
+                model.handleVisibilityOrPoolChange()
+            }
+        } else {
+            if let visibilityStore {
+                subscriptions.append(
+                    visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                        model.handleVisibilityOrPoolChange()
+                    })
+            }
+            if let accountManager {
+                subscriptions.append(
+                    accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                        model.handleVisibilityOrPoolChange()
+                    })
+            }
         }
 
         // Re-fetch tracks when download state changes so offline dimming is accurate
         observeDownloadChanges()
         observeMetadataChanges()
+    }
+
+    private func handleVisibilityOrPoolChange() {
+        applySimilarArtistsVisibility()
+        guard !includesHidden else { return }
+
+        detailLoadGeneration &+= 1
+        detailRefreshTask?.cancel()
+        artistDetail = nil
+
+        let visibleConstituents = filterVisibleArtists(constituentArtists)
+        let orderedConstituents =
+            mergedAssetResolver?.orderedArtists(
+                visibleConstituents,
+                preferredFallbackSourceKey: artist.sourceCompositeKey
+            ) ?? visibleConstituents
+        resolvedSummary = Self.firstSummary(in: orderedConstituents)
+        pooledArtworkCandidates =
+            orderedConstituents.isEmpty
+            ? []
+            : DisplayArtist(
+                id: artist.sourceScopedID,
+                name: artist.name,
+                artists: orderedConstituents
+            ).artworkCandidates
+
+        if hasRequestedDetail {
+            detailRefreshTask = Task { [weak self] in
+                await self?.loadArtistDetail()
+            }
+        }
     }
 
     public func loadAlbums() async {
@@ -220,24 +277,146 @@ public final class ArtistDetailViewModel {
         }
     }
 
-    /// Loads rich artist metadata (genres, country, similar artists, styles) from the API
     public func loadArtistDetail() async {
-        guard let sourceKey = artist.sourceCompositeKey else { return }
+        hasRequestedDetail = true
+        let generation = detailLoadGeneration
         isLoadingDetail = true
+        defer { isLoadingDetail = false }
 
-        do {
-            let detail = try await syncCoordinator.getArtistDetail(artistId: artist.id, sourceKey: sourceKey)
-            artistDetail = detail
-
-            // Resolve similar artist names to local library Artist objects
-            if let similarNames = detail?.similarArtists, !similarNames.isEmpty {
-                await resolveSimilarArtists(names: similarNames)
+        var combined: [Artist] = includesHidden ? constituentArtists : filterVisibleArtists(constituentArtists)
+        if !includesHidden,
+            let mergedAssetResolver,
+            let sourceKey = artist.sourceCompositeKey
+        {
+            let visiblePeers = await mergedAssetResolver.resolveVisibleMatchingArtists(
+                artistID: artist.id,
+                artistName: artist.name,
+                sourceKey: sourceKey
+            )
+            guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+            var seenIDs = Set(combined.map(\.sourceScopedID))
+            for peer in visiblePeers where seenIDs.insert(peer.sourceScopedID).inserted {
+                combined.append(peer)
             }
-        } catch {
-            EnsembleLogger.debug("ArtistDetailViewModel.loadArtistDetail error: \(error.localizedDescription)")
         }
 
-        isLoadingDetail = false
+        let candidates: [Artist]
+        if let mergedAssetResolver, !includesHidden {
+            candidates = mergedAssetResolver.orderedArtists(
+                combined,
+                preferredFallbackSourceKey: artist.sourceCompositeKey
+            )
+        } else {
+            candidates = combined
+        }
+
+        guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+        let nextSummary = Self.firstSummary(in: candidates)
+        if resolvedSummary != nextSummary {
+            resolvedSummary = nextSummary
+        }
+        let nextArtworkCandidates =
+            candidates.isEmpty
+            ? []
+            : DisplayArtist(
+                id: artist.sourceScopedID,
+                name: artist.name,
+                artists: candidates
+            ).artworkCandidates
+        if pooledArtworkCandidates != nextArtworkCandidates {
+            pooledArtworkCandidates = nextArtworkCandidates
+        }
+
+        guard !candidates.isEmpty else {
+            artistDetail = nil
+            unfilteredSimilarArtists = []
+            resolvedSimilarArtists = []
+            return
+        }
+
+        var mergedCountry: String?
+        var mergedGenres: [String] = []
+        var seenGenres = Set<String>()
+        var mergedStyles: [String] = []
+        var seenStyles = Set<String>()
+        var mergedSimilar: [String] = []
+        var seenSimilar = Set<String>()
+        var foundAnyDetail = false
+
+        for candidate in candidates {
+            guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+            guard let sourceKey = candidate.sourceCompositeKey else { continue }
+            do {
+                guard
+                    let detail = try await syncCoordinator.getArtistDetail(
+                        artistId: candidate.id,
+                        sourceKey: sourceKey
+                    )
+                else {
+                    continue
+                }
+                guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+                foundAnyDetail = true
+                if mergedCountry == nil,
+                    let country = detail.country?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !country.isEmpty
+                {
+                    mergedCountry = country
+                }
+                for genre in detail.genres {
+                    let key = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !key.isEmpty, seenGenres.insert(key).inserted {
+                        mergedGenres.append(genre)
+                    }
+                }
+                for style in detail.styles {
+                    let key = style.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !key.isEmpty, seenStyles.insert(key).inserted {
+                        mergedStyles.append(style)
+                    }
+                }
+                for similar in detail.similarArtists {
+                    let key = DisplayArtist.normalizedName(similar)
+                    if !key.isEmpty, seenSimilar.insert(key).inserted {
+                        mergedSimilar.append(similar)
+                    }
+                }
+                if mergedCountry != nil, !mergedGenres.isEmpty, !mergedSimilar.isEmpty {
+                    break
+                }
+            } catch {
+                EnsembleLogger.debug(
+                    "ArtistDetailViewModel.loadArtistDetail error for \(candidate.sourceScopedID): \(error.localizedDescription)"
+                )
+            }
+        }
+
+        guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+        if foundAnyDetail {
+            artistDetail = ArtistDetail(
+                genres: mergedGenres,
+                country: mergedCountry,
+                similarArtists: mergedSimilar,
+                styles: mergedStyles,
+                artistName: artist.name
+            )
+            if !mergedSimilar.isEmpty {
+                await resolveSimilarArtists(names: mergedSimilar, generation: generation)
+            } else {
+                unfilteredSimilarArtists = []
+                resolvedSimilarArtists = []
+            }
+        } else {
+            artistDetail = nil
+            unfilteredSimilarArtists = []
+            resolvedSimilarArtists = []
+        }
+    }
+
+    private static func firstSummary(in artists: [Artist]) -> String? {
+        artists.lazy
+            .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
     }
 
     // MARK: - Download Change Observation
@@ -259,9 +438,10 @@ public final class ArtistDetailViewModel {
 
     /// Looks up similar artist names against the local CoreData library
     /// so we can show artwork and enable navigation for artists the user has
-    private func resolveSimilarArtists(names: [String]) async {
+    private func resolveSimilarArtists(names: [String], generation: UInt64) async {
         var resolved: [Artist] = []
         for name in names {
+            guard !Task.isCancelled, generation == detailLoadGeneration else { return }
             do {
                 let results = try await libraryRepository.findArtistsByName(name, sourceCompositeKeys: nil)
                 let exactMatches =
@@ -273,34 +453,39 @@ public final class ArtistDetailViewModel {
                 EnsembleLogger.debug("ArtistDetailViewModel: Failed to resolve similar artist '\(name)': \(error.localizedDescription)")
             }
         }
+        guard !Task.isCancelled, generation == detailLoadGeneration else { return }
         unfilteredSimilarArtists = resolved
         applySimilarArtistsVisibility()
     }
 
     private func applySimilarArtistsVisibility() {
+        let visible = filterVisibleArtists(unfilteredSimilarArtists)
+        var seenNames = Set<String>()
+        let deduplicated = visible.filter { seenNames.insert(DisplayArtist.normalizedName($0.name)).inserted }
+        if resolvedSimilarArtists != deduplicated {
+            resolvedSimilarArtists = deduplicated
+        }
+    }
+
+    private func filterVisibleArtists(_ artists: [Artist]) -> [Artist] {
         let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
         let activeSourceFilter = sourceConfiguration.flatMap {
             $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
         }
         let enabledKeys =
             sourceConfiguration?.enabledSourceKeys
-            ?? Set(unfilteredSimilarArtists.compactMap(\.sourceCompositeKey))
+            ?? Set(artists.compactMap(\.sourceCompositeKey))
         let hiddenSourceKeys =
             visibilityStore?.effectiveHiddenSourceCompositeKeys(
                 enabledSourceCompositeKeys: enabledKeys
             ) ?? []
         let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        let visible = LibraryVisibilityFiltering.visibleArtists(
-            unfilteredSimilarArtists,
+        return LibraryVisibilityFiltering.visibleArtists(
+            artists,
             hiddenSourceCompositeKeys: hiddenSourceKeys,
             sourceConfiguration: activeSourceFilter,
             hiddenMedia: hiddenMedia
         )
-        var seenNames = Set<String>()
-        let deduplicated = visible.filter { seenNames.insert(DisplayArtist.normalizedName($0.name)).inserted }
-        if resolvedSimilarArtists != deduplicated {
-            resolvedSimilarArtists = deduplicated
-        }
     }
 
     // MARK: - Filtered Collections

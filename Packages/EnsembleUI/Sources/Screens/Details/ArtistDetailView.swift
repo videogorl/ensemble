@@ -153,11 +153,13 @@ public struct ArtistDetailView: View {
         self.includesHidden = includesHidden
         self._viewModel = State(initialValue: ArtistDetailViewModel(
             artist: artist,
+                constituentArtists: displayArtist.artists,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
                 accountManager: dependencies.accountManager,
                 visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
+                mergedAssetResolver: dependencies.mergedAssetResolver,
             includesHidden: includesHidden,
             libraryChanges: dependencies.libraryChanges
         ))
@@ -217,6 +219,9 @@ public struct ArtistDetailView: View {
         }
         .task(id: artworkImageIdentity) {
             updateArtworkContinuity()
+        }
+        .task(id: artworkLoadKey) {
+            await loadArtworkImage()
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
@@ -391,34 +396,68 @@ public struct ArtistDetailView: View {
         }
     }
 
+    private var artworkCandidates: [Artist] {
+        viewModel.pooledArtworkCandidates
+    }
+
+    private var artworkLoadKey: String {
+        artworkCandidates
+            .map { candidate in
+                let request = artworkRequest(for: candidate)
+                return
+                    "\(candidate.sourceScopedID)|\(request.path ?? "")|\(request.fallbackPath ?? "")|\(request.fallbackRatingKey ?? "")"
+            }
+            .joined(separator: ",")
+    }
+
     private var artworkArtist: Artist {
-        displayArtist.artworkArtist
+        artworkCandidates.first ?? displayArtist.artworkArtist
     }
 
     private var artistBackdropBlurCacheKey: String? {
-        "\(artworkRequest(for: artworkArtist).stableBlurCacheKey)|artist-hero"
+        guard !artworkCandidates.isEmpty else { return nil }
+        return "\(artworkRequest(for: artworkArtist).stableBlurCacheKey)|artist-hero"
     }
     
     private func loadArtworkImage() async {
-        let artist = artworkArtist
-        let loadIdentity = "\(displayArtist.id)|\(artist.sourceScopedID)"
+        let candidates = artworkCandidates
+        let loadIdentity = "\(displayArtist.id)|\(artworkLoadKey)"
         let continuityIdentity = displayArtist.id
 
         await MainActor.run {
             if currentArtworkLoadIdentity != loadIdentity {
+                let isInitialLoad = currentArtworkLoadIdentity == nil
                 artworkImage = nil
                 blurredArtworkImage = nil
-                continuityArtworkImage = artistArtworkContinuity.lastIdentity == continuityIdentity
-                    ? artistArtworkContinuity.lastImage
-                    : nil
+                if candidates.isEmpty {
+                    continuityArtworkImage = nil
+                    if artistArtworkContinuity.lastIdentity == continuityIdentity {
+                        artistArtworkContinuity.lastImage = nil
+                        artistArtworkContinuity.lastBlurredImage = nil
+                        artistArtworkContinuity.lastIdentity = nil
+                    }
+                } else if isInitialLoad, artistArtworkContinuity.lastIdentity == continuityIdentity {
+                    continuityArtworkImage = artistArtworkContinuity.lastImage
+                } else {
+                    continuityArtworkImage = nil
+                }
             }
             currentArtworkLoadIdentity = loadIdentity
-            artworkLoadUnavailable = false
+            artworkLoadUnavailable = candidates.isEmpty
         }
 
-        let request = artworkRequest(for: artist)
+        guard !candidates.isEmpty else { return }
 
-        guard let resolved = await dependencies.artworkLoader.resolvedImage(for: request) else {
+        var resolved: ArtworkResolvedImage?
+        for candidate in candidates {
+            guard !Task.isCancelled else { return }
+            if let hit = await dependencies.artworkLoader.resolvedImage(for: artworkRequest(for: candidate)) {
+                resolved = hit
+                break
+            }
+        }
+
+        guard let resolved else {
             await MainActor.run {
                 guard currentArtworkLoadIdentity == loadIdentity else { return }
                 artworkLoadUnavailable = true
@@ -445,31 +484,52 @@ public struct ArtistDetailView: View {
     }
 
     private func artworkRequest(for artist: Artist) -> ArtworkRequest {
-        ArtworkRequest(
+        let allowsAlbumFallback: Bool
+        if includesHidden {
+            allowsAlbumFallback = true
+        } else if let fallbackRatingKey = artist.fallbackRatingKey,
+            let sourceKey = artist.sourceCompositeKey
+        {
+            allowsAlbumFallback = !dependencies.hiddenMediaStore.snapshot.contains(
+                HiddenMediaIdentity(
+                    kind: .album,
+                    itemID: fallbackRatingKey,
+                    sourceCompositeKey: sourceKey
+                )
+            )
+        } else {
+            allowsAlbumFallback = true
+        }
+        let fallbackPath = allowsAlbumFallback ? artist.fallbackThumbPath : nil
+        let fallbackRatingKey = allowsAlbumFallback ? artist.fallbackRatingKey : nil
+        return ArtworkRequest(
             path: artist.thumbPath,
             sourceKey: artist.sourceCompositeKey,
             ratingKey: artist.id,
-            fallbackPath: artist.fallbackThumbPath,
-            fallbackRatingKey: artist.fallbackRatingKey,
+            fallbackPath: fallbackPath,
+            fallbackRatingKey: fallbackRatingKey,
             identity: ArtworkRequest.Identity(artist: artist),
-            fallbackIdentity: ArtworkRequest.Identity(
-                ratingKey: artist.fallbackRatingKey,
-                kind: .album,
-                sourcePath: artist.fallbackThumbPath
-            ),
+            fallbackIdentity: fallbackPath.flatMap {
+                ArtworkRequest.Identity(
+                    ratingKey: fallbackRatingKey,
+                    kind: .album,
+                    sourcePath: $0
+                )
+            },
             tier: .hero,
             priority: .high
         )
     }
 
     private var displayedArtworkImage: PlatformImage? {
+        guard !artworkCandidates.isEmpty else { return nil }
         if artworkImage == nil, artworkLoadUnavailable || !hasArtworkCandidate {
             return nil
         }
-        if artistArtworkContinuity.lastIdentity == displayArtist.id {
-            return continuityArtworkImage ?? artistArtworkContinuity.lastImage ?? artworkImage
+        if let artworkImage {
+            return artworkImage
         }
-        return continuityArtworkImage ?? artworkImage
+        return continuityArtworkImage
     }
 
     private var artworkImageIdentity: ObjectIdentifier? {
@@ -477,7 +537,9 @@ public struct ArtistDetailView: View {
     }
 
     private var hasArtworkCandidate: Bool {
-        artworkArtist.thumbPath?.isEmpty == false || artworkArtist.fallbackThumbPath?.isEmpty == false
+        artworkCandidates.contains {
+            $0.thumbPath?.isEmpty == false || $0.fallbackThumbPath?.isEmpty == false
+        }
     }
 
     private func updateArtworkContinuity() {
@@ -674,12 +736,21 @@ public struct ArtistDetailView: View {
                 height: EnsembleScaffold.ArtistDetail.wideArtworkDimension
             )
         ) {
-            ArtworkView(
-                artist: viewModel.artist,
-                size: .medium,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
-                isResponsive: true
-            )
+            if let candidate = artworkCandidates.first {
+                ArtworkView(
+                    request: artworkRequest(for: candidate),
+                    size: .medium,
+                    cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
+                    isResponsive: true
+                )
+            } else {
+                ArtworkView(
+                    path: nil,
+                    size: .medium,
+                    cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
+                    isResponsive: true
+                )
+            }
         }
         .frame(
             width: EnsembleScaffold.ArtistDetail.wideArtworkDimension,
@@ -777,12 +848,21 @@ public struct ArtistDetailView: View {
                     image: displayedArtworkImage,
                     targetSize: CGSize(width: artworkWidth, height: artworkHeight)
                 ) {
-                    ArtworkView(
-                        artist: artworkArtist,
-                        size: .large,
-                        cornerRadius: 0,
-                        isResponsive: true
-                    )
+                    if let candidate = artworkCandidates.first {
+                        ArtworkView(
+                            request: artworkRequest(for: candidate),
+                            size: .large,
+                            cornerRadius: 0,
+                            isResponsive: true
+                        )
+                    } else {
+                        ArtworkView(
+                            path: nil,
+                            size: .large,
+                            cornerRadius: 0,
+                            isResponsive: true
+                        )
+                    }
                 }
                 .frame(width: artworkWidth, height: artworkHeight)
                 .clipped()
@@ -884,10 +964,14 @@ public struct ArtistDetailView: View {
 
     // MARK: - About Section (Quick Facts + Description + Wikipedia)
 
+    private var artistSummary: String? {
+        includesHidden ? (viewModel.resolvedSummary ?? displayArtist.summary) : viewModel.resolvedSummary
+    }
+
     /// Whether there's any content to show in the About section
     private var hasAboutContent: Bool {
         let hasFacts = viewModel.artistDetail.map(hasQuickFacts) ?? false
-        let hasBio = !(viewModel.artist.summary?.isEmpty ?? true)
+        let hasBio = !(artistSummary?.isEmpty ?? true)
         return hasFacts || hasBio
     }
 
@@ -915,7 +999,7 @@ public struct ArtistDetailView: View {
             }
 
             // Description
-            if let summary = viewModel.artist.summary, !summary.isEmpty {
+            if let summary = artistSummary, !summary.isEmpty {
                 LibraryDescriptionSection(
                     summary: summary,
                     isExpanded: $isBioExpanded,

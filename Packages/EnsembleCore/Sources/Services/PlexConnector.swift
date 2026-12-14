@@ -12,6 +12,7 @@ public final class PlexConnector:
     MusicSourcePlaylistMutating,
     MusicSourcePlaybackReporting,
     MusicSourceDetailProviding,
+    MusicSourceArtistAssetProviding,
     MusicSourceFileInfoProviding,
     MusicSourceLyricsProviding,
     MusicSourceRadioProviding,
@@ -1156,11 +1157,11 @@ public func getStreamURL(
         return formatsByRatingKey
     }
 
-    func getArtistBackdrop(artistKey: String) async throws -> (name: String, path: String)? {
+    public func getArtistBackdrop(artistKey: String) async throws -> (name: String, path: String)? {
         try await apiClient.getArtistBackdrop(artistKey: artistKey)
     }
 
-    func getArtistArtworkPaths(artistKey: String, limit: Int = 6) async -> [String] {
+    public func getArtistArtworkPaths(artistKey: String, limit: Int = 6) async -> [String] {
         await apiClient.getArtistArtworkPaths(artistKey: artistKey, limit: limit)
     }
 

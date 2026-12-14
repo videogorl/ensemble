@@ -14,6 +14,20 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
             ?? artists.first { $0.fallbackThumbPath?.isEmpty == false }
             ?? primaryArtist
     }
+    public var artworkCandidates: [Artist] {
+        var seen = Set<String>()
+        let direct = artists.filter { $0.thumbPath?.isEmpty == false }
+        let fallback = artists.filter { $0.fallbackThumbPath?.isEmpty == false }
+        let ordered = (direct + fallback + [primaryArtist]).filter {
+            seen.insert($0.sourceScopedID).inserted
+        }
+        return ordered
+    }
+    public var summary: String? {
+        artists.lazy
+            .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+    }
     public var sourceKeys: [String] { artists.compactMap(\.sourceCompositeKey) }
     public var dateAdded: Date? { artists.compactMap(\.dateAdded).max() }
     public var dateModified: Date? { artists.compactMap(\.dateModified).max() }
