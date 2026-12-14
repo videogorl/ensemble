@@ -39,16 +39,6 @@ enum StatsProfilePhoto {
     }
 }
 
-extension Image {
-    init(platformImage: PlatformImage) {
-        #if canImport(UIKit)
-        self.init(uiImage: platformImage)
-        #elseif canImport(AppKit)
-        self.init(nsImage: platformImage)
-        #endif
-    }
-}
-
 /// A heavy blur of a photo, the accent colour or a time-of-day sky, under white text. `variant` gives each
 /// reel page a gentle shift: the gradient's angle and hue move a little, or, over a photo, only a tint does.
 struct HighlightsBackdrop: View {

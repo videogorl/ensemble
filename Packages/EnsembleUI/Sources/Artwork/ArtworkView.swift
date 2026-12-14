@@ -8,6 +8,16 @@ import UIKit
 import AppKit
 #endif
 
+extension Image {
+    init(platformImage: PlatformImage) {
+        #if canImport(UIKit)
+        self.init(uiImage: platformImage)
+        #elseif canImport(AppKit)
+        self.init(nsImage: platformImage)
+        #endif
+    }
+}
+
 public struct ArtworkView: View {
     let request: ArtworkRequest
     let size: ArtworkSize
@@ -255,7 +265,9 @@ struct ResolvedArtworkImageView: View {
             ZStack {
                 EnsembleDesign.Color.placeholderArtwork
                 if let image {
-                    platformImage(image)
+                    Image(platformImage: image)
+                        .resizable()
+                        .scaledToFill()
                 } else {
                     Image(systemName: placeholderSystemName)
                         .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.3))
@@ -263,19 +275,6 @@ struct ResolvedArtworkImageView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func platformImage(_ image: PlatformImage) -> some View {
-        #if canImport(UIKit)
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-        #elseif canImport(AppKit)
-        Image(nsImage: image)
-            .resizable()
-            .scaledToFill()
-        #endif
     }
 }
 
