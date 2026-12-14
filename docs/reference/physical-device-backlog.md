@@ -465,6 +465,11 @@ pass before step 0 is called verified.
 
 ## iPad Pro and Apple Watch
 
+- Standalone Watch at `96d8631e` or later. Open Playlists and Genres with two libraries on one Plex server.
+  After a partial refresh and relaunch, omitted rows should remain and renamed rows should appear once.
+  After a complete refresh, confirmed removals should disappear only from their source. Use a controlled
+  test server for partial responses. The save/reload regression ran in memory on Mac.
+
 - Watch, step 1b at `3e063453`: Next on the last track wraps under Repeat One
   and Repeat All; with repeat off, Next and a natural end leave the last track
   paused at the start.
