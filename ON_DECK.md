@@ -147,15 +147,18 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: small edits in those files land visibly misaligned, or agents restructure code to dodge the check.
 - Next step: format `SidebarView.swift` (and other files the check keeps flagging) once as its own commit.
 
-## Suspected: the Watch's own Plex catalog drops items after a partial server response (2026-12-08)
+## Confirmed in code: partial Plex lists can hide Watch playlists and remove cached genres (2026-12-14)
 
-- Evidence: `EnsemblePlex.swift:454-500` replaces each library's artists, albums, tracks, genres and playlists with
-  whatever `getArtists`/`getAlbums`/`getTracks`/`getPlaylists` returned, without the completeness proof the iPhone
-  sync uses (`decodePlaylistList`'s `isComplete`). Found by the blind judge in the 2026-12-08 instruction eval
-  (8 of 9 playlist fixes left it untouched).
-- Impact: a slow or paged response can make songs and playlists vanish from the standalone Watch until the next
-  refresh. The catalog is a cache, so nothing is lost for good.
-- Next step: keep the previous rows when a response doesn't prove itself complete, with one table-driven test.
+- Evidence: `EnsemblePlex.refreshSnapshot` in `EnsemblePlex.swift` uses `getPlaylists()` and `getGenres`,
+  which discard container counts and offsets. A decoded partial list bypasses the error fallback.
+  Artists, albums and tracks already check page counts, totals and supplied offsets in `getPagedSectionItems`.
+- Impact: `WatchCatalogStore.loadSnapshot` filters out playlists older than the latest refresh.
+  `replaceGenres` deletes omitted rows for active sources. A complete refresh can restore both from Plex.
+  Traced through the save and reload paths, without reproducing on hardware.
+- Next step: use `getPlaylistList().isComplete` per server and `getGenreInventory` per library.
+  Merge valid updates into cached rows when completeness is unknown. Test partial, failed and proven-empty
+  responses through save and reload, including two libraries on one server. Genre inventory currently
+  returns nil IDs for an empty page, so check how Plex proves an empty list before allowing removals.
 
 ## Confirmed: an EnsembleUI test fails on a clean develop (2026-12-08)
 
