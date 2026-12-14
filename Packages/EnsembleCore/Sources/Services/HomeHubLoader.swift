@@ -83,6 +83,10 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
 
         var hasFailure: Bool { failedAll || !failedSemanticKinds.isEmpty }
         var needsFallback: Bool { hasFailure || hubs.isEmpty }
+
+        func retains(_ item: HubItem, in hub: Hub) -> Bool {
+            sourceKey == item.sourceCompositeKey && (hubs.isEmpty || failedSemanticKinds.contains(hub.semanticKind))
+        }
     }
 
     @MainActor private var pendingSave: Task<Void, Never>?
@@ -228,32 +232,41 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
             }
         }
 
-        var fallback = cachedHubs
+        var cachedSnapshot: HomeFeedCachedSnapshot?
         var canSave = providerWork.count == registrations.count
-        if results.contains(where: \.needsFallback) {
+        let fallbackSources = results.filter(\.needsFallback)
+        if !fallbackSources.isEmpty {
             await pendingSave?.value
             do {
-                if let cached = try await hubRepository.fetchLatestHomeFeedSnapshot(sourceScopeKey: nil) {
-                    fallback = cached.hubs
-                }
+                cachedSnapshot = try await hubRepository.fetchLatestHomeFeedSnapshot(sourceScopeKey: nil)
             } catch {
                 canSave = false
             }
         }
         guard !Task.isCancelled, generation == loadGeneration else { return nil }
         let valid = currentSourceKeys(for: providerWork)
-        let updatedFailedHubKeys = Set(results.filter(\.hasFailure).map(\.sourceKey)).intersection(valid)
-        persistFailedHubKeys(updatedFailedHubKeys)
         let orderedHubs = orderedSnapshot(
-            from: Self.mergedResults(results, cached: fallback, valid: valid),
+            from: Self.mergedResults(results, cached: cachedSnapshot?.hubs ?? cachedHubs, valid: valid),
             sourceContext: sourceContext,
             applySavedOrder: applySavedOrder,
             persistDefaultOrder: true
         )
-        let fetchedAt = Date()
+        var updatedFailedHubKeys = Set(results.filter(\.hasFailure).map(\.sourceKey)).intersection(valid)
+        var hasNetworkItems = false
+        for hub in orderedHubs {
+            for item in hub.items {
+                if fallbackSources.contains(where: { $0.retains(item, in: hub) }) {
+                    updatedFailedHubKeys.insert(item.sourceCompositeKey)
+                } else {
+                    hasNetworkItems = true
+                }
+            }
+        }
+        persistFailedHubKeys(updatedFailedHubKeys)
+        let fetchedAt = hasNetworkItems ? Date() : nil
         let freshness: HomeFeedSnapshotFreshnessState = updatedFailedHubKeys.isEmpty ? .fresh : .stale
         let reason = updatedFailedHubKeys.isEmpty ? "network" : "partial-network"
-        if canSave, !orderedHubs.isEmpty, valid.count == providerWork.count {
+        if canSave, let fetchedAt, valid.count == providerWork.count {
             let snapshot = HomeFeedCachedSnapshot(
                 sourceScopeKey: nil, sourceName: sourceContext.sourceName, fetchedAt: fetchedAt,
                 refreshReason: reason, freshnessState: freshness, isLastGood: true, hubs: orderedHubs
@@ -282,8 +295,8 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
                 fetchTaskCount: providerWork.count,
                 usedGlobalFallback: false,
                 networkFetchCompletedAt: fetchedAt,
-                cacheCreatedAt: nil,
-                cacheFetchedAt: nil,
+                cacheCreatedAt: hasNetworkItems ? nil : cachedSnapshot?.createdAt,
+                cacheFetchedAt: hasNetworkItems ? nil : cachedSnapshot?.fetchedAt,
                 freshnessState: freshness,
                 refreshReason: reason
             )
@@ -452,10 +465,7 @@ public final class HomeHubLoader: HomeHubLoaderProtocol, @unchecked Sendable {
     private static func hubs(_ hubs: [Hub], retaining failedResults: [ProviderHubResult]) -> [Hub] {
         hubs.compactMap { hub in
             let items = hub.items.filter { item in
-                failedResults.contains { failure in
-                    failure.sourceKey == item.sourceCompositeKey
-                        && (failure.hubs.isEmpty || failure.failedSemanticKinds.contains(hub.semanticKind))
-                }
+                failedResults.contains { $0.retains(item, in: hub) }
             }
             guard !items.isEmpty else { return nil }
             return Hub(

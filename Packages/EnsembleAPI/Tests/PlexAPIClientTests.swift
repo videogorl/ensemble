@@ -802,6 +802,34 @@ final class PlexAPIClientTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(request.url?.absoluteString).contains("updatedAt%3E%3D=999"))
     }
 
+    func testGenreInventoryRequiresConsistentPagesAndUniqueIDs() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlexAPIClientURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let client = PlexAPIClient(
+            connection: PlexServerConnection(
+                url: "https://example.com", token: "test", identifier: "server", name: "Server"),
+            keychain: TestKeychain(), urlSession: session
+        )
+        for (offset, total, id, complete) in [
+            (1, 2, "B", true), (0, 2, "B", false), (1, 3, "B", false), (1, 2, "A", false),
+        ] {
+            PlexAPIClientURLProtocol.install { request in
+                let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems
+                let start = query?.first { $0.name == "X-Plex-Container-Start" }?.value
+                let json =
+                    start == "0"
+                    ? #"{"MediaContainer":{"offset":0,"size":1,"totalSize":2,"Directory":[{"ratingKey":"A","key":"1","title":"Rock"}]}}"#
+                    : #"{"MediaContainer":{"offset":\#(offset),"size":1,"totalSize":\#(total),"Directory":[{"ratingKey":"\#(id)","key":"2","title":"Jazz"}]}}"#
+                return (200, Data(json.utf8))
+            }
+            let result = try await client.getGenreInventory(sectionKey: "1")
+            XCTAssertEqual(result.items.map(\.key), ["1", "2"])
+            XCTAssertEqual(result.ids, complete ? ["A", "B"] : nil)
+        }
+    }
+
     func testPagedLibraryInventoryRejectsPrematureEmptyPage() async throws {
         PlexAPIClientURLProtocol.install { request in
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)

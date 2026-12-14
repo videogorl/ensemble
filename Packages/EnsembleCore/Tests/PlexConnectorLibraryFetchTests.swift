@@ -39,6 +39,7 @@ final class PlexConnectorLibraryFetchTests: XCTestCase {
 
     private struct Server {
         var artists: [String] = ["a1"]
+        var genrePages: [String] = []
         var albumsDelta: [String] = []
         var tracksDelta: [String] = []
         var albumInventory: [String] = []
@@ -66,13 +67,20 @@ final class PlexConnectorLibraryFetchTests: XCTestCase {
 
     private func install(_ server: Server) {
         let reads = LockedCounter()
+        let genreReads = LockedCounter()
         FakePlexURLProtocol.install { components in
             let query = Dictionary(components.queryItems?.map { ($0.name, $0.value ?? "") } ?? []) { $1 }
             let path = components.path
+            if path == "/library/sections/1/genre", !server.genrePages.isEmpty {
+                return server.genrePages[min(genreReads.next(), server.genrePages.count - 1)]
+            }
+            if path == "/library/sections/1/format" { return self.container([]) }
             if path == "/library/sections/1/all" {
                 let isDelta = query["addedAt>"] != nil || query["updatedAt>"] != nil
                 switch (query["type"], query["includeFields"] != nil, isDelta) {
                 case ("8", _, _): return self.container(server.artists.map(self.artist))
+                case ("9", false, false): return self.container([self.album("A")])
+                case ("10", false, false): return self.container([self.track("T", album: "A")])
                 case ("9", false, true): return self.container(server.albumsDelta)
                 case ("9", true, _): return self.container(server.albumInventory.map { self.inventoryItem($0) })
                 case ("10", false, true): return self.container(server.tracksDelta)
@@ -162,6 +170,39 @@ final class PlexConnectorLibraryFetchTests: XCTestCase {
     }
 
     // MARK: - Tests
+
+    func testFullSyncKeepsStoredGenresUntilTwoCompleteReadsConfirmOmissions() async throws {
+        let f = try makeFixture()
+        try await seed(f, tracks: ["T"])
+        try await f.repository.batchUpsertGenres(
+            ["B", "C"].map { GenreUpsertInput(ratingKey: $0, key: $0, title: $0) },
+            sourceCompositeKey: source.compositeKey
+        )
+        let rock = #"{"ratingKey":"A","key":"A","title":"Rock"}"#
+        let jazz = #"{"ratingKey":"B","key":"B","title":"Jazz"}"#
+        let truncated = #"{"MediaContainer":{"size":1,"totalSize":3,"offset":0,"Directory":[\#(rock)]}}"#
+        let blank = container([rock, #"{"ratingKey":"  ","key":"D","title":"Blues"}"#])
+        let missing = container([rock, #"{"key":"D","title":"Blues"}"#])
+        let malformed = container([rock, #"{"ratingKey":false,"key":"D","title":"Blues"}"#])
+        let full = container([rock])
+        let cases: [([String], Set<String>?)] = [
+            ([truncated], nil), ([blank], nil), ([missing], nil), ([malformed], nil),
+            ([full, truncated], nil), ([full, container([rock, jazz])], ["A", "B"]),
+        ]
+        for (pages, expectedIDs) in cases {
+            install(Server(genrePages: pages))
+            let plan = try await f.writer.libraryPlan(for: source, since: nil)
+            let batch = try await f.connector.fetchLibrary(plan: plan)
+            let inventory = try XCTUnwrap(batch.inventory)
+            XCTAssertEqual(inventory.trackParents, ["T": "A"])
+            XCTAssertEqual(batch.genres?.first?.ratingKey, "A")
+            XCTAssertEqual(inventory.genreIDs, expectedIDs)
+            let result = try await f.writer.apply(batch, to: source)
+            XCTAssertEqual(result.removedGenres, expectedIDs == nil ? 0 : 1)
+            let keys = try await f.repository.fetchGenres().map(\.key)
+            XCTAssertTrue((expectedIDs ?? ["A", "B", "C"]).isSubset(of: keys))
+        }
+    }
 
     /// The delta read lists T under A; Plex then moves T to B and removes A before the inventory
     /// read. The inventory wins: T is repaired to B before A is removed, so A's removal does not

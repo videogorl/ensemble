@@ -3599,7 +3599,7 @@ private extension SyncCoordinator {
         await performStartupHealthChecks()
         guard !Task.isCancelled, !isOffline, !isSyncing else { return }
 
-        var pending = await syncReadyStartupSources(registrations)
+        var pending = await syncReadyStartupSources(registrations, initial: true)
         lastStartupSyncCompletion = Date()
 
         guard !pending.isEmpty, !Task.isCancelled else { return }
@@ -3607,24 +3607,31 @@ private extension SyncCoordinator {
         Task { [weak self] in
             for await _ in changes {
                 guard let self else { return }
+                pending.formIntersection(self.syncProviderRevisions.keys)
+                guard !pending.isEmpty else { return }
                 guard !self.isOffline, !self.isSyncing else { continue }
-                pending = await self.syncReadyStartupSources(pending)
+                let current = self.configuredSourceProviderRegistrations.filter {
+                    pending.contains($0.provider.sourceIdentifier.compositeKey)
+                }
+                pending = await self.syncReadyStartupSources(current, initial: false)
                 if pending.isEmpty { return }
             }
         }
     }
 
-    private func syncReadyStartupSources(_ registrations: [ConfiguredSourceProvider]) async
-        -> [ConfiguredSourceProvider]
-    {
+    private func syncReadyStartupSources(
+        _ registrations: [ConfiguredSourceProvider],
+        initial: Bool
+    ) async -> Set<String> {
         var ready: [ConfiguredSourceProvider] = []
-        var pending: [ConfiguredSourceProvider] = []
+        var pending = Set<String>()
         for registration in registrations {
             let source = registration.provider.sourceIdentifier
             if source.type == .plex {
                 let state = serverHealthChecker.getServerState(accountId: source.accountId, serverId: source.serverId)
-                if !state.isAvailable, state == .offline || refreshOrchestrator.hasScheduledHealthRefresh {
-                    pending.append(registration)
+                let canTryUnchecked = initial && state == .unknown && !refreshOrchestrator.hasScheduledHealthRefresh
+                if !state.isAvailable && !canTryUnchecked {
+                    pending.insert(source.compositeKey)
                     continue
                 }
             }

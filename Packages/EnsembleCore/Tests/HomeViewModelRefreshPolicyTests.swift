@@ -821,6 +821,31 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
         XCTAssertTrue(recovered?.failedHubKeys.isEmpty == true)
     }
 
+    func testEmptyProviderRetainsFeedWithoutRefreshingLastGoodSnapshot() async {
+        let harness = makeHarness()
+        let source = MusicSourceIdentifier(
+            type: .plex, accountId: "account-enabled", serverId: "server-enabled", libraryId: "lib-enabled")
+        let cached = HomeFeedCachedSnapshot(
+            sourceScopeKey: nil, sourceName: "Music", fetchedAt: Date(timeIntervalSince1970: 1_000),
+            refreshReason: "network", freshnessState: .fresh, isLastGood: true, hubs: [makeHub()]
+        )
+        harness.hubRepository.cachedSnapshot = cached
+        harness.coordinator.setSyncProvidersForTesting([
+            source.compositeKey: MockSyncProvider(sourceIdentifier: source),
+            MusicSourceIdentifier.appleMusic.compositeKey: MockSyncProvider(sourceIdentifier: .appleMusic),
+        ])
+
+        let snapshot = await harness.hubLoader.loadSnapshot(applySavedOrder: false, hubCount: "12")
+
+        XCTAssertEqual(snapshot?.orderedHubs.first?.items.map(\.id), ["track-1"])
+        XCTAssertEqual(snapshot?.failedHubKeys, [source.compositeKey])
+        XCTAssertEqual(snapshot?.metadata.freshnessState, .stale)
+        XCTAssertEqual(snapshot?.metadata.refreshReason, "partial-network")
+        XCTAssertNil(snapshot?.metadata.networkFetchCompletedAt)
+        XCTAssertEqual(snapshot?.metadata.cacheFetchedAt, cached.fetchedAt)
+        XCTAssertEqual(harness.hubRepository.cachedSnapshot, cached)
+    }
+
     func testFeedLoaderRetainsLastGoodItemsForFailedProvider() async throws {
         let harness = makeHarness()
         let plexSource = MusicSourceIdentifier(

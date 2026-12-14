@@ -40,7 +40,11 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         func fetchTracks(forAlbum albumRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { albumTracks["\(sourceCompositeKey)|\(albumRatingKey)"] ?? [] }
         func fetchTracks(forArtist artistRatingKey: String) async throws -> [CDTrack] { [] }
         func fetchTracks(forArtist artistRatingKey: String, sourceCompositeKey: String) async throws -> [CDTrack] { [] }
-        func fetchFavoriteTracks() async throws -> [CDTrack] { favoriteTracks }
+        func fetchFavoriteTracks() async throws -> [CDTrack] {
+            let tracks = favoriteTracks
+            try await candidateRead?.holdFirstRead()
+            return tracks
+        }
         func fetchTrack(ratingKey: String) async throws -> CDTrack? { nil }
         func fetchTrack(ratingKey: String, sourceCompositeKey: String?) async throws -> CDTrack? { nil }
         func upsertTrack(ratingKey: String, key: String, title: String, artistName: String?, albumName: String?, albumRatingKey: String?, trackNumber: Int?, discNumber: Int?, duration: Int?, thumbPath: String?, streamKey: String?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?, lastRatedAt: Date?, rating: Int?, playCount: Int?, genreNames: String?, sourceCompositeKey: String?) async throws -> CDTrack { throw MockError.unimplemented }
@@ -1823,6 +1827,34 @@ final class PlaylistDetailViewModelTests: XCTestCase {
 
         XCTAssertTrue(secondViewModel.playlists.isEmpty)
         XCTAssertFalse(secondViewModel.isShowingStaleSnapshot)
+    }
+
+    func testFavoritesViewModelIgnoresOlderSuccessAndFailureAfterNewerLoad() async {
+        defer { FavoritesViewModel.resetLastGoodSnapshotForTesting() }
+        let context = CoreDataStack.inMemory().viewContext
+        let accounts = AccountManager(keychain: TestKeychain())
+        for fails in [false, true] {
+            FavoritesViewModel.resetLastGoodSnapshotForTesting()
+            let repository = MockLibraryRepository()
+            let gate = CandidateReadGate(fails: fails)
+            repository.candidateRead = gate
+            repository.favoriteTracks = [makeCachedFavoriteTrack(id: "old", title: "Old", context: context)]
+            let model = FavoritesViewModel(libraryRepository: repository, accountManager: accounts)
+            let older = Task { await model.loadTracks() }
+            await gate.waitForRead()
+            repository.favoriteTracks = [makeCachedFavoriteTrack(id: "new", title: "New", context: context)]
+            await model.loadTracks()
+            await gate.release()
+            await older.value
+
+            XCTAssertEqual(model.tracks.map(\.id), ["new"])
+            XCTAssertEqual(model.filteredTracks.map(\.id), ["new"])
+            XCTAssertTrue(model.hasLoadedTracks)
+            XCTAssertFalse(model.isLoading)
+            XCTAssertNil(model.error)
+            let next = FavoritesViewModel(libraryRepository: repository, accountManager: accounts)
+            XCTAssertEqual(next.tracks.map(\.id), ["new"])
+        }
     }
 
     func testFavoritesViewModelSeedsNewInstanceFromLastGoodSnapshot() async {

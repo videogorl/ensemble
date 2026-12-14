@@ -370,8 +370,11 @@ public final class HomeViewModel {
 
             isLoading = false
             sharedWithYou?.refresh()
-            lastNetworkHubFetchTime = snapshot.metadata.networkFetchCompletedAt
+            if let fetchedAt = snapshot.metadata.networkFetchCompletedAt {
+                lastNetworkHubFetchTime = fetchedAt
+            }
             lastFeedCacheRefreshDate = snapshot.metadata.networkFetchCompletedAt
+                ?? snapshot.metadata.cacheFetchedAt ?? lastFeedCacheRefreshDate
             isFeedCacheStale = snapshot.metadata.freshnessState == .stale
             loadTask = nil
             markInitialLoadCompleted()

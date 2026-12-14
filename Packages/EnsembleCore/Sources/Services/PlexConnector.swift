@@ -377,20 +377,26 @@ public final class PlexConnector:
         let tracks = try await confirmed(
             try await allTracks, storedKeys: stored.tracks.keys, key: \.ratingKey, what: "track"
         ) { try await apiClient.getTracks(sectionKey: sectionKey) }
-        let genres = plan.since == nil ? try await apiClient.getGenres(sectionKey: sectionKey) : nil
+        let genres = plan.since == nil ? try await apiClient.getGenreInventory(sectionKey: sectionKey) : nil
+        var genreIDs: [String]?
+        if let first = genres?.ids,
+            let second = try await apiClient.getGenreInventory(sectionKey: sectionKey).ids
+        {
+            genreIDs = Array(first.union(second))
+        }
 
         let inventory = try LibraryInventory(
             artistIDs: artists.all.map(\.ratingKey),
             albumIDs: albums.all.map(\.ratingKey),
             tracks: tracks.all.map { ($0.ratingKey, $0.parentRatingKey) },
-            genreIDs: genres?.compactMap(\.ratingKey)
+            genreIDs: genreIDs
         )
         let complete = await completeInputs(albums: albums.items, tracks: tracks.items, counts: inventory.trackCounts)
         return LibraryBatch(
             artists: artists.items.map(Self.artistUpsertInput),
             albums: complete.albums,
             tracks: complete.tracks,
-            genres: genres?.map { GenreUpsertInput(ratingKey: $0.ratingKey, key: $0.key, title: $0.title) },
+            genres: genres?.items.map { GenreUpsertInput(ratingKey: $0.ratingKey, key: $0.key, title: $0.title) },
             inventory: inventory,
             isFullMetadataPass: true,
             queryStartedAt: queryStartedAt
