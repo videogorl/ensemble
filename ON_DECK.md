@@ -5,6 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Albums view resets scroll position back to last CoverFlow album on size change (2026-12-14)
+
+- Evidence: `Packages/EnsembleUI/Sources/Screens/Library/AlbumsView.swift:210-219` (`AlbumScrollTracking`) keeps `selectedAlbum` non-nil after exiting StageFlow/CoverFlow, and `.onChange(of: size)` calls `proxy.scrollTo(id, anchor: .top)` whenever `!isStageFlowActive && selectedAlbum != nil`. Scrolling up in portrait (e.g., navigation bar / chrome size change) triggers `.onChange(of: size)` and snaps the grid back to the CoverFlow album.
+- Impact: After scrolling down in CoverFlow and returning to Albums, scrolling back up resets the Albums scroll position to where CoverFlow was.
+- Next step: track a one-shot restore target (cleared once portrait restoration completes or when the user scrolls in portrait) instead of re-scrolling on every `size` change while `selectedAlbum` stays populated.
+
 ## Confirmed: tvOS build hits Swift type-checker timeout in `PlaylistArtwork.swift` (2026-12-14)
 
 - Evidence: `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme EnsembleTV -destination 'generic/platform=tvOS Simulator' build` failed with `the compiler is unable to type-check this expression in reasonable time` at `Packages/EnsembleUI/Sources/Artwork/PlaylistArtwork.swift:194` (`Image(platformImage: tiles[row * columns + column])`).
