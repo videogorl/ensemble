@@ -5,6 +5,24 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
+
+- Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
+- Impact: loading and decoding can continue after the last interested row scrolls away.
+- Next step: trace fast scrolling and check that cancelling the final waiter can stop work safely.
+
+## Confirmed: download verification checks sidecar names only (2026-12-14, W3)
+
+- Evidence: `OfflineDownloadService.swift:136-161` checks sidecar existence when the audio stamp matches.
+- Impact: corrupt JSON replacing a verified file under the same name can escape repair.
+- Next step: replace a lyrics sidecar in place and check whether a sidecar stamp triggers revalidation.
+
+## Confirmed: simulator Feed traces count SwiftUI symbols across processes (2026-12-14, W4)
+
+- Evidence: `scripts/capture_performance_gate.sh:447-484` counts matches across each full XML export.
+- Impact: other processes can inflate Ensemble’s reported SwiftUI activity.
+- Next step: compare the totals with counts restricted to Ensemble’s process in the same trace.
+
 ## Confirmed: the macOS Now Playing sync test run can abort in XCTest (2026-12-11)
 
 - Evidence: on macOS 27.2 at `b3ab9e5e`, running `NowPlayingActionsSyncTests` with
@@ -48,7 +66,8 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Evidence: `build_serial.py -scheme EnsembleTV -destination 'generic/platform=tvOS Simulator'` stops with "the compiler
   is unable to type-check this expression in reasonable time" at `PlaylistArtwork.swift:186`, the
   `Image(platformImage: tiles[...])` in `shareThumbnail`, added in `c5ef79b5`. With that call changed to
-  `Image(uiImage:)` locally the whole tvOS target built.
+  `Image(uiImage:)` locally the whole tvOS target built. On 2026-12-14, EnsembleTV still failed here
+  after the separate `AlbumsView.swift` fix at `3d28fd08` (`/tmp/ensemble-review-fixes/slice-c/tvos-build.log`).
 - Impact: tvOS does not build at the head of `develop`.
 - Next step: make the call tvOS-safe (the `platformImage` initializer is probably not defined there) or keep the
   share-thumbnail code out of the tvOS target.
