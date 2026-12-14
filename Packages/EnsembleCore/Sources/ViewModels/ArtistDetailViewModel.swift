@@ -85,11 +85,14 @@ public final class ArtistDetailViewModel {
     public private(set) var artistDetail: ArtistDetail?
     /// Similar artists resolved to local library Artist objects (for navigation)
     public private(set) var resolvedSimilarArtists: [Artist] = []
+    private var unfilteredSimilarArtists: [Artist] = []
     /// Whether detail metadata is still loading
     public private(set) var isLoadingDetail = false
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
+    private let accountManager: AccountManager?
+    private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
     private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
@@ -102,6 +105,8 @@ public final class ArtistDetailViewModel {
         artist: Artist,
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         includesHidden: Bool = false,
         libraryChanges: LibraryChanges? = nil
@@ -111,6 +116,8 @@ public final class ArtistDetailViewModel {
         self.artist = artist
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
+        self.accountManager = accountManager
+        self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "ArtistDetail")
@@ -123,7 +130,20 @@ public final class ArtistDetailViewModel {
         isStarted = true
         subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
             model.rebuildDisplaySnapshot()
+                model.applySimilarArtistsVisibility()
         })
+        if let visibilityStore {
+            subscriptions.append(
+                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                    model.applySimilarArtistsVisibility()
+                })
+        }
+        if let accountManager {
+            subscriptions.append(
+                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                    model.applySimilarArtistsVisibility()
+                })
+        }
 
         // Re-fetch tracks when download state changes so offline dimming is accurate
         observeDownloadChanges()
@@ -244,15 +264,43 @@ public final class ArtistDetailViewModel {
         for name in names {
             do {
                 let results = try await libraryRepository.findArtistsByName(name, sourceCompositeKeys: nil)
-                // Exact match preferred
-                if let exact = results.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
-                    resolved.append(Artist(from: exact))
-                }
+                let exactMatches =
+                    results
+                    .map(Artist.init(from:))
+                    .filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+                resolved.append(contentsOf: exactMatches)
             } catch {
                 EnsembleLogger.debug("ArtistDetailViewModel: Failed to resolve similar artist '\(name)': \(error.localizedDescription)")
             }
         }
-        resolvedSimilarArtists = resolved
+        unfilteredSimilarArtists = resolved
+        applySimilarArtistsVisibility()
+    }
+
+    private func applySimilarArtistsVisibility() {
+        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
+        let activeSourceFilter = sourceConfiguration.flatMap {
+            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
+        }
+        let enabledKeys =
+            sourceConfiguration?.enabledSourceKeys
+            ?? Set(unfilteredSimilarArtists.compactMap(\.sourceCompositeKey))
+        let hiddenSourceKeys =
+            visibilityStore?.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: enabledKeys
+            ) ?? []
+        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
+        let visible = LibraryVisibilityFiltering.visibleArtists(
+            unfilteredSimilarArtists,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: hiddenMedia
+        )
+        var seenNames = Set<String>()
+        let deduplicated = visible.filter { seenNames.insert(DisplayArtist.normalizedName($0.name)).inserted }
+        if resolvedSimilarArtists != deduplicated {
+            resolvedSimilarArtists = deduplicated
+        }
     }
 
     // MARK: - Filtered Collections

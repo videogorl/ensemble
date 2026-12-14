@@ -393,14 +393,18 @@ public final class OfflineDownloadService {
             },
             sharedPlaylistContents: { [weak self] rowID in await self?.sharedPlaylistContents?(rowID) ?? .unavailable },
             committedSharedPlaylist: { [weak self] rowID in await self?.committedSharedPlaylist?(rowID) ?? .unavailable
-            }
+            },
+            filterVisibleFavoriteTracks: { [weak self] tracks in self?.filterVisibleFavoriteTracks?(tracks) ?? tracks }
         )
     )
     var sharedPlaylistContents: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
     var committedSharedPlaylist: (@MainActor (String) async -> DownloadTargetReconciler.SharedPlaylistContents)?
     var sharedPlaylistAccount: (@MainActor () -> String?)?
+    var filterVisibleFavoriteTracks: (@MainActor ([Track]) -> [Track])?
     @ObservationIgnored private var sharedPlaylistReconcile: Task<Void, Never>?
     @ObservationIgnored private var isSharedPlaylistReconcileDue = false
+    @ObservationIgnored private var favoritesReconcile: Task<Void, Never>?
+    @ObservationIgnored private var isFavoritesReconcileDue = false
     @ObservationIgnored private lazy var cleanupCoordinator = OfflineDownloadCleanupCoordinator(
         dependencies: .init(
             downloadManager: downloadManager,
@@ -767,6 +771,37 @@ public final class OfflineDownloadService {
         } catch {
             EnsembleLogger.debug("❌ Failed reconciling favorites target: \(error.localizedDescription)")
         }
+    }
+
+    public func scheduleFavoritesReconcile() {
+        isFavoritesReconcileDue = true
+        guard favoritesReconcile == nil else { return }
+        favoritesReconcile = Task { [weak self] in
+            while let self, self.isFavoritesReconcileDue {
+                self.isFavoritesReconcileDue = false
+                await self.reconcileFavoritesTargetIfEnabled()
+            }
+            self?.favoritesReconcile = nil
+        }
+    }
+
+    func observeFavoritesVisibility(
+        visibilityStore: LibraryVisibilityStore,
+        hiddenMediaStore: HiddenMediaStore,
+        accountManager: AccountManager
+    ) {
+        subscriptions.append(
+            visibilityStore.snapshots().dropFirst().observe(self) { service, _ in
+                service.scheduleFavoritesReconcile()
+            })
+        subscriptions.append(
+            hiddenMediaStore.snapshots().dropFirst().observe(self) { service, _ in
+                service.scheduleFavoritesReconcile()
+            })
+        subscriptions.append(
+            accountManager.sourceConfigurations().dropFirst().observe(self) { service, _ in
+                service.scheduleFavoritesReconcile()
+            })
     }
 
     // MARK: - Library Download Target

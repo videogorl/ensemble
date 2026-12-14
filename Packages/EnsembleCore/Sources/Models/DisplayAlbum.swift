@@ -76,6 +76,40 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
             return DisplayAlbum(id: "merged:\(identity)", albums: albums)
         }
     }
+
+    public static func displayedGroup(
+        for album: Album,
+        among albums: [Album],
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        hiddenMedia: HiddenMediaSnapshot,
+        preferences: EnsembleMergingPreferences
+    ) -> DisplayAlbum? {
+        guard
+            !LibraryVisibilityFiltering.visibleAlbums(
+                [album],
+                hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                sourceConfiguration: sourceConfiguration,
+                hiddenMedia: hiddenMedia
+            ).isEmpty
+        else {
+            return nil
+        }
+
+        guard preferences.isEnabled, preferences.mergeAlbums else {
+            return .single(album)
+        }
+
+        let visibleAlbums = LibraryVisibilityFiltering.visibleAlbums(
+            albums,
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            hiddenMedia: hiddenMedia
+        )
+        return group(visibleAlbums, preferences: preferences)
+            .first { $0.albums.contains { $0.sourceScopedID == album.sourceScopedID } }
+            ?? .single(album)
+    }
 }
 
 public extension Album {

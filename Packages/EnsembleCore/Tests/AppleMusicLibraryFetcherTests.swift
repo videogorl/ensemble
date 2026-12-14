@@ -308,4 +308,83 @@ final class AppleMusicLibraryFetcherTests: XCTestCase {
         let stored = try await f.repository.fetchTrackSyncMetadata(forSource: apple.compositeKey)
         XCTAssertEqual(stored["s1"]?.playCount, 12)
     }
+
+    func testMultiArtistAlbumEmitsOnlyAlbumOwningArtistAndPrunesOrphans() async throws {
+        let f = try makeFixture()
+        try await f.repository.batchUpsertArtists(
+            [
+                ArtistUpsertInput(
+                    ratingKey: "apple-artist:duet",
+                    key: "apple-artist:duet",
+                    name: "Alison Krauss & Gillian Welch",
+                    summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil
+                )
+            ], sourceCompositeKey: apple.compositeKey)
+
+        func compilationSong(_ id: String, artistID: String, artistName: String, trackNumber: Int) throws -> LibrarySong
+        {
+            let json = #"""
+                {"id": "\#(id)", "attributes": {"name": "Song \#(id)", "artistName": "\#(artistName)", "albumName": "O Brother", "discNumber": 1, "trackNumber": \#(trackNumber)},
+                 "relationships": {"albums": {"data": [{"id": "ost-1"}]}, "artists": {"data": [{"id": "\#(artistID)"}]}}}
+                """#
+            return try JSONDecoder().decode(LibrarySong.self, from: Data(json.utf8))
+        }
+
+        let songs = try [
+            compilationSong("t1", artistID: "duet", artistName: "Alison Krauss & Gillian Welch", trackNumber: 1),
+            compilationSong("t2", artistID: "main", artistName: "Alison Krauss", trackNumber: 2),
+            compilationSong("t3", artistID: "main", artistName: "Alison Krauss", trackNumber: 3),
+        ]
+        let fake = FakeSource(
+            songs: .success(AppleMusicSongList(songs: songs, reportedTotal: 3)),
+            native: .success(native(["t1", "t2", "t3"]))
+        )
+
+        try await pass(f, fake, at: t0)
+
+        let storedArtists = try await f.repository.fetchArtistSyncMetadata(forSource: apple.compositeKey)
+        XCTAssertEqual(Set(storedArtists.keys), ["apple-artist:main"])
+        XCTAssertEqual(storedArtists["apple-artist:main"]?.name, "Alison Krauss")
+
+        let storedAlbums = try await f.repository.fetchAlbumSyncMetadata(forSource: apple.compositeKey)
+        XCTAssertEqual(storedAlbums["apple-album:ost-1"]?.artistRatingKey, "apple-artist:main")
+    }
+
+    func testPartialAppleMusicReadPreservesExistingAlbumOwner() async throws {
+        let f = try makeFixture()
+        func compilationSong(_ id: String, artistID: String, artistName: String, trackNumber: Int) throws -> LibrarySong
+        {
+            let json = #"""
+                {"id": "\#(id)", "attributes": {"name": "Song \#(id)", "artistName": "\#(artistName)", "albumName": "O Brother", "discNumber": 1, "trackNumber": \#(trackNumber)},
+                 "relationships": {"albums": {"data": [{"id": "ost-1"}]}, "artists": {"data": [{"id": "\#(artistID)"}]}}}
+                """#
+            return try JSONDecoder().decode(LibrarySong.self, from: Data(json.utf8))
+        }
+
+        let fullSongs = try [
+            compilationSong("t1", artistID: "duet", artistName: "Alison Krauss & Gillian Welch", trackNumber: 1),
+            compilationSong("t2", artistID: "main", artistName: "Alison Krauss", trackNumber: 2),
+            compilationSong("t3", artistID: "main", artistName: "Alison Krauss", trackNumber: 3),
+        ]
+        try await pass(
+            f,
+            FakeSource(
+                songs: .success(AppleMusicSongList(songs: fullSongs, reportedTotal: 3)),
+                native: .success(native(["t1", "t2", "t3"]))
+            ),
+            at: t0
+        )
+
+        let partial = FakeSource(
+            songs: .success(AppleMusicSongList(songs: [fullSongs[0]], reportedTotal: nil)),
+            native: .success(native(["t1"]))
+        )
+        try await pass(f, partial, at: t0 + 86_400)
+
+        let storedAlbums = try await f.repository.fetchAlbumSyncMetadata(forSource: apple.compositeKey)
+        XCTAssertEqual(storedAlbums["apple-album:ost-1"]?.artistRatingKey, "apple-artist:main")
+        XCTAssertEqual(storedAlbums["apple-album:ost-1"]?.artistName, "Alison Krauss")
+        let storedArtists = try await f.repository.fetchArtistSyncMetadata(forSource: apple.compositeKey)
+        XCTAssertEqual(Set(storedArtists.keys), ["apple-artist:main"])
+    }
 }

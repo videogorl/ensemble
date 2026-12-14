@@ -38,7 +38,20 @@ final class TVShell {
             preferences: dependencies.settingsManager.mergingPreferences,
             syncCoordinator: dependencies.syncCoordinator
         )
-        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks ?? [])
+        let sourceConfiguration = dependencies.accountManager.sourceConfigurationSnapshot
+        let activeSourceFilter =
+            sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
+            ? sourceConfiguration
+            : nil
+        let hiddenSourceKeys = dependencies.libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        )
+        return LibraryVisibilityFiltering.visibleTracks(
+            tracks ?? [],
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot
+        )
     }
 
     /// Every song in a playlist, including those from libraries that are not synced, which are unavailable.
@@ -60,7 +73,20 @@ final class TVShell {
                 tracks += catalog
             }
         }
-        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
+        let sourceConfiguration = dependencies.accountManager.sourceConfigurationSnapshot
+        let activeSourceFilter =
+            sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
+            ? sourceConfiguration
+            : nil
+        let hiddenSourceKeys = dependencies.libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        )
+        return LibraryVisibilityFiltering.visiblePlaylistTracks(
+            tracks,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot
+        )
     }
 
     /// Songs this TV can queue: not from a disconnected source, and not ones tvOS cannot play.

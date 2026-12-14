@@ -89,4 +89,32 @@ final class DisplayArtistTests: XCTestCase {
         XCTAssertEqual(displayArtist.artworkArtist.sourceScopedID, "plex:main:server:3||11617")
         XCTAssertEqual(displayArtist.thumbPath, "/library/metadata/11617/thumb/1779789836")
     }
+
+    func testGroupUsesPreferredLibraryDisplayName() {
+        let apple = Artist(
+            id: "apple-1",
+            key: "apple-1",
+            name: "Panic! At The Disco",
+            sourceCompositeKey: "appleMusic:device:system:library"
+        )
+        let plex = Artist(
+            id: "plex-1",
+            key: "/library/metadata/plex-1",
+            name: "Panic! at the Disco",
+            sourceCompositeKey: "plex:acct:srv:1"
+        )
+
+        let grouped = DisplayArtist.group(
+            [apple, plex],
+            preferences: EnsembleMergingPreferences(
+                isEnabled: true,
+                mergeArtists: true,
+                preferredSourceKeys: ["plex:acct:srv:1", "appleMusic:device:system:library"]
+            )
+        )
+
+        XCTAssertEqual(grouped.count, 1)
+        XCTAssertEqual(grouped[0].name, "Panic! at the Disco")
+        XCTAssertEqual(grouped[0].primaryArtist.name, "Panic! at the Disco")
+    }
 }

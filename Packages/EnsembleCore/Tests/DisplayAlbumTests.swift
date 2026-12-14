@@ -115,6 +115,76 @@ final class DisplayAlbumTests: XCTestCase {
         XCTAssertFalse(index.matches(tracks: Array(tracks.dropLast()) + [tracks[0]], preferences: preferences))
     }
 
+    func testDisplayedGroupExcludesHiddenAndDisabledSourcesAndRejectsHiddenTarget() {
+        let hiddenPlex = "plex:acct:srv:hidden"
+        let visibleApple = "appleMusic:device:system:library"
+        let disabledPlex = "plex:acct:srv:disabled"
+
+        let hiddenAlbum = Album(
+            id: "h1", key: "/h1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: hiddenPlex
+        )
+        let visibleAlbum = Album(
+            id: "v1", key: "/v1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: visibleApple
+        )
+        let disabledAlbum = Album(
+            id: "d1", key: "/d1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: disabledPlex
+        )
+
+        let enabledSources = [
+            MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "hidden"),
+            MusicSourceIdentifier.appleMusic,
+        ]
+        let config = SourceConfigurationSnapshot(
+            configuredSources: enabledSources + [
+                MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "disabled")
+            ],
+            enabledSources: enabledSources,
+            authoritativeSourceTypes: [.plex, .appleMusic],
+            hasAnySources: true,
+            isAuthoritative: true
+        )
+        let prefs = EnsembleMergingPreferences(
+            isEnabled: true,
+            mergeAlbums: true,
+            preferredSourceKeys: [hiddenPlex, visibleApple]
+        )
+
+        let resolved = DisplayAlbum.displayedGroup(
+            for: visibleAlbum,
+            among: [hiddenAlbum, visibleAlbum, disabledAlbum],
+            hiddenSourceCompositeKeys: [hiddenPlex],
+            sourceConfiguration: config,
+            hiddenMedia: .empty,
+            preferences: prefs
+        )
+        XCTAssertEqual(resolved?.albums.map(\.sourceScopedID), [visibleAlbum.sourceScopedID])
+
+        let hiddenTarget = DisplayAlbum.displayedGroup(
+            for: hiddenAlbum,
+            among: [hiddenAlbum, visibleAlbum],
+            hiddenSourceCompositeKeys: [hiddenPlex],
+            sourceConfiguration: config,
+            hiddenMedia: .empty,
+            preferences: prefs
+        )
+        XCTAssertNil(hiddenTarget)
+
+        let hiddenByMedia = DisplayAlbum.displayedGroup(
+            for: visibleAlbum,
+            among: [visibleAlbum],
+            hiddenSourceCompositeKeys: [],
+            sourceConfiguration: config,
+            hiddenMedia: HiddenMediaSnapshot(identities: [
+                HiddenMediaIdentity(kind: .album, itemID: "v1", sourceCompositeKey: visibleApple)
+            ]),
+            preferences: prefs
+        )
+        XCTAssertNil(hiddenByMedia)
+    }
+
     private func makeTrack(
         id: String,
         title: String,

@@ -294,6 +294,69 @@ final class LibraryViewModelCacheCleanupTests: XCTestCase {
         try await waitForArtistName(viewModel: viewModel, expectedName: "Janelle Monáe")
     }
 
+    func testEmptyArtistsAreExcludedWhenSourceHasAlbumsAndWhenLastAlbumIsHidden() async throws {
+        let harness = makeHarness()
+        let sourceKey = "appleMusic:device:system:library"
+        harness.accountManager.setAppleMusicEnabled(true)
+        _ = try await harness.libraryRepository.upsertMusicSource(
+            compositeKey: sourceKey,
+            type: "appleMusic",
+            accountId: "device",
+            serverId: "system",
+            libraryId: "library",
+            displayName: "Apple Music",
+            accountName: "This Device"
+        )
+        try await harness.libraryRepository.batchUpsertArtists(
+            [
+                ArtistUpsertInput(
+                    ratingKey: "artist-with-album",
+                    key: "artist-with-album",
+                    name: "Alison Krauss",
+                    summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil
+                ),
+                ArtistUpsertInput(
+                    ratingKey: "artist-orphan",
+                    key: "artist-orphan",
+                    name: "Alison Krauss & Gillian Welch",
+                    summary: nil, thumbPath: nil, artPath: nil, dateAdded: nil, dateModified: nil
+                ),
+            ], sourceCompositeKey: sourceKey)
+        try await harness.libraryRepository.batchUpsertAlbums(
+            [
+                AlbumUpsertInput(
+                    ratingKey: "album-1",
+                    key: "album-1",
+                    title: "O Brother",
+                    artistName: "Alison Krauss",
+                    albumArtist: "Alison Krauss",
+                    artistRatingKey: "artist-with-album",
+                    summary: nil, thumbPath: nil, artPath: nil, year: 2000, trackCount: 1,
+                    dateAdded: nil, dateModified: nil, rating: nil
+                )
+            ], sourceCompositeKey: sourceKey)
+
+        let suiteName = "LibraryViewModelEmptyArtistTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let hiddenMediaStore = HiddenMediaStore(defaults: defaults)
+        let viewModel = makeViewModel(harness: harness, hiddenMediaStore: hiddenMediaStore)
+        await viewModel.loadLibrary()
+        await waitUntil(timeout: 3) {
+            viewModel.artistBrowse.snapshot.displayArtists.map(\.name) == ["Alison Krauss"]
+        }
+        XCTAssertEqual(viewModel.artistBrowse.snapshot.displayArtists.map(\.name), ["Alison Krauss"])
+
+        hiddenMediaStore.setHidden(
+            true,
+            identity: HiddenMediaIdentity(kind: .album, itemID: "album-1", sourceCompositeKey: sourceKey)
+        )
+        await waitUntil(timeout: 3) {
+            viewModel.artistBrowse.snapshot.displayArtists.isEmpty
+        }
+        XCTAssertTrue(viewModel.artistBrowse.snapshot.displayArtists.isEmpty)
+    }
+
     func testArtistDownloadsFilterPreparesInitialSnapshotAndTracksDownloadChanges() async throws {
         let filterKey = "Ensemble.FilterOptions.Artists"
         let savedFilters = UserDefaults.standard.data(forKey: filterKey)

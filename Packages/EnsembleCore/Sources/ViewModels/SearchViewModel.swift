@@ -749,7 +749,11 @@ public final class SearchViewModel {
         items.filter { item in
             MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
                 (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
+                !LibraryVisibilityFiltering.isHiddenSourceKey(
+                    item.sourceCompositeKey,
+                    hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                    sourceConfiguration: sourceConfiguration
+                ) &&
                 item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&

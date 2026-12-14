@@ -228,6 +228,7 @@ public final class LibraryViewModel {
     private var lastAlbumAvailableGenres: [String]?
     private var lastArtistGenres: [String]?
     private var downloadedMembership = DownloadedBrowseMembership()
+    private var lastSourcesWithAlbums = Set<String>()
     private var allArtists: [Artist] = []
     private var allAlbums: [Album] = []
     private var allTracks: [Track] = []
@@ -426,12 +427,21 @@ public final class LibraryViewModel {
     private func scheduleArtists() {
         let artists = artists
         let albums = albums
+        let sourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
         let downloadedIDs = downloadedMembership.artistIDs
         let sortOption = artistSortOption
         let filterOptions = artistsFilterOptions
         let preferences = settingsManager.mergingPreferences
         scheduleComputation(&artistComputationTask) {
-            Self.computeArtists(artists, albums: albums, downloadedArtistIDs: downloadedIDs, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
+            Self.computeArtists(
+                artists,
+                albums: albums,
+                sourcesWithAlbums: sourcesWithAlbums,
+                downloadedArtistIDs: downloadedIDs,
+                sortOption: sortOption,
+                filterOptions: filterOptions,
+                preferences: preferences
+            )
         } commit: { model, result in
             guard model.lastArtistComputation != result else { return }
             model.lastArtistComputation = result
@@ -694,11 +704,20 @@ public final class LibraryViewModel {
                     includeArtists: configuration.artistFilter.showDownloadedOnly,
                     includeAlbums: configuration.albumFilter.showDownloadedOnly
                 )
+                let sourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
                 return (
                     visible: (artists: artists, albums: albums, tracks: tracks, genres: genres),
                     membership: downloadedMembership,
                     tracks: Self.computeTracks(tracks, sortOption: configuration.trackSort, filterOptions: configuration.trackFilter, preferences: configuration.preferences),
-                    artists: Self.computeArtists(artists, albums: albums, downloadedArtistIDs: downloadedMembership.artistIDs, sortOption: configuration.artistSort, filterOptions: configuration.artistFilter, preferences: configuration.preferences),
+                    artists: Self.computeArtists(
+                        artists,
+                        albums: albums,
+                        sourcesWithAlbums: sourcesWithAlbums,
+                        downloadedArtistIDs: downloadedMembership.artistIDs,
+                        sortOption: configuration.artistSort,
+                        filterOptions: configuration.artistFilter,
+                        preferences: configuration.preferences
+                    ),
                     albums: Self.computeAlbums(albums, downloadedAlbumIDs: downloadedMembership.albumIDs, sortOption: configuration.albumSort, filterOptions: configuration.albumFilter, preferences: configuration.preferences),
                     genres: Self.displayGenres(from: genres, albums: albums, with: configuration.genreFilter),
                     rawGenreCount: genres.count
@@ -718,6 +737,7 @@ public final class LibraryViewModel {
             genreComputationTask?.cancel()
             membershipTask?.cancel()
             downloadedMembership = prepared.membership
+            lastSourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
             lastTrackComputation = prepared.tracks
             lastArtistComputation = prepared.artists
             lastAlbumComputation = prepared.albums
@@ -970,6 +990,9 @@ public final class LibraryViewModel {
     private func publishVisibleCollections(artists: [Artist], albums: [Album], tracks: [Track], genres: [Genre]) {
         let artistsChanged = self.artists != artists
         let genresChanged = self.genres != genres
+        let currentSourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
+        let sourcesWithAlbumsChanged = currentSourcesWithAlbums != lastSourcesWithAlbums
+        if sourcesWithAlbumsChanged { lastSourcesWithAlbums = currentSourcesWithAlbums }
         if artistsChanged { self.artists = artists }
         if genresChanged { self.genres = genres }
         if self.tracks != tracks {
@@ -983,7 +1006,7 @@ public final class LibraryViewModel {
             self.albums = albums
             scheduleAlbumDerivedCollections()
         } else {
-            if artistsChanged { scheduleArtists() }
+            if artistsChanged || sourcesWithAlbumsChanged { scheduleArtists() }
             if genresChanged { scheduleGenres() }
         }
     }
@@ -1120,8 +1143,18 @@ public final class LibraryViewModel {
         return TrackComputation(rawCount: tracks.count, tracks: projected, sections: sections, availableGenres: availableGenres)
     }
 
-    private nonisolated static func computeArtists(_ artists: [Artist], albums: [Album], downloadedArtistIDs: Set<String>, sortOption: ArtistSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> ArtistComputation {
-        let filtered = MediaFilterEngine.filterArtists(artists, with: filterOptions, albums: albums, downloadedArtistIDs: downloadedArtistIDs)
+    private nonisolated static func computeArtists(
+        _ artists: [Artist],
+        albums: [Album],
+        sourcesWithAlbums: Set<String>,
+        downloadedArtistIDs: Set<String>,
+        sortOption: ArtistSortOption,
+        filterOptions: FilterOptions,
+        preferences: EnsembleMergingPreferences
+    ) -> ArtistComputation {
+        let albumBacked = albumBackedArtists(artists, visibleAlbums: albums, sourcesWithAlbums: sourcesWithAlbums)
+        let filtered = MediaFilterEngine.filterArtists(
+            albumBacked, with: filterOptions, albums: albums, downloadedArtistIDs: downloadedArtistIDs)
         let sorted = LibraryViewModel.sortArtists(filtered, by: sortOption, direction: filterOptions.sortDirection)
         let display = LibraryViewModel.sortDisplayArtists(
             DisplayArtist.group(filtered, preferences: preferences),
@@ -1130,6 +1163,25 @@ public final class LibraryViewModel {
         )
         let sections = sortOption == .name ? LibraryViewModel.computeArtistSections(from: display) : []
         return ArtistComputation(rawCount: artists.count, artists: sorted, displayArtists: display, sections: sections)
+    }
+
+    private nonisolated static func albumBackedArtists(
+        _ artists: [Artist],
+        visibleAlbums: [Album],
+        sourcesWithAlbums: Set<String>
+    ) -> [Artist] {
+        guard !sourcesWithAlbums.isEmpty else { return artists }
+        let visibleAlbumArtistIDs = Set(
+            visibleAlbums.compactMap { album -> String? in
+                guard let artistID = album.artistRatingKey else { return nil }
+                return sourceScopedIdentity(ratingKey: artistID, sourceCompositeKey: album.sourceCompositeKey)
+            })
+        return artists.filter { artist in
+            guard let sourceKey = artist.sourceCompositeKey, sourcesWithAlbums.contains(sourceKey) else {
+                return true
+            }
+            return visibleAlbumArtistIDs.contains(artist.sourceScopedID)
+        }
     }
 
     private nonisolated static func computeAlbums(_ albums: [Album], downloadedAlbumIDs: Set<String>, sortOption: AlbumSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> AlbumComputation {

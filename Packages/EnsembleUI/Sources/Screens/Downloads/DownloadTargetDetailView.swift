@@ -390,7 +390,8 @@ public struct DownloadTargetDetailView: View {
                 AlbumDetailLoader(
                     albumId: ratingKey,
                     albumSourceKey: viewModel.summary.sourceCompositeKey,
-                    nowPlayingVM: nowPlayingVM
+                    nowPlayingVM: nowPlayingVM,
+                    exactSource: true
                 )
             case .artist:
                 ArtistDetailLoader(

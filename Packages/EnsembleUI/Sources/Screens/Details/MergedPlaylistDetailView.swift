@@ -22,6 +22,9 @@ public struct MergedPlaylistDetailView: View {
             playlistRepository: dependencies.playlistRepository,
             syncCoordinator: dependencies.syncCoordinator,
             mutationCoordinator: dependencies.mutationCoordinator,
+                accountManager: dependencies.accountManager,
+                visibilityStore: dependencies.libraryVisibilityStore,
+                hiddenMediaStore: dependencies.hiddenMediaStore,
             libraryChanges: dependencies.libraryChanges
         ))
         self.nowPlayingVM = nowPlayingVM

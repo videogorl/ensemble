@@ -155,6 +155,8 @@ public struct ArtistDetailView: View {
             artist: artist,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
+                accountManager: dependencies.accountManager,
+                visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             includesHidden: includesHidden,
             libraryChanges: dependencies.libraryChanges

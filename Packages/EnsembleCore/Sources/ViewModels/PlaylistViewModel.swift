@@ -948,6 +948,8 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let mutationCoordinator: MutationCoordinator
+    private let accountManager: AccountManager?
+    private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
     private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
@@ -969,6 +971,8 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         initialTracks: [Track]? = nil,
         initialItems: [PlaylistItem]? = nil,
         observesExternalChanges: Bool = true,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         includesHidden: Bool = false,
         libraryChanges: LibraryChanges? = nil
@@ -990,6 +994,8 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.playlistRepository = playlistRepository
         self.syncCoordinator = syncCoordinator
         self.mutationCoordinator = mutationCoordinator
+        self.accountManager = accountManager
+        self.visibilityStore = visibilityStore
         self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "PlaylistDetail-\(playlist.id)")
@@ -1006,6 +1012,18 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
             guard !model.includesHidden else { return }
             model.updateDerivedTrackState(refreshGenres: true)
         })
+        if let visibilityStore {
+            subscriptions.append(
+                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
+        if let accountManager {
+            subscriptions.append(
+                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
 
         if observesExternalChanges {
             // Re-fetch tracks when download, metadata, or playlist state changes.
@@ -1178,7 +1196,22 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
-        let visibleTracks = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
+        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
+        let activeSourceFilter = sourceConfiguration.flatMap {
+            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
+        }
+        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
+        let hiddenSourceKeys =
+            visibilityStore?.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: enabledKeys
+            ) ?? []
+        let visibleTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(
+            tracks,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: hiddenMediaStore.snapshot,
+            includesHidden: includesHidden
+        )
         if refreshGenres {
             let genres = PlaylistDetailTrackDerivation.genres(in: visibleTracks)
             if availableGenres != genres { availableGenres = genres }

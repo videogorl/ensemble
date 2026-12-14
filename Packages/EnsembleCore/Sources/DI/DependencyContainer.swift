@@ -1010,6 +1010,28 @@ public final class DependencyContainer: @unchecked Sendable {
             guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return nil }
             return cloudPlaylistService.account(generation: generation)
         }
+        offlineDownloadService?.filterVisibleFavoriteTracks = {
+            [accountManager, libraryVisibilityStore, hiddenMediaStore] tracks in
+            let sourceConfiguration = accountManager.sourceConfigurationSnapshot
+            let hiddenSourceKeys = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+            )
+            let activeSourceFilter =
+                sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
+                ? sourceConfiguration
+                : nil
+            return LibraryVisibilityFiltering.visibleTracks(
+                tracks,
+                hiddenSourceCompositeKeys: hiddenSourceKeys,
+                sourceConfiguration: activeSourceFilter,
+                hiddenMedia: hiddenMediaStore.snapshot
+            )
+        }
+        offlineDownloadService?.observeFavoritesVisibility(
+            visibilityStore: libraryVisibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            accountManager: accountManager
+        )
         cloudPlaylistService.onSavedCopyChanged = { [weak offlineDownloadService] in
             offlineDownloadService?.scheduleSharedPlaylistReconcile()
         }
@@ -1057,9 +1079,17 @@ public final class DependencyContainer: @unchecked Sendable {
             syncCoordinator?.isPlaybackBufferLow = low
             Task { @MainActor in await offlineDownloadService?.setPlaybackBufferLow(low) }
         }
-        playbackService.smartShuffleTwins = { [accountManager, libraryRepository, settingsManager] tracks in
+        playbackService.smartShuffleTwins = {
+            [accountManager, libraryRepository, libraryVisibilityStore, settingsManager] tracks in
             let (preferences, sourceKeys) = await MainActor.run {
-                (settingsManager.mergingPreferences, accountManager.enabledSources().map(\.compositeKey))
+                let enabledKeys = accountManager.enabledSources().map(\.compositeKey)
+                let hiddenKeys = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+                    enabledSourceCompositeKeys: Set(enabledKeys)
+                )
+                return (
+                    settingsManager.mergingPreferences,
+                    enabledKeys.filter { !hiddenKeys.contains($0) }
+                )
             }
             guard preferences.isEnabled, preferences.mergeTracks else { return [:] }
             var copies: [MergingProjection.TrackCopy] = []

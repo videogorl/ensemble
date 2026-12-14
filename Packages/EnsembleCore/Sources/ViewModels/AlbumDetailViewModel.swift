@@ -76,10 +76,16 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
+    private let accountManager: AccountManager?
+    private let visibilityStore: LibraryVisibilityStore?
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
     private let includesHidden: Bool
+    private let exactSource: Bool
+    private var rawSourceTracks: [Track] = []
     private var sourceTracks: [Track] = []
+    private var unfilteredRelatedAlbums: [Album] = []
+    private var unfilteredSimilarAlbums: [Album] = []
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -91,27 +97,32 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
         initialTracks: [Track]? = nil,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
         includesHidden: Bool = false,
+        exactSource: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.libraryChanges = libraryChanges
         let hiddenMediaStore = hiddenMediaStore ?? .shared
         self.displayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
+        self.accountManager = accountManager
+        self.visibilityStore = visibilityStore
         self.settingsManager = settingsManager ?? SettingsManager()
-        if let initialTracks {
-            let visible = includesHidden ? initialTracks : hiddenMediaStore.snapshot.visibleTracks(initialTracks)
-            self.sourceTracks = visible
-            self.tracks = MergingProjection.albumTracks(visible, preferences: self.settingsManager.mergingPreferences)
-            self.hasLoadedTracks = true
-        }
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
         self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
+        self.exactSource = exactSource
         self.filterOptions = FilterPersistence.load(for: "AlbumDetail")
+        if let initialTracks {
+            self.rawSourceTracks = initialTracks
+            self.hasLoadedTracks = true
+            reprojectTracks()
+        }
     }
 
     /// Starts reloading on download, metadata, hidden-media, and merging
@@ -123,9 +134,25 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         observeDownloadChanges()
         observeMetadataChanges()
         subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
-            Task { await model.loadTracks() }
+                model.applyRelatedAlbumVisibility()
+                model.reprojectTracks()
         })
+        if let visibilityStore {
+            subscriptions.append(
+                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                    model.applyRelatedAlbumVisibility()
+                    model.reprojectTracks()
+                })
+        }
+        if let accountManager {
+            subscriptions.append(
+                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                    model.applyRelatedAlbumVisibility()
+                    model.reprojectTracks()
+                })
+        }
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, preferences in
+                guard !model.exactSource else { return }
             let projected = MergingProjection.albumTracks(model.sourceTracks, preferences: preferences)
             if model.tracks != projected { model.tracks = projected }
         })
@@ -166,16 +193,47 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
             }
         }
 
-        let visible = includesHidden ? loadedTracks : hiddenMediaStore.snapshot.visibleTracks(loadedTracks)
-        sourceTracks = visible
-        let projected = MergingProjection.albumTracks(visible, preferences: settingsManager.mergingPreferences)
-        if tracks != projected { tracks = projected }
+        rawSourceTracks = loadedTracks
+        reprojectTracks()
         if loadedTracks.isEmpty, let lastError {
             self.error = lastError.localizedDescription
         }
 
         hasLoadedTracks = true
         isLoading = false
+    }
+
+    private func reprojectTracks() {
+        let visible = visibleTracks(from: rawSourceTracks)
+        sourceTracks = visible
+        let projected =
+            exactSource
+            ? visible
+            : MergingProjection.albumTracks(visible, preferences: settingsManager.mergingPreferences)
+        if tracks != projected { tracks = projected }
+    }
+
+    private func visibleTracks(from tracks: [Track]) -> [Track] {
+        if exactSource { return tracks }
+        let hiddenFiltered = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
+        guard visibilityStore != nil || accountManager != nil else {
+            return hiddenFiltered
+        }
+        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
+        let activeSourceFilter = sourceConfiguration.flatMap {
+            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
+        }
+        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
+        let hiddenSourceKeys =
+            visibilityStore?.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: enabledKeys
+            ) ?? []
+        return LibraryVisibilityFiltering.visibleTracks(
+            hiddenFiltered,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: .empty
+        )
     }
 
     public func displayedTrackIdentity(for selectedTrackId: String?) -> String? {
@@ -240,13 +298,15 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
                 let nextAlbums = cachedAlbums
                     .map { Album(from: $0) }
                     .filter { $0.sourceScopedID != album.sourceScopedID }
-                if relatedAlbums != nextAlbums { relatedAlbums = nextAlbums }
+                unfilteredRelatedAlbums = nextAlbums
+                applyRelatedAlbumVisibility()
             } else {
                 // Fallback to API if not found locally
                 EnsembleLogger.debug("AlbumDetailViewModel: Related albums not found locally, fetching from API")
                 let apiAlbums = try await syncCoordinator.getArtistAlbums(artistId: artistId, sourceKey: sourceKey)
                 let nextAlbums = apiAlbums.filter { $0.id != album.id }
-                if relatedAlbums != nextAlbums { relatedAlbums = nextAlbums }
+                unfilteredRelatedAlbums = nextAlbums
+                applyRelatedAlbumVisibility()
             }
         } catch {
             EnsembleLogger.debug("AlbumDetailViewModel.loadRelatedAlbums error: \(error.localizedDescription)")
@@ -259,11 +319,42 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
         do {
             let albums = try await syncCoordinator.getSimilarAlbums(albumId: album.id, sourceKey: sourceKey)
-            let nextAlbums = albums.filter { $0.id != album.id }
-            if similarAlbums != nextAlbums { similarAlbums = nextAlbums }
+            unfilteredSimilarAlbums = albums.filter { $0.id != album.id }
+            applyRelatedAlbumVisibility()
         } catch {
             EnsembleLogger.debug("AlbumDetailViewModel.loadSimilarAlbums error: \(error.localizedDescription)")
         }
+    }
+
+    private func applyRelatedAlbumVisibility() {
+        let nextRelated = visibleAlbums(from: unfilteredRelatedAlbums)
+        if relatedAlbums != nextRelated { relatedAlbums = nextRelated }
+
+        let nextSimilar = visibleAlbums(from: unfilteredSimilarAlbums)
+        if similarAlbums != nextSimilar { similarAlbums = nextSimilar }
+    }
+
+    private func visibleAlbums(from albums: [Album]) -> [Album] {
+        if exactSource { return albums }
+        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
+        guard visibilityStore != nil || accountManager != nil else {
+            return albums.filter { !hiddenMedia.isHidden($0) }
+        }
+        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
+        let activeSourceFilter = sourceConfiguration.flatMap {
+            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
+        }
+        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(albums.compactMap(\.sourceCompositeKey))
+        let hiddenSourceKeys =
+            visibilityStore?.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: enabledKeys
+            ) ?? []
+        return LibraryVisibilityFiltering.visibleAlbums(
+            albums,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: hiddenMedia
+        )
     }
 
     // MARK: - Download Change Observation

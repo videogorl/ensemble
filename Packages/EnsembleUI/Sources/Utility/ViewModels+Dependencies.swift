@@ -61,16 +61,20 @@ extension AlbumDetailViewModel {
         displayAlbum: DisplayAlbum,
         dependencies: DependencyContainer,
         initialTracks: [Track]? = nil,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         self.init(
             displayAlbum: displayAlbum,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
             initialTracks: initialTracks,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             settingsManager: dependencies.settingsManager,
             includesHidden: includesHidden,
+            exactSource: exactSource,
             libraryChanges: dependencies.libraryChanges
         )
     }
@@ -93,6 +97,8 @@ extension PlaylistDetailViewModel {
             initialTracks: initialTracks,
             initialItems: initialItems,
             observesExternalChanges: observesExternalChanges,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             includesHidden: includesHidden,
             libraryChanges: dependencies.libraryChanges

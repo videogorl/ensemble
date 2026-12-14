@@ -37,6 +37,10 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     private let playlistRepository: PlaylistRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let mutationCoordinator: MutationCoordinator
+    private let accountManager: AccountManager?
+    private let visibilityStore: LibraryVisibilityStore?
+    private let hiddenMediaStore: HiddenMediaStore
+    private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
@@ -55,6 +59,10 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         playlistRepository: PlaylistRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
         mutationCoordinator: MutationCoordinator,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
+        hiddenMediaStore: HiddenMediaStore? = nil,
+        includesHidden: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.libraryChanges = libraryChanges
@@ -62,6 +70,10 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
         self.playlistRepository = playlistRepository
         self.syncCoordinator = syncCoordinator
         self.mutationCoordinator = mutationCoordinator
+        self.accountManager = accountManager
+        self.visibilityStore = visibilityStore
+        self.hiddenMediaStore = hiddenMediaStore ?? .shared
+        self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "MergedPlaylistDetail-\(displayPlaylist.title)")
         updateDerivedTrackState(refreshGenres: true)
     }
@@ -71,6 +83,23 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
+        subscriptions.append(
+            hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+                guard !model.includesHidden else { return }
+                model.updateDerivedTrackState(refreshGenres: true)
+            })
+        if let visibilityStore {
+            subscriptions.append(
+                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
+        if let accountManager {
+            subscriptions.append(
+                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
+                    model.updateDerivedTrackState(refreshGenres: true)
+                })
+        }
         observeReloadTriggers()
         observePlaylistRefresh()
     }
@@ -357,11 +386,27 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
+        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
+        let activeSourceFilter = sourceConfiguration.flatMap {
+            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
+        }
+        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
+        let hiddenSourceKeys =
+            visibilityStore?.effectiveHiddenSourceCompositeKeys(
+                enabledSourceCompositeKeys: enabledKeys
+            ) ?? []
+        let visibleTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(
+            tracks,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: hiddenMediaStore.snapshot,
+            includesHidden: includesHidden
+        )
         if refreshGenres {
-            let genres = PlaylistDetailTrackDerivation.genres(in: tracks)
+            let genres = PlaylistDetailTrackDerivation.genres(in: visibleTracks)
             if availableGenres != genres { availableGenres = genres }
         }
-        PlaylistDetailTrackDerivation.make(tracks: tracks, filterOptions: filterOptions)
+        PlaylistDetailTrackDerivation.make(tracks: visibleTracks, filterOptions: filterOptions)
             .publishChanges(
                 filteredTracks: &filteredTracks,
                 totalDuration: &totalDuration

@@ -265,7 +265,8 @@ public struct AlbumDetailView: View {
         dependencies: DependencyContainer,
         initialTracks: [Track]? = nil,
         selectedTrackId: String? = nil,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         self.displayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
@@ -275,7 +276,8 @@ public struct AlbumDetailView: View {
             displayAlbum: displayAlbum,
             dependencies: dependencies,
             initialTracks: initialTracks,
-            includesHidden: includesHidden
+                includesHidden: includesHidden,
+                exactSource: exactSource
         ))
         self.nowPlayingVM = nowPlayingVM
     }

@@ -72,7 +72,7 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
                 return .single(artists[0])
             }
             return .merged(
-                name: group.name,
+                name: artists[0].name,
                 normalizedName: group.normalizedName,
                 artists: artists
             )

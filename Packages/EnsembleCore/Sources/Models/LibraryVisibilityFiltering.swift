@@ -36,6 +36,58 @@ public enum LibraryVisibilityFiltering {
         )
     }
 
+    public static func visibleAlbums(
+        _ albums: [Album],
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        hiddenMedia: HiddenMediaSnapshot
+    ) -> [Album] {
+        visibleItems(
+            albums,
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            hiddenMedia: hiddenMedia
+        )
+    }
+
+    public static func visibleTracks(
+        _ tracks: [Track],
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        hiddenMedia: HiddenMediaSnapshot
+    ) -> [Track] {
+        visibleItems(
+            tracks,
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            hiddenMedia: hiddenMedia
+        )
+    }
+
+    public static func visiblePlaylistTracks(
+        _ tracks: [Track],
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        hiddenMedia: HiddenMediaSnapshot,
+        includesHidden: Bool = false
+    ) -> [Track] {
+        tracks.filter { track in
+            if !includesHidden, hiddenMedia.isHidden(track) { return false }
+            guard let sourceKey = track.sourceCompositeKey else { return true }
+            if !track.isLibraryAvailable {
+                return !hiddenSourceCompositeKeys.contains(sourceKey)
+            }
+            if let sourceConfiguration, !sourceConfiguration.shouldPreserveSourceKey(sourceKey) {
+                return false
+            }
+            return !isHiddenSourceKey(
+                sourceKey,
+                hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                sourceConfiguration: sourceConfiguration
+            )
+        }
+    }
+
     static func visibleItems<Item: LibraryVisibilitySourceIdentifiable>(
         _ items: [Item],
         hiddenSourceCompositeKeys: Set<String>,
@@ -68,7 +120,7 @@ public enum LibraryVisibilityFiltering {
         }
     }
 
-    static func isHiddenSourceKey(
+    public static func isHiddenSourceKey(
         _ sourceKey: String,
         hiddenSourceCompositeKeys: Set<String>,
         sourceConfiguration: SourceConfigurationSnapshot?

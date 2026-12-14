@@ -471,4 +471,47 @@ final class LibraryVisibilityProfileTests: XCTestCase {
         XCTAssertFalse(isVisible(nil))
         XCTAssertFalse(isVisible("malformed"))
     }
+
+    func testHubVisibilityHidesServerScopedPlaylistsWhenAllServerLibrariesAreHidden() {
+        let lib1 = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: "s", libraryId: "1")
+        let lib2 = MusicSourceIdentifier(type: .plex, accountId: "a", serverId: "s", libraryId: "2")
+        let config = SourceConfigurationSnapshot(
+            configuredSources: [lib1, lib2],
+            enabledSources: [lib1, lib2],
+            authoritativeSourceTypes: [.plex],
+            hasAnySources: true,
+            isAuthoritative: true
+        )
+        let playlistHubItem = HubItem(
+            id: "pl-1",
+            type: "playlist",
+            title: "Server Playlist",
+            subtitle: nil,
+            thumbPath: nil,
+            year: nil,
+            sourceCompositeKey: "plex:a:s"
+        )
+        let hub = Hub(id: "playlists", title: "Playlists", type: "playlist", items: [playlistHubItem])
+
+        let oneHiddenHome = HomeViewModel.filterHubsForVisibility(
+            [hub],
+            hiddenSourceCompositeKeys: [lib1.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertEqual(oneHiddenHome.first?.items.map(\.id), ["pl-1"])
+
+        let allHiddenHome = HomeViewModel.filterHubsForVisibility(
+            [hub],
+            hiddenSourceCompositeKeys: [lib1.compositeKey, lib2.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertTrue(allHiddenHome.isEmpty)
+
+        let allHiddenExplore = SearchViewModel.filterHubItemsForVisibility(
+            [playlistHubItem],
+            hiddenSourceCompositeKeys: [lib1.compositeKey, lib2.compositeKey],
+            sourceConfiguration: config
+        )
+        XCTAssertTrue(allHiddenExplore.isEmpty)
+    }
 }
