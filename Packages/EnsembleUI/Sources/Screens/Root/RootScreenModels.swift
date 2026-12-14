@@ -19,7 +19,8 @@ final class RootScreenModels: ObservableObject {
         visibilityStore: dependencies.libraryVisibilityStore,
         hiddenMediaStore: dependencies.hiddenMediaStore,
         settingsManager: dependencies.settingsManager,
-        libraryChanges: dependencies.libraryChanges
+        libraryChanges: dependencies.libraryChanges,
+        trackAvailabilityResolver: dependencies.trackAvailabilityResolver
     )
     lazy var hidden = HiddenMediaViewModel(
         store: dependencies.hiddenMediaStore,
@@ -49,7 +50,8 @@ final class RootScreenModels: ObservableObject {
             hiddenMediaStore: dependencies.hiddenMediaStore,
             toastCenter: dependencies.toastCenter,
             appReadinessCoordinator: dependencies.appReadinessCoordinator,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            trackAvailabilityResolver: dependencies.trackAvailabilityResolver
         )
         home = HomeViewModel(
             accountManager: dependencies.accountManager,

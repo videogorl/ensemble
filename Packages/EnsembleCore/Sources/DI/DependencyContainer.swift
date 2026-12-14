@@ -70,6 +70,7 @@ public final class DependencyContainer: @unchecked Sendable {
     public let offlineBackgroundExecutionCoordinator: OfflineDownloadBackgroundCoordinating
     public let offlineDownloadService: OfflineDownloadService
     public let lyricsService: LyricsService
+    public let visibleCatalogPool: VisibleCatalogPool
     public let mergedAssetResolver: MergedAssetResolver
     public let mutationCoordinator: MutationCoordinator
     public let metadataMutationService: MetadataMutationService
@@ -158,6 +159,7 @@ public final class DependencyContainer: @unchecked Sendable {
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
         let artworkLoader: ArtworkLoaderProtocol
+        let visibleCatalogPool: VisibleCatalogPool
         let mergedAssetResolver: MergedAssetResolver
         let playbackService: PlaybackService
         let cacheManager: CacheManager
@@ -283,6 +285,7 @@ public final class DependencyContainer: @unchecked Sendable {
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
+        visibleCatalogPool = playback.visibleCatalogPool
         mergedAssetResolver = playback.mergedAssetResolver
         playbackService = playback.playbackService
         cacheManager = playback.cacheManager
@@ -566,10 +569,19 @@ public final class DependencyContainer: @unchecked Sendable {
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
+        let visibleCatalogPool = MainActor.assumeIsolated {
+            VisibleCatalogPool(
+                libraryRepository: core.libraryRepository,
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                hiddenMediaStore: core.hiddenMediaStore
+            )
+        }
         let mergedAssetResolver = MainActor.assumeIsolated {
             MergedAssetResolver(
                 libraryRepository: core.libraryRepository,
                 syncCoordinator: sync.syncCoordinator,
+                visibleCatalogPool: visibleCatalogPool,
                 accountManager: network.accountManager,
                 visibilityStore: core.libraryVisibilityStore,
                 hiddenMediaStore: core.hiddenMediaStore,
@@ -622,6 +634,7 @@ public final class DependencyContainer: @unchecked Sendable {
         return PlaybackBootstrap(
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
+            visibleCatalogPool: visibleCatalogPool,
             mergedAssetResolver: mergedAssetResolver,
             playbackService: playbackService,
             cacheManager: cacheManager,
@@ -1025,22 +1038,8 @@ public final class DependencyContainer: @unchecked Sendable {
             guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return nil }
             return cloudPlaylistService.account(generation: generation)
         }
-        offlineDownloadService?.filterVisibleFavoriteTracks = {
-            [accountManager, libraryVisibilityStore, hiddenMediaStore] tracks in
-            let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-            let hiddenSourceKeys = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
-            )
-            let activeSourceFilter =
-                sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-                ? sourceConfiguration
-                : nil
-            return LibraryVisibilityFiltering.visibleTracks(
-                tracks,
-                hiddenSourceCompositeKeys: hiddenSourceKeys,
-                sourceConfiguration: activeSourceFilter,
-                hiddenMedia: hiddenMediaStore.snapshot
-            )
+        offlineDownloadService?.filterVisibleFavoriteTracks = { [visibleCatalogPool] tracks in
+            visibleCatalogPool.filterTracks(tracks)
         }
         offlineDownloadService?.observeFavoritesVisibility(
             visibilityStore: libraryVisibilityStore,

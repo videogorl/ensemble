@@ -630,7 +630,8 @@ struct HubItemCard: View {
                 displayAlbum.albums.allSatisfy {
                     deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                 }
-            }
+            },
+            includesHidden: includesHidden
         )
     }
 

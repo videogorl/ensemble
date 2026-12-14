@@ -59,14 +59,10 @@ public struct DisplayArtist: Identifiable, Equatable, Sendable {
         )
     }
 
-    /// Groups visible artists by normalized display name while preserving each backing source item.
     public static func group(
         _ artists: [Artist],
         preferences: EnsembleMergingPreferences = .default
     ) -> [DisplayArtist] {
-        guard preferences.isEnabled, preferences.mergeArtists else {
-            return artists.map(single)
-        }
         var groups: [(normalizedName: String, name: String, artists: [Artist])] = []
         var indexByName: [String: Int] = [:]
 

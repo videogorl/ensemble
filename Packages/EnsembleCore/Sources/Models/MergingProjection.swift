@@ -73,20 +73,33 @@ public enum MergingProjection {
 
     public static func tracks(
         _ tracks: [Track],
-        preferences: EnsembleMergingPreferences
+        preferences: EnsembleMergingPreferences,
+        canPlay: ((Track) -> Bool)? = nil
     ) -> [Track] {
         guard preferences.isEnabled, preferences.mergeTracks else { return tracks }
-        return EnsembleMergeIdentity.collapsed(
+        guard let canPlay else {
+            return EnsembleMergeIdentity.collapsed(
+                tracks,
+                preferences: preferences,
+                identity: trackIdentity,
+                sourceKey: \.sourceCompositeKey
+            )
+        }
+        return EnsembleMergeIdentity.grouped(
             tracks,
             preferences: preferences,
             identity: trackIdentity,
             sourceKey: \.sourceCompositeKey
-        )
+        ).compactMap { group in
+            guard group.count > 1 else { return group.first }
+            return group.first(where: canPlay) ?? group.first
+        }
     }
 
     public static func albumTracks(
         _ tracks: [Track],
-        preferences: EnsembleMergingPreferences
+        preferences: EnsembleMergingPreferences,
+        canPlay: ((Track) -> Bool)? = nil
     ) -> [Track] {
         let ordered = EnsembleMergeIdentity.albumOrdered(
             tracks,
@@ -95,7 +108,7 @@ public enum MergingProjection {
             trackNumber: { $0.trackNumber },
             sourceKey: \.sourceCompositeKey
         )
-        return self.tracks(ordered, preferences: preferences)
+        return self.tracks(ordered, preferences: preferences, canPlay: canPlay)
     }
 
     public static func mutationCandidates(

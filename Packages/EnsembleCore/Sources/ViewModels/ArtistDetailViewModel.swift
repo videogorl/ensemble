@@ -94,11 +94,11 @@ public final class ArtistDetailViewModel {
     private let constituentArtists: [Artist]
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
-    private let accountManager: AccountManager?
-    private let visibilityStore: LibraryVisibilityStore?
+    private let visibleCatalogPool: VisibleCatalogPool
     private let hiddenMediaStore: HiddenMediaStore
     private let mergedAssetResolver: MergedAssetResolver?
     private let includesHidden: Bool
+    private let exactSource: Bool
     private var cancellables = Set<AnyCancellable>()
     private var detailLoadGeneration: UInt64 = 0
     private var hasRequestedDetail = false
@@ -118,6 +118,7 @@ public final class ArtistDetailViewModel {
         hiddenMediaStore: HiddenMediaStore? = nil,
         mergedAssetResolver: MergedAssetResolver? = nil,
         includesHidden: Bool = false,
+        exactSource: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.libraryChanges = libraryChanges
@@ -128,11 +129,16 @@ public final class ArtistDetailViewModel {
         self.constituentArtists = resolvedConstituents
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
-        self.accountManager = accountManager
-        self.visibilityStore = visibilityStore
+        self.visibleCatalogPool = VisibleCatalogPool(
+            libraryRepository: libraryRepository,
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
         self.hiddenMediaStore = hiddenMediaStore
         self.mergedAssetResolver = mergedAssetResolver
         self.includesHidden = includesHidden
+        self.exactSource = exactSource
         self.filterOptions = FilterPersistence.load(for: "ArtistDetail")
         self.resolvedSummary = Self.firstSummary(in: resolvedConstituents)
         self.pooledArtworkCandidates =
@@ -157,17 +163,8 @@ public final class ArtistDetailViewModel {
                 model.handleVisibilityOrPoolChange()
             }
         } else {
-            if let visibilityStore {
-                subscriptions.append(
-                    visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
-                        model.handleVisibilityOrPoolChange()
-                    })
-            }
-            if let accountManager {
-                subscriptions.append(
-                    accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
-                        model.handleVisibilityOrPoolChange()
-                    })
+            subscriptions += visibleCatalogPool.observeChanges(for: self) { model in
+                model.handleVisibilityOrPoolChange()
             }
         }
 
@@ -177,8 +174,9 @@ public final class ArtistDetailViewModel {
     }
 
     private func handleVisibilityOrPoolChange() {
+        rebuildDisplaySnapshot()
         applySimilarArtistsVisibility()
-        guard !includesHidden else { return }
+        guard !includesHidden, !exactSource else { return }
 
         detailLoadGeneration &+= 1
         detailRefreshTask?.cancel()
@@ -283,8 +281,9 @@ public final class ArtistDetailViewModel {
         isLoadingDetail = true
         defer { isLoadingDetail = false }
 
-        var combined: [Artist] = includesHidden ? constituentArtists : filterVisibleArtists(constituentArtists)
-        if !includesHidden,
+        let bypassVisibility = includesHidden || exactSource
+        var combined: [Artist] = bypassVisibility ? constituentArtists : filterVisibleArtists(constituentArtists)
+        if !bypassVisibility,
             let mergedAssetResolver,
             let sourceKey = artist.sourceCompositeKey
         {
@@ -301,7 +300,7 @@ public final class ArtistDetailViewModel {
         }
 
         let candidates: [Artist]
-        if let mergedAssetResolver, !includesHidden {
+        if let mergedAssetResolver, !bypassVisibility {
             candidates = mergedAssetResolver.orderedArtists(
                 combined,
                 preferredFallbackSourceKey: artist.sourceCompositeKey
@@ -468,24 +467,7 @@ public final class ArtistDetailViewModel {
     }
 
     private func filterVisibleArtists(_ artists: [Artist]) -> [Artist] {
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys =
-            sourceConfiguration?.enabledSourceKeys
-            ?? Set(artists.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        return LibraryVisibilityFiltering.visibleArtists(
-            artists,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
-        )
+        visibleCatalogPool.filterArtists(artists, includesHidden: includesHidden)
     }
 
     // MARK: - Filtered Collections
@@ -510,8 +492,14 @@ public final class ArtistDetailViewModel {
     }
 
     private func rebuildDisplaySnapshot() {
-        let visibleAlbums = includesHidden ? albums : albums.filter { !hiddenMediaStore.snapshot.isHidden($0) }
-        let visibleTracks = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
+        let visibleAlbums =
+            exactSource
+            ? albums
+            : visibleCatalogPool.filterAlbums(albums, includesHidden: includesHidden)
+        let visibleTracks =
+            exactSource
+            ? tracks
+            : visibleCatalogPool.filterTracks(tracks, includesHidden: includesHidden)
         let next = ArtistDetailDisplaySnapshot(albums: visibleAlbums, tracks: visibleTracks, filterOptions: filterOptions)
         if displaySnapshot != next {
             displaySnapshot = next

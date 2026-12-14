@@ -396,7 +396,8 @@ public struct DownloadTargetDetailView: View {
             case .artist:
                 ArtistDetailLoader(
                     request: .reference(id: ratingKey, name: nil, sourceKey: viewModel.summary.sourceCompositeKey),
-                    nowPlayingVM: nowPlayingVM
+                    nowPlayingVM: nowPlayingVM,
+                    exactSource: true
                 )
             case .playlist:
                 PlaylistDetailLoader(

@@ -36,11 +36,16 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
     public func resolvedTracks(
         using repository: LibraryRepositoryProtocol,
         preferences: EnsembleMergingPreferences,
-        syncCoordinator: SyncCoordinator? = nil
+        syncCoordinator: SyncCoordinator? = nil,
+        visibleCatalogPool: VisibleCatalogPool? = nil,
+        includesHidden: Bool = false,
+        canPlay: ((Track) -> Bool)? = nil
     ) async throws -> [Track] {
+        let candidateAlbums =
+            visibleCatalogPool?.filterAlbums(albums, includesHidden: includesHidden) ?? albums
         var tracks: [Track] = []
         var lastError: Error?
-        for album in albums {
+        for album in candidateAlbums {
             do {
                 tracks.append(contentsOf: try await album.resolvedTracks(using: repository, syncCoordinator: syncCoordinator))
             } catch {
@@ -48,7 +53,9 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
             }
         }
         if tracks.isEmpty, let lastError { throw lastError }
-        return MergingProjection.albumTracks(tracks, preferences: preferences)
+        let visibleTracks =
+            visibleCatalogPool?.filterTracks(tracks, includesHidden: includesHidden) ?? tracks
+        return MergingProjection.albumTracks(visibleTracks, preferences: preferences, canPlay: canPlay)
     }
 
     public static func single(_ album: Album) -> DisplayAlbum {

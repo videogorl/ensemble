@@ -63,6 +63,10 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
         for item: HubItem,
         preferences: EnsembleMergingPreferences
     ) -> String? {
+        if item.type == "artist" {
+            guard item.artist != nil else { return nil }
+            return EnsembleMergeIdentity.normalizedArtist(item.title).map { "artist:\($0)" }
+        }
         guard preferences.isEnabled else { return nil }
         switch item.type {
         case "album" where preferences.mergeAlbums:
@@ -73,9 +77,6 @@ public struct DisplayHubItem: Identifiable, Equatable, Sendable {
                       year: item.year
                   ) else { return nil }
             return "album:\(identity)"
-        case "artist" where preferences.mergeArtists:
-            guard item.artist != nil else { return nil }
-            return EnsembleMergeIdentity.normalizedArtist(item.title).map { "artist:\($0)" }
         case "playlist" where preferences.mergePlaylists:
             guard let playlist = item.playlist else { return nil }
             return "playlist:\(PlexPlaylistMergeRules.key(title: playlist.title, isSmart: playlist.isSmartForPlaylistGrouping))"

@@ -185,6 +185,49 @@ final class DisplayAlbumTests: XCTestCase {
         XCTAssertNil(hiddenByMedia)
     }
 
+    func testMergingProjectionFailsOverToPlayableCopyWhenPreferredIsOffline() {
+        let plexSource = "plex:a:s:3"
+        let appleSource = "appleMusic:a:d:l"
+        let plexCopy = makeTrack(
+            id: "plex-1", title: "Breathing Underwater", number: 1, duration: 230, source: plexSource)
+        let appleCopy = makeTrack(
+            id: "apple-1", title: "Breathing Underwater", number: 1, duration: 230, source: appleSource)
+        let plexOnly = makeTrack(id: "plex-2", title: "Dreams So Real", number: 2, duration: 200, source: plexSource)
+        let preferences = EnsembleMergingPreferences(
+            isEnabled: true,
+            mergeTracks: true,
+            preferredSourceKeys: [plexSource, appleSource]
+        )
+
+        let offlineFailover = MergingProjection.albumTracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { $0.sourceCompositeKey == appleSource }
+        )
+        XCTAssertEqual(offlineFailover.map(\.id), ["apple-1", "plex-2"])
+
+        let preferredPlayable = MergingProjection.albumTracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { _ in true }
+        )
+        XCTAssertEqual(preferredPlayable.map(\.id), ["plex-1", "plex-2"])
+
+        let neitherPlayable = MergingProjection.albumTracks(
+            [plexCopy, appleCopy],
+            preferences: preferences,
+            canPlay: { _ in false }
+        )
+        XCTAssertEqual(neitherPlayable.map(\.id), ["plex-1"])
+
+        let flatFailover = MergingProjection.tracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { $0.sourceCompositeKey == appleSource }
+        )
+        XCTAssertEqual(flatFailover.map(\.id), ["apple-1", "plex-2"])
+    }
+
     private func makeTrack(
         id: String,
         title: String,

@@ -79,10 +79,9 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
-    private let accountManager: AccountManager?
-    private let visibilityStore: LibraryVisibilityStore?
-    private let hiddenMediaStore: HiddenMediaStore
+    private let visibleCatalogPool: VisibleCatalogPool
     private let settingsManager: SettingsManager
+    private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private let includesHidden: Bool
     private let exactSource: Bool
     private var rawSourceTracks: [Track] = []
@@ -107,6 +106,7 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         includesHidden: Bool = false,
         exactSource: Bool = false,
         libraryChanges: LibraryChanges? = nil
@@ -116,12 +116,16 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         self.displayAlbum = displayAlbum
         self.visibleDisplayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
-        self.accountManager = accountManager
-        self.visibilityStore = visibilityStore
+        self.visibleCatalogPool = VisibleCatalogPool(
+            libraryRepository: libraryRepository,
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
         self.settingsManager = settingsManager ?? SettingsManager()
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
-        self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
         self.exactSource = exactSource
         self.filterOptions = FilterPersistence.load(for: "AlbumDetail")
@@ -141,27 +145,22 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         // Re-fetch tracks when download state changes so offline dimming is accurate
         observeDownloadChanges()
         observeMetadataChanges()
-        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
-                model.handleVisibilityOrPreferenceChange()
-        })
-        if let visibilityStore {
-            subscriptions.append(
-                visibilityStore.snapshots().dropFirst().observe(self) { model, _ in
-                    model.handleVisibilityOrPreferenceChange()
-                })
-        }
-        if let accountManager {
-            subscriptions.append(
-                accountManager.sourceConfigurations().dropFirst().observe(self) { model, _ in
-                    model.handleVisibilityOrPreferenceChange()
-                })
+        subscriptions += visibleCatalogPool.observeChanges(for: self) { model in
+            model.handleVisibilityOrPreferenceChange()
         }
         subscriptions.append(
             settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) {
                 model, _ in
                 guard !model.exactSource else { return }
                 model.handleVisibilityOrPreferenceChange()
-        })
+            })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard !model.exactSource else { return }
+                    model.reprojectTracks()
+                })
+        }
     }
 
     public convenience init(
@@ -252,10 +251,15 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         }
         let visible = visibleTracks(from: rawSourceTracks)
         sourceTracks = visible
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let projected =
             exactSource
             ? visible
-            : MergingProjection.albumTracks(visible, preferences: settingsManager.mergingPreferences)
+            : MergingProjection.albumTracks(
+                visible,
+                preferences: settingsManager.mergingPreferences,
+                canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+            )
         if tracks != projected { tracks = projected }
     }
 
@@ -285,25 +289,7 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
     private func visibleTracks(from tracks: [Track]) -> [Track] {
         if exactSource { return tracks }
-        let hiddenFiltered = includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks)
-        guard visibilityStore != nil || accountManager != nil else {
-            return hiddenFiltered
-        }
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
-        return LibraryVisibilityFiltering.visibleTracks(
-            hiddenFiltered,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: .empty
-        )
+        return visibleCatalogPool.filterTracks(tracks, includesHidden: includesHidden)
     }
 
     public func displayedTrackIdentity(for selectedTrackId: String?) -> String? {
@@ -529,25 +515,7 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
     private func visibleAlbums(from albums: [Album]) -> [Album] {
         if exactSource { return albums }
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        guard visibilityStore != nil || accountManager != nil else {
-            return albums.filter { !hiddenMedia.isHidden($0) }
-        }
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(albums.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
-        return LibraryVisibilityFiltering.visibleAlbums(
-            albums,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
-        )
+        return visibleCatalogPool.filterAlbums(albums, includesHidden: includesHidden)
     }
 
     // MARK: - Download Change Observation

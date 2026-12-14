@@ -264,9 +264,7 @@ public final class PinnedViewModel {
         if preferences.isEnabled && preferences.mergeAlbums {
             resolved = mergeAlbumPins(resolved, preferences: preferences)
         }
-        if preferences.isEnabled && preferences.mergeArtists {
-            resolved = mergeArtistPins(resolved, preferences: preferences)
-        }
+        resolved = mergeArtistPins(resolved, preferences: preferences)
         if preferences.isEnabled && preferences.mergePlaylists {
             resolved = mergePlaylistPins(resolved, preferences: preferences)
         }

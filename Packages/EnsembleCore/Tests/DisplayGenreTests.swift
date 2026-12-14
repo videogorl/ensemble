@@ -67,4 +67,28 @@ final class DisplayGenreTests: XCTestCase {
 
         XCTAssertTrue(genre.matches(album: album))
     }
+
+    func testGroupRespectsPreferredSourceOrderAndDisplayTitle() {
+        let apple = Genre(
+            id: "am-1",
+            key: "am-1",
+            title: "lo-fi",
+            sourceCompositeKey: "appleMusic:device:system:library"
+        )
+        let plex = Genre(
+            id: "plex-1",
+            key: "/library/sections/1/genre/1",
+            title: "Lo-Fi",
+            sourceCompositeKey: "plex:main:server:1"
+        )
+        let preferences = EnsembleMergingPreferences(
+            preferredSourceKeys: ["plex:main:server:1", "appleMusic:device:system:library"]
+        )
+
+        let grouped = DisplayGenre.group([apple, plex], preferences: preferences)
+
+        XCTAssertEqual(grouped.count, 1)
+        XCTAssertEqual(grouped[0].title, "Lo-Fi")
+        XCTAssertEqual(grouped[0].genres.map(\.id), ["plex-1", "am-1"])
+    }
 }

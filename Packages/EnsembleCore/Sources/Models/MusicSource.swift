@@ -56,6 +56,7 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
     public let playlistsAreServerScoped: Bool
     public let supportsOfflineDownloads: Bool
     public let supportsAnimatedLockScreenArtwork: Bool
+    public let supportsRemoteArtistAlbumSupplement: Bool
     /// Whether provider-owned Feed items remain actionable without a matching local library row.
     public let retainsHubItemsWithoutLocalCache: Bool
     public let smartMixCrossSourceNotice: String?
@@ -86,6 +87,7 @@ public struct MusicSourceCapabilities: Sendable, Equatable {
         playlistsAreServerScoped: false,
         supportsOfflineDownloads: false,
         supportsAnimatedLockScreenArtwork: false,
+        supportsRemoteArtistAlbumSupplement: false,
         retainsHubItemsWithoutLocalCache: false,
         smartMixCrossSourceNotice: nil
     )
@@ -121,6 +123,7 @@ public extension MusicSourceType {
                 playlistsAreServerScoped: true,
                 supportsOfflineDownloads: true,
                 supportsAnimatedLockScreenArtwork: true,
+                supportsRemoteArtistAlbumSupplement: true,
                 retainsHubItemsWithoutLocalCache: false,
                 smartMixCrossSourceNotice: nil
             )
@@ -151,6 +154,7 @@ public extension MusicSourceType {
                 playlistsAreServerScoped: false,
                 supportsOfflineDownloads: false,
                 supportsAnimatedLockScreenArtwork: false,
+                supportsRemoteArtistAlbumSupplement: false,
                 retainsHubItemsWithoutLocalCache: true,
                 smartMixCrossSourceNotice: "SmartMix cannot transition between songs from Apple Music and other services"
             )

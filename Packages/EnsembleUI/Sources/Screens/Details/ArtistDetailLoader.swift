@@ -6,6 +6,7 @@ struct ArtistDetailLoader: View {
     let libraryVM: LibraryViewModel?
     let nowPlayingVM: NowPlayingViewModel
     let includesHidden: Bool
+    let exactSource: Bool
     @State private var displayArtist: DisplayArtist?
     @State private var isLoading = true
     @State private var error: Error?
@@ -16,18 +17,27 @@ struct ArtistDetailLoader: View {
         request: ArtistDetailRequest,
         libraryVM: LibraryViewModel? = nil,
         nowPlayingVM: NowPlayingViewModel,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         self.request = request
         self.libraryVM = libraryVM
         self.nowPlayingVM = nowPlayingVM
         self.includesHidden = includesHidden
+        self.exactSource = exactSource
     }
     
     var body: some View {
+        let effectiveExactSource = exactSource || includesHidden
         Group {
             if let displayArtist {
-                ArtistDetailView(displayArtist: displayArtist, nowPlayingVM: nowPlayingVM, dependencies: deps, includesHidden: includesHidden)
+                ArtistDetailView(
+                    displayArtist: displayArtist,
+                    nowPlayingVM: nowPlayingVM,
+                    dependencies: deps,
+                    includesHidden: includesHidden,
+                    exactSource: effectiveExactSource
+                )
             } else if isLoading {
                 MediaDetailSurface<EmptyView>.LoadingState(title: "Loading artist…")
             } else if let error = error {
@@ -48,7 +58,12 @@ struct ArtistDetailLoader: View {
     @MainActor
     private func loadArtist() async {
         do {
-            let artist = try await ArtistDetailResolver(dependencies: deps, includesHidden: includesHidden).resolve(
+            let effectiveExactSource = exactSource || includesHidden
+            let artist = try await ArtistDetailResolver(
+                dependencies: deps,
+                includesHidden: includesHidden,
+                exactSource: effectiveExactSource
+            ).resolve(
                 request,
                 cachedArtists: libraryVM?.cachedArtistsForDetailResolution,
                 cachedDisplayArtists: libraryVM?.artistBrowse.snapshot.displayArtists ?? []

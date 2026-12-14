@@ -218,6 +218,12 @@ struct TVAlbumDetail: View {
     @State private var tracks: [Track] = []
     @State private var isLoading = true
 
+    private var reloadKey: String {
+        let deps = shell.dependencies
+        return
+            "\(album.id)|\(deps.trackAvailabilityResolver.availabilityGeneration)|\(deps.settingsManager.mergingPreferences)"
+    }
+
     var body: some View {
         TVMediaDetail(
             artwork: ArtworkView(
@@ -234,8 +240,10 @@ struct TVAlbumDetail: View {
                 Text(summary).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .task {
-            tracks = await shell.tracks(of: album)
+        .task(id: reloadKey) {
+            let loaded = await shell.tracks(of: album)
+            guard !Task.isCancelled else { return }
+            tracks = loaded
             isLoading = false
         }
     }
@@ -401,10 +409,35 @@ struct TVSharedPlaylistDetail: View {
 struct TVArtistDetail: View {
     let artist: DisplayArtist
     @Environment(TVShell.self) private var shell
-    @State private var albums: [DisplayAlbum] = []
-    @State private var tracks: [Track] = []
+    @State private var model: MergedArtistDetailViewModel?
+
+    private var preferences: EnsembleMergingPreferences {
+        shell.dependencies.settingsManager.mergingPreferences
+    }
+
+    private var showsSeparateSourceSections: Bool {
+        let sections = model?.visibleSourceSections.filter { !$0.albums.isEmpty } ?? []
+        return sections.count > 1 && !(preferences.isEnabled && preferences.mergeArtists)
+    }
+
+    private var unifiedAlbums: [DisplayAlbum] {
+        guard let model else { return [] }
+        return DisplayAlbum.group(model.filteredAlbums, preferences: preferences)
+    }
+
+    private var projectedTracks: [Track] {
+        guard let model else { return [] }
+        _ = shell.dependencies.trackAvailabilityResolver.availabilityGeneration
+        let playability = shell.dependencies.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return MergingProjection.tracks(
+            model.filteredTracks,
+            preferences: preferences,
+            canPlay: playability.canPlay
+        )
+    }
 
     var body: some View {
+        let tracks = projectedTracks
         ScrollView {
             VStack(alignment: .leading, spacing: 40) {
                 HStack(spacing: 40) {
@@ -425,8 +458,16 @@ struct TVArtistDetail: View {
                     }
                 }
                 .focusSection()
-                if !albums.isEmpty {
-                    TVShelf(title: "Albums", items: albums) { TVAlbumCard(album: $0, width: TVMetrics.shelfCard) }
+                if showsSeparateSourceSections, let model {
+                    ForEach(model.visibleSourceSections.filter { !$0.albums.isEmpty }) { section in
+                        TVShelf(title: section.sourceTitle, items: section.albums.map(DisplayAlbum.single)) {
+                            TVAlbumCard(album: $0, width: TVMetrics.shelfCard)
+                        }
+                    }
+                } else if !unifiedAlbums.isEmpty {
+                    TVShelf(title: "Albums", items: unifiedAlbums) {
+                        TVAlbumCard(album: $0, width: TVMetrics.shelfCard)
+                    }
                 }
                 if !tracks.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -439,22 +480,25 @@ struct TVArtistDetail: View {
                 }
             }
         }
-        .task { await load() }
+        .task(id: artist.id) { await load() }
     }
 
     /// The same loader as the iPhone's artist screen: the cache first, the catalog for an artist that is not synced.
     private func load() async {
         let dependencies = shell.dependencies
-        let model = MergedArtistDetailViewModel(
+        let nextModel = MergedArtistDetailViewModel(
             displayArtist: artist,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
             accountManager: dependencies.accountManager,
-            hiddenMediaStore: dependencies.hiddenMediaStore
+            visibilityStore: dependencies.libraryVisibilityStore,
+            hiddenMediaStore: dependencies.hiddenMediaStore,
+            settingsManager: dependencies.settingsManager,
+            libraryChanges: dependencies.libraryChanges
         )
-        await model.load()
-        albums = DisplayAlbum.group(model.filteredAlbums, preferences: dependencies.settingsManager.mergingPreferences)
-        tracks = model.filteredTracks
+        model = nextModel
+        nextModel.start()
+        await nextModel.load()
     }
 }
 

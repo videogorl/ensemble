@@ -77,6 +77,7 @@ public final class TrackAvailabilityResolver {
     private let artifactCache: PlaybackArtifactCache
     private var cancellables = Set<AnyCancellable>()
     private var subscriptions: [StreamSubscription] = []
+    private var lastStreamingQuality = AudioQualityPreference.storedStreamingQuality()
 
     public init(
         networkMonitor: NetworkMonitor,
@@ -109,6 +110,68 @@ public final class TrackAvailabilityResolver {
     }
 
     @TaskLocal static var queueSnapshot: QueueSnapshot?
+
+    public struct PlayabilitySnapshot: Sendable {
+        let isConnected: Bool
+        let isOnCellular: Bool
+        let allowStreamingOnCellular: Bool
+        let offlineServerKeys: Set<String>
+        let quality: StreamingQuality
+        let artifacts: PlaybackArtifactCache.Index?
+        let artifactCache: PlaybackArtifactCache
+
+        public func canPlay(_ track: Track) -> Bool {
+            guard track.isPlayable else { return false }
+            let streamingAvailable: Bool
+            if !isConnected {
+                streamingAvailable = false
+            } else if isOnCellular, !track.isAppleMusic, !allowStreamingOnCellular {
+                streamingAvailable = false
+            } else if let serverKey = MediaSourceIdentity.parse(track.sourceCompositeKey)?.accountServerKey,
+                offlineServerKeys.contains(serverKey)
+            {
+                streamingAvailable = false
+            } else {
+                streamingAvailable = true
+            }
+            if streamingAvailable { return true }
+            if track.isDownloaded { return true }
+            guard let artifacts else { return false }
+            return artifacts.validatedURL(for: track, quality: quality, in: artifactCache) != nil
+        }
+    }
+
+    public func makePlayabilitySnapshot() -> PlayabilitySnapshot {
+        let isConnected = networkMonitor.isConnected
+        let isOnCellular: Bool
+        if case .online(.cellular) = networkMonitor.networkState {
+            isOnCellular = true
+        } else {
+            isOnCellular = false
+        }
+        let allowStreamingOnCellular = AudioQualityPreference.storedAllowStreamingOnCellular()
+        let offlineServerKeys = Set(
+            serverHealthChecker.serverStates.compactMap { key, state in
+                state == .offline ? key : nil
+            }
+        )
+        let quality = StreamingQuality(rawValue: AudioQualityPreference.storedStreamingQuality()) ?? .high
+        let needsArtifactIndex =
+            !isConnected || (isOnCellular && !allowStreamingOnCellular) || !offlineServerKeys.isEmpty
+        return PlayabilitySnapshot(
+            isConnected: isConnected,
+            isOnCellular: isOnCellular,
+            allowStreamingOnCellular: allowStreamingOnCellular,
+            offlineServerKeys: offlineServerKeys,
+            quality: quality,
+            artifacts: needsArtifactIndex ? artifactCache.snapshot() : nil,
+            artifactCache: artifactCache
+        )
+    }
+
+    public func canPlay(_ track: Track) -> Bool {
+        track.isPlayable && availability(for: track).canPlay
+    }
 
     public func availability(for track: Track) -> TrackAvailability {
         guard track.isLibraryAvailable else { return .unavailableLibraryNotSynced }
@@ -176,6 +239,17 @@ public final class TrackAvailabilityResolver {
                 resolver.bumpGenerationDeferred()
             })
         }
+
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let current = AudioQualityPreference.storedStreamingQuality()
+                guard current != self.lastStreamingQuality else { return }
+                self.lastStreamingQuality = current
+                self.bumpGeneration()
+            }
+            .store(in: &cancellables)
     }
 
     private var generationBumpTask: Task<Void, Never>?
@@ -186,9 +260,11 @@ public final class TrackAvailabilityResolver {
     private func bumpGeneration() {
         generationBumpTask?.cancel()
         generationDeferredBumpTask?.cancel() // A fast bump supersedes any pending deferred bump
+        generationDeferredBumpTask = nil
         generationBumpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 100_000_000) // 100ms
             guard !Task.isCancelled else { return }
+            self?.generationBumpTask = nil
             self?.applyGenerationBump()
         }
     }
@@ -204,6 +280,7 @@ public final class TrackAvailabilityResolver {
         generationDeferredBumpTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000) // 5s
             guard !Task.isCancelled else { return }
+            self?.generationDeferredBumpTask = nil
             self?.applyGenerationBump()
         }
     }

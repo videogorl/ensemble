@@ -96,6 +96,7 @@ public final class SearchViewModel {
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
     private let syncCoordinator: SyncCoordinator?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private let appleMusicCatalogSearch: AppleMusicCatalogSearchClient
     private var searchTask: Task<Void, Never>?
     private var searchProjectionTask: Task<Void, Never>?
@@ -135,6 +136,7 @@ public final class SearchViewModel {
         settingsManager: SettingsManager? = nil,
         syncCoordinator: SyncCoordinator? = nil,
         libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         clock: any Clock<Duration>
     ) {
         self.init(
@@ -149,6 +151,7 @@ public final class SearchViewModel {
             syncCoordinator: syncCoordinator,
             appleMusicCatalogSearch: .live,
             libraryChanges: libraryChanges,
+            trackAvailabilityResolver: trackAvailabilityResolver,
             clock: clock
         )
     }
@@ -167,11 +170,13 @@ public final class SearchViewModel {
         syncCoordinator: SyncCoordinator? = nil,
         appleMusicCatalogSearch: AppleMusicCatalogSearchClient,
         libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         clock: any Clock<Duration>
     ) {
         self.searchDebouncer = Debouncer(delay: .milliseconds(300), clock: clock)
         self.historyDebouncer = Debouncer(delay: .milliseconds(1500), clock: clock)
         self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.hubRepository = hubRepository
@@ -219,6 +224,13 @@ public final class SearchViewModel {
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().observe(self) { model, preferences in
             model.applyMergingPreferences(preferences)
         })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.mergingPreferences.isEnabled, model.mergingPreferences.mergeTracks else { return }
+                    model.applyVisibilityToSearchResults()
+                })
+        }
 
         observeMetadataChanges()
         subscriptions += ViewModelChangeObserver.observeLibraryDataCleared(from: libraryChanges, for: self) { model in
@@ -481,7 +493,8 @@ public final class SearchViewModel {
     }
 
     private func observeMetadataChanges() {
-        subscriptions += ViewModelChangeObserver.observeMetadataChanges(from: libraryChanges, for: self) { model in
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) {
+            model in
             await model.reloadAfterExternalLibraryChange(forceExploreReload: false)
         }
     }
@@ -614,6 +627,7 @@ public final class SearchViewModel {
         let albums = unfilteredAlbumResults
         let playlists = unfilteredPlaylistResults
         let preferences = mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let scope = scope
         let work = Task.detached(priority: .userInitiated) {
             let visibleTracks = LibraryVisibilityFiltering.visibleItems(
@@ -634,7 +648,11 @@ public final class SearchViewModel {
             )
             return (
                 visibleTracks: visibleTracks,
-                tracks: MergingProjection.tracks(visibleTracks, preferences: preferences),
+                tracks: MergingProjection.tracks(
+                    visibleTracks,
+                    preferences: preferences,
+                    canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+                ),
                 artists: visibleArtists,
                 displayArtists: DisplayArtist.group(visibleArtists, preferences: preferences),
                 albums: visibleAlbums,

@@ -162,9 +162,13 @@ public struct AlbumsView: View {
     }
 
     private func resolveStageFlowTracks(for displayAlbum: DisplayAlbum) async -> [Track] {
-        (try? await displayAlbum.resolvedTracks(
+        let playability = deps.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return
+            (try? await displayAlbum.resolvedTracks(
             using: deps.libraryRepository,
-            preferences: deps.settingsManager.mergingPreferences
+                preferences: deps.settingsManager.mergingPreferences,
+                visibleCatalogPool: deps.visibleCatalogPool,
+                canPlay: playability.canPlay
         )) ?? []
     }
 

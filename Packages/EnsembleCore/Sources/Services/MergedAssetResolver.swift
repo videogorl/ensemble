@@ -17,14 +17,14 @@ public final class MergedAssetResolver {
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
-    private let accountManager: AccountManager?
-    private let visibilityStore: LibraryVisibilityStore?
+    private let visibleCatalogPool: VisibleCatalogPool
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
+        visibleCatalogPool: VisibleCatalogPool? = nil,
         accountManager: AccountManager? = nil,
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
@@ -32,19 +32,22 @@ public final class MergedAssetResolver {
     ) {
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
-        self.accountManager = accountManager
-        self.visibilityStore = visibilityStore
-        self.hiddenMediaStore = hiddenMediaStore ?? .shared
+        let resolvedHidden = hiddenMediaStore ?? .shared
+        self.hiddenMediaStore = resolvedHidden
+        self.visibleCatalogPool =
+            visibleCatalogPool
+            ?? VisibleCatalogPool(
+                libraryRepository: libraryRepository,
+                accountManager: accountManager,
+                visibilityStore: visibilityStore,
+                hiddenMediaStore: resolvedHidden
+            )
         self.settingsManager = settingsManager ?? SettingsManager()
     }
 
     public var poolFingerprint: String {
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? []
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
+        let enabledKeys = visibleCatalogPool.currentSourceConfiguration?.enabledSourceKeys ?? []
+        let hiddenSourceKeys = visibleCatalogPool.effectiveHiddenSourceKeys()
         let preferred = settingsManager.mergingPreferences.preferredSourceKeys.joined(separator: ",")
         let enabled = enabledKeys.sorted().joined(separator: ",")
         let hiddenSources = hiddenSourceKeys.sorted().joined(separator: ",")
@@ -61,25 +64,9 @@ public final class MergedAssetResolver {
                 .map(\.mergingPreferences.preferredSourceKeys)
                 .removeDuplicates()
                 .dropFirst()
-                .observe(target) { target, _ in onChange(target) },
-            hiddenMediaStore.snapshots()
-                .dropFirst()
-                .observe(target) { target, _ in onChange(target) },
+                .observe(target) { target, _ in onChange(target) }
         ]
-        if let visibilityStore {
-            subscriptions.append(
-                visibilityStore.snapshots()
-                    .dropFirst()
-                    .observe(target) { target, _ in onChange(target) }
-            )
-        }
-        if let accountManager {
-            subscriptions.append(
-                accountManager.sourceConfigurations()
-                    .dropFirst()
-                    .observe(target) { target, _ in onChange(target) }
-            )
-        }
+        subscriptions += visibleCatalogPool.observeChanges(for: target, onChange: onChange)
         return subscriptions
     }
 
@@ -401,23 +388,7 @@ public final class MergedAssetResolver {
     }
 
     private func filterVisibleArtists(_ artists: [Artist]) -> [Artist] {
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys =
-            sourceConfiguration?.enabledSourceKeys
-            ?? Set(artists.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
-        return LibraryVisibilityFiltering.visibleArtists(
-            artists,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
+        visibleCatalogPool.filterArtists(artists)
     }
 
     func orderedArtists(
@@ -449,23 +420,7 @@ public final class MergedAssetResolver {
         {
             return false
         }
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        if let sourceConfiguration,
-            sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative,
-            !sourceConfiguration.shouldPreserveSourceKey(sourceKey)
-        {
-            return false
-        }
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? [sourceKey]
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
-        return !LibraryVisibilityFiltering.isHiddenSourceKey(
-            sourceKey,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: sourceConfiguration
-        )
+        return visibleCatalogPool.isSourceVisible(sourceKey)
     }
 
     private func nonEmptyTrimmed(_ value: String?) -> String? {
