@@ -4,10 +4,10 @@ on:
     branches: [alpha, beta]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: testflight-${{ github.ref_name }}-${{ github.sha }}
+  group: testflight-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:

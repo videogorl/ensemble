@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { promote } from './testflight.mjs'
 
-test('overlapping pushes share a tag and promote only complete, matching archives once', async t => {
+test('serialized pushes share a run and promote only complete, matching archives once', async t => {
   process.env.ASC_PRIVATE_KEY = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     .privateKey.export({ format: 'pem', type: 'pkcs8' })
   const sha = 'a'.repeat(40)
@@ -18,20 +18,20 @@ test('overlapping pushes share a tag and promote only complete, matching archive
   }))
   const promoted = []
   let assignments = 0
-  let tag, creates = 0, ready = false
+  let creates = 0, ready = false
   const page = data => Response.json({ data, links: {} })
   t.mock.method(globalThis, 'fetch', async (url, { body }) => {
     const path = url.pathname
     if (path.includes('/git/ref/heads/')) return Response.json(head)
-    if (path.includes('/git/ref/tags/')) return tag ? Response.json(tag) : new Response(null, { status: 404 })
-    if (path.endsWith('/git/refs')) {
-      assert.deepEqual(JSON.parse(body), { ref: 'refs/tags/testflight-' + sha, sha })
-      if (tag) return new Response(null, { status: 422 })
-      tag = head
+    if (path.endsWith('/buildRuns')) return page(creates ? [run] : [])
+    if (path === '/v1/ciBuildRuns') {
+      const { data } = JSON.parse(body)
+      assert.equal(data.type, 'ciBuildRuns')
+      assert.equal(data.relationships.workflow.data.id, 'F15D6286-174A-454B-B64C-C3D23ABCBF6E')
+      assert.equal(data.relationships.sourceBranchOrTag.data.id, '60a3dfd0-597c-4444-b5b0-6fe66f15e754')
       creates++
-      return Response.json(tag)
+      return page(run)
     }
-    if (path.endsWith('/buildRuns')) return page(tag ? [run] : [])
     if (path.endsWith('/ciBuildRuns/run')) return page(run)
     if (path.endsWith('/run/builds')) return page(platforms.slice(0, ready ? 3 : 2).map(id => ({ id })))
     if (path === '/v1/builds') {
@@ -53,7 +53,9 @@ test('overlapping pushes share a tag and promote only complete, matching archive
     if (run.attributes.executionProgress === 'COMPLETE') ready = true
     Object.assign(run.attributes, { executionProgress: 'COMPLETE', completionStatus: 'SUCCEEDED' })
   }
-  await Promise.all(['alpha', 'beta'].map(branch => promote(branch, sha, pause)))
+  await promote('alpha', sha, pause)
+  assert.equal(assignments, 0)
+  await promote('beta', sha, pause)
   await promote('beta', sha, pause)
   await promote('alpha', sha, pause)
   assert.equal(creates, 1)
@@ -68,5 +70,11 @@ test('overlapping pushes share a tag and promote only complete, matching archive
   run.attributes.completionStatus = 'FAILED'
   await assert.rejects(promote('beta', sha, pause), /Check Xcode Cloud/)
   assert.equal(creates, 1)
+  head.object.sha = 'b'.repeat(40)
+  await promote('alpha', sha, pause)
+  assert.equal(creates, 1)
+  run.attributes.executionProgress = 'RUNNING'
+  await assert.rejects(promote('alpha', head.object.sha, pause), /different commit/)
+  assert.equal(assignments, 4)
   await assert.rejects(promote('main', sha, pause), /Invalid release ref/)
 })

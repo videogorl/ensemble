@@ -4,6 +4,10 @@ import { pathToFileURL } from 'node:url'
 
 const app = '6759577769'
 const workflow = 'F15D6286-174A-454B-B64C-C3D23ABCBF6E'
+const branches = new Map([
+  ['alpha', '60a3dfd0-597c-4444-b5b0-6fe66f15e754'],
+  ['beta', 'f26751dd-2233-4683-bbaa-df3f425bcb37'],
+])
 const apple = 'https://api.appstoreconnect.apple.com/v1/'
 const github = 'https://api.github.com/repos/videogorl/ensemble/'
 
@@ -17,7 +21,7 @@ function token() {
   return message + '.' + signature.toString('base64url')
 }
 
-async function request(base, path, body, accepted = []) {
+async function request(base, path, body) {
   const url = new URL(path, base)
   if (!url.href.startsWith(base)) throw Error('Unexpected API URL')
   const response = await fetch(url, {
@@ -30,7 +34,6 @@ async function request(base, path, body, accepted = []) {
     signal: AbortSignal.timeout(30000),
     body: JSON.stringify(body),
   })
-  if (accepted.includes(response.status)) return null
   if (!response.ok) throw Error(`${url.pathname} returned ${response.status}`)
   return response.status === 204 ? null : response.json()
 }
@@ -49,13 +52,18 @@ async function findRun(sha) {
   }
 }
 
-async function ensureTag(sha) {
-  const tag = 'tags/testflight-' + sha
-  const read = () => request(github, 'git/ref/' + tag, undefined, [404])
-  if (!await read()) {
-    await request(github, 'git/refs', { ref: 'refs/' + tag, sha }, [422])
-  }
-  if ((await read())?.object.sha !== sha) throw Error('Missing or mismatched TestFlight tag')
+async function startRun(branch) {
+  const { data } = await request(apple, 'ciBuildRuns', {
+    data: {
+      type: 'ciBuildRuns',
+      relationships: {
+        workflow: { data: { type: 'ciWorkflows', id: workflow } },
+        sourceBranchOrTag: { data: { type: 'scmGitReferences', id: branches.get(branch) } },
+      },
+    },
+  })
+  console.log('Started Xcode Cloud run', data.id)
+  return data
 }
 
 async function archiveSet(runID) {
@@ -100,23 +108,28 @@ async function assigned(build) {
 }
 
 export async function promote(branch, sha, pause = () => delay(30000)) {
-  if (!['alpha', 'beta'].includes(branch) || !/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid release ref')
+  if (!branches.has(branch) || !/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid release ref')
   const current = async () => (await request(github, 'git/ref/heads/' + branch)).object.sha === sha
   if (!await current()) return console.log('Superseded by a newer push')
   const [nightly, alpha, beta] = await groupIDs()
   let run = await findRun(sha)
-  if (!run) await ensureTag(sha)
+  if (!run) {
+    if (!await current()) return console.log('Superseded by a newer push')
+    run = await startRun(branch)
+  } else {
+    console.log('Reusing Xcode Cloud run', run.id)
+  }
   for (let attempt = 0; attempt < 110; attempt++) {
     if (attempt) await pause()
     if (!await current()) return console.log('Superseded by a newer push')
-    run ??= await findRun(sha)
-    if (!run) continue
     if (run.attributes.executionProgress !== 'COMPLETE') {
       run = (await request(apple, 'ciBuildRuns/' + run.id)).data
-      if (run.attributes.executionProgress !== 'COMPLETE') continue
     }
-    if (run.attributes.sourceCommit.commitSha !== sha || run.attributes.completionStatus !== 'SUCCEEDED')
-      throw Error('Check Xcode Cloud run ' + run.id + ' and rebuild the same tag if needed')
+    const actual = run.attributes.sourceCommit?.commitSha
+    if (actual && actual !== sha) throw Error('Xcode Cloud started a different commit: ' + actual)
+    if (run.attributes.executionProgress !== 'COMPLETE') continue
+    if (!actual || run.attributes.completionStatus !== 'SUCCEEDED')
+      throw Error('Check Xcode Cloud run ' + run.id + ' and rebuild that run if needed')
     const builds = await archiveSet(run.id)
     if (!builds) continue
     const groups = await Promise.all(builds.map(assigned))
