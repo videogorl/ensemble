@@ -614,13 +614,15 @@ public final class SearchViewModel {
 
     private func applyVisibilityToSearchResults() {
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: scope != .library,
+            sourceConfigurationOverride: scope == .appleMusic
+                ? sourceConfiguration
+                : sourceConfigurationForCachedFiltering(sourceConfiguration)
         )
-        let cachedSourceFilter = scope == .appleMusic
-            ? sourceConfiguration
-            : sourceConfigurationForCachedFiltering(sourceConfiguration)
-        let hiddenMedia = scope == .library ? hiddenMediaStore.snapshot : .empty
         searchProjectionTask?.cancel()
         let tracks = unfilteredTrackResults
         let artists = unfilteredArtistResults
@@ -630,22 +632,10 @@ public final class SearchViewModel {
         let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let scope = scope
         let work = Task.detached(priority: .userInitiated) {
-            let visibleTracks = LibraryVisibilityFiltering.visibleItems(
-                tracks, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleArtists = LibraryVisibilityFiltering.visibleItems(
-                artists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(
-                albums, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(
-                playlists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
+            let visibleTracks = LibraryVisibilityFiltering.visibleItems(tracks, snapshot: snapshot)
+            let visibleArtists = LibraryVisibilityFiltering.visibleItems(artists, snapshot: snapshot)
+            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(albums, snapshot: snapshot)
+            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(playlists, snapshot: snapshot)
             return (
                 visibleTracks: visibleTracks,
                 tracks: MergingProjection.tracks(

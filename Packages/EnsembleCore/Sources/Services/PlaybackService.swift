@@ -807,7 +807,6 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         if #available(iOS 26.0, *), let settingsManager {
             nowPlayingBridge.animatedArtworkController = LockScreenAnimatedArtworkController(
                 artworkLoader: artworkLoader,
-                syncCoordinator: syncCoordinator,
                 settingsManager: settingsManager,
                 mergedAssetResolver: mergedAssetResolver,
                 libraryChanges: libraryChanges

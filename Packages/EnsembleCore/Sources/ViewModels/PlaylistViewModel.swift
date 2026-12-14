@@ -634,17 +634,21 @@ public final class PlaylistViewModel {
 
     private func applyVisibilityToPublishedPlaylists() {
         let configuredPlaylists = filterPlaylistsForSourceConfiguration(allPlaylists)
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration?.enabledSourceKeys ?? []
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
+        let hiddenSourceCompositeKeys = snapshot.effectiveHiddenSourceKeys(
+            candidateKeys: Set(configuredPlaylists.compactMap(\.sourceCompositeKey))
         )
         let visiblePlaylists = configuredPlaylists.filter { playlist in
-            guard !hiddenMediaStore.snapshot.isHidden(playlist) else { return false }
+            guard !snapshot.hiddenMedia.isHidden(playlist) else { return false }
             guard let sourceKey = playlist.sourceCompositeKey else { return false }
             return !LibraryVisibilityFiltering.isHiddenSourceKey(
                 sourceKey,
                 hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: sourceConfiguration
+                sourceConfiguration: accountManager?.sourceConfigurationSnapshot
             )
         }
         guard playlists != visiblePlaylists else { return }
@@ -1196,20 +1200,15 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: includesHidden
+        )
         let visibleTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(
             tracks,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot,
+            snapshot: snapshot,
             includesHidden: includesHidden
         )
         if refreshGenres {

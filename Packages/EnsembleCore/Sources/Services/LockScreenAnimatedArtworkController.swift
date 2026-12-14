@@ -22,7 +22,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     }
 
     private let artworkLoader: ArtworkLoaderProtocol
-    private let syncCoordinator: SyncCoordinator
     private let mergedAssetResolver: MergedAssetResolver?
     private let renderer = LockScreenAnimatedArtworkRenderer()
     private let cache: LockScreenAnimatedArtworkCache
@@ -50,13 +49,11 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     @MainActor
     init(
         artworkLoader: ArtworkLoaderProtocol,
-        syncCoordinator: SyncCoordinator,
         settingsManager: SettingsManager,
         mergedAssetResolver: MergedAssetResolver? = nil,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.artworkLoader = artworkLoader
-        self.syncCoordinator = syncCoordinator
         self.mergedAssetResolver = mergedAssetResolver
         let initialState = UIApplication.shared.applicationState
         let gate = OSAllocatedUnfairLock(
@@ -347,7 +344,6 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let renderer = self.renderer
         let cache = self.cache
         let artworkLoader = self.artworkLoader
-        let syncCoordinator = self.syncCoordinator
         let mergedAssetResolver = self.mergedAssetResolver
         let renderGate = self.renderGate
 

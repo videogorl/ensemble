@@ -878,20 +878,19 @@ public final class NowPlayingViewModel {
         let request: ArtworkRequest
 
         fileprivate init?(name: String, requests: [ArtworkRequest]) {
-            var seen = Set<String>()
-            var resolvedItems: [ArtistBackdropItem] = []
-            for req in requests {
-                guard let path = req.path, !path.isEmpty else { continue }
-                let key = "\(req.sourceKey ?? "")|\(path)"
-                if seen.insert(key).inserted {
-                    resolvedItems.append(ArtistBackdropItem(cacheKey: key, request: req))
-                }
-            }
+            let resolvedItems = Self.items(from: requests)
             guard let first = resolvedItems.first else { return nil }
             self.name = name
             self.cacheKey = first.cacheKey
             self.items = resolvedItems
             self.request = first.request
+        }
+
+        fileprivate static func items(from requests: [ArtworkRequest]) -> [ArtistBackdropItem] {
+            requests.compactMap { request in
+                guard let path = request.path, !path.isEmpty else { return nil }
+                return ArtistBackdropItem(cacheKey: "\(request.sourceKey ?? "")|\(path)", request: request)
+            }
         }
     }
 
@@ -959,15 +958,7 @@ public final class NowPlayingViewModel {
             limit: limit
         )
         guard !Task.isCancelled else { return existing.items }
-        var seen = Set<String>()
-        var combined: [ArtistBackdropItem] = []
-        for request in requests where combined.count < limit {
-            guard let path = request.path, !path.isEmpty else { continue }
-            let key = "\(request.sourceKey ?? "")|\(path)"
-            if seen.insert(key).inserted {
-                combined.append(ArtistBackdropItem(cacheKey: key, request: request))
-            }
-        }
+        let combined = ArtistBackdrop.items(from: requests)
         return combined.isEmpty ? existing.items : combined
     }
 

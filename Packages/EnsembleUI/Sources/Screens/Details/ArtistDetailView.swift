@@ -120,7 +120,6 @@ public struct ArtistDetailView: View {
     // Targeted NVM observation: only re-evaluate for track changes and playlist target
     @State private var currentTrackId: String?
     @State private var nvmRecentPlaylistTitle: String?
-    @State private var isArtistPinned: Bool
     @State private var isBioExpanded = false
     @State private var artworkImage: PlatformImage?
     @State private var blurredArtworkImage: PlatformImage?
@@ -186,10 +185,6 @@ public struct ArtistDetailView: View {
             libraryChanges: dependencies.libraryChanges
         ))
         self.nowPlayingVM = nowPlayingVM
-        let pinnedIdentities = Set(dependencies.pinManager.pinnedItems.map(\.sourceScopedID))
-        self._isArtistPinned = State(
-            initialValue: displayArtist.artists.allSatisfy { pinnedIdentities.contains($0.sourceScopedID) }
-        )
     }
 
     public var body: some View {
@@ -215,18 +210,11 @@ public struct ArtistDetailView: View {
             currentTrackId: $currentTrackId,
             recentPlaylistTitle: $nvmRecentPlaylistTitle
         )
-        .onChange(of: pinManager.pinnedItems, initial: true) { _, pinnedItems in
-            updateArtistPinState(pinnedItems: pinnedItems)
-        }
-        .onChange(of: activeArtists.map(\.sourceScopedID)) { _, _ in
-            updateArtistPinState(pinnedItems: pinManager.pinnedItems)
-        }
         .task(id: viewModel.artist.sourceScopedID) {
             viewModel.start()
             if !exactSource {
                 mergedViewModel.start()
             }
-            async let artworkLoad: () = loadArtworkImage()
             async let detailLoad: () = viewModel.loadArtistDetail()
             if !exactSource {
                 await mergedViewModel.load()
@@ -235,7 +223,7 @@ public struct ArtistDetailView: View {
                 async let tracksLoad: () = viewModel.loadTracks()
                 _ = await (albumsLoad, tracksLoad)
             }
-            _ = await (artworkLoad, detailLoad)
+            await detailLoad
         }
         .task(id: artworkImageIdentity) {
             updateArtworkContinuity()
@@ -316,17 +304,11 @@ public struct ArtistDetailView: View {
         return dependencies.visibleCatalogPool.filterArtists(displayArtist.artists, includesHidden: includesHidden)
     }
 
-    private func updateArtistPinState(pinnedItems: [PinnedItem]) {
+    private var isArtistPinned: Bool {
         let targets = activeArtists
-        guard !targets.isEmpty else {
-            if isArtistPinned { isArtistPinned = false }
-            return
-        }
-        let identities = Set(pinnedItems.map(\.sourceScopedID))
-        let latest = targets.allSatisfy { identities.contains($0.sourceScopedID) }
-        if latest != isArtistPinned {
-            isArtistPinned = latest
-        }
+        guard !targets.isEmpty else { return false }
+        let identities = Set(pinManager.pinnedItems.map(\.sourceScopedID))
+        return targets.allSatisfy { identities.contains($0.sourceScopedID) }
     }
 
     /// Toolbar menu with Pin/Unpin action for the artist
@@ -529,40 +511,12 @@ public struct ArtistDetailView: View {
     }
 
     private func artworkRequest(for artist: Artist) -> ArtworkRequest {
-        let allowsAlbumFallback: Bool
-        if includesHidden || exactSource {
-            allowsAlbumFallback = true
-        } else if let fallbackRatingKey = artist.fallbackRatingKey,
-            let sourceKey = artist.sourceCompositeKey
-        {
-            allowsAlbumFallback = !dependencies.hiddenMediaStore.snapshot.contains(
-                HiddenMediaIdentity(
-                    kind: .album,
-                    itemID: fallbackRatingKey,
-                    sourceCompositeKey: sourceKey
-                )
-            )
-        } else {
-            allowsAlbumFallback = true
-        }
-        let fallbackPath = allowsAlbumFallback ? artist.fallbackThumbPath : nil
-        let fallbackRatingKey = allowsAlbumFallback ? artist.fallbackRatingKey : nil
-        return ArtworkRequest(
-            path: artist.thumbPath,
-            sourceKey: artist.sourceCompositeKey,
-            ratingKey: artist.id,
-            fallbackPath: fallbackPath,
-            fallbackRatingKey: fallbackRatingKey,
-            identity: ArtworkRequest.Identity(artist: artist),
-            fallbackIdentity: fallbackPath.flatMap {
-                ArtworkRequest.Identity(
-                    ratingKey: fallbackRatingKey,
-                    kind: .album,
-                    sourcePath: $0
-                )
-            },
+        .artist(
+            artist,
             tier: .hero,
-            priority: .high
+            priority: .high,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot,
+            allowsHiddenAlbumFallback: includesHidden || exactSource
         )
     }
 

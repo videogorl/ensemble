@@ -46,13 +46,13 @@ public final class MergedAssetResolver {
     }
 
     public var poolFingerprint: String {
-        let enabledKeys = visibleCatalogPool.currentSourceConfiguration?.enabledSourceKeys ?? []
-        let hiddenSourceKeys = visibleCatalogPool.effectiveHiddenSourceKeys()
+        let visibility = visibleCatalogPool.snapshot()
         let preferred = settingsManager.mergingPreferences.preferredSourceKeys.joined(separator: ",")
-        let enabled = enabledKeys.sorted().joined(separator: ",")
-        let hiddenSources = hiddenSourceKeys.sorted().joined(separator: ",")
-        let hiddenItems = hiddenMediaStore.snapshot.identities.map(\.id).sorted().joined(separator: ",")
-        return "\(preferred)|\(enabled)|\(hiddenSources)|\(hiddenItems)"
+        let enabled = visibility.enabledSourceKeys.sorted().joined(separator: ",")
+        let hiddenSources = visibility.effectiveHiddenSourceKeys().sorted().joined(separator: ",")
+        let focusVisible = visibility.focusVisibleSourceKeys.map { $0.sorted().joined(separator: ",") } ?? "none"
+        let hiddenItems = visibility.hiddenMedia.identities.map(\.id).sorted().joined(separator: ",")
+        return "\(preferred)|\(enabled)|\(hiddenSources)|\(focusVisible)|\(hiddenItems)"
     }
 
     public func observePoolChanges<Target: AnyObject>(
@@ -154,7 +154,6 @@ public final class MergedAssetResolver {
 
             if requests.count == countBefore,
                 !syncCoordinator.isOffline,
-                syncCoordinator.supportsArtistAssetProviding(sourceKey: candidateSourceKey),
                 let remote = try? await syncCoordinator.getArtistBackdrop(
                     artistId: candidate.id,
                     sourceKey: candidateSourceKey
@@ -171,7 +170,6 @@ public final class MergedAssetResolver {
             isFallbackSourceAllowed(sourceKey: sourceKey, artistID: artistID)
         {
             if !artistID.isEmpty,
-                syncCoordinator.supportsArtistAssetProviding(sourceKey: sourceKey),
                 let remote = try? await syncCoordinator.getArtistBackdrop(
                     artistId: artistID,
                     sourceKey: sourceKey
@@ -239,37 +237,18 @@ public final class MergedAssetResolver {
 
         func append(_ request: ArtworkRequest) {
             guard combined.count < limit,
-                let path = request.path, !path.isEmpty
+                let key = Self.artworkDedupeKey(for: request),
+                seenKeys.insert(key).inserted
             else { return }
-            let key = "\(request.sourceKey ?? "")|\(path)"
-            if seenKeys.insert(key).inserted {
-                combined.append(request)
-            }
+            combined.append(request)
         }
 
-        for candidate in candidates where combined.count < limit {
+        for source in artworkSourcePairs(candidates: candidates, artistID: artistID, sourceKey: sourceKey)
+        where combined.count < limit {
             guard !Task.isCancelled else { return combined }
-            guard let candidateSourceKey = candidate.sourceCompositeKey else { continue }
             let resolved = await syncCoordinator.artistArtworkCandidates(
-                artistId: candidate.id,
-                sourceKey: candidateSourceKey,
-                tier: tier,
-                limit: limit
-            )
-            for request in resolved.requests where combined.count < limit {
-                append(request)
-            }
-        }
-
-        if combined.count < limit,
-            !artistID.isEmpty,
-            candidates.isEmpty,
-            !Task.isCancelled,
-            isFallbackSourceAllowed(sourceKey: sourceKey, artistID: artistID)
-        {
-            let resolved = await syncCoordinator.artistArtworkCandidates(
-                artistId: artistID,
-                sourceKey: sourceKey,
+                artistId: source.artistID,
+                sourceKey: source.sourceKey,
                 tier: tier,
                 limit: limit
             )
@@ -307,25 +286,13 @@ public final class MergedAssetResolver {
             tier: .standard,
             limit: limit
         )
-        var seenKeys = Set(
-            requests.compactMap { req -> String? in
-                guard let path = req.path, !path.isEmpty else { return nil }
-                return "\(req.sourceKey ?? "")|\(path)"
-            })
+        var seenKeys = Set(requests.compactMap(Self.artworkDedupeKey(for:)))
 
-        let albumSources: [(artistID: String, sourceKey: String)]
-        if !candidates.isEmpty {
-            albumSources = candidates.compactMap { candidate in
-                guard let candidateSourceKey = candidate.sourceCompositeKey else { return nil }
-                return (candidate.id, candidateSourceKey)
-            }
-        } else if !resolvedArtistID.isEmpty,
-            isFallbackSourceAllowed(sourceKey: sourceKey, artistID: resolvedArtistID)
-        {
-            albumSources = [(resolvedArtistID, sourceKey)]
-        } else {
-            albumSources = []
-        }
+        let albumSources = artworkSourcePairs(
+            candidates: candidates,
+            artistID: resolvedArtistID,
+            sourceKey: sourceKey
+        )
 
         let hiddenMedia = hiddenMediaStore.snapshot
         for source in albumSources where requests.count < limit {
@@ -342,8 +309,7 @@ public final class MergedAssetResolver {
                 if source.sourceKey == sourceKey, album.id == excludingAlbumId { continue }
                 if hiddenMedia.isHidden(album) { continue }
                 guard let path = album.thumbPath, !path.isEmpty else { continue }
-                let dedupeKey = "\(source.sourceKey)|\(path)"
-                guard seenKeys.insert(dedupeKey).inserted else { continue }
+                guard seenKeys.insert("\(source.sourceKey)|\(path)").inserted else { continue }
                 requests.append(
                     ArtworkRequest(
                         path: path,
@@ -361,6 +327,28 @@ public final class MergedAssetResolver {
         }
 
         return requests
+    }
+
+    private func artworkSourcePairs(
+        candidates: [Artist],
+        artistID: String,
+        sourceKey: String
+    ) -> [(artistID: String, sourceKey: String)] {
+        if !candidates.isEmpty {
+            return candidates.compactMap { candidate in
+                guard let candidateSourceKey = candidate.sourceCompositeKey else { return nil }
+                return (candidate.id, candidateSourceKey)
+            }
+        }
+        guard !artistID.isEmpty, isFallbackSourceAllowed(sourceKey: sourceKey, artistID: artistID) else {
+            return []
+        }
+        return [(artistID, sourceKey)]
+    }
+
+    private static func artworkDedupeKey(for request: ArtworkRequest) -> String? {
+        guard let path = request.path, !path.isEmpty else { return nil }
+        return "\(request.sourceKey ?? "")|\(path)"
     }
 
     private func visibleArtists(matchingName targetName: String, exactStored: Artist?) async -> [Artist] {

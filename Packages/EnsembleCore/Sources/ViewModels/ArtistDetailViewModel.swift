@@ -154,10 +154,6 @@ public final class ArtistDetailViewModel {
     public func start() {
         guard !isStarted else { return }
         isStarted = true
-        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
-            model.rebuildDisplaySnapshot()
-                model.handleVisibilityOrPoolChange()
-        })
         if let mergedAssetResolver {
             subscriptions += mergedAssetResolver.observePoolChanges(for: self) { model in
                 model.handleVisibilityOrPoolChange()
@@ -168,9 +164,10 @@ public final class ArtistDetailViewModel {
             }
         }
 
-        // Re-fetch tracks when download state changes so offline dimming is accurate
-        observeDownloadChanges()
-        observeMetadataChanges()
+        if exactSource {
+            observeDownloadChanges()
+            observeMetadataChanges()
+        }
     }
 
     private func handleVisibilityOrPoolChange() {
@@ -188,15 +185,7 @@ public final class ArtistDetailViewModel {
                 visibleConstituents,
                 preferredFallbackSourceKey: artist.sourceCompositeKey
             ) ?? visibleConstituents
-        resolvedSummary = Self.firstSummary(in: orderedConstituents)
-        pooledArtworkCandidates =
-            orderedConstituents.isEmpty
-            ? []
-            : DisplayArtist(
-                id: artist.sourceScopedID,
-                name: artist.name,
-                artists: orderedConstituents
-            ).artworkCandidates
+        applyPresentation(for: orderedConstituents)
 
         if hasRequestedDetail {
             detailRefreshTask = Task { [weak self] in
@@ -310,21 +299,7 @@ public final class ArtistDetailViewModel {
         }
 
         guard !Task.isCancelled, generation == detailLoadGeneration else { return }
-        let nextSummary = Self.firstSummary(in: candidates)
-        if resolvedSummary != nextSummary {
-            resolvedSummary = nextSummary
-        }
-        let nextArtworkCandidates =
-            candidates.isEmpty
-            ? []
-            : DisplayArtist(
-                id: artist.sourceScopedID,
-                name: artist.name,
-                artists: candidates
-            ).artworkCandidates
-        if pooledArtworkCandidates != nextArtworkCandidates {
-            pooledArtworkCandidates = nextArtworkCandidates
-        }
+        applyPresentation(for: candidates)
 
         guard !candidates.isEmpty else {
             artistDetail = nil
@@ -412,6 +387,24 @@ public final class ArtistDetailViewModel {
         }
     }
 
+    private func applyPresentation(for candidates: [Artist]) {
+        let nextSummary = Self.firstSummary(in: candidates)
+        if resolvedSummary != nextSummary {
+            resolvedSummary = nextSummary
+        }
+        let nextArtworkCandidates =
+            candidates.isEmpty
+            ? []
+            : DisplayArtist(
+                id: artist.sourceScopedID,
+                name: artist.name,
+                artists: candidates
+            ).artworkCandidates
+        if pooledArtworkCandidates != nextArtworkCandidates {
+            pooledArtworkCandidates = nextArtworkCandidates
+        }
+    }
+
     private static func firstSummary(in artists: [Artist]) -> String? {
         artists.lazy
             .compactMap { $0.summary?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -459,10 +452,8 @@ public final class ArtistDetailViewModel {
 
     private func applySimilarArtistsVisibility() {
         let visible = filterVisibleArtists(unfilteredSimilarArtists)
-        var seenNames = Set<String>()
-        let deduplicated = visible.filter { seenNames.insert(DisplayArtist.normalizedName($0.name)).inserted }
-        if resolvedSimilarArtists != deduplicated {
-            resolvedSimilarArtists = deduplicated
+        if resolvedSimilarArtists != visible {
+            resolvedSimilarArtists = visible
         }
     }
 

@@ -31,20 +31,21 @@ public final class VisibleCatalogPool {
         }
     }
 
-    public func effectiveHiddenSourceKeys(fallbackEnabledKeys: @autoclosure () -> Set<String> = []) -> Set<String> {
-        let candidateKeys = (currentSourceConfiguration?.enabledSourceKeys ?? []).union(fallbackEnabledKeys())
-        return visibilityStore?.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: candidateKeys
-        ) ?? []
+    public func snapshot(includesHidden: Bool = false) -> LibraryVisibilitySnapshot {
+        LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: includesHidden
+        )
     }
 
     public func isHiddenSourceKey(_ sourceKey: String) -> Bool {
-        let sourceConfiguration = currentSourceConfiguration
-        let hiddenKeys = effectiveHiddenSourceKeys(fallbackEnabledKeys: [sourceKey])
+        let currentSnapshot = snapshot()
         return LibraryVisibilityFiltering.isHiddenSourceKey(
             sourceKey,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: sourceConfiguration
+            hiddenSourceCompositeKeys: currentSnapshot.effectiveHiddenSourceKeys(candidateKeys: [sourceKey]),
+            sourceConfiguration: currentSourceConfiguration
         )
     }
 
@@ -56,101 +57,28 @@ public final class VisibleCatalogPool {
     }
 
     public func filterArtists(_ artists: [Artist], includesHidden: Bool = false) -> [Artist] {
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(artists.compactMap(\.sourceCompositeKey))
-        )
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        return LibraryVisibilityFiltering.visibleArtists(
-            artists,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
-        )
+        filter(artists, includesHidden: includesHidden, fallsBackToHiddenMediaOnlyWhenUnconfigured: false)
     }
 
     public func filterAlbums(_ albums: [Album], includesHidden: Bool = false) -> [Album] {
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        guard visibilityStore != nil || accountManager != nil else {
-            return albums.filter { !hiddenMedia.isHidden($0) }
-        }
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(albums.compactMap(\.sourceCompositeKey))
-        )
-        return LibraryVisibilityFiltering.visibleAlbums(
-            albums,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
-        )
+        filter(albums, includesHidden: includesHidden, fallsBackToHiddenMediaOnlyWhenUnconfigured: true)
     }
 
     public func filterTracks(_ tracks: [Track], includesHidden: Bool = false) -> [Track] {
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        guard visibilityStore != nil || accountManager != nil else {
-            return hiddenMedia.visibleTracks(tracks)
-        }
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(tracks.compactMap(\.sourceCompositeKey))
-        )
-        return LibraryVisibilityFiltering.visibleTracks(
-            tracks,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
-        )
+        filter(tracks, includesHidden: includesHidden, fallsBackToHiddenMediaOnlyWhenUnconfigured: true)
     }
 
     public func filterPlaylistTracks(_ tracks: [Track], includesHidden: Bool = false) -> [Track] {
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(tracks.compactMap(\.sourceCompositeKey))
-        )
-        return LibraryVisibilityFiltering.visiblePlaylistTracks(
+        LibraryVisibilityFiltering.visiblePlaylistTracks(
             tracks,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot,
+            snapshot: snapshot(includesHidden: includesHidden),
             includesHidden: includesHidden
-        )
-    }
-
-    public func filterGenres(_ genres: [Genre]) -> [Genre] {
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(genres.compactMap(\.sourceCompositeKey))
-        )
-        return LibraryVisibilityFiltering.visibleItems(
-            genres,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: .empty
-        )
-    }
-
-    public func filterPlaylists(_ playlists: [Playlist], includesHidden: Bool = false) -> [Playlist] {
-        let hiddenKeys = effectiveHiddenSourceKeys(
-            fallbackEnabledKeys: Set(playlists.compactMap(\.sourceCompositeKey))
-        )
-        let hiddenMedia = includesHidden ? .empty : hiddenMediaStore.snapshot
-        return LibraryVisibilityFiltering.visibleItems(
-            playlists,
-            hiddenSourceCompositeKeys: hiddenKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMedia
         )
     }
 
     public func fetchVisibleArtists(includesHidden: Bool = false) async throws -> [Artist] {
         let artists = try await libraryRepository.fetchArtists().map(Artist.init(from:))
         return filterArtists(artists, includesHidden: includesHidden)
-    }
-
-    public func fetchVisibleAlbums(includesHidden: Bool = false) async throws -> [Album] {
-        let albums = try await libraryRepository.fetchAlbums().map(Album.init(from:))
-        return filterAlbums(albums, includesHidden: includesHidden)
-    }
-
-    public func fetchVisibleTracks(includesHidden: Bool = false) async throws -> [Track] {
-        let tracks = try await libraryRepository.fetchTracks().map(Track.init(from:))
-        return filterTracks(tracks, includesHidden: includesHidden)
     }
 
     public func observeChanges<Target: AnyObject>(
@@ -177,5 +105,17 @@ public final class VisibleCatalogPool {
             )
         }
         return subscriptions
+    }
+
+    private func filter<Item: LibraryVisibilitySourceIdentifiable>(
+        _ items: [Item],
+        includesHidden: Bool,
+        fallsBackToHiddenMediaOnlyWhenUnconfigured: Bool
+    ) -> [Item] {
+        let currentSnapshot = snapshot(includesHidden: includesHidden)
+        if fallsBackToHiddenMediaOnlyWhenUnconfigured, visibilityStore == nil, accountManager == nil {
+            return items.filter { !$0.isHidden(in: currentSnapshot.hiddenMedia) }
+        }
+        return LibraryVisibilityFiltering.visibleItems(items, snapshot: currentSnapshot)
     }
 }

@@ -411,7 +411,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         await viewModel.load()
 
         let requestCount = await provider.requestCount()
-        XCTAssertEqual(viewModel.albums.map(\.id), ["library-album"])
+        XCTAssertEqual(viewModel.sourceSections.flatMap(\.albums).map(\.id), ["library-album"])
         XCTAssertEqual(requestCount, 0)
     }
 
@@ -537,6 +537,8 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let visibleSource = MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "visible")
+        let visibleSource2 = MusicSourceIdentifier(
+            type: .plex, accountId: "acct", serverId: "srv", libraryId: "visible2")
         let hiddenSource = MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "hidden")
         let visibilityStore = LibraryVisibilityStore(userDefaults: defaults)
         visibilityStore.setHiddenSourceCompositeKeys([hiddenSource.compositeKey])
@@ -556,7 +558,10 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         }
 
         let repository = LibraryRepositorySpy()
-        repository.artistsByName["visible peer"] = [makeCDArtist("sim-vis", "Visible Peer", visibleSource.compositeKey)]
+        repository.artistsByName["visible peer"] = [
+            makeCDArtist("sim-vis", "Visible Peer", visibleSource.compositeKey),
+            makeCDArtist("sim-vis-2", "Visible Peer", visibleSource2.compositeKey),
+        ]
         repository.artistsByName["hidden library peer"] = [
             makeCDArtist("sim-hl", "Hidden Library Peer", hiddenSource.compositeKey)
         ]
@@ -579,6 +584,8 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
                         libraries: [
                             PlexLibraryConfig(
                                 id: "visible", key: "visible", title: "Visible", isEnabled: true, allowSync: true),
+                            PlexLibraryConfig(
+                                id: "visible2", key: "visible2", title: "Visible 2", isEnabled: true, allowSync: true),
                             PlexLibraryConfig(
                                 id: "hidden", key: "hidden", title: "Hidden", isEnabled: true, allowSync: true),
                             PlexLibraryConfig(
@@ -609,12 +616,24 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
 
         await viewModel.loadArtistDetail()
 
-        XCTAssertEqual(viewModel.resolvedSimilarArtists.map(\.id), ["sim-vis"])
+        XCTAssertEqual(viewModel.resolvedSimilarArtists.map(\.id), ["sim-vis", "sim-vis-2"])
+        let grouped = DisplayArtist.group(viewModel.resolvedSimilarArtists, preferences: .default)
+        XCTAssertEqual(grouped.count, 1)
+        XCTAssertEqual(grouped[0].artists.map(\.id), ["sim-vis", "sim-vis-2"])
+        XCTAssertTrue(grouped[0].id.hasPrefix("merged:"))
 
         hiddenMediaStore.setHidden(
             true,
             identity: HiddenMediaIdentity(
                 kind: .artist, itemID: "sim-vis", sourceCompositeKey: visibleSource.compositeKey)
+        )
+        await waitUntil { viewModel.resolvedSimilarArtists.map(\.id) == ["sim-vis-2"] }
+        XCTAssertEqual(viewModel.resolvedSimilarArtists.map(\.id), ["sim-vis-2"])
+
+        hiddenMediaStore.setHidden(
+            true,
+            identity: HiddenMediaIdentity(
+                kind: .artist, itemID: "sim-vis-2", sourceCompositeKey: visibleSource2.compositeKey)
         )
         await waitUntil { viewModel.resolvedSimilarArtists.isEmpty }
         XCTAssertTrue(viewModel.resolvedSimilarArtists.isEmpty)

@@ -13,6 +13,7 @@ public struct ArtworkView: View {
     let size: ArtworkSize
     let cornerRadius: CGFloat
     let isResponsive: Bool
+    let allowsHiddenFallback: Bool
 
     @Environment(DependencyContainer.self) private var dependencies
     @State private var artworkURL: URL?
@@ -26,13 +27,20 @@ public struct ArtworkView: View {
     @State private var invalidationToken: Int = 0
     @State private var serverRetryTask: Task<Void, Never>?
     
+    private var activeRequest: ArtworkRequest {
+        allowsHiddenFallback
+            ? request
+            : request.strippingHiddenAlbumFallback(in: dependencies.hiddenMediaStore.snapshot)
+    }
+
     private var loadID: String {
-        let fallbackPart = [request.fallbackSourceKey, request.fallbackRatingKey]
+        let current = activeRequest
+        let fallbackPart = [current.fallbackSourceKey, current.fallbackRatingKey]
             .compactMap { $0 }
             .joined(separator: ":")
         return fallbackPart.isEmpty
-            ? request.stableBlurCacheKey
-            : "\(request.stableBlurCacheKey)|fb:\(fallbackPart)"
+            ? current.stableBlurCacheKey
+            : "\(current.stableBlurCacheKey)|fb:\(fallbackPart)"
     }
 
     /// The load task's identity. `loadID` is stable across a re-signed URL, so a view that has no image yet also
@@ -57,12 +65,14 @@ public struct ArtworkView: View {
         request: ArtworkRequest,
         size: ArtworkSize = .medium,
         cornerRadius: CGFloat? = nil,
-        isResponsive: Bool = false
+        isResponsive: Bool = false,
+        allowsHiddenFallback: Bool = true
     ) {
         self.request = request
         self.size = size
         self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
         self.isResponsive = isResponsive
+        self.allowsHiddenFallback = allowsHiddenFallback
     }
 
     public init(
@@ -76,7 +86,8 @@ public struct ArtworkView: View {
         fallbackIdentity: ArtworkRequest.Identity? = nil,
         size: ArtworkSize = .medium,
         cornerRadius: CGFloat? = nil,
-        isResponsive: Bool = false
+        isResponsive: Bool = false,
+        allowsHiddenFallback: Bool = true
     ) {
         self.request = ArtworkRequest(
             path: path,
@@ -93,6 +104,7 @@ public struct ArtworkView: View {
         self.size = size
         self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
         self.isResponsive = isResponsive
+        self.allowsHiddenFallback = allowsHiddenFallback
     }
 
     public var body: some View {
@@ -104,7 +116,8 @@ public struct ArtworkView: View {
         let shouldScaleCornerRadius =
             abs(cornerRadius - defaultSquareCornerRadius) < 0.5
             || abs(cornerRadius - defaultCircleCornerRadius) < 0.5
-        let cachedImage = dependencies.artworkLoader.synchronouslyCachedImage(for: request)?.image
+        let currentRequest = activeRequest
+        let cachedImage = dependencies.artworkLoader.synchronouslyCachedImage(for: currentRequest)?.image
 
         Group {
             if isResponsive {
@@ -130,14 +143,15 @@ public struct ArtworkView: View {
             }
         }
         .task(id: Self.loadTaskID(
-            loadID: loadID, invalidationToken: invalidationToken, rawPath: request.path, isResolved: resolvedImage != nil
+                loadID: loadID, invalidationToken: invalidationToken, rawPath: activeRequest.path,
+                isResolved: resolvedImage != nil
         )) {
             guard resolvedImage == nil || currentArtworkIdentity != loadID else { return }
             await loadArtwork()
         }
         .task {
             for await invalidatedKeys in dependencies.libraryChanges.artworkInvalidations()
-            where !invalidatedKeys.isDisjoint(with: request.ratingKeys) {
+            where !invalidatedKeys.isDisjoint(with: activeRequest.ratingKeys) {
                 artworkURL = nil
                 resolvedImage = nil
                 invalidationToken += 1
@@ -179,19 +193,20 @@ public struct ArtworkView: View {
             currentArtworkIdentity = loadID
         }
 
-        if let cached = dependencies.artworkLoader.synchronouslyCachedImage(for: request) {
+        let currentRequest = activeRequest
+        if let cached = dependencies.artworkLoader.synchronouslyCachedImage(for: currentRequest) {
             artworkURL = cached.url
             resolvedImage = cached.image
             return
         }
 
-        guard request.hasArtwork else {
+        guard currentRequest.hasArtwork else {
             artworkURL = nil
             resolvedImage = nil
             return
         }
 
-        let resolved = await dependencies.artworkLoader.resolvedImage(for: request)
+        let resolved = await dependencies.artworkLoader.resolvedImage(for: currentRequest)
         guard !Task.isCancelled,
               requestedInvalidationToken == invalidationToken,
               currentArtworkIdentity == loadID else { return }
@@ -268,10 +283,12 @@ struct ResolvedArtworkImageView: View {
 
 public extension ArtworkView {
     init(track: Track, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
-        self.request = ArtworkRequest(track: track, tier: size.requestTier, priority: Self.imagePriority(for: size))
-        self.size = size
-        self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
-        self.isResponsive = isResponsive
+        self.init(
+            request: ArtworkRequest(track: track, tier: size.requestTier, priority: Self.imagePriority(for: size)),
+            size: size,
+            cornerRadius: cornerRadius,
+            isResponsive: isResponsive
+        )
     }
 
     init(album: Album, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
@@ -312,20 +329,11 @@ public extension ArtworkView {
 
     init(artist: Artist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
         self.init(
-            path: artist.thumbPath,
-            sourceKey: artist.sourceCompositeKey,
-            ratingKey: artist.id,
-            fallbackPath: artist.fallbackThumbPath,
-            fallbackRatingKey: artist.fallbackRatingKey,
-            identity: ArtworkRequest.Identity(artist: artist),
-            fallbackIdentity: ArtworkRequest.Identity(
-                ratingKey: artist.fallbackRatingKey,
-                kind: .album,
-                sourcePath: artist.fallbackThumbPath
-            ),
+            request: .artist(artist, tier: size.requestTier, priority: Self.imagePriority(for: size)),
             size: size,
             cornerRadius: cornerRadius,
-            isResponsive: isResponsive
+            isResponsive: isResponsive,
+            allowsHiddenFallback: false
         )
     }
 
@@ -346,7 +354,8 @@ public extension ArtworkView {
             ),
             size: size,
             cornerRadius: cornerRadius,
-            isResponsive: isResponsive
+            isResponsive: isResponsive,
+            allowsHiddenFallback: false
         )
     }
 

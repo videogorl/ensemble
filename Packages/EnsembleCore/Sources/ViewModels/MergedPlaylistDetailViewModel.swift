@@ -386,20 +386,15 @@ public final class MergedPlaylistDetailViewModel: MediaDetailViewModelProtocol {
     }
 
     private func updateDerivedTrackState(refreshGenres: Bool = false) {
-        let sourceConfiguration = accountManager?.sourceConfigurationSnapshot
-        let activeSourceFilter = sourceConfiguration.flatMap {
-            $0.hasAnySources || !$0.isAuthoritative ? $0 : nil
-        }
-        let enabledKeys = sourceConfiguration?.enabledSourceKeys ?? Set(tracks.compactMap(\.sourceCompositeKey))
-        let hiddenSourceKeys =
-            visibilityStore?.effectiveHiddenSourceCompositeKeys(
-                enabledSourceCompositeKeys: enabledKeys
-            ) ?? []
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: includesHidden
+        )
         let visibleTracks = LibraryVisibilityFiltering.visiblePlaylistTracks(
             tracks,
-            hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot,
+            snapshot: snapshot,
             includesHidden: includesHidden
         )
         if refreshGenres {

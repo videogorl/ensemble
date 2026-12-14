@@ -103,20 +103,16 @@ struct AlbumDetailLoader: View {
             candidateAlbums = [album]
         }
         let preferences = deps.settingsManager.mergingPreferences
-        let sourceConfiguration = deps.accountManager.sourceConfigurationSnapshot
-        let activeSourceFilter =
-            sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let hiddenSourceKeys = deps.libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let visibility = deps.visibleCatalogPool.snapshot()
+        let hiddenSourceKeys = visibility.effectiveHiddenSourceKeys(
+            candidateKeys: Set(candidateAlbums.compactMap(\.sourceCompositeKey))
         )
         return DisplayAlbum.displayedGroup(
             for: album,
             among: candidateAlbums,
             hiddenSourceCompositeKeys: hiddenSourceKeys,
-            sourceConfiguration: activeSourceFilter,
-            hiddenMedia: deps.hiddenMediaStore.snapshot,
+            sourceConfiguration: visibility.sourceConfiguration,
+            hiddenMedia: visibility.hiddenMedia,
             preferences: preferences
         )
     }

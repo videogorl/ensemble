@@ -184,6 +184,7 @@ private struct AlbumScrollTracking: ViewModifier {
     let isStageFlowActive: Bool
     @Binding var visibleAlbumID: String?
     @Binding var selectedAlbum: DisplayAlbum?
+    @State private var pendingRestoreAlbumID: String?
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -200,22 +201,33 @@ private struct AlbumScrollTracking: ViewModifier {
                             $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
                         }?.0
                         Color.clear
-                            .onChange(of: visibleID, initial: true) {
-                                guard !isStageFlowActive, let visibleID else { return }
-                                visibleAlbumID = visibleID
+                            .onChange(of: visibleID, initial: true) { oldVisibleID, newVisibleID in
+                                guard !isStageFlowActive, let newVisibleID else { return }
+                                if size.width <= size.height, oldVisibleID != nil, newVisibleID != oldVisibleID {
+                                    pendingRestoreAlbumID = nil
+                                }
+                                visibleAlbumID = newVisibleID
                             }
                     }
                     .allowsHitTesting(false)
                 }
                 .onChange(of: isStageFlowActive) {
                     if isStageFlowActive {
+                        pendingRestoreAlbumID = nil
                         selectedAlbum = albums.first { $0.id == visibleAlbumID }
                     } else if let id = selectedAlbum?.id {
+                        pendingRestoreAlbumID = size.width > size.height ? id : nil
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
-                .onChange(of: size) {
-                    if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
+                .onChange(of: size) { oldSize, newSize in
+                    guard !isStageFlowActive,
+                        oldSize.width != newSize.width,
+                        newSize.width <= newSize.height,
+                        let id = pendingRestoreAlbumID
+                    else { return }
+                    proxy.scrollTo(id, anchor: .top)
+                    pendingRestoreAlbumID = nil
                 }
         } else {
             content

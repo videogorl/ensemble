@@ -56,9 +56,7 @@ public final class LibraryViewModel {
         let albumFilter: FilterOptions
         let genreFilter: FilterOptions
         let preferences: EnsembleMergingPreferences
-        let sourceConfiguration: SourceConfigurationSnapshot?
-        let hiddenSourceKeys: Set<String>
-        let hiddenMedia: HiddenMediaSnapshot
+        let visibility: LibraryVisibilitySnapshot
         let availabilityGeneration: UInt64
     }
 
@@ -700,15 +698,16 @@ public final class LibraryViewModel {
     }
 
     private var initialBrowseConfiguration: InitialBrowseConfiguration {
-        let source = accountManager.sourceConfigurationSnapshot
-        return InitialBrowseConfiguration(
+        InitialBrowseConfiguration(
             trackSort: trackSortOption, artistSort: artistSortOption, albumSort: albumSortOption,
             trackFilter: tracksFilterOptions, artistFilter: artistsFilterOptions,
             albumFilter: albumsFilterOptions, genreFilter: genresFilterOptions,
             preferences: settingsManager.mergingPreferences,
-            sourceConfiguration: source.hasAnySources || !source.isAuthoritative ? source : nil,
-            hiddenSourceKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: source.enabledSourceKeys),
-            hiddenMedia: hiddenMediaStore.snapshot,
+            visibility: LibraryVisibilitySnapshot.capture(
+                accountManager: accountManager,
+                visibilityStore: visibilityStore,
+                hiddenMediaStore: hiddenMediaStore
+            ),
             availabilityGeneration: trackAvailabilityResolver?.availabilityGeneration ?? 0
         )
     }
@@ -719,19 +718,14 @@ public final class LibraryViewModel {
             let configuration = initialBrowseConfiguration
             let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
             let work = Task.detached(priority: .userInitiated) {
-                func visible<Item: LibraryVisibilitySourceIdentifiable>(_ items: [Item]) -> [Item] {
-                    LibraryVisibilityFiltering.visibleItems(
-                        items, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                        sourceConfiguration: configuration.sourceConfiguration, hiddenMedia: configuration.hiddenMedia
-                    )
-                }
-                let tracks = visible(contents.tracks)
-                let artists = visible(contents.artists)
-                let albums = visible(contents.albums)
+                let tracks = LibraryVisibilityFiltering.visibleItems(
+                    contents.tracks, snapshot: configuration.visibility)
+                let artists = LibraryVisibilityFiltering.visibleItems(
+                    contents.artists, snapshot: configuration.visibility)
+                let albums = LibraryVisibilityFiltering.visibleItems(
+                    contents.albums, snapshot: configuration.visibility)
                 let genres = LibraryVisibilityFiltering.visibleItems(
-                    contents.genres, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                    sourceConfiguration: configuration.sourceConfiguration
-                )
+                    contents.genres, snapshot: configuration.visibility)
                 let downloadedMembership = Self.downloadedBrowseMembership(
                     tracks: tracks,
                     includeArtists: configuration.artistFilter.showDownloadedOnly,
@@ -996,36 +990,15 @@ public final class LibraryViewModel {
     /// Guards each assignment to avoid notifying observers when content hasn't changed,
     /// which would cause spurious body re-evaluations in all subscribing views.
     private func applyVisibilityToPublishedCollections() {
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
         )
-        let cachedSourceFilter = sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let newArtists = LibraryVisibilityFiltering.visibleItems(
-            allArtists,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newAlbums = LibraryVisibilityFiltering.visibleItems(
-            allAlbums,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newTracks = LibraryVisibilityFiltering.visibleItems(
-            allTracks,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newGenres = LibraryVisibilityFiltering.visibleItems(
-            allGenres,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter
-        )
+        let newArtists = LibraryVisibilityFiltering.visibleItems(allArtists, snapshot: snapshot)
+        let newAlbums = LibraryVisibilityFiltering.visibleItems(allAlbums, snapshot: snapshot)
+        let newTracks = LibraryVisibilityFiltering.visibleItems(allTracks, snapshot: snapshot)
+        let newGenres = LibraryVisibilityFiltering.visibleItems(allGenres, snapshot: snapshot)
 
         publishVisibleCollections(artists: newArtists, albums: newAlbums, tracks: newTracks, genres: newGenres)
         updateLibraryReadiness()

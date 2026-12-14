@@ -12,50 +12,6 @@ final class MergedAssetResolverTests: XCTestCase {
         case unimplemented
     }
 
-    private final class TestKeychain: KeychainServiceProtocol, @unchecked Sendable {
-        private var storage: [String: String] = [:]
-        func save(_ value: String, forKey key: String) throws { storage[key] = value }
-        func get(_ key: String) throws -> String? { storage[key] }
-        func delete(_ key: String) throws { storage.removeValue(forKey: key) }
-    }
-
-    private final class ArtworkDownloadManagerStub: ArtworkDownloadManagerProtocol, @unchecked Sendable {
-        func predownloadArtwork(for albums: [CDAlbum], size: Int) async throws -> Int { 0 }
-        func predownloadArtwork(for artists: [CDArtist], size: Int) async throws -> Int { 0 }
-        func downloadAndCacheArtwork(from url: URL, ratingKey: String, type: ArtworkType) async throws {}
-        func getLocalArtworkPath(for ratingKey: String, type: ArtworkType) async throws -> String? { nil }
-        func deleteArtwork(for ratingKey: String, type: ArtworkType) async {}
-        func deleteArtwork(forRatingKeys ratingKeys: Set<String>) async {}
-        func clearArtworkCache() async throws {}
-        func getArtworkCacheSize() async throws -> Int64 { 0 }
-    }
-
-    private final class PlaylistRepositoryStub: PlaylistRepositoryProtocol, @unchecked Sendable {
-        func fetchPlaylists() async throws -> [CDPlaylist] { [] }
-        func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] { [] }
-        func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist? { nil }
-        func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? { nil }
-        func searchPlaylists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDPlaylist]) -> [Value])
-            async throws -> [Value]
-        { [] }
-        func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDPlaylist] {
-            []
-        }
-        func upsertPlaylist(
-            ratingKey: String, key: String, title: String, summary: String?, compositePath: String?, isSmart: Bool,
-            duration: Int?, trackCount: Int?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?,
-            sourceCompositeKey: String?
-        ) async throws -> CDPlaylist { throw MockError.unimplemented }
-        func setPlaylistTracks(
-            _ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?
-        ) async throws {}
-        func deletePlaylists(sourceCompositeKey: String) async throws {}
-        func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
-        func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws
-            -> Int
-        { 0 }
-    }
-
     private final class AssetProviderStub:
         MusicSourceConnector,
         MusicSourceArtistAssetProviding,
@@ -283,8 +239,8 @@ final class MergedAssetResolverTests: XCTestCase {
         let syncCoordinator = SyncCoordinator(
             accountManager: accountManager,
             libraryRepository: repository,
-            playlistRepository: PlaylistRepositoryStub(),
-            artworkDownloadManager: ArtworkDownloadManagerStub(),
+            playlistRepository: EmptyPlaylistRepository(),
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
             serverHealthChecker: serverHealthChecker
         )

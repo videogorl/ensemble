@@ -2005,11 +2005,6 @@ public final class SyncCoordinator {
         return try await detailProvider.getArtist(artistKey: artistId, name: name)
     }
 
-    func supportsArtistAssetProviding(sourceKey: String) -> Bool {
-        providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
-            is MusicSourceArtistAssetProviding
-    }
-
     func getArtistBackdrop(artistId: String, sourceKey: String) async throws -> (name: String, path: String)? {
         let provider =
             providerResolver.resolve(sourceKey: sourceKey, allowServerScope: false)?.provider
@@ -2063,48 +2058,6 @@ public final class SyncCoordinator {
         }
 
         return (artistName, requests)
-    }
-
-    func lockScreenArtworkCandidates(
-        artistId: String?,
-        sourceKey: String,
-        excludingAlbumId: String?,
-        limit: Int = 8
-    ) async -> [ArtworkRequest] {
-        guard let artistId, !artistId.isEmpty else { return [] }
-        var requests = await artistArtworkCandidates(
-            artistId: artistId,
-            sourceKey: sourceKey,
-            tier: .standard,
-            limit: limit
-        ).requests
-        var seenPaths = Set(requests.compactMap(\.path))
-
-        if requests.count < limit,
-            let albums = try? await libraryRepository.fetchAlbums(forArtist: artistId, sourceCompositeKey: sourceKey)
-        {
-            for album in albums where album.ratingKey != excludingAlbumId {
-                guard requests.count < limit,
-                    let path = album.thumbPath, !path.isEmpty,
-                    seenPaths.insert(path).inserted
-                else { continue }
-                requests.append(
-                    ArtworkRequest(
-                        path: path,
-                        sourceKey: sourceKey,
-                        ratingKey: album.ratingKey,
-                        fallbackPath: nil,
-                        fallbackRatingKey: nil,
-                        identity: nil,
-                        fallbackIdentity: nil,
-                        tier: .standard,
-                        priority: .normal
-                    )
-                )
-            }
-        }
-
-        return requests
     }
 
     /// Get albums for an artist from the music source

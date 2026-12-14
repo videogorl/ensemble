@@ -9,42 +9,43 @@ final class VisibleCatalogPoolTests: XCTestCase {
     private let plexPrimary = "plex:acct:srv:1"
     private let plexSecondary = "plex:acct:srv:2"
     private let plexDisabled = "plex:acct:srv:3"
+    private let plexServerScope = "plex:acct:srv"
 
-    private final class ArtworkStub: ArtworkDownloadManagerProtocol, @unchecked Sendable {
-        func predownloadArtwork(for albums: [CDAlbum], size: Int) async throws -> Int { 0 }
-        func predownloadArtwork(for artists: [CDArtist], size: Int) async throws -> Int { 0 }
-        func downloadAndCacheArtwork(from url: URL, ratingKey: String, type: ArtworkType) async throws {}
-        func getLocalArtworkPath(for ratingKey: String, type: ArtworkType) async throws -> String? { nil }
-        func deleteArtwork(for ratingKey: String, type: ArtworkType) async {}
-        func deleteArtwork(forRatingKeys ratingKeys: Set<String>) async {}
-        func clearArtworkCache() async throws {}
-        func getArtworkCacheSize() async throws -> Int64 { 0 }
-    }
-
-    private final class PlaylistRepoStub: PlaylistRepositoryProtocol, @unchecked Sendable {
-        func fetchPlaylists() async throws -> [CDPlaylist] { [] }
-        func fetchPlaylists(sourceCompositeKey: String?) async throws -> [CDPlaylist] { [] }
-        func fetchPlaylist(ratingKey: String) async throws -> CDPlaylist? { nil }
-        func fetchPlaylist(ratingKey: String, sourceCompositeKey: String?) async throws -> CDPlaylist? { nil }
-        func searchPlaylists<Value: Sendable>(query: String, map: @escaping @Sendable ([CDPlaylist]) -> [Value])
-            async throws -> [Value]
-        { [] }
-        func findPlaylistsByTitle(_ title: String, sourceCompositeKeys: Set<String>?) async throws -> [CDPlaylist] {
-            []
+    private func seedAlbumAndTrack(
+        in repository: LibraryRepository,
+        sourceKey: String,
+        artistID: String,
+        artistName: String = "Metric",
+        albumID: String,
+        albumTitle: String,
+        year: Int,
+        trackID: String,
+        trackTitle: String,
+        includeArtist: Bool = false
+    ) async throws {
+        if includeArtist {
+            try await repository.batchUpsertArtists(
+                [
+                    ArtistUpsertInput(
+                        ratingKey: artistID, key: "/\(artistID)", name: artistName, summary: nil, thumbPath: nil,
+                        artPath: nil, dateAdded: nil, dateModified: nil)
+                ], sourceCompositeKey: sourceKey)
         }
-        func upsertPlaylist(
-            ratingKey: String, key: String, title: String, summary: String?, compositePath: String?, isSmart: Bool,
-            duration: Int?, trackCount: Int?, dateAdded: Date?, dateModified: Date?, lastPlayed: Date?,
-            sourceCompositeKey: String?
-        ) async throws -> CDPlaylist { fatalError("unused") }
-        func setPlaylistTracks(
-            _ trackRatingKeys: [String], forPlaylist playlistRatingKey: String, sourceCompositeKey: String?
-        ) async throws {}
-        func deletePlaylists(sourceCompositeKey: String) async throws {}
-        func deletePlaylist(ratingKey: String, sourceCompositeKey: String) async throws -> Bool { false }
-        func removeOrphanedPlaylists(notIn validRatingKeys: Set<String>, forSource sourceKey: String) async throws
-            -> Int
-        { 0 }
+        try await repository.batchUpsertAlbums(
+            [
+                AlbumUpsertInput(
+                    ratingKey: albumID, key: "/\(albumID)", title: albumTitle, artistName: artistName,
+                    albumArtist: artistName, artistRatingKey: artistID, summary: nil, thumbPath: nil, artPath: nil,
+                    year: year, trackCount: 1, dateAdded: nil, dateModified: nil, rating: 0, genreNames: nil)
+            ], sourceCompositeKey: sourceKey)
+        try await repository.batchUpsertTracks(
+            [
+                TrackUpsertInput(
+                    ratingKey: trackID, key: "/\(trackID)", title: trackTitle, artistName: artistName,
+                    albumName: albumTitle, albumRatingKey: albumID, trackNumber: 1, discNumber: 1, duration: 300_000,
+                    thumbPath: nil, streamKey: nil, streamId: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil,
+                    lastRatedAt: nil, rating: 0, playCount: 0, genreNames: nil)
+            ], sourceCompositeKey: sourceKey)
     }
 
     private func makeAccountManager() -> AccountManager {
@@ -126,48 +127,12 @@ final class VisibleCatalogPoolTests: XCTestCase {
         }
 
         let repository = LibraryRepository(coreDataStack: .inMemory())
-        try await repository.batchUpsertArtists(
-            [
-                ArtistUpsertInput(
-                    ratingKey: "art-1", key: "/art/1", name: "Metric", summary: nil, thumbPath: nil, artPath: nil,
-                    dateAdded: nil, dateModified: nil)
-            ], sourceCompositeKey: plexPrimary)
-        try await repository.batchUpsertArtists(
-            [
-                ArtistUpsertInput(
-                    ratingKey: "art-2", key: "/art/2", name: "Metric", summary: nil, thumbPath: nil, artPath: nil,
-                    dateAdded: nil, dateModified: nil)
-            ], sourceCompositeKey: plexSecondary)
-        try await repository.batchUpsertAlbums(
-            [
-                AlbumUpsertInput(
-                    ratingKey: "alb-1", key: "/alb/1", title: "Fantasies", artistName: "Metric", albumArtist: "Metric",
-                    artistRatingKey: "art-1", summary: nil, thumbPath: nil, artPath: nil, year: 2009, trackCount: 10,
-                    dateAdded: nil, dateModified: nil, rating: 0, genreNames: nil)
-            ], sourceCompositeKey: plexPrimary)
-        try await repository.batchUpsertAlbums(
-            [
-                AlbumUpsertInput(
-                    ratingKey: "alb-2", key: "/alb/2", title: "Synthetica", artistName: "Metric", albumArtist: "Metric",
-                    artistRatingKey: "art-2", summary: nil, thumbPath: nil, artPath: nil, year: 2012, trackCount: 11,
-                    dateAdded: nil, dateModified: nil, rating: 0, genreNames: nil)
-            ], sourceCompositeKey: plexSecondary)
-        try await repository.batchUpsertTracks(
-            [
-                TrackUpsertInput(
-                    ratingKey: "trk-1", key: "/trk/1", title: "Help I'm Alive", artistName: "Metric",
-                    albumName: "Fantasies", albumRatingKey: "alb-1", trackNumber: 1, discNumber: 1, duration: 286_000,
-                    thumbPath: nil, streamKey: nil, streamId: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil,
-                    lastRatedAt: nil, rating: 0, playCount: 0, genreNames: nil)
-            ], sourceCompositeKey: plexPrimary)
-        try await repository.batchUpsertTracks(
-            [
-                TrackUpsertInput(
-                    ratingKey: "trk-2", key: "/trk/2", title: "Artificial Nocturne", artistName: "Metric",
-                    albumName: "Synthetica", albumRatingKey: "alb-2", trackNumber: 1, discNumber: 1, duration: 344_000,
-                    thumbPath: nil, streamKey: nil, streamId: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil,
-                    lastRatedAt: nil, rating: 0, playCount: 0, genreNames: nil)
-            ], sourceCompositeKey: plexSecondary)
+        try await seedAlbumAndTrack(
+            in: repository, sourceKey: plexPrimary, artistID: "art-1", albumID: "alb-1", albumTitle: "Fantasies",
+            year: 2009, trackID: "trk-1", trackTitle: "Help I'm Alive", includeArtist: true)
+        try await seedAlbumAndTrack(
+            in: repository, sourceKey: plexSecondary, artistID: "art-2", albumID: "alb-2", albumTitle: "Synthetica",
+            year: 2012, trackID: "trk-2", trackTitle: "Artificial Nocturne", includeArtist: true)
 
         let networkMonitor = NetworkMonitor(
             defaults: defaults,
@@ -179,8 +144,8 @@ final class VisibleCatalogPoolTests: XCTestCase {
         let syncCoordinator = SyncCoordinator(
             accountManager: accounts,
             libraryRepository: repository,
-            playlistRepository: PlaylistRepoStub(),
-            artworkDownloadManager: ArtworkStub(),
+            playlistRepository: EmptyPlaylistRepository(),
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
             networkMonitor: networkMonitor,
             serverHealthChecker: ServerHealthChecker(accountManager: accounts, networkMonitor: networkMonitor)
         )
@@ -294,36 +259,12 @@ final class VisibleCatalogPoolTests: XCTestCase {
         )
 
         let repository = LibraryRepository(coreDataStack: .inMemory())
-        try await repository.batchUpsertAlbums(
-            [
-                AlbumUpsertInput(
-                    ratingKey: "alb-1", key: "/alb/1", title: "Synthetica", artistName: "Metric", albumArtist: "Metric",
-                    artistRatingKey: "art-1", summary: nil, thumbPath: nil, artPath: nil, year: 2012, trackCount: 1,
-                    dateAdded: nil, dateModified: nil, rating: 0, genreNames: nil)
-            ], sourceCompositeKey: plexPrimary)
-        try await repository.batchUpsertAlbums(
-            [
-                AlbumUpsertInput(
-                    ratingKey: "alb-2", key: "/alb/2", title: "Synthetica", artistName: "Metric", albumArtist: "Metric",
-                    artistRatingKey: "art-2", summary: nil, thumbPath: nil, artPath: nil, year: 2012, trackCount: 1,
-                    dateAdded: nil, dateModified: nil, rating: 0, genreNames: nil)
-            ], sourceCompositeKey: plexSecondary)
-        try await repository.batchUpsertTracks(
-            [
-                TrackUpsertInput(
-                    ratingKey: "trk-1", key: "/trk/1", title: "Artificial Nocturne", artistName: "Metric",
-                    albumName: "Synthetica", albumRatingKey: "alb-1", trackNumber: 1, discNumber: 1, duration: 344_000,
-                    thumbPath: nil, streamKey: nil, streamId: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil,
-                    lastRatedAt: nil, rating: 0, playCount: 0, genreNames: nil)
-            ], sourceCompositeKey: plexPrimary)
-        try await repository.batchUpsertTracks(
-            [
-                TrackUpsertInput(
-                    ratingKey: "trk-2", key: "/trk/2", title: "Artificial Nocturne", artistName: "Metric",
-                    albumName: "Synthetica", albumRatingKey: "alb-2", trackNumber: 1, discNumber: 1, duration: 344_000,
-                    thumbPath: nil, streamKey: nil, streamId: nil, dateAdded: nil, dateModified: nil, lastPlayed: nil,
-                    lastRatedAt: nil, rating: 0, playCount: 0, genreNames: nil)
-            ], sourceCompositeKey: plexSecondary)
+        try await seedAlbumAndTrack(
+            in: repository, sourceKey: plexPrimary, artistID: "art-1", albumID: "alb-1", albumTitle: "Synthetica",
+            year: 2012, trackID: "trk-1", trackTitle: "Artificial Nocturne")
+        try await seedAlbumAndTrack(
+            in: repository, sourceKey: plexSecondary, artistID: "art-2", albumID: "alb-2", albumTitle: "Synthetica",
+            year: 2012, trackID: "trk-2", trackTitle: "Artificial Nocturne")
 
         let pool = VisibleCatalogPool(
             libraryRepository: repository,
@@ -356,5 +297,68 @@ final class VisibleCatalogPoolTests: XCTestCase {
         )
 
         XCTAssertEqual(tracks.map(\.id), ["trk-2"])
+    }
+
+    func testArtistArtworkRequestStripsHiddenAlbumFallbackUnlessAllowed() {
+        let artist = Artist(
+            id: "art-1",
+            key: "/art/1",
+            name: "Metric",
+            thumbPath: nil,
+            sourceCompositeKey: plexPrimary,
+            fallbackThumbPath: "/albums/alb-hidden/thumb",
+            fallbackRatingKey: "alb-hidden"
+        )
+        let hidden = HiddenMediaSnapshot(identities: [
+            HiddenMediaIdentity(kind: .album, itemID: "alb-hidden", sourceCompositeKey: plexPrimary)
+        ])
+
+        let stripped = ArtworkRequest.artist(artist, tier: .standard, priority: .normal, hiddenMedia: hidden)
+        XCTAssertNil(stripped.fallbackPath)
+        XCTAssertNil(stripped.fallbackRatingKey)
+        XCTAssertFalse(stripped.hasArtwork)
+
+        let allowed = ArtworkRequest.artist(
+            artist,
+            tier: .standard,
+            priority: .normal,
+            hiddenMedia: hidden,
+            allowsHiddenAlbumFallback: true
+        )
+        XCTAssertEqual(allowed.fallbackPath, "/albums/alb-hidden/thumb")
+        XCTAssertTrue(allowed.hasArtwork)
+    }
+
+    func testFocusAllowlistHandlesServerScopedPlexPlaylists() {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let emptyAccounts = AccountManager(keychain: TestKeychain())
+        let visibility = LibraryVisibilityStore(userDefaults: defaults)
+        let hiddenMedia = HiddenMediaStore(defaults: defaults)
+        let playlist = Playlist(
+            id: "pl-1",
+            key: "/playlists/1",
+            title: "Roadtrip",
+            sourceCompositeKey: plexServerScope
+        )
+
+        visibility.setFocusVisibleSourceCompositeKeys([plexPrimary])
+        let allowedSnapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: emptyAccounts,
+            visibilityStore: visibility,
+            hiddenMediaStore: hiddenMedia
+        )
+        XCTAssertEqual(
+            LibraryVisibilityFiltering.visibleItems([playlist], snapshot: allowedSnapshot).map(\.id), ["pl-1"])
+
+        visibility.setFocusVisibleSourceCompositeKeys(["appleMusic:local"])
+        let excludedSnapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: emptyAccounts,
+            visibilityStore: visibility,
+            hiddenMediaStore: hiddenMedia
+        )
+        XCTAssertTrue(LibraryVisibilityFiltering.visibleItems([playlist], snapshot: excludedSnapshot).isEmpty)
     }
 }
