@@ -2518,7 +2518,17 @@ public final class WatchExperienceModel: ObservableObject {
         }
         if catalogSnapshot == nil {
             hiddenIdentities = await hiddenMediaCloud.cachedIdentities()
-            if let cached = try? await catalogStore.loadSnapshot(), !Task.isCancelled {
+            let snapshot: EnsemblePlexCatalogSnapshot?
+            do {
+                snapshot = try await catalogStore.loadSnapshot()
+            } catch {
+                guard !Task.isCancelled else { return }
+                isCatalogRefreshing = false
+                bootstrapState = .failed(error.localizedDescription)
+                statusMessage = error.localizedDescription
+                return
+            }
+            if let cached = snapshot, !Task.isCancelled {
                 allCatalogSnapshot = cached
                 applyHiddenMediaFilter()
                 pinnedItemIDs = Set(cached.pins.map { Self.pinIdentity(id: $0.id, sourceKey: $0.sourceKey) })

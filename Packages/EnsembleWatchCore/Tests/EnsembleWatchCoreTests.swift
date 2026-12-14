@@ -4,7 +4,7 @@ import Combine
 import EnsembleCloud
 import EnsembleDomain
 import EnsemblePersistence
-import EnsemblePlex
+@testable import EnsemblePlex
 import MediaPlayer
 @testable import EnsembleWatchCore
 
@@ -109,6 +109,49 @@ final class EnsembleWatchCoreTests: XCTestCase {
         XCTAssertEqual(home?.recentlyAdded, [album])
         XCTAssertEqual(home?.albums, [])
         XCTAssertEqual(home?.tracks, [])
+    }
+
+    func testWatchCatalogKeepsUnreportedRowsUntilTheSourceIsComplete() async throws {
+        let store = WatchCatalogStore(defaults: .standard, coreDataStack: .inMemory())
+        let server = "plex:a:s"
+        let library = server + ":1"
+        let other = server + ":2"
+        var playlists = [
+            EnsembleMediaSummary(id: "p", kind: .playlist, title: "Old", sourceKey: server),
+            EnsembleMediaSummary(id: "q", kind: .playlist, title: "Keep", sourceKey: server),
+        ]
+        var genres = [library, other].map { EnsembleGenreSummary(id: "g", title: "Rock", sourceKey: $0) }
+        func saveAndReload() async throws -> EnsemblePlexCatalogSnapshot {
+            try await store.saveSnapshot(
+                EnsemblePlexCatalogSnapshot(
+                    libraries: [], pins: [], albums: [], artists: [], playlists: playlists, recentlyAdded: [],
+                    genres: genres
+                ))
+            let loaded = try await store.loadSnapshot()
+            return try XCTUnwrap(loaded)
+        }
+
+        let cached = try await saveAndReload()
+        playlists = cached.playlists
+        genres = cached.genres
+        let renamed = EnsembleMediaSummary(id: "p", kind: .playlist, title: "New", sourceKey: server)
+        EnsemblePlexCatalogService.mergeCatalogRows(&playlists, updates: [renamed], complete: false) {
+            $0.sourceKey == server
+        }
+        EnsemblePlexCatalogService.mergeCatalogRows(&genres, updates: [], complete: false) { $0.sourceKey == library }
+        let partial = try await saveAndReload()
+        XCTAssertEqual(partial.playlists.map(\.title), ["Keep", "New"])
+        XCTAssertEqual(Set(partial.genres.map(\.sourceKey)), [library, other])
+
+        EnsemblePlexCatalogService.mergeCatalogRows(&playlists, updates: [], complete: true) { $0.sourceKey == server }
+        let jazz = EnsembleGenreSummary(id: "j", title: "Jazz", sourceKey: library)
+        EnsemblePlexCatalogService.mergeCatalogRows(&genres, updates: [jazz], complete: true) {
+            $0.sourceKey == library
+        }
+        let complete = try await saveAndReload()
+        XCTAssertTrue(complete.playlists.isEmpty)
+        XCTAssertEqual(complete.genres.filter { $0.sourceKey == library }, [jazz])
+        XCTAssertEqual(complete.genres.filter { $0.sourceKey == other }.map(\.id), ["g"])
     }
 
     func testWatchPlaybackQueueStoreRoundTripsAllQueueState() {

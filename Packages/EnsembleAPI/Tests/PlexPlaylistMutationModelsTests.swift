@@ -74,6 +74,7 @@ final class PlexPlaylistListCompletenessTests: XCTestCase {
         let cases: [(name: String, data: Data, complete: Bool, count: Int)] = [
             ("size matches", body(container: #""size":2,"#, rows: ["1", "2"]), true, 2),
             ("size and total match", body(container: #""size":2,"totalSize":2,"#, rows: ["1", "2"]), true, 2),
+            ("ambiguous arrays", body(container: #""size":1,"Playlist":[],"#, rows: ["1"]), false, 1),
             ("no size", body(container: "", rows: ["1", "2"]), false, 2),
             ("size short of the rows", body(container: #""size":1,"#, rows: ["1", "2"]), false, 2),
             ("total above the rows", body(container: #""size":2,"totalSize":5,"#, rows: ["1", "2"]), false, 2),

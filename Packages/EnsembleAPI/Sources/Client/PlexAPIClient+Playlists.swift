@@ -28,7 +28,10 @@ extension PlexAPIClient {
     static func decodePlaylistList(_ data: Data) throws -> (playlists: [PlexPlaylist], isComplete: Bool) {
         let content = try JSONDecoder().decode(PlexMediaContainer<PlexPlaylist>.self, from: data).mediaContainer
         let playlists = PlexPlaylist.deduplicated(content.items)
-        let isComplete = content.size == content.items.count
+        let isComplete =
+            content.directory == nil && content.hub == nil
+            && (content.metadata == nil || content.playlist == nil)
+            && content.size == content.items.count
             && (content.totalSize ?? content.items.count) == content.items.count
             && (content.offset ?? 0) == 0
             && playlists.count == content.items.count
