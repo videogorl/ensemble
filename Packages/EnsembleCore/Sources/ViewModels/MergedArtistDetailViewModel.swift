@@ -35,6 +35,7 @@ public final class MergedArtistDetailViewModel {
     public private(set) var sourceSections: [MergedArtistSourceSection] = [] {
         didSet { rebuildDisplaySnapshots() }
     }
+    public private(set) var visibleSourceSections: [MergedArtistSourceSection] = []
     public private(set) var isLoading = false
     public private(set) var error: String?
     public var filterOptions: FilterOptions {
@@ -48,9 +49,12 @@ public final class MergedArtistDetailViewModel {
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
     private let accountManager: AccountManager
-    private let hiddenMediaStore: HiddenMediaStore
+    private let visibleCatalogPool: VisibleCatalogPool
+    private let settingsManager: SettingsManager
     private let includesHidden: Bool
     private var cancellables = Set<AnyCancellable>()
+    private var peerRefreshGeneration: UInt64 = 0
+    @ObservationIgnored private var peerRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     @ObservationIgnored private var isStarted = false
 
@@ -61,7 +65,9 @@ public final class MergedArtistDetailViewModel {
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
         accountManager: AccountManager,
+        visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
+        settingsManager: SettingsManager? = nil,
         includesHidden: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
@@ -71,20 +77,71 @@ public final class MergedArtistDetailViewModel {
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
         self.accountManager = accountManager
-        self.hiddenMediaStore = hiddenMediaStore
+        self.visibleCatalogPool = VisibleCatalogPool(
+            libraryRepository: libraryRepository,
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
+        self.settingsManager = settingsManager ?? SettingsManager()
         self.includesHidden = includesHidden
         self.filterOptions = FilterPersistence.load(for: "MergedArtistDetail-\(displayArtist.id)")
     }
 
-    /// Starts reloading on hidden-media, download, and metadata changes for a
-    /// merged artist. Safe to call on every appearance.
     public func start() {
-        guard displayArtist.isMerged, !isStarted else { return }
+        guard !isStarted else { return }
         isStarted = true
-        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
+        subscriptions += visibleCatalogPool.observeChanges(for: self) { model in
             model.rebuildDisplaySnapshots()
-        })
+            model.scheduleVisiblePeerRefresh()
+        }
+        subscriptions.append(
+            settingsManager.snapshots()
+                .map(\.mergingPreferences.preferredSourceKeys)
+                .removeDuplicates()
+                .dropFirst()
+                .observe(self) { model, _ in
+                    model.rebuildDisplaySnapshots()
+                })
         observeReloadTriggers()
+    }
+
+    private func scheduleVisiblePeerRefresh() {
+        guard !includesHidden else { return }
+        peerRefreshGeneration &+= 1
+        let generation = peerRefreshGeneration
+        peerRefreshTask?.cancel()
+        peerRefreshTask = Task { [weak self] in
+            await self?.refreshVisiblePeers(generation: generation)
+        }
+    }
+
+    private func refreshVisiblePeers(generation: UInt64) async {
+        let normalizedTarget = DisplayArtist.normalizedName(displayArtist.name)
+        guard !normalizedTarget.isEmpty else { return }
+        guard let visibleArtists = try? await visibleCatalogPool.fetchVisibleArtists(includesHidden: includesHidden)
+        else {
+            return
+        }
+        guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
+        let matchingPeers = visibleArtists.filter {
+            DisplayArtist.normalizedName($0.name) == normalizedTarget
+        }
+        guard !matchingPeers.isEmpty else { return }
+
+        let loadedIDs = Set(sourceSections.map(\.id))
+        let missingPeers = matchingPeers.filter { !loadedIDs.contains($0.sourceScopedID) }
+        guard !missingPeers.isEmpty else { return }
+
+        var fetchedSections: [MergedArtistSourceSection] = []
+        for peer in missingPeers {
+            guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
+            let (section, _) = await loadSection(for: peer)
+            guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
+            fetchedSections.append(section)
+        }
+        guard !Task.isCancelled, generation == peerRefreshGeneration else { return }
+        mergeSections(fetchedSections)
     }
 
     private func observeReloadTriggers() {
@@ -96,38 +153,94 @@ public final class MergedArtistDetailViewModel {
     public func load() async {
         isLoading = true
         error = nil
+        let startPeerGeneration = peerRefreshGeneration
 
-        do {
-            var sections: [MergedArtistSourceSection] = []
-            sections.reserveCapacity(displayArtist.artists.count)
-
-            for artist in displayArtist.artists {
-                let albums = try await albums(for: artist)
-                let tracks = try await tracks(for: artist)
-                let sourceDisplay = sourceDisplay(for: artist)
-                sections.append(MergedArtistSourceSection(
-                    artist: artist,
-                    sourceTitle: sourceDisplay.title,
-                    sourceSubtitle: sourceDisplay.subtitle,
-                    albums: albums,
-                    tracks: tracks
-                ))
+        var targetArtists = displayArtist.artists
+        if !includesHidden,
+            let visibleArtists = try? await visibleCatalogPool.fetchVisibleArtists(includesHidden: false)
+        {
+            let normalizedTarget = DisplayArtist.normalizedName(displayArtist.name)
+            var seenIDs = Set(targetArtists.map(\.sourceScopedID))
+            for peer in visibleArtists where DisplayArtist.normalizedName(peer.name) == normalizedTarget {
+                if seenIDs.insert(peer.sourceScopedID).inserted {
+                    targetArtists.append(peer)
+                }
             }
+        }
 
-            if sourceSections != sections { sourceSections = sections }
-        } catch {
-            self.error = error.localizedDescription
+        var sections: [MergedArtistSourceSection] = []
+        sections.reserveCapacity(targetArtists.count)
+        var lastError: Error?
+
+        for artist in targetArtists {
+            let (section, sectionError) = await loadSection(for: artist)
+            sections.append(section)
+            if let sectionError {
+                lastError = sectionError
+            }
+        }
+
+        mergeSections(sections)
+        if sourceSections.allSatisfy({ $0.albums.isEmpty && $0.tracks.isEmpty }), let lastError {
+            self.error = lastError.localizedDescription
         }
 
         isLoading = false
+        if peerRefreshGeneration != startPeerGeneration {
+            scheduleVisiblePeerRefresh()
+        }
+    }
+
+    private func loadSection(for artist: Artist) async -> (MergedArtistSourceSection, Error?) {
+        var loadedAlbums: [Album] = []
+        var loadedTracks: [Track] = []
+        var sectionError: Error?
+
+        do {
+            loadedAlbums = try await albums(for: artist)
+        } catch {
+            sectionError = error
+        }
+
+        do {
+            loadedTracks = try await tracks(for: artist)
+        } catch {
+            if sectionError == nil {
+                sectionError = error
+            }
+        }
+
+        let sourceDisplay = sourceDisplay(for: artist)
+        let section = MergedArtistSourceSection(
+            artist: artist,
+            sourceTitle: sourceDisplay.title,
+            sourceSubtitle: sourceDisplay.subtitle,
+            albums: loadedAlbums,
+            tracks: loadedTracks
+        )
+        return (section, loadedAlbums.isEmpty && loadedTracks.isEmpty ? sectionError : nil)
+    }
+
+    private func mergeSections(_ incoming: [MergedArtistSourceSection]) {
+        var merged = sourceSections
+        for section in incoming {
+            if let existingIndex = merged.firstIndex(where: { $0.id == section.id }) {
+                merged[existingIndex] = section
+            } else {
+                merged.append(section)
+            }
+        }
+        if sourceSections != merged {
+            sourceSections = merged
+        }
     }
 
     public var tracks: [Track] {
-        sourceSections.flatMap(\.tracks)
+        visibleSourceSections.flatMap(\.tracks)
     }
 
     public var albums: [Album] {
-        sourceSections.flatMap(\.albums)
+        visibleSourceSections.flatMap(\.albums)
     }
 
     public var filteredAlbums: [Album] {
@@ -151,20 +264,48 @@ public final class MergedArtistDetailViewModel {
     }
 
     private func rebuildDisplaySnapshots() {
-        let allAlbums = sourceSections.flatMap(\.albums)
-        let allTracks = sourceSections.flatMap(\.tracks)
-        let nextDisplay = makeDisplaySnapshot(albums: allAlbums, tracks: allTracks)
+        var filteredEntries: [(section: MergedArtistSourceSection, rawAlbums: [Album], rawTracks: [Track])] = []
+        for section in sourceSections {
+            if !includesHidden,
+                visibleCatalogPool.filterArtists([section.artist], includesHidden: false).isEmpty
+            {
+                continue
+            }
+            let sectionAlbums = visibleCatalogPool.filterAlbums(section.albums, includesHidden: includesHidden)
+            let sectionTracks = visibleCatalogPool.filterTracks(section.tracks, includesHidden: includesHidden)
+            let snapshot = ArtistDetailDisplaySnapshot(
+                albums: sectionAlbums,
+                tracks: sectionTracks,
+                filterOptions: filterOptions
+            )
+            let visibleSection = MergedArtistSourceSection(
+                artist: section.artist,
+                sourceTitle: section.sourceTitle,
+                sourceSubtitle: section.sourceSubtitle,
+                albums: snapshot.filteredAlbums,
+                tracks: snapshot.filteredTracks
+            )
+            filteredEntries.append((visibleSection, sectionAlbums, sectionTracks))
+        }
+        let orderedEntries = settingsManager.mergingPreferences.ordered(
+            filteredEntries,
+            sourceKey: \.section.artist.sourceCompositeKey
+        )
+        let orderedSections = orderedEntries.map(\.section)
+        if visibleSourceSections != orderedSections {
+            visibleSourceSections = orderedSections
+        }
+
+        let allAlbums = orderedEntries.flatMap(\.rawAlbums)
+        let allTracks = orderedEntries.flatMap(\.rawTracks)
+        let nextDisplay = ArtistDetailDisplaySnapshot(
+            albums: allAlbums,
+            tracks: allTracks,
+            filterOptions: filterOptions
+        )
         if displaySnapshot != nextDisplay {
             displaySnapshot = nextDisplay
         }
-    }
-
-    private func makeDisplaySnapshot(albums: [Album], tracks: [Track]) -> ArtistDetailDisplaySnapshot {
-        ArtistDetailDisplaySnapshot(
-            albums: includesHidden ? albums : albums.filter { !hiddenMediaStore.snapshot.isHidden($0) },
-            tracks: includesHidden ? tracks : hiddenMediaStore.snapshot.visibleTracks(tracks),
-            filterOptions: filterOptions
-        )
     }
 
     private func albums(for artist: Artist) async throws -> [Album] {
@@ -173,7 +314,9 @@ public final class MergedArtistDetailViewModel {
         let cached = try await libraryRepository.fetchAlbums(forArtist: artist.id, sourceCompositeKey: sourceKey)
         let localAlbums = ArtistDetailAlbumCollections.sorted(cached.map { Album(from: $0) })
         if !cached.isEmpty {
-            if MusicSourceIdentifier(compositeKey: sourceKey)?.type == .appleMusic {
+            if MediaSourceIdentity.sourceType(from: sourceKey)?.capabilities.supportsRemoteArtistAlbumSupplement
+                == false
+            {
                 return localAlbums
             }
             if syncCoordinator.isOffline {

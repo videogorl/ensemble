@@ -56,9 +56,8 @@ public final class LibraryViewModel {
         let albumFilter: FilterOptions
         let genreFilter: FilterOptions
         let preferences: EnsembleMergingPreferences
-        let sourceConfiguration: SourceConfigurationSnapshot?
-        let hiddenSourceKeys: Set<String>
-        let hiddenMedia: HiddenMediaSnapshot
+        let visibility: LibraryVisibilitySnapshot
+        let availabilityGeneration: UInt64
     }
 
     private var hasPreparedInitialBrowse = false
@@ -147,8 +146,9 @@ public final class LibraryViewModel {
     public func playbackTracks(for albums: [DisplayAlbum]) async -> [Track] {
         let tracks = tracks
         let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let work = Task.detached(priority: .userInitiated) {
-            Self.albumPlaybackTracks(albums, tracks: tracks, preferences: preferences)
+            Self.albumPlaybackTracks(albums, tracks: tracks, preferences: preferences, playability: playability)
         }
         let result = await withTaskCancellationHandler {
             await work.value
@@ -162,7 +162,10 @@ public final class LibraryViewModel {
     }
 
     nonisolated static func albumPlaybackTracks(
-        _ albums: [DisplayAlbum], tracks: [Track], preferences: EnsembleMergingPreferences
+        _ albums: [DisplayAlbum],
+        tracks: [Track],
+        preferences: EnsembleMergingPreferences,
+        playability: TrackAvailabilityResolver.PlayabilitySnapshot? = nil
     ) -> [Track] {
         let albumIDs = Set(albums.flatMap { $0.albums.map(\.sourceScopedID) })
         var tracksByAlbum: [String: [Track]] = [:]
@@ -179,11 +182,13 @@ public final class LibraryViewModel {
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
         }
+        let canPlay: ((Track) -> Bool)? = playability.map { snapshot in { snapshot.canPlay($0) } }
         return albums.flatMap { album in
             guard !Task.isCancelled else { return [Track]() }
             return MergingProjection.albumTracks(
                 album.albums.flatMap { tracksByAlbum[$0.sourceScopedID] ?? [] },
-                preferences: preferences
+                preferences: preferences,
+                canPlay: canPlay
             )
         }
     }
@@ -208,6 +213,7 @@ public final class LibraryViewModel {
     private let visibilityStore: LibraryVisibilityStore
     private let hiddenMediaStore: HiddenMediaStore
     private let appReadinessCoordinator: AppReadinessCoordinator?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
     private var isStarted = false
@@ -228,6 +234,7 @@ public final class LibraryViewModel {
     private var lastAlbumAvailableGenres: [String]?
     private var lastArtistGenres: [String]?
     private var downloadedMembership = DownloadedBrowseMembership()
+    private var lastSourcesWithAlbums = Set<String>()
     private var allArtists: [Artist] = []
     private var allAlbums: [Album] = []
     private var allTracks: [Track] = []
@@ -248,9 +255,11 @@ public final class LibraryViewModel {
         hiddenMediaStore: HiddenMediaStore? = nil,
         toastCenter: ToastCenter,
         appReadinessCoordinator: AppReadinessCoordinator? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
         self.accountManager = accountManager
@@ -337,7 +346,17 @@ public final class LibraryViewModel {
             model.scheduleTrackMutationIndex()
             model.scheduleArtists()
             model.scheduleAlbums()
+                model.scheduleGenres()
         })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.settingsManager.mergingPreferences.isEnabled,
+                        model.settingsManager.mergingPreferences.mergeTracks
+                    else { return }
+                    model.scheduleTracks()
+                })
+        }
         setupVisibilityObservation()
 
         // Re-fetch library when download or metadata state changes so derived rows stay accurate.
@@ -378,8 +397,15 @@ public final class LibraryViewModel {
         let sortOption = trackSortOption
         let filterOptions = tracksFilterOptions
         let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         scheduleComputation(&trackComputationTask) {
-            Self.computeTracks(tracks, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
+            Self.computeTracks(
+                tracks,
+                sortOption: sortOption,
+                filterOptions: filterOptions,
+                preferences: preferences,
+                playability: playability
+            )
         } commit: { model, result in
             guard model.lastTrackComputation != result else { return }
             model.lastTrackComputation = result
@@ -426,12 +452,21 @@ public final class LibraryViewModel {
     private func scheduleArtists() {
         let artists = artists
         let albums = albums
+        let sourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
         let downloadedIDs = downloadedMembership.artistIDs
         let sortOption = artistSortOption
         let filterOptions = artistsFilterOptions
         let preferences = settingsManager.mergingPreferences
         scheduleComputation(&artistComputationTask) {
-            Self.computeArtists(artists, albums: albums, downloadedArtistIDs: downloadedIDs, sortOption: sortOption, filterOptions: filterOptions, preferences: preferences)
+            Self.computeArtists(
+                artists,
+                albums: albums,
+                sourcesWithAlbums: sourcesWithAlbums,
+                downloadedArtistIDs: downloadedIDs,
+                sortOption: sortOption,
+                filterOptions: filterOptions,
+                preferences: preferences
+            )
         } commit: { model, result in
             guard model.lastArtistComputation != result else { return }
             model.lastArtistComputation = result
@@ -465,8 +500,12 @@ public final class LibraryViewModel {
         let genres = genres
         let albums = albums
         let filterOptions = genresFilterOptions
+        let preferences = settingsManager.mergingPreferences
         scheduleComputation(&genreComputationTask) {
-            GenreComputation(rawCount: genres.count, genres: Self.displayGenres(from: genres, albums: albums, with: filterOptions))
+            GenreComputation(
+                rawCount: genres.count,
+                genres: Self.displayGenres(from: genres, albums: albums, with: filterOptions, preferences: preferences)
+            )
         } commit: { model, result in
             guard model.lastGenreComputation != result else { return }
             model.lastGenreComputation = result
@@ -659,15 +698,17 @@ public final class LibraryViewModel {
     }
 
     private var initialBrowseConfiguration: InitialBrowseConfiguration {
-        let source = accountManager.sourceConfigurationSnapshot
-        return InitialBrowseConfiguration(
+        InitialBrowseConfiguration(
             trackSort: trackSortOption, artistSort: artistSortOption, albumSort: albumSortOption,
             trackFilter: tracksFilterOptions, artistFilter: artistsFilterOptions,
             albumFilter: albumsFilterOptions, genreFilter: genresFilterOptions,
             preferences: settingsManager.mergingPreferences,
-            sourceConfiguration: source.hasAnySources || !source.isAuthoritative ? source : nil,
-            hiddenSourceKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(enabledSourceCompositeKeys: source.enabledSourceKeys),
-            hiddenMedia: hiddenMediaStore.snapshot
+            visibility: LibraryVisibilitySnapshot.capture(
+                accountManager: accountManager,
+                visibilityStore: visibilityStore,
+                hiddenMediaStore: hiddenMediaStore
+            ),
+            availabilityGeneration: trackAvailabilityResolver?.availabilityGeneration ?? 0
         )
     }
 
@@ -675,32 +716,48 @@ public final class LibraryViewModel {
     private func prepareInitialBrowseSnapshots(_ contents: LibraryContents, generation: UInt64) async -> Bool {
         while !Task.isCancelled && generation == loadGeneration {
             let configuration = initialBrowseConfiguration
+            let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
             let work = Task.detached(priority: .userInitiated) {
-                func visible<Item: LibraryVisibilitySourceIdentifiable>(_ items: [Item]) -> [Item] {
-                    LibraryVisibilityFiltering.visibleItems(
-                        items, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                        sourceConfiguration: configuration.sourceConfiguration, hiddenMedia: configuration.hiddenMedia
-                    )
-                }
-                let tracks = visible(contents.tracks)
-                let artists = visible(contents.artists)
-                let albums = visible(contents.albums)
+                let tracks = LibraryVisibilityFiltering.visibleItems(
+                    contents.tracks, snapshot: configuration.visibility)
+                let artists = LibraryVisibilityFiltering.visibleItems(
+                    contents.artists, snapshot: configuration.visibility)
+                let albums = LibraryVisibilityFiltering.visibleItems(
+                    contents.albums, snapshot: configuration.visibility)
                 let genres = LibraryVisibilityFiltering.visibleItems(
-                    contents.genres, hiddenSourceCompositeKeys: configuration.hiddenSourceKeys,
-                    sourceConfiguration: configuration.sourceConfiguration
-                )
+                    contents.genres, snapshot: configuration.visibility)
                 let downloadedMembership = Self.downloadedBrowseMembership(
                     tracks: tracks,
                     includeArtists: configuration.artistFilter.showDownloadedOnly,
                     includeAlbums: configuration.albumFilter.showDownloadedOnly
                 )
+                let sourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
                 return (
                     visible: (artists: artists, albums: albums, tracks: tracks, genres: genres),
                     membership: downloadedMembership,
-                    tracks: Self.computeTracks(tracks, sortOption: configuration.trackSort, filterOptions: configuration.trackFilter, preferences: configuration.preferences),
-                    artists: Self.computeArtists(artists, albums: albums, downloadedArtistIDs: downloadedMembership.artistIDs, sortOption: configuration.artistSort, filterOptions: configuration.artistFilter, preferences: configuration.preferences),
+                    tracks: Self.computeTracks(
+                        tracks,
+                        sortOption: configuration.trackSort,
+                        filterOptions: configuration.trackFilter,
+                        preferences: configuration.preferences,
+                        playability: playability
+                    ),
+                    artists: Self.computeArtists(
+                        artists,
+                        albums: albums,
+                        sourcesWithAlbums: sourcesWithAlbums,
+                        downloadedArtistIDs: downloadedMembership.artistIDs,
+                        sortOption: configuration.artistSort,
+                        filterOptions: configuration.artistFilter,
+                        preferences: configuration.preferences
+                    ),
                     albums: Self.computeAlbums(albums, downloadedAlbumIDs: downloadedMembership.albumIDs, sortOption: configuration.albumSort, filterOptions: configuration.albumFilter, preferences: configuration.preferences),
-                    genres: Self.displayGenres(from: genres, albums: albums, with: configuration.genreFilter),
+                    genres: Self.displayGenres(
+                        from: genres,
+                        albums: albums,
+                        with: configuration.genreFilter,
+                        preferences: configuration.preferences
+                    ),
                     rawGenreCount: genres.count
                 )
             }
@@ -718,6 +775,7 @@ public final class LibraryViewModel {
             genreComputationTask?.cancel()
             membershipTask?.cancel()
             downloadedMembership = prepared.membership
+            lastSourcesWithAlbums = Set(contents.albums.compactMap(\.sourceCompositeKey))
             lastTrackComputation = prepared.tracks
             lastArtistComputation = prepared.artists
             lastAlbumComputation = prepared.albums
@@ -932,36 +990,15 @@ public final class LibraryViewModel {
     /// Guards each assignment to avoid notifying observers when content hasn't changed,
     /// which would cause spurious body re-evaluations in all subscribing views.
     private func applyVisibilityToPublishedCollections() {
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
         )
-        let cachedSourceFilter = sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let newArtists = LibraryVisibilityFiltering.visibleItems(
-            allArtists,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newAlbums = LibraryVisibilityFiltering.visibleItems(
-            allAlbums,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newTracks = LibraryVisibilityFiltering.visibleItems(
-            allTracks,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
-        let newGenres = LibraryVisibilityFiltering.visibleItems(
-            allGenres,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter
-        )
+        let newArtists = LibraryVisibilityFiltering.visibleItems(allArtists, snapshot: snapshot)
+        let newAlbums = LibraryVisibilityFiltering.visibleItems(allAlbums, snapshot: snapshot)
+        let newTracks = LibraryVisibilityFiltering.visibleItems(allTracks, snapshot: snapshot)
+        let newGenres = LibraryVisibilityFiltering.visibleItems(allGenres, snapshot: snapshot)
 
         publishVisibleCollections(artists: newArtists, albums: newAlbums, tracks: newTracks, genres: newGenres)
         updateLibraryReadiness()
@@ -970,6 +1007,9 @@ public final class LibraryViewModel {
     private func publishVisibleCollections(artists: [Artist], albums: [Album], tracks: [Track], genres: [Genre]) {
         let artistsChanged = self.artists != artists
         let genresChanged = self.genres != genres
+        let currentSourcesWithAlbums = Set(allAlbums.compactMap(\.sourceCompositeKey))
+        let sourcesWithAlbumsChanged = currentSourcesWithAlbums != lastSourcesWithAlbums
+        if sourcesWithAlbumsChanged { lastSourcesWithAlbums = currentSourcesWithAlbums }
         if artistsChanged { self.artists = artists }
         if genresChanged { self.genres = genres }
         if self.tracks != tracks {
@@ -983,7 +1023,7 @@ public final class LibraryViewModel {
             self.albums = albums
             scheduleAlbumDerivedCollections()
         } else {
-            if artistsChanged { scheduleArtists() }
+            if artistsChanged || sourcesWithAlbumsChanged { scheduleArtists() }
             if genresChanged { scheduleGenres() }
         }
     }
@@ -1110,18 +1150,38 @@ public final class LibraryViewModel {
         genreBrowse.update(.empty.updating(phase: genreBrowse.snapshot.phase))
     }
 
-    private nonisolated static func computeTracks(_ tracks: [Track], sortOption: TrackSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> TrackComputation {
+    private nonisolated static func computeTracks(
+        _ tracks: [Track],
+        sortOption: TrackSortOption,
+        filterOptions: FilterOptions,
+        preferences: EnsembleMergingPreferences,
+        playability: TrackAvailabilityResolver.PlayabilitySnapshot? = nil
+    ) -> TrackComputation {
         let base = MediaFilterEngine.filterTracksWithoutGenres(tracks, with: filterOptions)
         let availableGenres = Self.extractUniqueGenres(from: base.flatMap(\.genres))
         let filtered = MediaFilterEngine.filterTrackGenres(base, with: filterOptions)
         let sorted = LibraryViewModel.sortTracks(filtered, by: sortOption, direction: filterOptions.sortDirection)
-        let projected = MergingProjection.tracks(sorted, preferences: preferences)
+        let projected = MergingProjection.tracks(
+            sorted,
+            preferences: preferences,
+            canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+        )
         let sections = LibraryViewModel.computeTrackSections(from: projected)
         return TrackComputation(rawCount: tracks.count, tracks: projected, sections: sections, availableGenres: availableGenres)
     }
 
-    private nonisolated static func computeArtists(_ artists: [Artist], albums: [Album], downloadedArtistIDs: Set<String>, sortOption: ArtistSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> ArtistComputation {
-        let filtered = MediaFilterEngine.filterArtists(artists, with: filterOptions, albums: albums, downloadedArtistIDs: downloadedArtistIDs)
+    private nonisolated static func computeArtists(
+        _ artists: [Artist],
+        albums: [Album],
+        sourcesWithAlbums: Set<String>,
+        downloadedArtistIDs: Set<String>,
+        sortOption: ArtistSortOption,
+        filterOptions: FilterOptions,
+        preferences: EnsembleMergingPreferences
+    ) -> ArtistComputation {
+        let albumBacked = albumBackedArtists(artists, visibleAlbums: albums, sourcesWithAlbums: sourcesWithAlbums)
+        let filtered = MediaFilterEngine.filterArtists(
+            albumBacked, with: filterOptions, albums: albums, downloadedArtistIDs: downloadedArtistIDs)
         let sorted = LibraryViewModel.sortArtists(filtered, by: sortOption, direction: filterOptions.sortDirection)
         let display = LibraryViewModel.sortDisplayArtists(
             DisplayArtist.group(filtered, preferences: preferences),
@@ -1130,6 +1190,25 @@ public final class LibraryViewModel {
         )
         let sections = sortOption == .name ? LibraryViewModel.computeArtistSections(from: display) : []
         return ArtistComputation(rawCount: artists.count, artists: sorted, displayArtists: display, sections: sections)
+    }
+
+    private nonisolated static func albumBackedArtists(
+        _ artists: [Artist],
+        visibleAlbums: [Album],
+        sourcesWithAlbums: Set<String>
+    ) -> [Artist] {
+        guard !sourcesWithAlbums.isEmpty else { return artists }
+        let visibleAlbumArtistIDs = Set(
+            visibleAlbums.compactMap { album -> String? in
+                guard let artistID = album.artistRatingKey else { return nil }
+                return sourceScopedIdentity(ratingKey: artistID, sourceCompositeKey: album.sourceCompositeKey)
+            })
+        return artists.filter { artist in
+            guard let sourceKey = artist.sourceCompositeKey, sourcesWithAlbums.contains(sourceKey) else {
+                return true
+            }
+            return visibleAlbumArtistIDs.contains(artist.sourceScopedID)
+        }
     }
 
     private nonisolated static func computeAlbums(_ albums: [Album], downloadedAlbumIDs: Set<String>, sortOption: AlbumSortOption, filterOptions: FilterOptions, preferences: EnsembleMergingPreferences) -> AlbumComputation {
@@ -1272,11 +1351,16 @@ public final class LibraryViewModel {
         MediaFilterEngine.filterGenres(genres, with: options)
     }
 
-    nonisolated static func displayGenres(from genres: [Genre], albums: [Album], with options: FilterOptions) -> [DisplayGenre] {
+    nonisolated static func displayGenres(
+        from genres: [Genre],
+        albums: [Album],
+        with options: FilterOptions,
+        preferences: EnsembleMergingPreferences = .default
+    ) -> [DisplayGenre] {
         let albumGenreTitles = Set(albums.flatMap(\.genres).map(DisplayGenre.normalizedTitle))
         let sorted = genres.sortedByCachedStringKey({ $0.title.sortingKey }, ascending: true)
         let albumBacked = sorted.filter { albumGenreTitles.contains(DisplayGenre.normalizedTitle($0.title)) }
         let filtered = Self.filterGenres(albumBacked, with: options)
-        return DisplayGenre.group(filtered)
+        return DisplayGenre.group(filtered, preferences: preferences)
     }
 }

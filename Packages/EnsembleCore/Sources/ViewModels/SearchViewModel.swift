@@ -96,6 +96,7 @@ public final class SearchViewModel {
     private let hiddenMediaStore: HiddenMediaStore
     private let settingsManager: SettingsManager
     private let syncCoordinator: SyncCoordinator?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private let appleMusicCatalogSearch: AppleMusicCatalogSearchClient
     private var searchTask: Task<Void, Never>?
     private var searchProjectionTask: Task<Void, Never>?
@@ -135,6 +136,7 @@ public final class SearchViewModel {
         settingsManager: SettingsManager? = nil,
         syncCoordinator: SyncCoordinator? = nil,
         libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         clock: any Clock<Duration>
     ) {
         self.init(
@@ -149,6 +151,7 @@ public final class SearchViewModel {
             syncCoordinator: syncCoordinator,
             appleMusicCatalogSearch: .live,
             libraryChanges: libraryChanges,
+            trackAvailabilityResolver: trackAvailabilityResolver,
             clock: clock
         )
     }
@@ -167,11 +170,13 @@ public final class SearchViewModel {
         syncCoordinator: SyncCoordinator? = nil,
         appleMusicCatalogSearch: AppleMusicCatalogSearchClient,
         libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         clock: any Clock<Duration>
     ) {
         self.searchDebouncer = Debouncer(delay: .milliseconds(300), clock: clock)
         self.historyDebouncer = Debouncer(delay: .milliseconds(1500), clock: clock)
         self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.playlistRepository = playlistRepository
         self.hubRepository = hubRepository
@@ -219,6 +224,13 @@ public final class SearchViewModel {
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().observe(self) { model, preferences in
             model.applyMergingPreferences(preferences)
         })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.mergingPreferences.isEnabled, model.mergingPreferences.mergeTracks else { return }
+                    model.applyVisibilityToSearchResults()
+                })
+        }
 
         observeMetadataChanges()
         subscriptions += ViewModelChangeObserver.observeLibraryDataCleared(from: libraryChanges, for: self) { model in
@@ -481,7 +493,8 @@ public final class SearchViewModel {
     }
 
     private func observeMetadataChanges() {
-        subscriptions += ViewModelChangeObserver.observeMetadataChanges(from: libraryChanges, for: self) { model in
+        subscriptions += ViewModelChangeObserver.observeDownloadAndMetadataChanges(from: libraryChanges, for: self) {
+            model in
             await model.reloadAfterExternalLibraryChange(forceExploreReload: false)
         }
     }
@@ -601,40 +614,35 @@ public final class SearchViewModel {
 
     private func applyVisibilityToSearchResults() {
         let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore,
+            includesHidden: scope != .library,
+            sourceConfigurationOverride: scope == .appleMusic
+                ? sourceConfiguration
+                : sourceConfigurationForCachedFiltering(sourceConfiguration)
         )
-        let cachedSourceFilter = scope == .appleMusic
-            ? sourceConfiguration
-            : sourceConfigurationForCachedFiltering(sourceConfiguration)
-        let hiddenMedia = scope == .library ? hiddenMediaStore.snapshot : .empty
         searchProjectionTask?.cancel()
         let tracks = unfilteredTrackResults
         let artists = unfilteredArtistResults
         let albums = unfilteredAlbumResults
         let playlists = unfilteredPlaylistResults
         let preferences = mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let scope = scope
         let work = Task.detached(priority: .userInitiated) {
-            let visibleTracks = LibraryVisibilityFiltering.visibleItems(
-                tracks, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleArtists = LibraryVisibilityFiltering.visibleItems(
-                artists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(
-                albums, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
-            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(
-                playlists, hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-                sourceConfiguration: cachedSourceFilter, hiddenMedia: hiddenMedia
-            )
+            let visibleTracks = LibraryVisibilityFiltering.visibleItems(tracks, snapshot: snapshot)
+            let visibleArtists = LibraryVisibilityFiltering.visibleItems(artists, snapshot: snapshot)
+            let visibleAlbums = LibraryVisibilityFiltering.visibleItems(albums, snapshot: snapshot)
+            let visiblePlaylists = LibraryVisibilityFiltering.visibleItems(playlists, snapshot: snapshot)
             return (
                 visibleTracks: visibleTracks,
-                tracks: MergingProjection.tracks(visibleTracks, preferences: preferences),
+                tracks: MergingProjection.tracks(
+                    visibleTracks,
+                    preferences: preferences,
+                    canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+                ),
                 artists: visibleArtists,
                 displayArtists: DisplayArtist.group(visibleArtists, preferences: preferences),
                 albums: visibleAlbums,
@@ -749,7 +757,11 @@ public final class SearchViewModel {
         items.filter { item in
             MediaSourceIdentity.parse(item.sourceCompositeKey) != nil &&
                 (sourceConfiguration?.shouldPreserveSourceKey(item.sourceCompositeKey) ?? true) &&
-                !hiddenSourceCompositeKeys.contains(item.sourceCompositeKey) &&
+                !LibraryVisibilityFiltering.isHiddenSourceKey(
+                    item.sourceCompositeKey,
+                    hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                    sourceConfiguration: sourceConfiguration
+                ) &&
                 item.album.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.track.map { !hiddenMedia.isHidden($0) } ?? true &&
                 item.artist.map { !hiddenMedia.isHidden($0) } ?? true &&

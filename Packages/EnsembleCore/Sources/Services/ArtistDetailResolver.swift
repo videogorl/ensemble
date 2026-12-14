@@ -26,17 +26,20 @@ public struct ArtistDetailResolver {
     private let remoteArtist: (String?, String?, String) async throws -> Artist?
     private let visibleArtists: ([Artist]) -> [Artist]
     private let mergingPreferences: () -> EnsembleMergingPreferences
+    private let exactSource: Bool
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
         remoteArtist: @escaping (String?, String?, String) async throws -> Artist?,
         visibleArtists: @escaping ([Artist]) -> [Artist],
-        mergingPreferences: @escaping () -> EnsembleMergingPreferences = { .default }
+        mergingPreferences: @escaping () -> EnsembleMergingPreferences = { .default },
+        exactSource: Bool = false
     ) {
         self.libraryRepository = libraryRepository
         self.remoteArtist = remoteArtist
         self.visibleArtists = visibleArtists
         self.mergingPreferences = mergingPreferences
+        self.exactSource = exactSource
     }
 
     public func resolve(
@@ -55,23 +58,22 @@ public struct ArtistDetailResolver {
         case .display:
             sourceArtist = nil
         }
-        if let sourceArtist, visibleArtists([sourceArtist]).isEmpty { return nil }
+        if !exactSource, let sourceArtist, visibleArtists([sourceArtist]).isEmpty { return nil }
 
-        let preferences = mergingPreferences()
-        if case .artist(let artist) = request, !preferences.isEnabled || !preferences.mergeArtists {
-            return .single(artist)
-        }
         let libraryArtists: [Artist]
         if let cachedArtists {
             libraryArtists = cachedArtists
         } else {
             libraryArtists = try await libraryRepository.fetchArtists().map(Artist.init(from:))
         }
-        let artists = visibleArtists(libraryArtists)
+        let artists = exactSource ? libraryArtists : visibleArtists(libraryArtists)
 
         if case .display(let id) = request {
             if let cached = cachedDisplayArtists.first(where: { $0.id == id }) {
-                guard let member = visibleArtists(cached.artists).first else { return nil }
+                guard let member = (exactSource ? cached.artists : visibleArtists(cached.artists)).first else {
+                    return nil
+                }
+                if exactSource { return .single(member) }
                 return DisplayArtist.group(
                     artists.filter { DisplayArtist.normalizedName($0.name) == DisplayArtist.normalizedName(cached.name) },
                     preferences: mergingPreferences()
@@ -91,7 +93,9 @@ public struct ArtistDetailResolver {
             return nil
         }
         try Task.checkCancellation()
-        guard let artist, !visibleArtists([artist]).isEmpty else { return nil }
+        guard let artist else { return nil }
+        if exactSource { return .single(artist) }
+        guard !visibleArtists([artist]).isEmpty else { return nil }
         let matches = visibleArtists(libraryArtists).filter {
             DisplayArtist.normalizedName($0.name) == DisplayArtist.normalizedName(artist.name)
         }

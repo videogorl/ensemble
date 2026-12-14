@@ -546,7 +546,7 @@ public struct SearchView: View {
                         sourceKey: displayArtist.primaryArtist.sourceCompositeKey
                     )
                 ) {
-                    ArtistCard(artist: displayArtist.primaryArtist)
+                    ArtistCard(displayArtist: displayArtist)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -764,7 +764,7 @@ public struct SearchView: View {
         case let .mergedArtist(displayArtist, _):
             navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
                 pinnedItemCardLabel(
-                    ArtistCard(artist: displayArtist.primaryArtist),
+                    ArtistCard(displayArtist: displayArtist),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -980,11 +980,10 @@ public struct SearchView: View {
                     count: viewModel.displayAlbumResults.count,
                     items: displayedResults(viewModel.displayAlbumResults)
                 ) { displayAlbum in
-                    let album = displayAlbum.primaryAlbum
                     Button {
                         routeSearchResult(to: .albumDetail(displayAlbum))
                     } label: {
-                        CompactAlbumRow(album: album)
+                        CompactAlbumRow(displayAlbum: displayAlbum)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {

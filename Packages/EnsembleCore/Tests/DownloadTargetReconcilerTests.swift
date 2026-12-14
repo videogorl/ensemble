@@ -386,6 +386,42 @@ final class DownloadTargetReconcilerTests: XCTestCase {
         XCTAssertEqual(clearedLyrics, [staleAppleReference])
     }
 
+    func testReconcileFavoritesExcludesHiddenTracks() async throws {
+        let libraryRepository = LibraryRepositoryMock()
+        let playlistRepository = PlaylistRepositoryMock()
+        let downloadManager = DownloadManagerMock()
+        let targetRepository = TargetRepositoryMock()
+        let visibleSource = "plex:account:server:visible"
+        let hiddenSource = "plex:account:server:hidden"
+
+        libraryRepository.favoriteTracks = [
+            makeTrack(ratingKey: "visible-track", sourceCompositeKey: visibleSource),
+            makeTrack(ratingKey: "hidden-track", sourceCompositeKey: hiddenSource),
+        ]
+
+        let reconciler = DownloadTargetReconciler(
+            dependencies: .init(
+                targetRepository: targetRepository,
+                libraryRepository: libraryRepository,
+                playlistRepository: playlistRepository,
+                downloadManager: downloadManager,
+                currentDownloadQuality: { "high" },
+                didRemoveDownloads: { _ in },
+                filterVisibleFavoriteTracks: { tracks in
+                    tracks.filter { $0.sourceCompositeKey == visibleSource }
+                }
+            )
+        )
+
+        let result = try await reconciler.reconcileTarget(
+            .init(key: "favorites", kind: .favorites, ratingKey: nil, sourceCompositeKey: nil)
+        )
+
+        let expected = OfflineTrackReference(trackRatingKey: "visible-track", trackSourceCompositeKey: visibleSource)
+        XCTAssertEqual(result.trackReferenceCount, 1)
+        XCTAssertEqual(targetRepository.replacedMemberships["favorites"], [expected])
+    }
+
     func testReconcilePlaylistKeepsOnlyDownloadableTracksFromTargetServer() async throws {
         let libraryRepository = LibraryRepositoryMock()
         let playlistRepository = PlaylistRepositoryMock()

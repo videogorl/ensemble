@@ -29,6 +29,7 @@ final class DownloadTargetReconciler {
         let didRemoveDownloads: ([OfflineTrackReference]) async -> Void
         var sharedPlaylistContents: @MainActor (String) async -> SharedPlaylistContents = { _ in .unavailable }
         var committedSharedPlaylist: @MainActor (String) async -> SharedPlaylistContents = { _ in .unavailable }
+        var filterVisibleFavoriteTracks: @MainActor ([Track]) -> [Track] = { $0 }
     }
 
     struct SharedPlaylistItem {
@@ -48,6 +49,7 @@ final class DownloadTargetReconciler {
 
     private let dependencies: Dependencies
     private var sharedPlaylistLane: Task<Void, Never>?
+    private var favoritesLane: Task<Void, Never>?
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -59,6 +61,13 @@ final class DownloadTargetReconciler {
         {
             return try await inSharedPlaylistLane { try await self.reconcileSharedPlaylist(target, rowID: rowID) }
         }
+        if target.kind == .favorites {
+            return try await inFavoritesLane { try await self.reconcileStandardTarget(target) }
+        }
+        return try await reconcileStandardTarget(target)
+    }
+
+    private func reconcileStandardTarget(_ target: TargetDescriptor) async throws -> ReconcileResult {
         let previousReferences = try await dependencies.targetRepository.fetchTrackReferences(targetKey: target.key)
         let downloadQuality = dependencies.currentDownloadQuality()
         guard let trackReferences = try await resolveTrackReferences(for: target) else {
@@ -123,6 +132,18 @@ final class DownloadTargetReconciler {
             return try await pass()
         }
         sharedPlaylistLane = Task { _ = try? await task.value }
+        return try await task.value
+    }
+
+    private func inFavoritesLane<T: Sendable>(
+        _ pass: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let previous = favoritesLane
+        let task = Task { @MainActor in
+            await previous?.value
+            return try await pass()
+        }
+        favoritesLane = Task { _ = try? await task.value }
         return try await task.value
     }
 
@@ -240,8 +261,12 @@ final class DownloadTargetReconciler {
             return normalizedTrackReferences(from: playlist.tracksArray, for: target)
 
         case .favorites:
-            let tracks = try await dependencies.libraryRepository.fetchFavoriteTracks()
-            return normalizedTrackReferences(from: tracks, for: target)
+            let tracks = try await dependencies.libraryRepository.fetchFavoriteTracks().map(Track.init(from:))
+            let visible = dependencies.filterVisibleFavoriteTracks(tracks)
+            return normalizedTrackReferences(
+                from: visible.map { ($0.id, $0.sourceCompositeKey) },
+                for: target
+            )
         }
     }
 

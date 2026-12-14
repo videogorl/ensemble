@@ -75,12 +75,40 @@ struct AppleMusicLibraryFetcher: Sendable {
 
         var seen = Set<String>()
         let songs = list.songs.filter { seen.insert($0.id).inserted }
-        let artists = Self.artistUpsertInputs(
-            from: songs, dateAddedByLibraryID: native.artistDateAddedByID, songMetadataByLibraryID: native.songsByID
+        let representatives = Self.albumRepresentativesByKey(from: songs)
+        let candidateAlbums = Self.albumUpsertInputs(
+            from: songs,
+            representatives: representatives,
+            dateAddedByLibraryID: native.albumDateAddedByID,
+            songMetadataByLibraryID: native.songsByID
         )
-        let albums = Self.albumUpsertInputs(
-            from: songs, dateAddedByLibraryID: native.albumDateAddedByID, songMetadataByLibraryID: native.songsByID
+        let candidateArtists = Self.artistUpsertInputs(
+            from: songs,
+            owningArtistKeys: Set(candidateAlbums.compactMap(\.artistRatingKey)),
+            dateAddedByLibraryID: native.artistDateAddedByID,
+            songMetadataByLibraryID: native.songsByID
         )
+        let inventory = Self.inventory(
+            songs: songs,
+            artists: candidateArtists,
+            albums: candidateAlbums,
+            list: list,
+            native: native
+        )
+        let albums: [AlbumUpsertInput]
+        let artists: [ArtistUpsertInput]
+        if inventory != nil {
+            albums = candidateAlbums
+            artists = candidateArtists
+        } else {
+            albums = Self.preservingStoredAlbumOwnership(candidateAlbums, stored: plan.stored)
+            artists = Self.artistUpsertInputs(
+                from: songs,
+                owningArtistKeys: Set(albums.compactMap(\.artistRatingKey)),
+                dateAddedByLibraryID: native.artistDateAddedByID,
+                songMetadataByLibraryID: native.songsByID
+            )
+        }
         let tracks = songs.map { song in
             Self.trackUpsertInput(
                 song,
@@ -93,7 +121,7 @@ struct AppleMusicLibraryFetcher: Sendable {
         batch.artists = artists
         batch.albums = albums
         batch.tracks = tracks
-        batch.inventory = Self.inventory(songs: songs, artists: artists, albums: albums, list: list, native: native)
+        batch.inventory = inventory
         batch.isFullMetadataPass = true
         batch.readsEverything = true
         batch.tracksWithoutPlayHistory = Set(songs.lazy.map(\.id).filter { native.songsByID[$0] == nil })
@@ -152,11 +180,13 @@ struct AppleMusicLibraryFetcher: Sendable {
 
     static func artistUpsertInputs(
         from songs: [LibrarySong],
+        owningArtistKeys: Set<String>? = nil,
         dateAddedByLibraryID: [String: Date] = [:],
         songMetadataByLibraryID: [String: NativeLibrarySongMetadata] = [:]
     ) -> [ArtistUpsertInput] {
-        Dictionary(grouping: songs, by: \.artistKey).compactMap { key, songs -> ArtistUpsertInput? in
-            guard let song = songs.first else { return nil }
+        let albumOwnerKeys = owningArtistKeys ?? Set(albumRepresentativesByKey(from: songs).values.map(\.artistKey))
+        return Dictionary(grouping: songs, by: \.artistKey).compactMap { key, songs -> ArtistUpsertInput? in
+            guard albumOwnerKeys.contains(key), let song = songs.first else { return nil }
             return ArtistUpsertInput(
                 ratingKey: key,
                 key: key,
@@ -177,34 +207,103 @@ struct AppleMusicLibraryFetcher: Sendable {
 
     static func albumUpsertInputs(
         from songs: [LibrarySong],
+        representatives: [String: LibrarySong]? = nil,
         dateAddedByLibraryID: [String: Date] = [:],
         songMetadataByLibraryID: [String: NativeLibrarySongMetadata] = [:]
     ) -> [AlbumUpsertInput] {
-        Dictionary(grouping: songs, by: \.albumKey).compactMap { key, songs -> AlbumUpsertInput? in
-            guard let song = songs.first else { return nil }
+        let songsByAlbumKey = Dictionary(grouping: songs, by: \.albumKey)
+        let resolvedRepresentatives = representatives ?? albumRepresentativesByKey(from: songs)
+        return songsByAlbumKey.compactMap { key, albumSongs -> AlbumUpsertInput? in
+            guard let song = resolvedRepresentatives[key] ?? representativeAlbumSong(in: albumSongs) else { return nil }
             return AlbumUpsertInput(
                 ratingKey: key,
                 key: key,
-                title: song.attributes.albumName ?? "Unknown Album",
+                title: song.attributes.albumName ?? albumSongs.compactMap(\.attributes.albumName).first
+                    ?? "Unknown Album",
                 artistName: song.attributes.artistName,
                 albumArtist: song.attributes.artistName,
                 artistRatingKey: song.artistKey,
                 summary: nil,
-                thumbPath: song.artworkURL,
+                thumbPath: song.artworkURL ?? albumSongs.compactMap(\.artworkURL).first,
                 artPath: nil,
-                year: song.year,
-                trackCount: songs.count,
+                year: song.year ?? albumSongs.compactMap(\.year).first,
+                trackCount: albumSongs.count,
                 dateAdded: song.albumLibraryID.flatMap { dateAddedByLibraryID[$0] }
                     ?? Self.earliestSongAddedDate(
-                        in: songs,
+                        in: albumSongs,
                         metadataByLibraryID: songMetadataByLibraryID
                     ),
                 dateModified: nil,
                 rating: nil,
-                genreNames: song.attributes.genreNames?.joined(separator: ", "),
+                genreNames: (song.attributes.genreNames ?? albumSongs.compactMap(\.attributes.genreNames).first)?
+                    .joined(separator: ", "),
                 updatesDateAdded: true
             )
         }
+    }
+
+    private static func preservingStoredAlbumOwnership(
+        _ albums: [AlbumUpsertInput],
+        stored: StoredLibrary
+    ) -> [AlbumUpsertInput] {
+        albums.map { album in
+            guard let existing = stored.albums[album.ratingKey],
+                let existingOwner = existing.artistRatingKey,
+                !existingOwner.isEmpty,
+                stored.artists[existingOwner] != nil
+            else {
+                return album
+            }
+            return AlbumUpsertInput(
+                ratingKey: album.ratingKey,
+                key: album.key,
+                title: album.title,
+                artistName: existing.artistName ?? album.artistName,
+                albumArtist: existing.albumArtist ?? album.albumArtist,
+                artistRatingKey: existingOwner,
+                summary: album.summary,
+                thumbPath: album.thumbPath,
+                artPath: album.artPath,
+                year: album.year,
+                trackCount: album.trackCount,
+                dateAdded: album.dateAdded,
+                dateModified: album.dateModified,
+                lastRatedAt: album.lastRatedAt,
+                rating: album.rating,
+                genreNames: album.genreNames,
+                releaseFormat: album.releaseFormat,
+                updatesReleaseFormat: album.updatesReleaseFormat,
+                updatesDateAdded: album.updatesDateAdded,
+                actionCapabilitiesData: album.actionCapabilitiesData
+            )
+        }
+    }
+
+    private static func albumRepresentativesByKey(from songs: [LibrarySong]) -> [String: LibrarySong] {
+        Dictionary(grouping: songs, by: \.albumKey).compactMapValues(representativeAlbumSong(in:))
+    }
+
+    private static func representativeAlbumSong(in songs: [LibrarySong]) -> LibrarySong? {
+        guard !songs.isEmpty else { return nil }
+        let groupedByArtist = Dictionary(grouping: songs, by: \.artistKey)
+        let sortedCandidates = groupedByArtist.values.compactMap { artistSongs -> (count: Int, lead: LibrarySong)? in
+            guard let lead = artistSongs.min(by: isOrderedBeforeForAlbumOwnership) else { return nil }
+            return (count: artistSongs.count, lead: lead)
+        }
+        return sortedCandidates.min { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return isOrderedBeforeForAlbumOwnership(lhs.lead, rhs.lead)
+        }?.lead
+    }
+
+    private static func isOrderedBeforeForAlbumOwnership(_ lhs: LibrarySong, _ rhs: LibrarySong) -> Bool {
+        let lhsDisc = lhs.attributes.discNumber ?? Int.max
+        let rhsDisc = rhs.attributes.discNumber ?? Int.max
+        if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
+        let lhsTrack = lhs.attributes.trackNumber ?? Int.max
+        let rhsTrack = rhs.attributes.trackNumber ?? Int.max
+        if lhsTrack != rhsTrack { return lhsTrack < rhsTrack }
+        return lhs.id < rhs.id
     }
 
     private static func earliestSongAddedDate(

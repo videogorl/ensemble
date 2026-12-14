@@ -10,21 +10,27 @@ import UniformTypeIdentifiers
 /// Artwork from the preferred constituent of a single or merged playlist; a Shared Playlist's mosaic.
 public struct PlaylistArtwork: View {
     let playlist: Playlist
+    let displayPlaylist: DisplayPlaylist?
     let size: ArtworkSize
     let cornerRadius: CGFloat
     let isResponsive: Bool
 
-    init(
+    public init(
         displayPlaylist: DisplayPlaylist,
         size: ArtworkSize = .medium,
         cornerRadius: CGFloat? = nil,
         isResponsive: Bool = false
     ) {
-        self.init(playlist: displayPlaylist.primaryPlaylist, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
+        self.playlist = displayPlaylist.artworkPlaylist
+        self.displayPlaylist = displayPlaylist
+        self.size = size
+        self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
+        self.isResponsive = isResponsive
     }
 
     public init(playlist: Playlist, size: ArtworkSize = .medium, cornerRadius: CGFloat? = nil, isResponsive: Bool = false) {
         self.playlist = playlist
+        self.displayPlaylist = nil
         self.size = size
         self.cornerRadius = cornerRadius ?? ArtworkCornerRadius.square(for: size)
         self.isResponsive = isResponsive
@@ -33,6 +39,9 @@ public struct PlaylistArtwork: View {
     public var body: some View {
         if let id = playlist.cloudPlaylistID {
             SharedPlaylistArtwork(id: id, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
+        } else if let displayPlaylist {
+            ArtworkView(
+                displayPlaylist: displayPlaylist, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
         } else {
             ArtworkView(playlist: playlist, size: size, cornerRadius: cornerRadius, isResponsive: isResponsive)
         }

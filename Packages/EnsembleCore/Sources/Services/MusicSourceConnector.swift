@@ -203,6 +203,11 @@ public protocol MusicSourceArtistResolving: Sendable {
     func getArtist(artistKey: String?, name: String?) async throws -> Artist?
 }
 
+public protocol MusicSourceArtistAssetProviding: Sendable {
+    func getArtistBackdrop(artistKey: String) async throws -> (name: String, path: String)?
+    func getArtistArtworkPaths(artistKey: String, limit: Int) async -> [String]
+}
+
 /// Loads provider-owned collection relationships and Get Info metadata.
 public protocol MusicSourceDetailProviding: Sendable {
     func getAlbumTracks(albumKey: String) async throws -> [Track]

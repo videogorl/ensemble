@@ -115,6 +115,119 @@ final class DisplayAlbumTests: XCTestCase {
         XCTAssertFalse(index.matches(tracks: Array(tracks.dropLast()) + [tracks[0]], preferences: preferences))
     }
 
+    func testDisplayedGroupExcludesHiddenAndDisabledSourcesAndRejectsHiddenTarget() {
+        let hiddenPlex = "plex:acct:srv:hidden"
+        let visibleApple = "appleMusic:device:system:library"
+        let disabledPlex = "plex:acct:srv:disabled"
+
+        let hiddenAlbum = Album(
+            id: "h1", key: "/h1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: hiddenPlex
+        )
+        let visibleAlbum = Album(
+            id: "v1", key: "/v1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: visibleApple
+        )
+        let disabledAlbum = Album(
+            id: "d1", key: "/d1", title: "Synthetica", artistName: "Metric",
+            albumArtist: "Metric", year: 2012, sourceCompositeKey: disabledPlex
+        )
+
+        let enabledSources = [
+            MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "hidden"),
+            MusicSourceIdentifier.appleMusic,
+        ]
+        let config = SourceConfigurationSnapshot(
+            configuredSources: enabledSources + [
+                MusicSourceIdentifier(type: .plex, accountId: "acct", serverId: "srv", libraryId: "disabled")
+            ],
+            enabledSources: enabledSources,
+            authoritativeSourceTypes: [.plex, .appleMusic],
+            hasAnySources: true,
+            isAuthoritative: true
+        )
+        let prefs = EnsembleMergingPreferences(
+            isEnabled: true,
+            mergeAlbums: true,
+            preferredSourceKeys: [hiddenPlex, visibleApple]
+        )
+
+        let resolved = DisplayAlbum.displayedGroup(
+            for: visibleAlbum,
+            among: [hiddenAlbum, visibleAlbum, disabledAlbum],
+            hiddenSourceCompositeKeys: [hiddenPlex],
+            sourceConfiguration: config,
+            hiddenMedia: .empty,
+            preferences: prefs
+        )
+        XCTAssertEqual(resolved?.albums.map(\.sourceScopedID), [visibleAlbum.sourceScopedID])
+
+        let hiddenTarget = DisplayAlbum.displayedGroup(
+            for: hiddenAlbum,
+            among: [hiddenAlbum, visibleAlbum],
+            hiddenSourceCompositeKeys: [hiddenPlex],
+            sourceConfiguration: config,
+            hiddenMedia: .empty,
+            preferences: prefs
+        )
+        XCTAssertNil(hiddenTarget)
+
+        let hiddenByMedia = DisplayAlbum.displayedGroup(
+            for: visibleAlbum,
+            among: [visibleAlbum],
+            hiddenSourceCompositeKeys: [],
+            sourceConfiguration: config,
+            hiddenMedia: HiddenMediaSnapshot(identities: [
+                HiddenMediaIdentity(kind: .album, itemID: "v1", sourceCompositeKey: visibleApple)
+            ]),
+            preferences: prefs
+        )
+        XCTAssertNil(hiddenByMedia)
+    }
+
+    func testMergingProjectionFailsOverToPlayableCopyWhenPreferredIsOffline() {
+        let plexSource = "plex:a:s:3"
+        let appleSource = "appleMusic:a:d:l"
+        let plexCopy = makeTrack(
+            id: "plex-1", title: "Breathing Underwater", number: 1, duration: 230, source: plexSource)
+        let appleCopy = makeTrack(
+            id: "apple-1", title: "Breathing Underwater", number: 1, duration: 230, source: appleSource)
+        let plexOnly = makeTrack(id: "plex-2", title: "Dreams So Real", number: 2, duration: 200, source: plexSource)
+        let preferences = EnsembleMergingPreferences(
+            isEnabled: true,
+            mergeTracks: true,
+            preferredSourceKeys: [plexSource, appleSource]
+        )
+
+        let offlineFailover = MergingProjection.albumTracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { $0.sourceCompositeKey == appleSource }
+        )
+        XCTAssertEqual(offlineFailover.map(\.id), ["apple-1", "plex-2"])
+
+        let preferredPlayable = MergingProjection.albumTracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { _ in true }
+        )
+        XCTAssertEqual(preferredPlayable.map(\.id), ["plex-1", "plex-2"])
+
+        let neitherPlayable = MergingProjection.albumTracks(
+            [plexCopy, appleCopy],
+            preferences: preferences,
+            canPlay: { _ in false }
+        )
+        XCTAssertEqual(neitherPlayable.map(\.id), ["plex-1"])
+
+        let flatFailover = MergingProjection.tracks(
+            [plexCopy, appleCopy, plexOnly],
+            preferences: preferences,
+            canPlay: { $0.sourceCompositeKey == appleSource }
+        )
+        XCTAssertEqual(flatFailover.map(\.id), ["apple-1", "plex-2"])
+    }
+
     private func makeTrack(
         id: String,
         title: String,

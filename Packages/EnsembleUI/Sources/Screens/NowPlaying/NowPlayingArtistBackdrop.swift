@@ -69,7 +69,11 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             .environment(\.nowPlayingArtistPhoto, activePhoto)
             .environment(\.nowPlayingArtistSlideshow, slideshowController)
             .task(id: reference) {
-                resetSlideshow(clearingCurrent: reference == nil)
+                let poolChanged =
+                    reference != nil
+                    && photo != nil
+                    && photo?.reference.poolRevision != reference?.poolRevision
+                resetSlideshow(clearingCurrent: reference == nil || poolChanged)
                 guard let reference else { return }
                 let changes = dependencies.libraryChanges.events([.artworkServersAvailable, .artworkCachesCleared])
                 await loadArtist(for: reference)
@@ -164,7 +168,8 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         )
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
         items = Array(expanded.prefix(Self.maxSlideshowPhotos))
-        if items.count > 1 {
+        currentIndex = items.firstIndex(where: { $0.cacheKey == resolvedFirst.photo.cacheKey }) ?? -1
+        if items.count > 1 || (currentIndex < 0 && !items.isEmpty) {
             schedulePreloadNext(for: reference)
         }
     }
@@ -192,17 +197,21 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
     private func schedulePreloadNext(for reference: NowPlayingViewModel.ArtistBackdropReference) {
         preloadTask?.cancel()
-        guard !reduceMotion, items.count > 1 else {
+        let startIndex = currentIndex
+        let candidates = items
+        let totalSteps = startIndex < 0 ? candidates.count : max(0, candidates.count - 1)
+        guard !reduceMotion, totalSteps > 0 else {
             updateHasNextSlide(false)
             return
         }
-        let startIndex = currentIndex
-        let candidates = items
         let name = artistName
         preloadTask = Task {
-            for step in 1..<candidates.count {
+            for offset in 0..<totalSteps {
                 guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
-                let candidateIndex = (startIndex + step) % candidates.count
+                let candidateIndex =
+                    startIndex < 0
+                    ? offset
+                    : (startIndex + 1 + offset) % candidates.count
                 let candidate = candidates[candidateIndex]
                 if rejectedKeys.contains(candidate.cacheKey) { continue }
                 if let loaded = await loadUsableSlide(

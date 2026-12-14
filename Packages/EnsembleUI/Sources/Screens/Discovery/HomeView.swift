@@ -413,6 +413,8 @@ struct HubItemCard: View {
     private let artworkDimension = EnsembleScaffold.MediaCard.hubArtworkDimension
 
     private var item: HubItem { displayItem.primaryItem }
+    private var artworkItem: HubItem { displayItem.artworkItem }
+    private var fallbackArtworkItem: HubItem? { displayItem.artworkCandidates.dropFirst().first }
 
     private var isArtist: Bool {
         item.type == "artist"
@@ -442,10 +444,14 @@ struct HubItemCard: View {
         VStack(alignment: isArtist ? .center : .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
             // Artwork with circular corners for artists, rounded for others
             ArtworkView(
-                path: item.thumbPath,
-                sourceKey: item.sourceCompositeKey,
-                ratingKey: item.id,
-                identity: artworkIdentity,
+                path: artworkItem.thumbPath,
+                sourceKey: artworkItem.sourceCompositeKey,
+                ratingKey: artworkItem.id,
+                fallbackPath: fallbackArtworkItem?.thumbPath,
+                fallbackRatingKey: fallbackArtworkItem?.id,
+                fallbackSourceKey: fallbackArtworkItem?.sourceCompositeKey,
+                identity: artworkIdentity(for: artworkItem),
+                fallbackIdentity: fallbackArtworkItem.flatMap(artworkIdentity(for:)),
                 size: .card,
                 cornerRadius: isArtist
                     ? ArtworkCornerRadius.circle(for: artworkDimension)
@@ -523,34 +529,37 @@ struct HubItemCard: View {
         displayItem.id
     }
 
-    private var artworkIdentity: ArtworkRequest.Identity? {
-        switch item.type {
+    private func artworkIdentity(for candidate: HubItem) -> ArtworkRequest.Identity? {
+        switch candidate.type {
         case "album":
-            if let album = item.album {
+            if let album = candidate.album {
                 return ArtworkRequest.Identity(album: album)
             }
             return ArtworkRequest.Identity(
-                ratingKey: item.id,
+                ratingKey: candidate.id,
                 kind: .album,
-                sourcePath: item.thumbPath
+                sourcePath: candidate.thumbPath,
+                sourceCompositeKey: candidate.sourceCompositeKey
             )
         case "artist":
-            if let artist = item.artist {
+            if let artist = candidate.artist {
                 return ArtworkRequest.Identity(artist: artist)
             }
             return ArtworkRequest.Identity(
-                ratingKey: item.id,
+                ratingKey: candidate.id,
                 kind: .artist,
-                sourcePath: item.thumbPath
+                sourcePath: candidate.thumbPath,
+                sourceCompositeKey: candidate.sourceCompositeKey
             )
         case "playlist":
-            if let playlist = item.playlist {
+            if let playlist = candidate.playlist {
                 return ArtworkRequest.Identity(playlist: playlist)
             }
             return ArtworkRequest.Identity(
-                ratingKey: item.id,
+                ratingKey: candidate.id,
                 kind: .playlist,
-                sourcePath: item.thumbPath
+                sourcePath: candidate.thumbPath,
+                sourceCompositeKey: candidate.sourceCompositeKey
             )
         default:
             return nil
@@ -621,7 +630,8 @@ struct HubItemCard: View {
                 displayAlbum.albums.allSatisfy {
                     deps.pinManager.isPinned(id: $0.id, sourceKey: $0.sourceCompositeKey ?? "")
                 }
-            }
+            },
+            includesHidden: includesHidden
         )
     }
 
@@ -663,7 +673,8 @@ struct HubItemCard: View {
                 toastNamespace: "hub-merged-playlist-menu",
                 context: .search,
                 onGetInfo: { libraryItemInfoRequest = .playlist(displayPlaylist.primaryPlaylist, sources: displayPlaylist.playlists) },
-                presentPlaylistPicker: { playlistActionRequest = $0 }
+                presentPlaylistPicker: { playlistActionRequest = $0 },
+                includesHidden: includesHidden
             )
         } else {
             PlaylistActionsContextMenu(
@@ -673,7 +684,8 @@ struct HubItemCard: View {
                 onGetInfo: {
                     libraryItemInfoRequest = .playlist(resolvedPlaylist)
                 },
-                presentPlaylistPicker: { playlistActionRequest = $0 }
+                presentPlaylistPicker: { playlistActionRequest = $0 },
+                includesHidden: includesHidden
             )
         }
     }

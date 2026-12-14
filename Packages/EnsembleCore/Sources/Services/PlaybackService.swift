@@ -754,7 +754,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
         listeningSync: ListeningSyncService? = nil,
-        settingsManager: SettingsManager? = nil
+        settingsManager: SettingsManager? = nil,
+        mergedAssetResolver: MergedAssetResolver? = nil
     ) {
         self.init(
             syncCoordinator: syncCoordinator,
@@ -768,7 +769,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
             toastCenter: toastCenter,
             listeningHistoryRepository: listeningHistoryRepository,
             listeningSync: listeningSync,
-            settingsManager: settingsManager
+            settingsManager: settingsManager,
+            mergedAssetResolver: mergedAssetResolver
         )
     }
 
@@ -784,7 +786,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         toastCenter: ToastCenter? = nil,
         listeningHistoryRepository: ListeningHistoryRepositoryProtocol? = nil,
         listeningSync: ListeningSyncService? = nil,
-        settingsManager: SettingsManager? = nil
+        settingsManager: SettingsManager? = nil,
+        mergedAssetResolver: MergedAssetResolver? = nil
     ) {
         self.libraryChanges = libraryChanges
         self.toastCenter = toastCenter
@@ -804,8 +807,8 @@ public final class PlaybackService: NSObject, PlaybackServiceProtocol {
         if #available(iOS 26.0, *), let settingsManager {
             nowPlayingBridge.animatedArtworkController = LockScreenAnimatedArtworkController(
                 artworkLoader: artworkLoader,
-                syncCoordinator: syncCoordinator,
                 settingsManager: settingsManager,
+                mergedAssetResolver: mergedAssetResolver,
                 libraryChanges: libraryChanges
             )
         }

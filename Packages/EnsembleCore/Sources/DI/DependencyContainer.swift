@@ -70,6 +70,8 @@ public final class DependencyContainer: @unchecked Sendable {
     public let offlineBackgroundExecutionCoordinator: OfflineDownloadBackgroundCoordinating
     public let offlineDownloadService: OfflineDownloadService
     public let lyricsService: LyricsService
+    public let visibleCatalogPool: VisibleCatalogPool
+    public let mergedAssetResolver: MergedAssetResolver
     public let mutationCoordinator: MutationCoordinator
     public let metadataMutationService: MetadataMutationService
     public let songLinkService: SongLinkService
@@ -157,6 +159,8 @@ public final class DependencyContainer: @unchecked Sendable {
     private struct PlaybackBootstrap {
         let lyricsService: LyricsService
         let artworkLoader: ArtworkLoaderProtocol
+        let visibleCatalogPool: VisibleCatalogPool
+        let mergedAssetResolver: MergedAssetResolver
         let playbackService: PlaybackService
         let cacheManager: CacheManager
         let songLinkService: SongLinkService
@@ -281,6 +285,8 @@ public final class DependencyContainer: @unchecked Sendable {
 
         lyricsService = playback.lyricsService
         artworkLoader = playback.artworkLoader
+        visibleCatalogPool = playback.visibleCatalogPool
+        mergedAssetResolver = playback.mergedAssetResolver
         playbackService = playback.playbackService
         cacheManager = playback.cacheManager
         songLinkService = playback.songLinkService
@@ -563,6 +569,25 @@ public final class DependencyContainer: @unchecked Sendable {
             artworkDownloadManager: core.artworkDownloadManager,
             libraryChanges: core.libraryChanges
         )
+        let visibleCatalogPool = MainActor.assumeIsolated {
+            VisibleCatalogPool(
+                libraryRepository: core.libraryRepository,
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                hiddenMediaStore: core.hiddenMediaStore
+            )
+        }
+        let mergedAssetResolver = MainActor.assumeIsolated {
+            MergedAssetResolver(
+                libraryRepository: core.libraryRepository,
+                syncCoordinator: sync.syncCoordinator,
+                visibleCatalogPool: visibleCatalogPool,
+                accountManager: network.accountManager,
+                visibilityStore: core.libraryVisibilityStore,
+                hiddenMediaStore: core.hiddenMediaStore,
+                settingsManager: core.settingsManager
+            )
+        }
         let trackRatingLocalStore = TrackRatingLocalStore(coreDataStack: core.coreDataStack)
         let playbackService = MainActor.assumeIsolated {
             PlaybackService(
@@ -576,7 +601,8 @@ public final class DependencyContainer: @unchecked Sendable {
                 toastCenter: core.toastCenter,
                 listeningHistoryRepository: core.listeningHistoryRepository,
                 listeningSync: core.cloudSyncService.listeningSync,
-                settingsManager: core.settingsManager
+                settingsManager: core.settingsManager,
+                mergedAssetResolver: mergedAssetResolver
             )
         }
         let cacheManager = MainActor.assumeIsolated {
@@ -608,6 +634,8 @@ public final class DependencyContainer: @unchecked Sendable {
         return PlaybackBootstrap(
             lyricsService: lyricsService,
             artworkLoader: artworkLoader,
+            visibleCatalogPool: visibleCatalogPool,
+            mergedAssetResolver: mergedAssetResolver,
             playbackService: playbackService,
             cacheManager: cacheManager,
             songLinkService: songLinkService,
@@ -1010,6 +1038,20 @@ public final class DependencyContainer: @unchecked Sendable {
             guard let cloudPlaylistService, let generation = cloudPlaylistService.generation else { return nil }
             return cloudPlaylistService.account(generation: generation)
         }
+        offlineDownloadService?.filterVisibleFavoriteTracks = { [accountManager, hiddenMediaStore] tracks in
+            let source = accountManager.sourceConfigurationSnapshot
+            let activeSourceFilter = source.hasAnySources || !source.isAuthoritative ? source : nil
+            return LibraryVisibilityFiltering.visibleTracks(
+                tracks,
+                hiddenSourceCompositeKeys: [],
+                sourceConfiguration: activeSourceFilter,
+                hiddenMedia: hiddenMediaStore.snapshot
+            )
+        }
+        offlineDownloadService?.observeFavoritesVisibility(
+            hiddenMediaStore: hiddenMediaStore,
+            accountManager: accountManager
+        )
         cloudPlaylistService.onSavedCopyChanged = { [weak offlineDownloadService] in
             offlineDownloadService?.scheduleSharedPlaylistReconcile()
         }
@@ -1057,9 +1099,17 @@ public final class DependencyContainer: @unchecked Sendable {
             syncCoordinator?.isPlaybackBufferLow = low
             Task { @MainActor in await offlineDownloadService?.setPlaybackBufferLow(low) }
         }
-        playbackService.smartShuffleTwins = { [accountManager, libraryRepository, settingsManager] tracks in
+        playbackService.smartShuffleTwins = {
+            [accountManager, libraryRepository, libraryVisibilityStore, settingsManager] tracks in
             let (preferences, sourceKeys) = await MainActor.run {
-                (settingsManager.mergingPreferences, accountManager.enabledSources().map(\.compositeKey))
+                let enabledKeys = accountManager.enabledSources().map(\.compositeKey)
+                let hiddenKeys = libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+                    enabledSourceCompositeKeys: Set(enabledKeys)
+                )
+                return (
+                    settingsManager.mergingPreferences,
+                    enabledKeys.filter { !hiddenKeys.contains($0) }
+                )
             }
             guard preferences.isEnabled, preferences.mergeTracks else { return [:] }
             var copies: [MergingProjection.TrackCopy] = []

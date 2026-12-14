@@ -22,7 +22,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     }
 
     private let artworkLoader: ArtworkLoaderProtocol
-    private let syncCoordinator: SyncCoordinator
+    private let mergedAssetResolver: MergedAssetResolver?
     private let renderer = LockScreenAnimatedArtworkRenderer()
     private let cache: LockScreenAnimatedArtworkCache
     private let renderGate: OSAllocatedUnfairLock<RenderGateState>
@@ -37,22 +37,24 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     private var pendingVideoRetries: [String: PendingVideoRetry] = [:]
     private var didLogSupportedKeys = false
     private var cacheResetObserver: StreamSubscription?
+    private var poolChangeObservers: [StreamSubscription] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var isSettingEnabled: Bool
     private var userAccent: AppAccentColor
     private var backdropMode: NowPlayingBackdropMode
     private var visualizerStyle: VisualizerStyle
+    private var assetPoolFingerprint: String = ""
     private var onChange: (() -> Void)?
 
     @MainActor
     init(
         artworkLoader: ArtworkLoaderProtocol,
-        syncCoordinator: SyncCoordinator,
         settingsManager: SettingsManager,
+        mergedAssetResolver: MergedAssetResolver? = nil,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.artworkLoader = artworkLoader
-        self.syncCoordinator = syncCoordinator
+        self.mergedAssetResolver = mergedAssetResolver
         let initialState = UIApplication.shared.applicationState
         let gate = OSAllocatedUnfairLock(
             initialState: RenderGateState(
@@ -92,6 +94,16 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
 
         cacheResetObserver = libraryChanges?.events([.artworkCachesCleared]).observe(self) { controller, _ in
             controller.clearAll()
+        }
+
+        if let mergedAssetResolver {
+            assetPoolFingerprint = mergedAssetResolver.poolFingerprint
+            poolChangeObservers = mergedAssetResolver.observePoolChanges(for: self) { controller in
+                controller.assetPoolFingerprint = mergedAssetResolver.poolFingerprint
+                guard controller.backdropMode == .artist else { return }
+                controller.clear()
+                controller.onChange?()
+            }
         }
 
         let center = NotificationCenter.default
@@ -288,13 +300,15 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let style = visualizerStyle
         let artistKey = track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
         let albumKey = track.albumRatingKey ?? track.albumName ?? track.id
+        let currentPoolFingerprint = mode == .artist ? assetPoolFingerprint : ""
         let artworkID = Self.makeArtworkID(
             source: source,
             artist: artistKey,
             album: albumKey,
             accent: accent,
             mode: mode,
-            visualizerStyle: style
+            visualizerStyle: style,
+            assetPoolFingerprint: currentPoolFingerprint
         )
 
         if artworkID == activeArtworkID {
@@ -330,16 +344,17 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let renderer = self.renderer
         let cache = self.cache
         let artworkLoader = self.artworkLoader
-        let syncCoordinator = self.syncCoordinator
+        let mergedAssetResolver = self.mergedAssetResolver
         let renderGate = self.renderGate
 
         prepareTask = Task { @MainActor [weak self] in
             var artistPhoto: CGImage?
             var tileImages: [CGImage] = []
 
-            if mode == .artist {
-                let candidateRequests = await syncCoordinator.lockScreenArtworkCandidates(
-                    artistId: artistRatingKey,
+            if mode == .artist, let mergedAssetResolver {
+                let candidateRequests = await mergedAssetResolver.resolveLockScreenArtworkCandidates(
+                    artistID: artistRatingKey,
+                    artistName: artistName,
                     sourceKey: source,
                     excludingAlbumId: albumRatingKey,
                     limit: 8
@@ -482,11 +497,13 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         album: String,
         accent: AppAccentColor,
         mode: NowPlayingBackdropMode,
-        visualizerStyle: VisualizerStyle
+        visualizerStyle: VisualizerStyle,
+        assetPoolFingerprint: String = ""
     ) -> String {
         let stylePart = mode == .visualizer ? "|\(visualizerStyle.rawValue)" : ""
+        let poolPart = assetPoolFingerprint.isEmpty ? "" : "|\(assetPoolFingerprint)"
         let input =
-            "\(LockScreenAnimatedArtworkRenderer.styleVersion)|\(mode.rawValue)\(stylePart)|\(source)|\(artist)|\(album)|\(accent.rawValue)"
+            "\(LockScreenAnimatedArtworkRenderer.styleVersion)|\(mode.rawValue)\(stylePart)|\(source)|\(artist)|\(album)|\(accent.rawValue)\(poolPart)"
         return SHA256.hash(data: Data(input.utf8))
             .prefix(16)
             .map { String(format: "%02x", $0) }

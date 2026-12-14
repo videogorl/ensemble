@@ -41,7 +41,10 @@ public struct EnsembleMergingPreferences: Codable, Equatable, Sendable {
         if let exact = preferredSourceKeys.firstIndex(of: sourceKey) { return exact }
         guard let scope = EnsembleSourceScope(sourceKey: sourceKey) else { return Int.max }
         return preferredSourceKeys.firstIndex {
-            EnsembleSourceScope(sourceKey: $0)?.sharesServer(with: scope) == true
+            guard let preferred = EnsembleSourceScope(sourceKey: $0),
+                preferred.sharesServer(with: scope)
+            else { return false }
+            return scope.libraryID == nil || preferred.libraryID == nil
         } ?? Int.max
     }
 

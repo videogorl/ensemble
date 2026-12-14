@@ -256,15 +256,15 @@ public final class PinnedViewModel {
                 : nil,
             hiddenMedia: hiddenMediaStore.snapshot
         ).map(\.id))
-        resolved = resolved.filter { $0.isSharedPlaylist || visibleIDs.contains($0.id) }
+        resolved = resolved.filter {
+            ($0.isSharedPlaylist && !$0.isHidden(in: hiddenMediaStore.snapshot)) || visibleIDs.contains($0.id)
+        }
 
         let preferences = settingsManager.mergingPreferences
         if preferences.isEnabled && preferences.mergeAlbums {
             resolved = mergeAlbumPins(resolved, preferences: preferences)
         }
-        if preferences.isEnabled && preferences.mergeArtists {
-            resolved = mergeArtistPins(resolved, preferences: preferences)
-        }
+        resolved = mergeArtistPins(resolved, preferences: preferences)
         if preferences.isEnabled && preferences.mergePlaylists {
             resolved = mergePlaylistPins(resolved, preferences: preferences)
         }

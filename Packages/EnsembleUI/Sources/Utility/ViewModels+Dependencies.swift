@@ -20,7 +20,8 @@ public extension NowPlayingViewModel {
             foregroundWorkScheduler: dependencies.foregroundWorkScheduler,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             libraryChanges: dependencies.libraryChanges,
-            cloudPlaylistService: dependencies.cloudPlaylistService
+            cloudPlaylistService: dependencies.cloudPlaylistService,
+            mergedAssetResolver: dependencies.mergedAssetResolver
         )
     }
 }
@@ -61,16 +62,21 @@ extension AlbumDetailViewModel {
         displayAlbum: DisplayAlbum,
         dependencies: DependencyContainer,
         initialTracks: [Track]? = nil,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         self.init(
             displayAlbum: displayAlbum,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
             initialTracks: initialTracks,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             settingsManager: dependencies.settingsManager,
+            trackAvailabilityResolver: dependencies.trackAvailabilityResolver,
             includesHidden: includesHidden,
+            exactSource: exactSource,
             libraryChanges: dependencies.libraryChanges
         )
     }
@@ -93,6 +99,8 @@ extension PlaylistDetailViewModel {
             initialTracks: initialTracks,
             initialItems: initialItems,
             observesExternalChanges: observesExternalChanges,
+            accountManager: dependencies.accountManager,
+            visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             includesHidden: includesHidden,
             libraryChanges: dependencies.libraryChanges
@@ -113,6 +121,7 @@ public extension SearchViewModel {
             settingsManager: dependencies.settingsManager,
             syncCoordinator: dependencies.syncCoordinator,
             libraryChanges: dependencies.libraryChanges,
+            trackAvailabilityResolver: dependencies.trackAvailabilityResolver,
             clock: dependencies.clock
         )
     }
@@ -120,11 +129,9 @@ public extension SearchViewModel {
 
 extension ArtistDetailResolver {
     @MainActor
-    init(dependencies: DependencyContainer, includesHidden: Bool = false) {
+    init(dependencies: DependencyContainer, includesHidden: Bool = false, exactSource: Bool = false) {
         let syncCoordinator = dependencies.syncCoordinator
-        let accountManager = dependencies.accountManager
-        let visibilityStore = dependencies.libraryVisibilityStore
-        let hiddenMediaStore = dependencies.hiddenMediaStore
+        let visibleCatalogPool = dependencies.visibleCatalogPool
         let settingsManager = dependencies.settingsManager
         self.init(
             libraryRepository: dependencies.libraryRepository,
@@ -132,17 +139,10 @@ extension ArtistDetailResolver {
                 try await syncCoordinator.getArtist(artistId: id, name: name, sourceKey: sourceKey)
             },
             visibleArtists: { artists in
-                let source = accountManager.sourceConfigurationSnapshot
-                return LibraryVisibilityFiltering.visibleArtists(
-                    artists,
-                    hiddenSourceCompositeKeys: visibilityStore.effectiveHiddenSourceCompositeKeys(
-                        enabledSourceCompositeKeys: source.enabledSourceKeys
-                    ),
-                    sourceConfiguration: source.hasAnySources || !source.isAuthoritative ? source : nil,
-                    hiddenMedia: includesHidden ? .empty : hiddenMediaStore.snapshot
-                )
+                visibleCatalogPool.filterArtists(artists, includesHidden: includesHidden)
             },
-            mergingPreferences: { settingsManager.mergingPreferences }
+            mergingPreferences: { settingsManager.mergingPreferences },
+            exactSource: exactSource
         )
     }
 }

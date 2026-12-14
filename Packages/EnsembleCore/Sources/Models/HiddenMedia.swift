@@ -33,6 +33,11 @@ public struct HiddenMediaSnapshot: Equatable, Sendable {
         return contains(.init(kind: .artist, itemID: artistID, sourceCompositeKey: sourceKey))
     }
 
+    public func isAlbumHidden(ratingKey: String, sourceCompositeKey: String?) -> Bool {
+        guard !identities.isEmpty, let sourceCompositeKey else { return false }
+        return contains(.init(kind: .album, itemID: ratingKey, sourceCompositeKey: sourceCompositeKey))
+    }
+
     public func isHidden(_ artist: Artist) -> Bool {
         HiddenMediaIdentity(artist).map(contains) ?? false
     }

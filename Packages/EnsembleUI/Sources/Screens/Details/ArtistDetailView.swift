@@ -107,6 +107,7 @@ public struct ArtistDetailView: View {
     private var settingsManager: SettingsManager { dependencies.settingsManager }
     private let displayArtist: DisplayArtist
     private let includesHidden: Bool
+    private let exactSource: Bool
     let nowPlayingVM: NowPlayingViewModel
 
     @Environment(DependencyContainer.self) private var dependencies
@@ -119,7 +120,6 @@ public struct ArtistDetailView: View {
     // Targeted NVM observation: only re-evaluate for track changes and playlist target
     @State private var currentTrackId: String?
     @State private var nvmRecentPlaylistTitle: String?
-    @State private var isArtistPinned: Bool
     @State private var isBioExpanded = false
     @State private var artworkImage: PlatformImage?
     @State private var blurredArtworkImage: PlatformImage?
@@ -137,26 +137,40 @@ public struct ArtistDetailView: View {
         artist: Artist,
         nowPlayingVM: NowPlayingViewModel,
         dependencies: DependencyContainer,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
-        self.init(displayArtist: .single(artist), nowPlayingVM: nowPlayingVM, dependencies: dependencies, includesHidden: includesHidden)
+        self.init(
+            displayArtist: .single(artist),
+            nowPlayingVM: nowPlayingVM,
+            dependencies: dependencies,
+            includesHidden: includesHidden,
+            exactSource: exactSource
+        )
     }
 
     public init(
         displayArtist: DisplayArtist,
         nowPlayingVM: NowPlayingViewModel,
         dependencies: DependencyContainer,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         let artist = displayArtist.primaryArtist
         self.displayArtist = displayArtist
         self.includesHidden = includesHidden
+        self.exactSource = exactSource || includesHidden
         self._viewModel = State(initialValue: ArtistDetailViewModel(
             artist: artist,
+                constituentArtists: displayArtist.artists,
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
+                accountManager: dependencies.accountManager,
+                visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
+                mergedAssetResolver: dependencies.mergedAssetResolver,
             includesHidden: includesHidden,
+                exactSource: exactSource || includesHidden,
             libraryChanges: dependencies.libraryChanges
         ))
         self._mergedViewModel = State(initialValue: MergedArtistDetailViewModel(
@@ -164,15 +178,13 @@ public struct ArtistDetailView: View {
             libraryRepository: dependencies.libraryRepository,
             syncCoordinator: dependencies.syncCoordinator,
             accountManager: dependencies.accountManager,
+                visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
+                settingsManager: dependencies.settingsManager,
             includesHidden: includesHidden,
             libraryChanges: dependencies.libraryChanges
         ))
         self.nowPlayingVM = nowPlayingVM
-        let pinnedIdentities = Set(dependencies.pinManager.pinnedItems.map(\.sourceScopedID))
-        self._isArtistPinned = State(
-            initialValue: displayArtist.artists.allSatisfy { pinnedIdentities.contains($0.sourceScopedID) }
-        )
     }
 
     public var body: some View {
@@ -198,23 +210,26 @@ public struct ArtistDetailView: View {
             currentTrackId: $currentTrackId,
             recentPlaylistTitle: $nvmRecentPlaylistTitle
         )
-        .onChange(of: pinManager.pinnedItems, initial: true) { _, pinnedItems in
-            updateArtistPinState(pinnedItems: pinnedItems)
-        }
         .task(id: viewModel.artist.sourceScopedID) {
             viewModel.start()
-            mergedViewModel.start()
-            async let artworkLoad: () = loadArtworkImage()
-            async let albumsLoad: () = viewModel.loadAlbums()
-            async let tracksLoad: () = viewModel.loadTracks()
-            async let detailLoad: () = viewModel.loadArtistDetail()
-            if displayArtist.isMerged {
-                await mergedViewModel.load()
+            if !exactSource {
+                mergedViewModel.start()
             }
-            _ = await (artworkLoad, albumsLoad, tracksLoad, detailLoad)
+            async let detailLoad: () = viewModel.loadArtistDetail()
+            if !exactSource {
+                await mergedViewModel.load()
+            } else {
+                async let albumsLoad: () = viewModel.loadAlbums()
+                async let tracksLoad: () = viewModel.loadTracks()
+                _ = await (albumsLoad, tracksLoad)
+            }
+            await detailLoad
         }
         .task(id: artworkImageIdentity) {
             updateArtworkContinuity()
+        }
+        .task(id: artworkLoadKey) {
+            await loadArtworkImage()
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
@@ -228,12 +243,15 @@ public struct ArtistDetailView: View {
                 VStack(spacing: EnsembleDesign.Spacing.none) {
                     artistHeader(containerWidth: containerWidth)
 
-                    if displayArtist.isMerged {
+                    if !exactSource {
                         if mergedViewModel.isLoading && mergedViewModel.sourceSections.isEmpty {
                             ProgressView()
                                 .padding(.top, EnsembleScaffold.ArtistDetail.loadingTopPadding)
-                        } else if !mergedViewModel.sourceSections.isEmpty {
-                            if !detailAlbums.isEmpty {
+                        } else if !mergedViewModel.visibleSourceSections.isEmpty {
+                            if showsSeparateSourceSections {
+                                separateSourceAlbumsSections
+                                    .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
+                            } else if !detailAlbums.isEmpty {
                                 albumsSection
                                     .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
                             }
@@ -243,16 +261,14 @@ public struct ArtistDetailView: View {
                             }
                         }
                     } else {
-                        // Albums Section
                         if viewModel.isLoading && viewModel.albums.isEmpty {
                             ProgressView()
                                 .padding(.top, EnsembleScaffold.ArtistDetail.loadingTopPadding)
-                        } else if !viewModel.albums.isEmpty {
+                        } else if !detailAlbums.isEmpty {
                             albumsSection
                                 .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
                         }
 
-                        // Favorited Tracks (4+ stars)
                         if !detailFavoritedTracks.isEmpty {
                             favoritedTracksSection
                                 .padding(.top, EnsembleScaffold.ArtistDetail.sectionTopPadding)
@@ -278,52 +294,69 @@ public struct ArtistDetailView: View {
         }
     }
 
-    private func updateArtistPinState(pinnedItems: [PinnedItem]) {
-        let identities = Set(pinnedItems.map(\.sourceScopedID))
-        let latest = displayArtist.artists.allSatisfy { identities.contains($0.sourceScopedID) }
-        if latest != isArtistPinned {
-            isArtistPinned = latest
+    private var activeArtists: [Artist] {
+        if exactSource {
+            return displayArtist.artists
         }
+        if !mergedViewModel.sourceSections.isEmpty {
+            return mergedViewModel.visibleSourceSections.map(\.artist)
+        }
+        return dependencies.visibleCatalogPool.filterArtists(displayArtist.artists, includesHidden: includesHidden)
+    }
+
+    private var isArtistPinned: Bool {
+        let targets = activeArtists
+        guard !targets.isEmpty else { return false }
+        let identities = Set(pinManager.pinnedItems.map(\.sourceScopedID))
+        return targets.allSatisfy { identities.contains($0.sourceScopedID) }
     }
 
     /// Toolbar menu with Pin/Unpin action for the artist
     private var artistPinMenuButton: some View {
+        let targets = activeArtists
         let isPinned = isArtistPinned
-        let downloadState = dependencies.offlineDownloadService.batchState(for: displayArtist.artists)
+        let downloadState = dependencies.offlineDownloadService.batchState(for: targets)
         let isDownloaded = downloadState.isEnabled
-        let canDownload = viewModel.artist.actionAvailability(for: .download).isAvailable
-        let downloadableMergedArtists = mergedDownloadableArtists
+        let downloadableTargets = downloadableActiveArtists(for: targets)
         return Menu {
-            Button {
-                if isPinned {
-                    dependencies.pinManager.unpinAll(
-                        identities: Set(displayArtist.artists.map(\.sourceScopedID))
-                    )
-                } else {
-                    dependencies.pinManager.pinAll(items: displayArtist.artists.map { artist in
-                        (id: artist.id, sourceKey: artist.sourceCompositeKey ?? "", type: .artist, title: displayArtist.name)
-                    })
+            if !targets.isEmpty {
+                Button {
+                    if isPinned {
+                        dependencies.pinManager.unpinAll(
+                            identities: Set(targets.map(\.sourceScopedID))
+                        )
+                    } else {
+                        dependencies.pinManager.pinAll(
+                            items: targets.map { artist in
+                                (
+                                    id: artist.id, sourceKey: artist.sourceCompositeKey ?? "", type: .artist,
+                                    title: displayArtist.name
+                                )
+                            })
+                    }
+                } label: {
+                    MediaActionLabel(kind: .pin(isPinned: isPinned))
                 }
-            } label: {
-                MediaActionLabel(kind: .pin(isPinned: isPinned))
             }
 
             #if !os(tvOS) // The TV app has no downloads.
-            if displayArtist.isMerged, !downloadableMergedArtists.isEmpty {
+            if targets.count > 1, !downloadableTargets.isEmpty {
                 Button {
                     Task {
                         await dependencies.offlineDownloadService.toggleDownloads(
-                            for: displayArtist.artists
+                            for: targets
                         )
                     }
                 } label: {
                     MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
                 }
-            } else if canDownload {
+            } else if let primary = targets.first,
+                downloadableTargets.contains(where: { $0.sourceScopedID == primary.sourceScopedID })
+            {
                 Button {
                     Task {
                         await dependencies.offlineDownloadService.setArtistDownloadEnabled(
-                            viewModel.artist,
+                            primary,
                             isEnabled: !isDownloaded
                         )
                     }
@@ -333,12 +366,14 @@ public struct ArtistDetailView: View {
             }
             #endif
 
-            HiddenMediaDetailMenuButton(
-                candidates: displayArtist.artists.compactMap { $0.hiddenCandidate(deps: dependencies) },
-                identity: displayArtist.isMerged ? nil : HiddenMediaIdentity(viewModel.artist)
-            )
+            if !targets.isEmpty {
+                HiddenMediaDetailMenuButton(
+                    candidates: targets.compactMap { $0.hiddenCandidate(deps: dependencies) },
+                    identity: targets.count == 1 ? HiddenMediaIdentity(targets[0]) : nil
+                )
 
-            MediaMenuInfoSections.artists(displayArtist.artists, deps: dependencies)
+                MediaMenuInfoSections.artists(targets, deps: dependencies)
+            }
         } label: {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
@@ -356,7 +391,7 @@ public struct ArtistDetailView: View {
     }
 
     private var detailFilterOptions: FilterOptions {
-        displayArtist.isMerged ? mergedViewModel.filterOptions : viewModel.filterOptions
+        exactSource ? viewModel.filterOptions : mergedViewModel.filterOptions
     }
 
     private var albumSortOption: AlbumSortOption {
@@ -372,16 +407,15 @@ public struct ArtistDetailView: View {
         filterOptions.sortDirection = direction
         filterOptions.sortBy = option.rawValue
 
-        if displayArtist.isMerged {
-            mergedViewModel.filterOptions = filterOptions
-        } else {
+        if exactSource {
             viewModel.filterOptions = filterOptions
+        } else {
+            mergedViewModel.filterOptions = filterOptions
         }
     }
 
-    private var mergedDownloadableArtists: [Artist] {
-        guard displayArtist.isMerged else { return [] }
-        return displayArtist.artists.filter {
+    private func downloadableActiveArtists(for targets: [Artist]) -> [Artist] {
+        targets.filter {
             resolvedDownloadMenuAvailability(
                 isDownloaded: dependencies.offlineDownloadService.isArtistDownloadEnabled($0),
                 sourceAvailability: $0.actionAvailability(for: .download)
@@ -389,34 +423,68 @@ public struct ArtistDetailView: View {
         }
     }
 
+    private var artworkCandidates: [Artist] {
+        viewModel.pooledArtworkCandidates
+    }
+
+    private var artworkLoadKey: String {
+        artworkCandidates
+            .map { candidate in
+                let request = artworkRequest(for: candidate)
+                return
+                    "\(candidate.sourceScopedID)|\(request.path ?? "")|\(request.fallbackPath ?? "")|\(request.fallbackRatingKey ?? "")"
+            }
+            .joined(separator: ",")
+    }
+
     private var artworkArtist: Artist {
-        displayArtist.artworkArtist
+        artworkCandidates.first ?? displayArtist.artworkArtist
     }
 
     private var artistBackdropBlurCacheKey: String? {
-        "\(artworkRequest(for: artworkArtist).stableBlurCacheKey)|artist-hero"
+        guard !artworkCandidates.isEmpty else { return nil }
+        return "\(artworkRequest(for: artworkArtist).stableBlurCacheKey)|artist-hero"
     }
     
     private func loadArtworkImage() async {
-        let artist = artworkArtist
-        let loadIdentity = "\(displayArtist.id)|\(artist.sourceScopedID)"
+        let candidates = artworkCandidates
+        let loadIdentity = "\(displayArtist.id)|\(artworkLoadKey)"
         let continuityIdentity = displayArtist.id
 
         await MainActor.run {
             if currentArtworkLoadIdentity != loadIdentity {
+                let isInitialLoad = currentArtworkLoadIdentity == nil
                 artworkImage = nil
                 blurredArtworkImage = nil
-                continuityArtworkImage = artistArtworkContinuity.lastIdentity == continuityIdentity
-                    ? artistArtworkContinuity.lastImage
-                    : nil
+                if candidates.isEmpty {
+                    continuityArtworkImage = nil
+                    if artistArtworkContinuity.lastIdentity == continuityIdentity {
+                        artistArtworkContinuity.lastImage = nil
+                        artistArtworkContinuity.lastBlurredImage = nil
+                        artistArtworkContinuity.lastIdentity = nil
+                    }
+                } else if isInitialLoad, artistArtworkContinuity.lastIdentity == continuityIdentity {
+                    continuityArtworkImage = artistArtworkContinuity.lastImage
+                } else {
+                    continuityArtworkImage = nil
+                }
             }
             currentArtworkLoadIdentity = loadIdentity
-            artworkLoadUnavailable = false
+            artworkLoadUnavailable = candidates.isEmpty
         }
 
-        let request = artworkRequest(for: artist)
+        guard !candidates.isEmpty else { return }
 
-        guard let resolved = await dependencies.artworkLoader.resolvedImage(for: request) else {
+        var resolved: ArtworkResolvedImage?
+        for candidate in candidates {
+            guard !Task.isCancelled else { return }
+            if let hit = await dependencies.artworkLoader.resolvedImage(for: artworkRequest(for: candidate)) {
+                resolved = hit
+                break
+            }
+        }
+
+        guard let resolved else {
             await MainActor.run {
                 guard currentArtworkLoadIdentity == loadIdentity else { return }
                 artworkLoadUnavailable = true
@@ -443,31 +511,24 @@ public struct ArtistDetailView: View {
     }
 
     private func artworkRequest(for artist: Artist) -> ArtworkRequest {
-        ArtworkRequest(
-            path: artist.thumbPath,
-            sourceKey: artist.sourceCompositeKey,
-            ratingKey: artist.id,
-            fallbackPath: artist.fallbackThumbPath,
-            fallbackRatingKey: artist.fallbackRatingKey,
-            identity: ArtworkRequest.Identity(artist: artist),
-            fallbackIdentity: ArtworkRequest.Identity(
-                ratingKey: artist.fallbackRatingKey,
-                kind: .album,
-                sourcePath: artist.fallbackThumbPath
-            ),
+        .artist(
+            artist,
             tier: .hero,
-            priority: .high
+            priority: .high,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot,
+            allowsHiddenAlbumFallback: includesHidden || exactSource
         )
     }
 
     private var displayedArtworkImage: PlatformImage? {
+        guard !artworkCandidates.isEmpty else { return nil }
         if artworkImage == nil, artworkLoadUnavailable || !hasArtworkCandidate {
             return nil
         }
-        if artistArtworkContinuity.lastIdentity == displayArtist.id {
-            return continuityArtworkImage ?? artistArtworkContinuity.lastImage ?? artworkImage
+        if let artworkImage {
+            return artworkImage
         }
-        return continuityArtworkImage ?? artworkImage
+        return continuityArtworkImage
     }
 
     private var artworkImageIdentity: ObjectIdentifier? {
@@ -475,7 +536,9 @@ public struct ArtistDetailView: View {
     }
 
     private var hasArtworkCandidate: Bool {
-        artworkArtist.thumbPath?.isEmpty == false || artworkArtist.fallbackThumbPath?.isEmpty == false
+        artworkCandidates.contains {
+            $0.thumbPath?.isEmpty == false || $0.fallbackThumbPath?.isEmpty == false
+        }
     }
 
     private func updateArtworkContinuity() {
@@ -579,7 +642,7 @@ public struct ArtistDetailView: View {
     }
 
     private var detailSnapshot: ArtistDetailDisplaySnapshot {
-        displayArtist.isMerged ? mergedViewModel.displaySnapshot : viewModel.displaySnapshot
+        exactSource ? viewModel.displaySnapshot : mergedViewModel.displaySnapshot
     }
 
     private var detailAlbums: [Album] {
@@ -595,9 +658,15 @@ public struct ArtistDetailView: View {
     }
 
     private var detailTracks: [Track] {
-        MergingProjection.tracks(
+        if exactSource {
+            return detailSnapshot.filteredTracks
+        }
+        _ = availabilityGeneration
+        let playability = dependencies.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return MergingProjection.tracks(
             detailSnapshot.filteredTracks,
-            preferences: settingsManager.mergingPreferences
+            preferences: settingsManager.mergingPreferences,
+            canPlay: playability.canPlay
         )
     }
 
@@ -607,9 +676,15 @@ public struct ArtistDetailView: View {
     }
 
     private var detailFavoritedTracks: [Track] {
-        MergingProjection.tracks(
+        if exactSource {
+            return detailSnapshot.favoritedTracks
+        }
+        _ = availabilityGeneration
+        let playability = dependencies.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return MergingProjection.tracks(
             detailSnapshot.favoritedTracks,
-            preferences: settingsManager.mergingPreferences
+            preferences: settingsManager.mergingPreferences,
+            canPlay: playability.canPlay
         )
     }
 
@@ -672,12 +747,21 @@ public struct ArtistDetailView: View {
                 height: EnsembleScaffold.ArtistDetail.wideArtworkDimension
             )
         ) {
-            ArtworkView(
-                artist: viewModel.artist,
-                size: .medium,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
-                isResponsive: true
-            )
+            if let candidate = artworkCandidates.first {
+                ArtworkView(
+                    request: artworkRequest(for: candidate),
+                    size: .medium,
+                    cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
+                    isResponsive: true
+                )
+            } else {
+                ArtworkView(
+                    path: nil,
+                    size: .medium,
+                    cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
+                    isResponsive: true
+                )
+            }
         }
         .frame(
             width: EnsembleScaffold.ArtistDetail.wideArtworkDimension,
@@ -775,12 +859,21 @@ public struct ArtistDetailView: View {
                     image: displayedArtworkImage,
                     targetSize: CGSize(width: artworkWidth, height: artworkHeight)
                 ) {
-                    ArtworkView(
-                        artist: artworkArtist,
-                        size: .large,
-                        cornerRadius: 0,
-                        isResponsive: true
-                    )
+                    if let candidate = artworkCandidates.first {
+                        ArtworkView(
+                            request: artworkRequest(for: candidate),
+                            size: .large,
+                            cornerRadius: 0,
+                            isResponsive: true
+                        )
+                    } else {
+                        ArtworkView(
+                            path: nil,
+                            size: .large,
+                            cornerRadius: 0,
+                            isResponsive: true
+                        )
+                    }
                 }
                 .frame(width: artworkWidth, height: artworkHeight)
                 .clipped()
@@ -882,10 +975,15 @@ public struct ArtistDetailView: View {
 
     // MARK: - About Section (Quick Facts + Description + Wikipedia)
 
+    private var artistSummary: String? {
+        (includesHidden || exactSource)
+            ? (viewModel.resolvedSummary ?? displayArtist.summary) : viewModel.resolvedSummary
+    }
+
     /// Whether there's any content to show in the About section
     private var hasAboutContent: Bool {
         let hasFacts = viewModel.artistDetail.map(hasQuickFacts) ?? false
-        let hasBio = !(viewModel.artist.summary?.isEmpty ?? true)
+        let hasBio = !(artistSummary?.isEmpty ?? true)
         return hasFacts || hasBio
     }
 
@@ -913,7 +1011,7 @@ public struct ArtistDetailView: View {
             }
 
             // Description
-            if let summary = viewModel.artist.summary, !summary.isEmpty {
+            if let summary = artistSummary, !summary.isEmpty {
                 LibraryDescriptionSection(
                     summary: summary,
                     isExpanded: $isBioExpanded,
@@ -993,6 +1091,37 @@ public struct ArtistDetailView: View {
         }
     }
 
+    private var showsSeparateSourceSections: Bool {
+        let preferences = settingsManager.mergingPreferences
+        return !exactSource
+            && mergedViewModel.visibleSourceSections.count > 1
+            && !(preferences.isEnabled && preferences.mergeArtists)
+    }
+
+    private var separateSourceAlbumsSections: some View {
+        let sections = mergedViewModel.visibleSourceSections.filter { !$0.albums.isEmpty }
+        let titleCounts = Dictionary(grouping: sections, by: \.sourceTitle).mapValues(\.count)
+        return VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.sectionTopPadding) {
+            ForEach(sections) { section in
+                let headerTitle =
+                    (titleCounts[section.sourceTitle] ?? 0) > 1
+                    ? "\(section.sourceTitle) · \(section.sourceSubtitle)"
+                    : section.sourceTitle
+                VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.aboutSpacing) {
+                    EnsembleContentSectionHeader(headerTitle)
+                        .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
+
+                    AlbumGrid(
+                        albums: section.albums.map(DisplayAlbum.single),
+                        nowPlayingVM: nowPlayingVM,
+                        navigationCoordinator: navigationCoordinator,
+                        includesHidden: includesHidden
+                    )
+                }
+            }
+        }
+    }
+
     // MARK: - Albums Section
 
     private var albumsSection: some View {
@@ -1007,8 +1136,13 @@ public struct ArtistDetailView: View {
         }
     }
 
-    /// Counts albums as the grids show them, one per merged group.
     private var artistStatsAlbumText: String {
+        if showsSeparateSourceSections || exactSource {
+            return artistStatsAlbumText(
+                albumCount: detailStudioAlbums.count,
+                singlesAndEPCount: detailSinglesAndEPs.count
+            )
+        }
         let preferences = settingsManager.mergingPreferences
         return artistStatsAlbumText(
             albumCount: DisplayAlbum.group(detailStudioAlbums, preferences: preferences).count,
@@ -1027,12 +1161,21 @@ public struct ArtistDetailView: View {
             EnsembleContentSectionHeader(title)
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-            AlbumGrid(
-                albums: albums,
-                nowPlayingVM: nowPlayingVM,
-                navigationCoordinator: navigationCoordinator,
-                includesHidden: includesHidden
-            )
+            if exactSource {
+                AlbumGrid(
+                    albums: albums.map(DisplayAlbum.single),
+                    nowPlayingVM: nowPlayingVM,
+                    navigationCoordinator: navigationCoordinator,
+                    includesHidden: includesHidden
+                )
+            } else {
+                AlbumGrid(
+                    albums: albums,
+                    nowPlayingVM: nowPlayingVM,
+                    navigationCoordinator: navigationCoordinator,
+                    includesHidden: includesHidden
+                )
+            }
         }
     }
 
@@ -1074,7 +1217,8 @@ public struct ArtistDetailView: View {
                 includeArtistNavigation: false,
                 recentPlaylistTitle: nvmRecentPlaylistTitle,
                 mutationCandidates: { track in
-                    MergingProjection.mutationCandidates(
+                if exactSource { return [track] }
+                return MergingProjection.mutationCandidates(
                         for: track,
                         in: mutationSourceTracks ?? tracks,
                         preferences: settingsManager.mergingPreferences

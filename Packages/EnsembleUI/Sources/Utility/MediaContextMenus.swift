@@ -300,6 +300,7 @@ struct AlbumActionsContextMenu: View {
     var onDelete: ((Album) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
     var customIsPinned: (() -> Bool)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -521,10 +522,14 @@ struct AlbumActionsContextMenu: View {
                     using: deps.libraryRepository, syncCoordinator: deps.syncCoordinator
                 )) ?? []
             } else {
+                let playability = deps.trackAvailabilityResolver.makePlayabilitySnapshot()
                 tracks = (try? await DisplayAlbum(id: album.sourceScopedID, albums: backingAlbums).resolvedTracks(
                     using: deps.libraryRepository,
                     preferences: deps.settingsManager.mergingPreferences,
-                    syncCoordinator: deps.syncCoordinator
+                        syncCoordinator: deps.syncCoordinator,
+                        visibleCatalogPool: includesHidden ? nil : deps.visibleCatalogPool,
+                        includesHidden: includesHidden,
+                        canPlay: playability.canPlay
                 )) ?? []
             }
             guard !tracks.isEmpty else {
@@ -587,6 +592,7 @@ struct ArtistActionsContextMenu: View {
     var onEditMetadata: ((Artist) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
     var customIsPinned: (() -> Bool)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -927,6 +933,7 @@ struct PlaylistActionsContextMenu: View {
     var onDelete: ((Playlist) -> Void)? = nil
     var customPinAction: ((Bool) -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1114,8 +1121,12 @@ struct PlaylistActionsContextMenu: View {
         perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void
     ) {
         Task {
-            let (tracks, origins) = (try? await DisplayPlaylist.single(playlist)
+            let (rawTracks, origins) =
+                (try? await DisplayPlaylist.single(playlist)
                 .resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
+            let tracks = await MainActor.run {
+                includesHidden ? rawTracks : deps.visibleCatalogPool.filterPlaylistTracks(rawTracks)
+            }
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(
@@ -1148,6 +1159,7 @@ struct MergedPlaylistActionsContextMenu: View {
     var onDelete: ((Playlist) -> Void)? = nil
     var onUnpinAll: (() -> Void)? = nil
     var presentPlaylistPicker: ((PlaylistActionPresentationRequest) -> Void)? = nil
+    var includesHidden: Bool = false
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
@@ -1310,9 +1322,13 @@ struct MergedPlaylistActionsContextMenu: View {
 
     private func withMergedTracks(perform action: @escaping ([Track], PlaylistQueueOrigins) -> Void) {
         Task {
-            let (tracks, origins) = (try? await displayPlaylist.resolvedTracksWithOrigins(
+            let (rawTracks, origins) =
+                (try? await displayPlaylist.resolvedTracksWithOrigins(
                 using: deps.playlistRepository
             )) ?? ([], PlaylistQueueOrigins())
+            let tracks = await MainActor.run {
+                includesHidden ? rawTracks : deps.visibleCatalogPool.filterPlaylistTracks(rawTracks)
+            }
             guard !tracks.isEmpty else {
                 await MainActor.run {
                     deps.toastCenter.show(

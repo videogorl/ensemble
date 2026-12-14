@@ -18,6 +18,9 @@ public struct MediaHeaderData {
     let metadataLine: String
     let description: String?
     let artworkPath: String?
+    let artworkSourceKey: String?
+    let artworkRatingKey: String?
+    let artworkFallbackRequests: [ArtworkRequest]
     let sourceKey: String?
     let ratingKey: String?
     let artistRatingKey: String? // Added for cross-navigation
@@ -31,6 +34,9 @@ public struct MediaHeaderData {
         metadataLine: String,
         description: String? = nil,
         artworkPath: String?,
+        artworkSourceKey: String? = nil,
+        artworkRatingKey: String? = nil,
+        artworkFallbackRequests: [ArtworkRequest] = [],
         sourceKey: String?,
         ratingKey: String? = nil,
         artistRatingKey: String? = nil,
@@ -42,6 +48,9 @@ public struct MediaHeaderData {
         self.metadataLine = metadataLine
         self.description = description.flatMap { $0.isEmpty ? nil : $0 }
         self.artworkPath = artworkPath
+        self.artworkSourceKey = artworkSourceKey
+        self.artworkRatingKey = artworkRatingKey
+        self.artworkFallbackRequests = artworkFallbackRequests
         self.sourceKey = sourceKey
         self.ratingKey = ratingKey
         self.artistRatingKey = artistRatingKey
@@ -166,20 +175,22 @@ func makeMediaHeaderArtworkRequest(
     tier: ArtworkRequest.Tier = .hero
 ) -> ArtworkRequest? {
     guard let path = headerData.artworkPath, !path.isEmpty else { return nil }
+    let artworkSourceKey = headerData.artworkSourceKey ?? headerData.sourceKey
+    let artworkRatingKey = headerData.artworkRatingKey ?? headerData.ratingKey
     let identity = mediaType
         .flatMap(ArtworkRequest.Identity.Kind.init)
         .flatMap {
             ArtworkRequest.Identity(
-                ratingKey: headerData.ratingKey,
+                ratingKey: artworkRatingKey,
                 kind: $0,
                 sourcePath: path,
-                sourceCompositeKey: headerData.sourceKey
+                sourceCompositeKey: artworkSourceKey
             )
         }
     return ArtworkRequest(
         path: path,
-        sourceKey: headerData.sourceKey,
-        ratingKey: headerData.ratingKey,
+        sourceKey: artworkSourceKey,
+        ratingKey: artworkRatingKey,
         fallbackPath: nil,
         fallbackRatingKey: nil,
         identity: identity,
@@ -193,7 +204,11 @@ func mediaHeaderArtworkLoadIdentity(
     primary: ArtworkRequest?,
     fallback: ArtworkRequest?
 ) -> String? {
-    let keys = [primary, fallback].compactMap { $0?.stableBlurCacheKey }
+    mediaHeaderArtworkLoadIdentity(requests: [primary, fallback].compactMap { $0 })
+}
+
+func mediaHeaderArtworkLoadIdentity(requests: [ArtworkRequest]) -> String? {
+    let keys = requests.map(\.stableBlurCacheKey)
     return keys.isEmpty ? nil : keys.joined(separator: "|fallback|")
 }
 
@@ -436,10 +451,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private var headerArtworkContentIdentity: String? {
-        mediaHeaderArtworkLoadIdentity(
-            primary: primaryHeaderArtworkRequest,
-            fallback: playlistHeaderFallbackArtworkRequest()
-        )
+        mediaHeaderArtworkLoadIdentity(requests: headerArtworkRequests)
     }
 
     private var primaryHeaderArtworkRequest: ArtworkRequest? {
@@ -1328,10 +1340,12 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     }
 
     private var headerArtworkRequests: [ArtworkRequest] {
-        [
-            primaryHeaderArtworkRequest,
-            playlistHeaderFallbackArtworkRequest()
-        ].compactMap { $0 }
+        var seen = Set<String>()
+        let all =
+            [primaryHeaderArtworkRequest].compactMap { $0 }
+            + headerData.artworkFallbackRequests
+            + [playlistHeaderFallbackArtworkRequest()].compactMap { $0 }
+        return all.filter { seen.insert($0.stableBlurCacheKey).inserted }
     }
 
     private var currentHeaderBlurCacheKey: String? {

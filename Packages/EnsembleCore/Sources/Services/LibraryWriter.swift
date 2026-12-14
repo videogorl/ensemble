@@ -640,10 +640,40 @@ public actor LibraryWriter {
             try await cursors?.invalidateInventorySync(scopeKey: key, scopeType: .library)
         }
 
+        let reassignedAlbums = albums.compactMap { album -> (albumID: String, oldArtistID: String)? in
+            guard let oldArtistID = existingAlbums[album.ratingKey]?.artistRatingKey,
+                oldArtistID != album.artistRatingKey
+            else { return nil }
+            return (album.ratingKey, oldArtistID)
+        }
+
         try RefreshExecution.checkCancellation()
         try await libraryRepository.batchUpsertArtists(artists, sourceCompositeKey: key)
         try RefreshExecution.checkCancellation()
         try await libraryRepository.batchUpsertAlbums(albums, sourceCompositeKey: key)
+        if !reassignedAlbums.isEmpty {
+            await MainActor.run {
+                let store = HiddenMediaStore.shared
+                let snapshot = store.snapshot
+                for entry in reassignedAlbums {
+                    let oldArtist = HiddenMediaIdentity(
+                        kind: .artist,
+                        itemID: entry.oldArtistID,
+                        sourceCompositeKey: key
+                    )
+                    if snapshot.contains(oldArtist) {
+                        store.setHidden(
+                            true,
+                            identity: HiddenMediaIdentity(
+                                kind: .album,
+                                itemID: entry.albumID,
+                                sourceCompositeKey: key
+                            )
+                        )
+                    }
+                }
+            }
+        }
         try RefreshExecution.checkCancellation()
         try await libraryRepository.batchUpsertTracks(tracks, sourceCompositeKey: key)
         if let genres = batch.genres {

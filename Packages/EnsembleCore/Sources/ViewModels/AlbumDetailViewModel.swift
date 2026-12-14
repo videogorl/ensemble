@@ -51,7 +51,10 @@ public extension MediaDetailViewModelProtocol {
 @Observable
 public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
     public let displayAlbum: DisplayAlbum
+    public private(set) var visibleDisplayAlbum: DisplayAlbum
+    public private(set) var isCurrentAlbumHidden = false
     public private(set) var album: Album
+    public var artworkAlbum: Album { visibleDisplayAlbum.artworkAlbum }
     public private(set) var tracks: [Track] = []
     public private(set) var isLoading = false
     public private(set) var hasLoadedTracks = false
@@ -76,10 +79,18 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
 
     private let libraryRepository: LibraryRepositoryProtocol
     private let syncCoordinator: SyncCoordinator
-    private let hiddenMediaStore: HiddenMediaStore
+    private let visibleCatalogPool: VisibleCatalogPool
     private let settingsManager: SettingsManager
+    private let trackAvailabilityResolver: TrackAvailabilityResolver?
     private let includesHidden: Bool
+    private let exactSource: Bool
+    private var rawSourceTracks: [Track] = []
     private var sourceTracks: [Track] = []
+    private var unfilteredRelatedAlbums: [Album] = []
+    private var unfilteredSimilarAlbums: [Album] = []
+    private var detailLoadGeneration: UInt64 = 0
+    private var hasRequestedDetail = false
+    @ObservationIgnored private var detailRefreshTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var subscriptions: [StreamSubscription] = []
@@ -91,27 +102,39 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         libraryRepository: LibraryRepositoryProtocol,
         syncCoordinator: SyncCoordinator,
         initialTracks: [Track]? = nil,
+        accountManager: AccountManager? = nil,
+        visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil,
         includesHidden: Bool = false,
+        exactSource: Bool = false,
         libraryChanges: LibraryChanges? = nil
     ) {
         self.libraryChanges = libraryChanges
         let hiddenMediaStore = hiddenMediaStore ?? .shared
         self.displayAlbum = displayAlbum
+        self.visibleDisplayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
+        self.visibleCatalogPool = VisibleCatalogPool(
+            libraryRepository: libraryRepository,
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
         self.settingsManager = settingsManager ?? SettingsManager()
-        if let initialTracks {
-            let visible = includesHidden ? initialTracks : hiddenMediaStore.snapshot.visibleTracks(initialTracks)
-            self.sourceTracks = visible
-            self.tracks = MergingProjection.albumTracks(visible, preferences: self.settingsManager.mergingPreferences)
-            self.hasLoadedTracks = true
-        }
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.syncCoordinator = syncCoordinator
-        self.hiddenMediaStore = hiddenMediaStore
         self.includesHidden = includesHidden
+        self.exactSource = exactSource
         self.filterOptions = FilterPersistence.load(for: "AlbumDetail")
+        refreshVisibleDisplayAlbum()
+        if let initialTracks {
+            self.rawSourceTracks = initialTracks
+            self.hasLoadedTracks = true
+            reprojectTracks()
+        }
     }
 
     /// Starts reloading on download, metadata, hidden-media, and merging
@@ -122,13 +145,22 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         // Re-fetch tracks when download state changes so offline dimming is accurate
         observeDownloadChanges()
         observeMetadataChanges()
-        subscriptions.append(hiddenMediaStore.snapshots().dropFirst().observe(self) { model, _ in
-            Task { await model.loadTracks() }
-        })
-        subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, preferences in
-            let projected = MergingProjection.albumTracks(model.sourceTracks, preferences: preferences)
-            if model.tracks != projected { model.tracks = projected }
-        })
+        subscriptions += visibleCatalogPool.observeChanges(for: self) { model in
+            model.handleVisibilityOrPreferenceChange()
+        }
+        subscriptions.append(
+            settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) {
+                model, _ in
+                guard !model.exactSource else { return }
+                model.handleVisibilityOrPreferenceChange()
+            })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard !model.exactSource else { return }
+                    model.reprojectTracks()
+                })
+        }
     }
 
     public convenience init(
@@ -166,16 +198,98 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
             }
         }
 
-        let visible = includesHidden ? loadedTracks : hiddenMediaStore.snapshot.visibleTracks(loadedTracks)
-        sourceTracks = visible
-        let projected = MergingProjection.albumTracks(visible, preferences: settingsManager.mergingPreferences)
-        if tracks != projected { tracks = projected }
+        rawSourceTracks = loadedTracks
+        reprojectTracks()
         if loadedTracks.isEmpty, let lastError {
             self.error = lastError.localizedDescription
         }
 
         hasLoadedTracks = true
         isLoading = false
+    }
+
+    private func handleVisibilityOrPreferenceChange() {
+        let previousDisplay = visibleDisplayAlbum
+        let wasHidden = isCurrentAlbumHidden
+        reprojectTracks()
+        applyRelatedAlbumVisibility()
+
+        guard !exactSource else { return }
+        if isCurrentAlbumHidden {
+            detailLoadGeneration &+= 1
+            detailRefreshTask?.cancel()
+            detailRefreshTask = nil
+            albumDetail = nil
+            unfilteredRelatedAlbums = []
+            unfilteredSimilarAlbums = []
+            relatedAlbums = []
+            similarAlbums = []
+            return
+        }
+
+        if visibleDisplayAlbum != previousDisplay || wasHidden != isCurrentAlbumHidden {
+            detailLoadGeneration &+= 1
+            detailRefreshTask?.cancel()
+            albumDetail = nil
+            if hasRequestedDetail {
+                detailRefreshTask = Task { [weak self] in
+                    guard let self else { return }
+                    await self.loadAlbumDetail()
+                    await self.loadRelatedAlbums()
+                    await self.loadSimilarAlbums()
+                }
+            }
+        }
+    }
+
+    private func reprojectTracks() {
+        refreshVisibleDisplayAlbum()
+        if isCurrentAlbumHidden {
+            sourceTracks = []
+            if !tracks.isEmpty { tracks = [] }
+            return
+        }
+        let visible = visibleTracks(from: rawSourceTracks)
+        sourceTracks = visible
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
+        let projected =
+            exactSource
+            ? visible
+            : MergingProjection.albumTracks(
+                visible,
+                preferences: settingsManager.mergingPreferences,
+                canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
+            )
+        if tracks != projected { tracks = projected }
+    }
+
+    private func refreshVisibleDisplayAlbum() {
+        guard !exactSource else {
+            if isCurrentAlbumHidden { isCurrentAlbumHidden = false }
+            return
+        }
+        let visibleConstituents = visibleAlbums(from: displayAlbum.albums)
+        guard !visibleConstituents.isEmpty else {
+            if !isCurrentAlbumHidden { isCurrentAlbumHidden = true }
+            return
+        }
+        if isCurrentAlbumHidden { isCurrentAlbumHidden = false }
+        let ordered = settingsManager.mergingPreferences.ordered(
+            visibleConstituents,
+            sourceKey: \.sourceCompositeKey
+        )
+        let nextDisplay = DisplayAlbum(id: displayAlbum.id, albums: ordered)
+        if visibleDisplayAlbum != nextDisplay {
+            visibleDisplayAlbum = nextDisplay
+        }
+        if album != nextDisplay.primaryAlbum {
+            album = nextDisplay.primaryAlbum
+        }
+    }
+
+    private func visibleTracks(from tracks: [Track]) -> [Track] {
+        if exactSource { return tracks }
+        return visibleCatalogPool.filterTracks(tracks, includesHidden: includesHidden)
     }
 
     public func displayedTrackIdentity(for selectedTrackId: String?) -> String? {
@@ -206,64 +320,202 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
         )
     }
 
-    /// Loads rich album metadata (genres, styles, studio/label) from the API
     public func loadAlbumDetail() async {
-        guard let sourceKey = album.sourceCompositeKey else { return }
-        isLoadingDetail = true
-
-        do {
-            let detail = try await syncCoordinator.getAlbumDetail(albumId: album.id, sourceKey: sourceKey)
-            albumDetail = detail
-        } catch {
-            EnsembleLogger.debug("AlbumDetailViewModel.loadAlbumDetail error: \(error.localizedDescription)")
+        hasRequestedDetail = true
+        let generation = detailLoadGeneration
+        if isCurrentAlbumHidden {
+            albumDetail = nil
+            return
+        }
+        if exactSource {
+            guard let sourceKey = album.sourceCompositeKey else { return }
+            isLoadingDetail = true
+            defer { isLoadingDetail = false }
+            do {
+                let detail = try await syncCoordinator.getAlbumDetail(albumId: album.id, sourceKey: sourceKey)
+                guard !Task.isCancelled, generation == detailLoadGeneration else { return }
+                albumDetail = detail
+            } catch {
+                EnsembleLogger.debug("AlbumDetailViewModel.loadAlbumDetail error: \(error.localizedDescription)")
+            }
+            return
         }
 
-        isLoadingDetail = false
+        let candidates = visibleDisplayAlbum.albums
+        guard !candidates.isEmpty else { return }
+        isLoadingDetail = true
+        defer { isLoadingDetail = false }
+
+        var mergedStudio: String?
+        var mergedSummary: String?
+        var mergedGenres: [String] = []
+        var seenGenres = Set<String>()
+        var mergedStyles: [String] = []
+        var seenStyles = Set<String>()
+        var foundAnyDetail = false
+        var firstDetail: AlbumDetail?
+
+        for candidate in candidates {
+            guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+            guard let sourceKey = candidate.sourceCompositeKey else { continue }
+            do {
+                guard
+                    let detail = try await syncCoordinator.getAlbumDetail(
+                        albumId: candidate.id,
+                        sourceKey: sourceKey
+                    )
+                else {
+                    continue
+                }
+                guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+                if firstDetail == nil { firstDetail = detail }
+                foundAnyDetail = true
+                if mergedStudio == nil,
+                    let studio = detail.studio?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !studio.isEmpty
+                {
+                    mergedStudio = studio
+                }
+                if mergedSummary == nil,
+                    let summary = detail.summary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                    !summary.isEmpty
+                {
+                    mergedSummary = summary
+                }
+                for genre in detail.genres {
+                    let key = genre.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !key.isEmpty, seenGenres.insert(key).inserted {
+                        mergedGenres.append(genre)
+                    }
+                }
+                for style in detail.styles {
+                    let key = style.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !key.isEmpty, seenStyles.insert(key).inserted {
+                        mergedStyles.append(style)
+                    }
+                }
+                if mergedStudio != nil, mergedSummary != nil, !mergedGenres.isEmpty {
+                    break
+                }
+            } catch {
+                EnsembleLogger.debug(
+                    "AlbumDetailViewModel.loadAlbumDetail error for \(candidate.sourceScopedID): \(error.localizedDescription)"
+                )
+            }
+        }
+
+        guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+        guard foundAnyDetail else {
+            albumDetail = nil
+            return
+        }
+        albumDetail = AlbumDetail(
+            genres: mergedGenres,
+            styles: mergedStyles,
+            studio: mergedStudio,
+            summary: mergedSummary,
+            albumTitle: album.title.isEmpty ? (firstDetail?.albumTitle ?? "") : album.title,
+            artistName: album.artistName ?? firstDetail?.artistName
+        )
     }
 
     /// Loads albums by the same artist, excluding the current album.
     /// First tries CoreData, falls back to API if empty (same pattern as ArtistDetailViewModel.loadAlbums).
     public func loadRelatedAlbums() async {
-        guard let artistId = album.artistRatingKey,
-              let sourceKey = album.sourceCompositeKey,
-              MediaSourceIdentity.parse(sourceKey) != nil else {
-            if !relatedAlbums.isEmpty { relatedAlbums = [] }
+        hasRequestedDetail = true
+        let generation = detailLoadGeneration
+        if isCurrentAlbumHidden {
+            unfilteredRelatedAlbums = []
+            relatedAlbums = []
             return
         }
+        let candidates = exactSource ? [album] : visibleDisplayAlbum.albums
+        let excludedIDs = Set(displayAlbum.albums.map(\.sourceScopedID))
+        var collected: [Album] = []
+        var seenIDs = Set<String>()
 
-        do {
-            let cachedAlbums = try await libraryRepository.fetchAlbums(
-                forArtist: artistId,
-                sourceCompositeKey: sourceKey
-            )
-            if !cachedAlbums.isEmpty {
-                let nextAlbums = cachedAlbums
-                    .map { Album(from: $0) }
-                    .filter { $0.sourceScopedID != album.sourceScopedID }
-                if relatedAlbums != nextAlbums { relatedAlbums = nextAlbums }
-            } else {
-                // Fallback to API if not found locally
-                EnsembleLogger.debug("AlbumDetailViewModel: Related albums not found locally, fetching from API")
-                let apiAlbums = try await syncCoordinator.getArtistAlbums(artistId: artistId, sourceKey: sourceKey)
-                let nextAlbums = apiAlbums.filter { $0.id != album.id }
-                if relatedAlbums != nextAlbums { relatedAlbums = nextAlbums }
+        for candidate in candidates {
+            guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+            guard let artistId = candidate.artistRatingKey,
+                let sourceKey = candidate.sourceCompositeKey,
+                MediaSourceIdentity.parse(sourceKey) != nil
+            else { continue }
+
+            do {
+                let cachedAlbums = try await libraryRepository.fetchAlbums(
+                    forArtist: artistId,
+                    sourceCompositeKey: sourceKey
+                )
+                let fetched: [Album]
+                if !cachedAlbums.isEmpty {
+                    fetched = cachedAlbums.map { Album(from: $0) }
+                } else {
+                    EnsembleLogger.debug("AlbumDetailViewModel: Related albums not found locally, fetching from API")
+                    fetched = try await syncCoordinator.getArtistAlbums(artistId: artistId, sourceKey: sourceKey)
+                }
+                for item in fetched where !excludedIDs.contains(item.sourceScopedID) && item.id != candidate.id {
+                    if seenIDs.insert(item.sourceScopedID).inserted {
+                        collected.append(item)
+                    }
+                }
+            } catch {
+                EnsembleLogger.debug(
+                    "AlbumDetailViewModel.loadRelatedAlbums error for \(candidate.sourceScopedID): \(error.localizedDescription)"
+                )
             }
-        } catch {
-            EnsembleLogger.debug("AlbumDetailViewModel.loadRelatedAlbums error: \(error.localizedDescription)")
         }
+
+        guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+        unfilteredRelatedAlbums = collected
+        applyRelatedAlbumVisibility()
     }
 
-    /// Loads similar/related albums from Plex's recommendation engine
     public func loadSimilarAlbums() async {
-        guard let sourceKey = album.sourceCompositeKey else { return }
-
-        do {
-            let albums = try await syncCoordinator.getSimilarAlbums(albumId: album.id, sourceKey: sourceKey)
-            let nextAlbums = albums.filter { $0.id != album.id }
-            if similarAlbums != nextAlbums { similarAlbums = nextAlbums }
-        } catch {
-            EnsembleLogger.debug("AlbumDetailViewModel.loadSimilarAlbums error: \(error.localizedDescription)")
+        hasRequestedDetail = true
+        let generation = detailLoadGeneration
+        if isCurrentAlbumHidden {
+            unfilteredSimilarAlbums = []
+            similarAlbums = []
+            return
         }
+        let candidates = exactSource ? [album] : visibleDisplayAlbum.albums
+        let excludedIDs = Set(displayAlbum.albums.map(\.sourceScopedID))
+
+        for candidate in candidates {
+            guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+            guard let sourceKey = candidate.sourceCompositeKey else { continue }
+            do {
+                let albums = try await syncCoordinator.getSimilarAlbums(albumId: candidate.id, sourceKey: sourceKey)
+                    .filter { !excludedIDs.contains($0.sourceScopedID) && $0.id != candidate.id }
+                guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+                if !albums.isEmpty {
+                    unfilteredSimilarAlbums = albums
+                    applyRelatedAlbumVisibility()
+                    return
+                }
+            } catch {
+                EnsembleLogger.debug(
+                    "AlbumDetailViewModel.loadSimilarAlbums error for \(candidate.sourceScopedID): \(error.localizedDescription)"
+                )
+            }
+        }
+
+        guard !Task.isCancelled, generation == detailLoadGeneration, !isCurrentAlbumHidden else { return }
+        unfilteredSimilarAlbums = []
+        applyRelatedAlbumVisibility()
+    }
+
+    private func applyRelatedAlbumVisibility() {
+        let nextRelated = visibleAlbums(from: unfilteredRelatedAlbums)
+        if relatedAlbums != nextRelated { relatedAlbums = nextRelated }
+
+        let nextSimilar = visibleAlbums(from: unfilteredSimilarAlbums)
+        if similarAlbums != nextSimilar { similarAlbums = nextSimilar }
+    }
+
+    private func visibleAlbums(from albums: [Album]) -> [Album] {
+        if exactSource { return albums }
+        return visibleCatalogPool.filterAlbums(albums, includesHidden: includesHidden)
     }
 
     // MARK: - Download Change Observation

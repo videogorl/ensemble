@@ -679,7 +679,12 @@ public struct PlaylistsView: View {
             titleContent: { $0.title },
             subtitleContent: { PlaylistActionService.songCount($0.trackCount) },
             resolvePlayback: { dp in
-                (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? ([], PlaylistQueueOrigins())
+                let (tracks, origins) =
+                    (try? await dp.resolvedTracksWithOrigins(using: deps.playlistRepository)) ?? (
+                        [], PlaylistQueueOrigins()
+                    )
+                let visible = deps.visibleCatalogPool.filterPlaylistTracks(tracks)
+                return (visible, origins)
             },
             selectedItem: selectedPlaylistBinding
         )

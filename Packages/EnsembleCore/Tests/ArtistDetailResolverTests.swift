@@ -31,7 +31,7 @@ final class ArtistDetailResolverTests: XCTestCase {
                 libraryRepository: EmptyLibraryRepository(),
                 remoteArtist: { _, _, _ in XCTFail("Cached routes should not need remote lookup"); return nil },
                 visibleArtists: visible,
-                mergingPreferences: { EnsembleMergingPreferences(mergeArtists: mergeArtists) }
+                mergingPreferences: { EnsembleMergingPreferences(isEnabled: mergeArtists, mergeArtists: mergeArtists) }
             )
             for request in requests {
                 let result = try await resolver.resolve(
@@ -39,8 +39,10 @@ final class ArtistDetailResolverTests: XCTestCase {
                     cachedDisplayArtists: [.single(requested)]
                 )
                 let resolved = try XCTUnwrap(result, "\(request), merging: \(mergeArtists)")
-                XCTAssertEqual(Set(resolved.artists.map(\.sourceScopedID)),
-                               Set((mergeArtists ? [first, requested] : [requested]).map(\.sourceScopedID)))
+                XCTAssertEqual(
+                    Set(resolved.artists.map(\.sourceScopedID)),
+                    Set([first, requested].map(\.sourceScopedID))
+                )
             }
         }
     }

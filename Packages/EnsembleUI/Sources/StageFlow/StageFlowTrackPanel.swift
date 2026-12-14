@@ -15,13 +15,19 @@ struct StageFlowTrackLoader {
     let libraryRepository: LibraryRepositoryProtocol
     let playlistRepository: PlaylistRepositoryProtocol
     let mergingPreferences: EnsembleMergingPreferences
+    var visibleCatalogPool: VisibleCatalogPool? = nil
+    var canPlay: (@Sendable (Track) -> Bool)? = nil
 
     /// The tracks, and for a playlist the entries behind them, so playing from the panel can offer to remove one.
-    func loadPlayback(for contentType: StageFlowContentType) async throws -> (tracks: [Track], origins: PlaylistQueueOrigins) {
+    @MainActor
+    func loadPlayback(for contentType: StageFlowContentType) async throws -> (
+        tracks: [Track], sourceTracks: [Track], origins: PlaylistQueueOrigins
+    ) {
         switch contentType {
         case .album(let id, let sourceCompositeKey):
             guard let sourceCompositeKey,
-                  MediaSourceIdentity.parse(sourceCompositeKey) != nil else { return ([], PlaylistQueueOrigins()) }
+                MediaSourceIdentity.parse(sourceCompositeKey) != nil
+            else { return ([], [], PlaylistQueueOrigins()) }
             let tracks = try await libraryRepository.fetchTracks(
                 forAlbum: id,
                 sourceCompositeKey: sourceCompositeKey
@@ -38,32 +44,46 @@ struct StageFlowTrackLoader {
                     }
                     return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
                 }
-            return (sorted, PlaylistQueueOrigins())
+            let visible = visibleCatalogPool?.filterTracks(sorted) ?? sorted
+            return (visible, visible, PlaylistQueueOrigins())
 
         case .albumGroup(let albums):
-            guard let first = albums.first else { return ([], PlaylistQueueOrigins()) }
-            let tracks = try await DisplayAlbum(id: first.sourceScopedID, albums: albums).resolvedTracks(
-                using: libraryRepository,
-                preferences: mergingPreferences
-            )
-            return (tracks, PlaylistQueueOrigins())
+            guard let first = albums.first else { return ([], [], PlaylistQueueOrigins()) }
+            let candidateAlbums = visibleCatalogPool?.filterAlbums(albums) ?? albums
+            var rawTracks: [Track] = []
+            var lastError: Error?
+            for album in candidateAlbums {
+                do {
+                    rawTracks.append(contentsOf: try await album.resolvedTracks(using: libraryRepository))
+                } catch {
+                    lastError = error
+                }
+            }
+            if rawTracks.isEmpty, let lastError { throw lastError }
+            let visible = visibleCatalogPool?.filterTracks(rawTracks) ?? rawTracks
+            let projected = MergingProjection.albumTracks(visible, preferences: mergingPreferences, canPlay: canPlay)
+            return (projected, visible, PlaylistQueueOrigins())
 
         case .playlist(let id, let sourceCompositeKey):
             guard let playlist = try await playlistRepository.fetchPlaylist(
                 ratingKey: id,
                 sourceCompositeKey: sourceCompositeKey
             ) else {
-                return ([], PlaylistQueueOrigins())
+                return ([], [], PlaylistQueueOrigins())
             }
 
-            return DisplayPlaylist.resolvedTracksWithOrigins(from: [playlist], title: playlist.title)
+            let resolved = DisplayPlaylist.resolvedTracksWithOrigins(from: [playlist], title: playlist.title)
+            let visible = visibleCatalogPool?.filterPlaylistTracks(resolved.tracks) ?? resolved.tracks
+            return (visible, visible, resolved.origins)
 
         case .mergedPlaylist(let playlists):
-            return try await DisplayPlaylist.resolvedTracksWithOrigins(
+            let resolved = try await DisplayPlaylist.resolvedTracksWithOrigins(
                 for: playlists,
                 title: playlists.first?.title ?? "",
                 using: playlistRepository
             )
+            let visible = visibleCatalogPool?.filterPlaylistTracks(resolved.tracks) ?? resolved.tracks
+            return (visible, visible, resolved.origins)
         }
     }
 }
@@ -75,7 +95,13 @@ struct StageFlowTrackPanel: View {
 
     @Environment(DependencyContainer.self) private var deps
 
+    private struct LoadIdentity: Equatable {
+        let contentType: StageFlowContentType
+        let availabilityGeneration: UInt64
+    }
+
     @State private var tracks: [Track] = []
+    @State private var sourceTracks: [Track] = []
     @State private var playlistOrigins = PlaylistQueueOrigins()
     @State private var isLoading = true
     @State private var error: Error?
@@ -122,7 +148,7 @@ struct StageFlowTrackPanel: View {
             currentTrackId: $currentTrackId,
             recentPlaylistTitle: $recentPlaylistTitle
         )
-        .task(id: contentType) {
+        .task(id: loadIdentity) {
             await loadTracks()
         }
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
@@ -146,19 +172,37 @@ struct StageFlowTrackPanel: View {
         )
     }
 
+    private var loadIdentity: LoadIdentity {
+        let generation: UInt64
+        if case .albumGroup = contentType {
+            generation = availabilityGeneration
+        } else {
+            generation = 0
+        }
+        return LoadIdentity(contentType: contentType, availabilityGeneration: generation)
+    }
+
     private func loadTracks() async {
         isLoading = true
         error = nil
 
         do {
+            let playability = deps.trackAvailabilityResolver.makePlayabilitySnapshot()
             let loader = StageFlowTrackLoader(
                 libraryRepository: deps.libraryRepository,
                 playlistRepository: deps.playlistRepository,
-                mergingPreferences: deps.settingsManager.mergingPreferences
+                mergingPreferences: deps.settingsManager.mergingPreferences,
+                visibleCatalogPool: deps.visibleCatalogPool,
+                canPlay: playability.canPlay
             )
-            (tracks, playlistOrigins) = try await loader.loadPlayback(for: contentType)
+            let result = try await loader.loadPlayback(for: contentType)
+            guard !Task.isCancelled else { return }
+            tracks = result.tracks
+            sourceTracks = result.sourceTracks
+            playlistOrigins = result.origins
             isLoading = false
         } catch {
+            guard !Task.isCancelled else { return }
             self.error = error
             isLoading = false
         }
@@ -175,7 +219,15 @@ struct StageFlowTrackPanel: View {
             includeAlbumNavigation: false,
             includeArtistNavigation: false,
             recentPlaylistTitle: recentPlaylistTitle,
-            playlistOrigins: playlistOrigins
+            playlistOrigins: playlistOrigins,
+            mutationCandidates: { track in
+                guard case .albumGroup = contentType else { return [track] }
+                return MergingProjection.mutationCandidates(
+                    for: track,
+                    in: sourceTracks,
+                    preferences: deps.settingsManager.mergingPreferences
+                )
+            }
         ) { tracks in
             presentPlaylistPicker(with: tracks)
         } onGetInfo: { track in

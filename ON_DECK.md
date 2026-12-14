@@ -5,6 +5,12 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: tvOS build hits Swift type-checker timeout in `PlaylistArtwork.swift` (2026-12-14)
+
+- Evidence: `python3 scripts/build_serial.py -workspace Ensemble.xcworkspace -scheme EnsembleTV -destination 'generic/platform=tvOS Simulator' build` failed with `the compiler is unable to type-check this expression in reasonable time` at `Packages/EnsembleUI/Sources/Artwork/PlaylistArtwork.swift:194` (`Image(platformImage: tiles[row * columns + column])`).
+- Impact: `EnsembleTV` fails to compile for tvOS Simulator until the mosaic `ImageRenderer` expression is split into smaller sub-expressions.
+- Next step: extract the tile index/view expression in `PlaylistArtwork.swift:189-203` into a helper and re-run the `EnsembleTV` tvOS Simulator build.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
@@ -1325,14 +1331,6 @@ Evidence: ListeningSyncService.swift:135-155 stores device identity in restorabl
 - Also seen in the same database: three `CDTrack.artistName` values with a stray trailing character
   ("Panic! at the Disco愀", "…琀", "…t"), one track each. Next step: read those tracks' tags on their server to
   tell a server tagging fault from a decoding fault in the Plex mapper.
-
-## Confirmed: a merged artist's name is capitalized differently on the Artists grid than on its page (2026-12-02)
-
-- Evidence: on the iPhone 16 Pro (build 8ada82c8) one artist merged across 3 sources reads "Panic! at the Disco"
-  on the Artists grid and "Panic! At The Disco" on its artist page and in Search. The device database has three
-  `CDArtist` rows, one per source: "Panic! At The Disco", "Panic! At the Disco" and "Panic! at the Disco".
-  Impact: cosmetic; the same artist has two spellings depending on the screen. Next step: find where each screen
-  picks the display name for a merged artist and make them share one rule (for example the primary source's name).
 
 ## Suspected: a play is written to the listening log only when the track changes (2026-12-03)
 

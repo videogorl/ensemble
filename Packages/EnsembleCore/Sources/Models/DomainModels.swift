@@ -698,8 +698,11 @@ public struct DisplayGenre: Identifiable, Equatable, Sendable {
     }
 
     /// Groups visible genres by normalized display title while preserving backing source items.
-    public static func group(_ genres: [Genre]) -> [DisplayGenre] {
-        var groups: [(normalizedTitle: String, title: String, genres: [Genre])] = []
+    public static func group(
+        _ genres: [Genre],
+        preferences: EnsembleMergingPreferences = .default
+    ) -> [DisplayGenre] {
+        var groups: [(normalizedTitle: String, genres: [Genre])] = []
         var indexByTitle: [String: Int] = [:]
 
         for genre in genres {
@@ -708,18 +711,19 @@ public struct DisplayGenre: Identifiable, Equatable, Sendable {
                 groups[index].genres.append(genre)
             } else {
                 indexByTitle[normalizedTitle] = groups.count
-                groups.append((normalizedTitle: normalizedTitle, title: genre.title, genres: [genre]))
+                groups.append((normalizedTitle: normalizedTitle, genres: [genre]))
             }
         }
 
         return groups.map { group in
-            if group.genres.count == 1 {
-                return .single(group.genres[0])
+            let ordered = preferences.ordered(group.genres, sourceKey: \.sourceCompositeKey)
+            if ordered.count == 1 {
+                return .single(ordered[0])
             }
             return .merged(
-                title: group.title,
+                title: ordered[0].title,
                 normalizedTitle: group.normalizedTitle,
-                genres: group.genres
+                genres: ordered
             )
         }
     }

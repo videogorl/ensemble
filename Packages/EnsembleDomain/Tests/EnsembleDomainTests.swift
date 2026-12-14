@@ -244,6 +244,30 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(EnsembleMergingPreferences.default.ordered(sources, sourceKey: { $0 }), sources)
     }
 
+    func testUnrankedNewLibraryOnRankedServerDefaultsToEndOfPreferredLibraries() {
+        let preferences = EnsembleMergingPreferences(
+            preferredSourceKeys: ["plex:a:s:3", "appleMusic:device:system:library"]
+        )
+        let enabledSources = [
+            "plex:a:s:1",
+            "plex:a:s:3",
+            "appleMusic:device:system:library",
+            "plex:a:other:2",
+        ]
+
+        XCTAssertEqual(
+            preferences.ordered(enabledSources, sourceKey: { $0 }),
+            [
+                "plex:a:s:3",
+                "appleMusic:device:system:library",
+                "plex:a:s:1",
+                "plex:a:other:2",
+            ]
+        )
+        XCTAssertEqual(preferences.rank(for: "plex:a:s"), 0)
+        XCTAssertEqual(preferences.rank(for: "plex:a:s:1"), Int.max)
+    }
+
     func testMergeNormalizationPreservesFoldedUTF8() {
         let inputs = [
             "", " \t\r\n\u{B}\u{C}", "  A\tB\nC\r\nD\u{B}E\u{C}F  ", "I + i", "VOL. 2 (LIVE)",

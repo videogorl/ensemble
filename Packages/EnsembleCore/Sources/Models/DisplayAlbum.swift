@@ -9,10 +9,18 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
 
     public var isMerged: Bool { albums.count > 1 }
     public var primaryAlbum: Album { albums[0] }
+    public var artworkAlbum: Album {
+        artworkCandidates[0]
+    }
+    public var artworkCandidates: [Album] {
+        let withThumb = albums.filter { $0.thumbPath?.isEmpty == false }
+        return withThumb.isEmpty ? [primaryAlbum] : withThumb
+    }
+    public var thumbPath: String? { artworkAlbum.thumbPath }
     public var title: String { primaryAlbum.title }
     public var artistName: String? { primaryAlbum.artistName }
     public var albumArtist: String? { primaryAlbum.albumArtist }
-    public var year: Int? { primaryAlbum.year }
+    public var year: Int? { primaryAlbum.year ?? albums.compactMap(\.year).first }
     public var dateAdded: Date? { albums.compactMap(\.dateAdded).max() }
     public var dateModified: Date? { albums.compactMap(\.dateModified).max() }
     public var sourceKeys: [String] { albums.compactMap(\.sourceCompositeKey) }
@@ -28,11 +36,16 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
     public func resolvedTracks(
         using repository: LibraryRepositoryProtocol,
         preferences: EnsembleMergingPreferences,
-        syncCoordinator: SyncCoordinator? = nil
+        syncCoordinator: SyncCoordinator? = nil,
+        visibleCatalogPool: VisibleCatalogPool? = nil,
+        includesHidden: Bool = false,
+        canPlay: ((Track) -> Bool)? = nil
     ) async throws -> [Track] {
+        let candidateAlbums =
+            visibleCatalogPool?.filterAlbums(albums, includesHidden: includesHidden) ?? albums
         var tracks: [Track] = []
         var lastError: Error?
-        for album in albums {
+        for album in candidateAlbums {
             do {
                 tracks.append(contentsOf: try await album.resolvedTracks(using: repository, syncCoordinator: syncCoordinator))
             } catch {
@@ -40,7 +53,9 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
             }
         }
         if tracks.isEmpty, let lastError { throw lastError }
-        return MergingProjection.albumTracks(tracks, preferences: preferences)
+        let visibleTracks =
+            visibleCatalogPool?.filterTracks(tracks, includesHidden: includesHidden) ?? tracks
+        return MergingProjection.albumTracks(visibleTracks, preferences: preferences, canPlay: canPlay)
     }
 
     public static func single(_ album: Album) -> DisplayAlbum {
@@ -75,6 +90,40 @@ public struct DisplayAlbum: Identifiable, Hashable, Sendable {
             )!
             return DisplayAlbum(id: "merged:\(identity)", albums: albums)
         }
+    }
+
+    public static func displayedGroup(
+        for album: Album,
+        among albums: [Album],
+        hiddenSourceCompositeKeys: Set<String>,
+        sourceConfiguration: SourceConfigurationSnapshot?,
+        hiddenMedia: HiddenMediaSnapshot,
+        preferences: EnsembleMergingPreferences
+    ) -> DisplayAlbum? {
+        guard
+            !LibraryVisibilityFiltering.visibleAlbums(
+                [album],
+                hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+                sourceConfiguration: sourceConfiguration,
+                hiddenMedia: hiddenMedia
+            ).isEmpty
+        else {
+            return nil
+        }
+
+        guard preferences.isEnabled, preferences.mergeAlbums else {
+            return .single(album)
+        }
+
+        let visibleAlbums = LibraryVisibilityFiltering.visibleAlbums(
+            albums,
+            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
+            sourceConfiguration: sourceConfiguration,
+            hiddenMedia: hiddenMedia
+        )
+        return group(visibleAlbums, preferences: preferences)
+            .first { $0.albums.contains { $0.sourceScopedID == album.sourceScopedID } }
+            ?? .single(album)
     }
 }
 

@@ -108,7 +108,7 @@ struct TVAlbumCard: View {
         NavigationLink(value: TVDestination.albumDetail(album)) {
             TVPosterLabel(
                 artwork: ArtworkView(
-                    album: album.primaryAlbum, size: .medium,
+                    displayAlbum: album, size: .medium,
                     cornerRadius: TVMetrics.posterCornerRadius(width: width), isResponsive: true
                 ),
                 title: album.title, subtitle: album.artistName, width: width
@@ -149,7 +149,7 @@ struct TVPlaylistCard: View {
         NavigationLink(value: TVDestination.playlist(for: playlist)) {
             TVPosterLabel(
                 artwork: PlaylistArtwork(
-                    playlist: playlist.primaryPlaylist, size: .medium,
+                    displayPlaylist: playlist, size: .medium,
                     cornerRadius: TVMetrics.posterCornerRadius(width: width), isResponsive: true
                 ),
                 title: playlist.title, subtitle: PlaylistActionService.songCount(playlist.trackCount), width: width

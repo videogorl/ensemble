@@ -52,6 +52,7 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     private var filterTask: Task<Void, Never>?
 
     @ObservationIgnored private let libraryChanges: LibraryChanges?
+    @ObservationIgnored private let trackAvailabilityResolver: TrackAvailabilityResolver?
 
     public init(
         libraryRepository: LibraryRepositoryProtocol,
@@ -59,9 +60,11 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         visibilityStore: LibraryVisibilityStore? = nil,
         hiddenMediaStore: HiddenMediaStore? = nil,
         settingsManager: SettingsManager? = nil,
-        libraryChanges: LibraryChanges? = nil
+        libraryChanges: LibraryChanges? = nil,
+        trackAvailabilityResolver: TrackAvailabilityResolver? = nil
     ) {
         self.libraryChanges = libraryChanges
+        self.trackAvailabilityResolver = trackAvailabilityResolver
         self.libraryRepository = libraryRepository
         self.accountManager = accountManager
         self.visibilityStore = visibilityStore ?? .shared
@@ -89,6 +92,15 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         subscriptions.append(settingsManager.snapshots().map(\.mergingPreferences).removeDuplicates().dropFirst().observe(self) { model, _ in
             model.scheduleFilteredTracks()
         })
+        if let trackAvailabilityResolver {
+            subscriptions.append(
+                trackAvailabilityResolver.availabilityGenerations().dropFirst().observe(self) { model, _ in
+                    guard model.settingsManager.mergingPreferences.isEnabled,
+                        model.settingsManager.mergingPreferences.mergeTracks
+                    else { return }
+                    model.scheduleFilteredTracks()
+                })
+        }
         let revisionAtStart = loadRevision
         Task {
             guard loadRevision == revisionAtStart else { return }
@@ -107,13 +119,15 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
         let sortOption = favoritesSortOption
         let filterOptions = filterOptions
         let preferences = settingsManager.mergingPreferences
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         filterTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let filtered = await Task.detached(priority: .userInitiated) {
                 MergingProjection.tracks(
                     FavoritesViewModel.filterAndSort(tracks, sortOption: sortOption, filterOptions: filterOptions),
-                    preferences: preferences
+                    preferences: preferences,
+                    canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
                 )
             }.value
             guard !Task.isCancelled, let self else { return }
@@ -250,19 +264,12 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     }
 
     private func applyVisibilityToPublishedTracks() {
-        let sourceConfiguration = accountManager.sourceConfigurationSnapshot
-        let hiddenSourceCompositeKeys = visibilityStore.effectiveHiddenSourceCompositeKeys(
-            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        let snapshot = LibraryVisibilitySnapshot.capture(
+            accountManager: accountManager,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
         )
-        let cachedSourceFilter = sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
-            ? sourceConfiguration
-            : nil
-        let visibleTracks = LibraryVisibilityFiltering.visibleItems(
-            allTracks,
-            hiddenSourceCompositeKeys: hiddenSourceCompositeKeys,
-            sourceConfiguration: cachedSourceFilter,
-            hiddenMedia: hiddenMediaStore.snapshot
-        )
+        let visibleTracks = LibraryVisibilityFiltering.visibleItems(allTracks, snapshot: snapshot)
         if tracks != visibleTracks {
             tracks = visibleTracks
         }
@@ -271,9 +278,11 @@ public final class FavoritesViewModel: MediaDetailViewModelProtocol {
     }
 
     private func applyFilteredTracks(_ nextTracks: [Track]) {
+        let playability = trackAvailabilityResolver?.makePlayabilitySnapshot()
         let filtered = MergingProjection.tracks(
             Self.filterAndSort(nextTracks, sortOption: favoritesSortOption, filterOptions: filterOptions),
-            preferences: settingsManager.mergingPreferences
+            preferences: settingsManager.mergingPreferences,
+            canPlay: playability.map { snapshot in { snapshot.canPlay($0) } }
         )
         if filteredTracks != filtered {
             filteredTracks = filtered

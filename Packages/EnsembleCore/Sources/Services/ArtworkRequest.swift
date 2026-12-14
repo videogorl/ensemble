@@ -201,6 +201,57 @@ public struct ArtworkRequest: Sendable {
         )
     }
 
+    public static func artist(
+        _ artist: Artist,
+        tier: Tier,
+        priority: ArtworkImagePriority,
+        hiddenMedia: HiddenMediaSnapshot = .empty,
+        allowsHiddenAlbumFallback: Bool = false
+    ) -> ArtworkRequest {
+        let base = ArtworkRequest(
+            path: artist.thumbPath,
+            sourceKey: artist.sourceCompositeKey,
+            ratingKey: artist.id,
+            fallbackPath: artist.fallbackThumbPath,
+            fallbackRatingKey: artist.fallbackRatingKey,
+            identity: Identity(artist: artist),
+            fallbackIdentity: Identity(
+                ratingKey: artist.fallbackRatingKey,
+                kind: .album,
+                sourcePath: artist.fallbackThumbPath,
+                sourceCompositeKey: artist.sourceCompositeKey
+            ),
+            tier: tier,
+            priority: priority
+        )
+        return allowsHiddenAlbumFallback ? base : base.strippingHiddenAlbumFallback(in: hiddenMedia)
+    }
+
+    public func strippingHiddenAlbumFallback(in hiddenMedia: HiddenMediaSnapshot) -> ArtworkRequest {
+        guard fallbackIdentity?.kind == .album,
+            let fallbackRatingKey,
+            !fallbackRatingKey.isEmpty,
+            hiddenMedia.isAlbumHidden(
+                ratingKey: fallbackRatingKey,
+                sourceCompositeKey: fallbackSourceKey ?? fallbackIdentity?.sourceCompositeKey ?? sourceKey
+            )
+        else {
+            return self
+        }
+        return ArtworkRequest(
+            path: path,
+            sourceKey: sourceKey,
+            ratingKey: ratingKey,
+            fallbackPath: nil,
+            fallbackRatingKey: nil,
+            fallbackSourceKey: nil,
+            identity: identity,
+            fallbackIdentity: nil,
+            tier: tier,
+            priority: priority
+        )
+    }
+
     var effectiveIdentity: Identity? {
         if let path, !path.isEmpty {
             return identity

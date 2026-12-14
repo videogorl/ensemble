@@ -241,7 +241,7 @@ struct NavigationDestinationFactory {
     }
 }
 
-private extension View {
+extension View {
     func hiddenPlaybackScope(_ nowPlayingVM: NowPlayingViewModel, isEnabled: Bool = true) -> some View {
         onAppear {
             if isEnabled { nowPlayingVM.beginHiddenPlaybackScope() }

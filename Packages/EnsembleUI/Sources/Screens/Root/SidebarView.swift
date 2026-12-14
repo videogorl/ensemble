@@ -1195,11 +1195,10 @@ public struct SidebarView: View {
 
         case .mergedAlbum(let displayAlbum, let pinnedItems):
             let pinnedItem = pinnedItems[0]
-            let album = displayAlbum.primaryAlbum
             Label {
                 Text(displayAlbum.title)
             } icon: {
-                ArtworkView(album: album, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
+                ArtworkView(displayAlbum: displayAlbum, size: .tiny, cornerRadius: cornerRadius, isResponsive: true)
                     .frame(width: artworkDimension, height: artworkDimension)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
@@ -1241,7 +1240,7 @@ public struct SidebarView: View {
                 Text(displayPlaylist.title)
             } icon: {
                 ArtworkView(
-                    playlist: displayPlaylist.primaryPlaylist,
+                    displayPlaylist: displayPlaylist,
                     size: .tiny,
                     cornerRadius: ArtworkCornerRadius.square(for: artworkDimension),
                     isResponsive: true

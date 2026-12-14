@@ -2505,6 +2505,106 @@ final class PlaylistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.error, "Could not determine which server playlist owns this track.")
     }
 
+    func testMergedPlaylistDetailFiltersHiddenMediaAndHiddenLibrariesWhileKeepingRowIDs() async throws {
+        let suite = "MergedPlaylistVisibility.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let visibilityStore = LibraryVisibilityStore(userDefaults: defaults)
+        let hiddenMediaStore = HiddenMediaStore(defaults: defaults)
+        let hiddenLibrary = "plex:account-1:server-1:lib-hidden"
+        let visibleLibrary = "plex:account-1:server-1:lib-visible"
+        let secondLibrary = "plex:account-2:server-2:lib-2"
+        visibilityStore.setHiddenSourceCompositeKeys([hiddenLibrary])
+
+        let title = "Road-\(UUID().uuidString)"
+        let firstPlaylist = makePlaylist(id: "pl-a", title: title, sourceCompositeKey: "plex:account-1:server-1")
+        let secondPlaylist = makePlaylist(id: "pl-b", title: title, sourceCompositeKey: "plex:account-2:server-2")
+
+        let context = CoreDataStack.inMemory().viewContext
+        let repo = MockPlaylistRepository()
+        repo.playlists[
+            repo.playlistKey(ratingKey: firstPlaylist.id, sourceCompositeKey: firstPlaylist.sourceCompositeKey)] =
+            makeCachedPlaylist(
+                firstPlaylist,
+                tracks: [
+                    makeTrack(id: "t-vis", sourceCompositeKey: visibleLibrary),
+                    makeTrack(id: "t-hidden-media", sourceCompositeKey: visibleLibrary),
+                    makeTrack(id: "t-hidden-lib", sourceCompositeKey: hiddenLibrary),
+                ],
+                includesPlaylistItemIDs: true,
+                context: context
+            )
+        repo.playlists[
+            repo.playlistKey(ratingKey: secondPlaylist.id, sourceCompositeKey: secondPlaylist.sourceCompositeKey)] =
+            makeCachedPlaylist(
+                secondPlaylist,
+                tracks: [
+                    makeTrack(id: "t-s2", sourceCompositeKey: secondLibrary)
+                ],
+                includesPlaylistItemIDs: true,
+                context: context
+            )
+
+        hiddenMediaStore.setHidden(
+            true,
+            identity: HiddenMediaIdentity(kind: .track, itemID: "t-hidden-media", sourceCompositeKey: visibleLibrary))
+
+        let syncCoordinator = makeSyncCoordinator()
+        let viewModel = MergedPlaylistDetailViewModel(
+            displayPlaylist: .merged(title: title, isSmart: false, playlists: [firstPlaylist, secondPlaylist]),
+            playlistRepository: repo,
+            syncCoordinator: syncCoordinator,
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator),
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
+        viewModel.start()
+        await viewModel.loadTracks()
+
+        XCTAssertEqual(viewModel.tracks.map(\.id), ["t-vis", "t-s2", "t-hidden-media", "t-hidden-lib"])
+        XCTAssertEqual(viewModel.filteredTracks.map(\.id), ["t-vis", "t-s2"])
+        XCTAssertEqual(viewModel.filteredRowIDs?.count, 2)
+    }
+
+    func testPlaylistDetailFiltersHiddenLibraryTracksWhileKeepingUnsyncedPlaceholders() {
+        let suite = "PlaylistDetailVisibility.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let visibilityStore = LibraryVisibilityStore(userDefaults: defaults)
+        let hiddenMediaStore = HiddenMediaStore(defaults: defaults)
+        let hiddenLibrary = "plex:account-1:server-1:lib-hidden"
+        let visibleLibrary = "plex:account-1:server-1:lib-visible"
+        visibilityStore.setHiddenSourceCompositeKeys([hiddenLibrary])
+
+        let visibleTrack = Track(id: "t-vis", key: "/t/vis", title: "Visible", sourceCompositeKey: visibleLibrary)
+        let hiddenLibTrack = Track(id: "t-hl", key: "/t/hl", title: "Hidden Lib", sourceCompositeKey: hiddenLibrary)
+        let unsyncedPlaceholder = Track(
+            id: "t-unsynced", key: "/t/u", title: "Unsynced",
+            sourceCompositeKey: "plex:account-1:server-1:lib-unsynced",
+            unavailableReason: "Library not synced"
+        )
+        let items = [
+            PlaylistItem(id: "i1", playlistItemID: "i1", track: visibleTrack),
+            PlaylistItem(id: "i2", playlistItemID: "i2", track: hiddenLibTrack),
+            PlaylistItem(id: "i3", playlistItemID: "i3", track: unsyncedPlaceholder),
+        ]
+
+        let syncCoordinator = makeSyncCoordinator()
+        let viewModel = PlaylistDetailViewModel(
+            playlist: makePlaylist(id: "pl-1", title: "Mix", sourceCompositeKey: "plex:account-1:server-1"),
+            playlistRepository: MockPlaylistRepository(),
+            syncCoordinator: syncCoordinator,
+            mutationCoordinator: makeMutationCoordinator(syncCoordinator: syncCoordinator),
+            initialItems: items,
+            visibilityStore: visibilityStore,
+            hiddenMediaStore: hiddenMediaStore
+        )
+
+        XCTAssertEqual(viewModel.filteredTracks.map(\.id), ["t-vis", "t-unsynced"])
+    }
+
     func testOptimisticPlaylistAddImmediatelyRemembersItsTarget() async throws {
         let syncCoordinator = makeSyncCoordinator()
         let networkMonitor = NetworkMonitor(defaults: .isolated())

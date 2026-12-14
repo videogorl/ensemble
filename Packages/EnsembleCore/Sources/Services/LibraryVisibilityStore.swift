@@ -113,6 +113,11 @@ public final class LibraryVisibilityStore {
         focusFilter?.isEnabled == true
     }
 
+    public var activeFocusVisibleSourceCompositeKeys: Set<String>? {
+        guard let focusFilter, focusFilter.isEnabled else { return nil }
+        return focusFilter.visibleSourceCompositeKeys
+    }
+
     /// Returns the hidden sources after applying the active Focus allowlist over the manual setting.
     public func effectiveHiddenSourceCompositeKeys(
         enabledSourceCompositeKeys: Set<String>

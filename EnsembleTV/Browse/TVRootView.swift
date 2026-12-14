@@ -33,12 +33,15 @@ final class TVShell {
 
     /// The songs behind an album card, resolved when playback is asked for, without the ones the user hid.
     func tracks(of album: DisplayAlbum) async -> [Track] {
-        let tracks = try? await album.resolvedTracks(
+        let playability = dependencies.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return
+            (try? await album.resolvedTracks(
             using: dependencies.libraryRepository,
             preferences: dependencies.settingsManager.mergingPreferences,
-            syncCoordinator: dependencies.syncCoordinator
-        )
-        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks ?? [])
+                syncCoordinator: dependencies.syncCoordinator,
+                visibleCatalogPool: dependencies.visibleCatalogPool,
+                canPlay: playability.canPlay
+            )) ?? []
     }
 
     /// Every song in a playlist, including those from libraries that are not synced, which are unavailable.
@@ -60,7 +63,20 @@ final class TVShell {
                 tracks += catalog
             }
         }
-        return dependencies.hiddenMediaStore.snapshot.visibleTracks(tracks)
+        let sourceConfiguration = dependencies.accountManager.sourceConfigurationSnapshot
+        let activeSourceFilter =
+            sourceConfiguration.hasAnySources || !sourceConfiguration.isAuthoritative
+            ? sourceConfiguration
+            : nil
+        let hiddenSourceKeys = dependencies.libraryVisibilityStore.effectiveHiddenSourceCompositeKeys(
+            enabledSourceCompositeKeys: sourceConfiguration.enabledSourceKeys
+        )
+        return LibraryVisibilityFiltering.visiblePlaylistTracks(
+            tracks,
+            hiddenSourceCompositeKeys: hiddenSourceKeys,
+            sourceConfiguration: activeSourceFilter,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot
+        )
     }
 
     /// Songs this TV can queue: not from a disconnected source, and not ones tvOS cannot play.
@@ -151,7 +167,8 @@ final class TVScreenModels {
             hiddenMediaStore: dependencies.hiddenMediaStore,
             toastCenter: dependencies.toastCenter,
             appReadinessCoordinator: dependencies.appReadinessCoordinator,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            trackAvailabilityResolver: dependencies.trackAvailabilityResolver
         )
         home = HomeViewModel(
             accountManager: dependencies.accountManager,
@@ -173,7 +190,8 @@ final class TVScreenModels {
             visibilityStore: dependencies.libraryVisibilityStore,
             hiddenMediaStore: dependencies.hiddenMediaStore,
             settingsManager: dependencies.settingsManager,
-            libraryChanges: dependencies.libraryChanges
+            libraryChanges: dependencies.libraryChanges,
+            trackAvailabilityResolver: dependencies.trackAvailabilityResolver
         )
         pinned = PinnedViewModel(
             pinManager: dependencies.pinManager,

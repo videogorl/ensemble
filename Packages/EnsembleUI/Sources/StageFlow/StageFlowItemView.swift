@@ -62,11 +62,12 @@ extension StageFlowItemView {
     }
 
     init(displayPlaylist dp: DisplayPlaylist) {
+        let artworkPlaylist = dp.artworkPlaylist
         self.init(
-            ratingKey: dp.primaryPlaylist.id,
-            artworkPath: dp.compositePath,
-            sourceCompositeKey: dp.sourceCompositeKey,
-            identity: ArtworkRequest.Identity(playlist: dp.primaryPlaylist)
+            ratingKey: artworkPlaylist.id,
+            artworkPath: artworkPlaylist.compositePath,
+            sourceCompositeKey: artworkPlaylist.sourceCompositeKey,
+            identity: ArtworkRequest.Identity(playlist: artworkPlaylist)
         )
     }
 

@@ -144,7 +144,7 @@ public struct AlbumsView: View {
             items: albumSnapshot.albums,
             nowPlayingVM: nowPlayingVM,
             itemView: { displayAlbum in
-                StageFlowItemView(album: displayAlbum.primaryAlbum)
+                StageFlowItemView(album: displayAlbum.artworkAlbum)
             },
             detailView: { selectedAlbum in
                 StageFlowTrackPanel(
@@ -162,9 +162,13 @@ public struct AlbumsView: View {
     }
 
     private func resolveStageFlowTracks(for displayAlbum: DisplayAlbum) async -> [Track] {
-        (try? await displayAlbum.resolvedTracks(
+        let playability = deps.trackAvailabilityResolver.makePlayabilitySnapshot()
+        return
+            (try? await displayAlbum.resolvedTracks(
             using: deps.libraryRepository,
-            preferences: deps.settingsManager.mergingPreferences
+                preferences: deps.settingsManager.mergingPreferences,
+                visibleCatalogPool: deps.visibleCatalogPool,
+                canPlay: playability.canPlay
         )) ?? []
     }
 
@@ -180,6 +184,7 @@ private struct AlbumScrollTracking: ViewModifier {
     let isStageFlowActive: Bool
     @Binding var visibleAlbumID: String?
     @Binding var selectedAlbum: DisplayAlbum?
+    @State private var pendingRestoreAlbumID: String?
 
     func body(content: Content) -> some View {
         #if os(iOS)
@@ -196,22 +201,33 @@ private struct AlbumScrollTracking: ViewModifier {
                             $0.1.minY == $1.1.minY ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
                         }?.0
                         Color.clear
-                            .onChange(of: visibleID, initial: true) {
-                                guard !isStageFlowActive, let visibleID else { return }
-                                visibleAlbumID = visibleID
+                            .onChange(of: visibleID, initial: true) { oldVisibleID, newVisibleID in
+                                guard !isStageFlowActive, let newVisibleID else { return }
+                                if size.width <= size.height, oldVisibleID != nil, newVisibleID != oldVisibleID {
+                                    pendingRestoreAlbumID = nil
+                                }
+                                visibleAlbumID = newVisibleID
                             }
                     }
                     .allowsHitTesting(false)
                 }
                 .onChange(of: isStageFlowActive) {
                     if isStageFlowActive {
+                        pendingRestoreAlbumID = nil
                         selectedAlbum = albums.first { $0.id == visibleAlbumID }
                     } else if let id = selectedAlbum?.id {
+                        pendingRestoreAlbumID = size.width > size.height ? id : nil
                         proxy.scrollTo(id, anchor: .top)
                     }
                 }
-                .onChange(of: size) {
-                    if !isStageFlowActive, let id = selectedAlbum?.id { proxy.scrollTo(id, anchor: .top) }
+                .onChange(of: size) { oldSize, newSize in
+                    guard !isStageFlowActive,
+                        oldSize.width != newSize.width,
+                        newSize.width <= newSize.height,
+                        let id = pendingRestoreAlbumID
+                    else { return }
+                    proxy.scrollTo(id, anchor: .top)
+                    pendingRestoreAlbumID = nil
                 }
         } else {
             content
@@ -265,7 +281,8 @@ public struct AlbumDetailView: View {
         dependencies: DependencyContainer,
         initialTracks: [Track]? = nil,
         selectedTrackId: String? = nil,
-        includesHidden: Bool = false
+        includesHidden: Bool = false,
+        exactSource: Bool = false
     ) {
         self.displayAlbum = displayAlbum
         self.album = displayAlbum.primaryAlbum
@@ -275,7 +292,8 @@ public struct AlbumDetailView: View {
             displayAlbum: displayAlbum,
             dependencies: dependencies,
             initialTracks: initialTracks,
-            includesHidden: includesHidden
+                includesHidden: includesHidden,
+                exactSource: exactSource
         ))
         self.nowPlayingVM = nowPlayingVM
     }
@@ -289,28 +307,57 @@ public struct AlbumDetailView: View {
         self.nowPlayingVM = nowPlayingVM
     }
 
+    private var activeDisplayAlbum: DisplayAlbum {
+        viewModel.visibleDisplayAlbum
+    }
+
+    private var activeAlbum: Album {
+        viewModel.album
+    }
+
     public var body: some View {
-        let downloadState = deps.offlineDownloadService.batchState(for: displayAlbum.albums)
+        Group {
+            if viewModel.isCurrentAlbumHidden {
+                ContentUnavailableView(
+                    "Album Unavailable",
+                    systemImage: EnsembleDesign.Icon.album,
+                    description: Text("This album is hidden in your current library settings.")
+                )
+            } else {
+                albumDetailContent
+            }
+        }
+        .task {
+            viewModel.start()
+        }
+    }
+
+    @ViewBuilder
+    private var albumDetailContent: some View {
+        let activeDisplay = activeDisplayAlbum
+        let activeAlbum = activeAlbum
+        let downloadState = deps.offlineDownloadService.batchState(for: activeDisplay.albums)
         MediaDetailView(
             viewModel: viewModel,
             nowPlayingVM: nowPlayingVM,
             headerData: headerData,
-            navigationTitle: album.title,
+            navigationTitle: activeAlbum.title,
             configuration: DetailConfiguration(
                 mediaType: .album,
                 menu: .album(
                     AlbumDetailMenuActions(
                         rating: MediaRatingControl(
-                            album: album,
-                            copies: displayAlbum.albums,
+                            album: activeAlbum,
+                            copies: activeDisplay.albums,
                             presenter: sourceActionPresenter,
                             deps: deps
                         ),
                         favoriteAvailability: .combined(
-                            displayAlbum.albums.map { $0.actionAvailability(for: .favorite) }
+                            activeDisplay.albums.map { $0.actionAvailability(for: .favorite) }
                         ),
-                        isFavorite: isFavorite(album),
-                        downloadAvailability: .combined(displayAlbum.albums.map {
+                        isFavorite: isFavorite(activeAlbum),
+                        downloadAvailability: .combined(
+                            activeDisplay.albums.map {
                             resolvedDownloadMenuAvailability(
                                 isDownloaded: deps.offlineDownloadService.isAlbumDownloadEnabled($0),
                                 sourceAvailability: $0.actionAvailability(for: .download)
@@ -318,15 +365,15 @@ public struct AlbumDetailView: View {
                         }),
                         isDownloaded: downloadState.isEnabled,
                         editMetadataAvailability: .combined(
-                            displayAlbum.albums.map { $0.actionAvailability(for: .editMetadata) }
+                            activeDisplay.albums.map { $0.actionAvailability(for: .editMetadata) }
                         ),
                         deleteAvailability: .combined(
-                            displayAlbum.albums.map { $0.actionAvailability(for: .delete) }
+                            activeDisplay.albums.map { $0.actionAvailability(for: .delete) }
                         ),
                         onToggleFavorite: {
                             sourceMutationAction(
                                 title: "Update Album Favorite",
-                                items: displayAlbum.albums,
+                                items: activeDisplay.albums,
                                 id: \.sourceScopedID,
                                 itemTitle: \.title,
                                 sourceKey: \.sourceCompositeKey,
@@ -338,18 +385,18 @@ public struct AlbumDetailView: View {
                             }?()
                         },
                         onFavorite: {
-                            guard !isFavorite(album) else { return }
-                            setFavorite(true, for: album)
+                            guard !isFavorite(activeAlbum) else { return }
+                            setFavorite(true, for: activeAlbum)
                         },
                         onToggleDownload: {
                             Task {
-                                await deps.offlineDownloadService.toggleDownloads(for: displayAlbum.albums)
+                                await deps.offlineDownloadService.toggleDownloads(for: activeDisplay.albums)
                             }
                         },
                         onAddToPlaylist: { present in
                             sourceMutationAction(
                                 title: "Add Album to Playlist",
-                                items: displayAlbum.albums,
+                                items: activeDisplay.albums,
                                 id: \.sourceScopedID,
                                 itemTitle: \.title,
                                 sourceKey: \.sourceCompositeKey,
@@ -362,7 +409,7 @@ public struct AlbumDetailView: View {
                         onEditMetadata: {
                             sourceMutationAction(
                                 title: "Edit Album Metadata",
-                                items: displayAlbum.albums,
+                                items: activeDisplay.albums,
                                 id: \.sourceScopedID,
                                 itemTitle: \.title,
                                 sourceKey: \.sourceCompositeKey,
@@ -375,7 +422,7 @@ public struct AlbumDetailView: View {
                         onDelete: {
                             sourceMutationAction(
                                 title: "Delete Album",
-                                items: displayAlbum.albums.filter {
+                                items: activeDisplay.albums.filter {
                                     $0.actionAvailability(for: .delete).isAvailable
                                 },
                                 id: \.sourceScopedID,
@@ -400,10 +447,10 @@ public struct AlbumDetailView: View {
                 groupByDisc: true,
                 showFilter: false,
                 selectedTrackId: viewModel.displayedTrackIdentity(for: selectedTrackId),
-                hiddenCandidates: displayAlbum.albums.compactMap { $0.hiddenCandidate(deps: deps) },
-                hiddenIdentity: displayAlbum.isMerged ? nil : HiddenMediaIdentity(album),
+                hiddenCandidates: activeDisplay.albums.compactMap { $0.hiddenCandidate(deps: deps) },
+                hiddenIdentity: activeDisplay.isMerged ? nil : HiddenMediaIdentity(activeAlbum),
                 includesHidden: includesHidden,
-                menuInfo: .albums(displayAlbum.albums, deps: deps),
+                menuInfo: .albums(activeDisplay.albums, deps: deps),
                 footerContent: AnyView(albumMetadataFooter),
                 footerRevision: albumMetadataFooterRevision,
                 supplementalLoad: {
@@ -415,16 +462,20 @@ public struct AlbumDetailView: View {
                     toggle: { isPinned in
                         if isPinned {
                             deps.pinManager.unpinAll(
-                                identities: Set(displayAlbum.albums.map(\.sourceScopedID))
+                                identities: Set(activeDisplay.albums.map(\.sourceScopedID))
                             )
                         } else {
-                            deps.pinManager.pinAll(items: displayAlbum.albums.map { album in
-                                (id: album.id, sourceKey: album.sourceCompositeKey ?? "", type: .album, title: displayAlbum.title)
+                            deps.pinManager.pinAll(
+                                items: activeDisplay.albums.map { album in
+                                    (
+                                        id: album.id, sourceKey: album.sourceCompositeKey ?? "", type: .album,
+                                        title: activeDisplay.title
+                                    )
                             })
                         }
                     },
                     isPinned: { pinnedIdentities in
-                        displayAlbum.albums.allSatisfy { pinnedIdentities.contains($0.sourceScopedID) }
+                        activeDisplay.albums.allSatisfy { pinnedIdentities.contains($0.sourceScopedID) }
                     }
                 )
             )
@@ -512,9 +563,12 @@ public struct AlbumDetailView: View {
     }
 
     private var headerData: MediaHeaderData {
+        let activeDisplay = activeDisplayAlbum
+        let activeAlbum = activeAlbum
+        let artworkAlbum = viewModel.artworkAlbum
         var metadataParts: [String] = []
 
-        if let year = album.year {
+        if let year = activeDisplay.year {
             metadataParts.append(String(year))
         }
 
@@ -522,15 +576,34 @@ public struct AlbumDetailView: View {
             metadataParts.append("\(viewModel.tracks.count) songs, \(viewModel.totalDuration)")
         }
 
+        let fallbackArtworkRequests = activeDisplay.artworkCandidates.dropFirst().compactMap {
+            candidate -> ArtworkRequest? in
+            guard let path = candidate.thumbPath, !path.isEmpty else { return nil }
+            return ArtworkRequest(
+                path: path,
+                sourceKey: candidate.sourceCompositeKey,
+                ratingKey: candidate.id,
+                fallbackPath: nil,
+                fallbackRatingKey: nil,
+                identity: ArtworkRequest.Identity(album: candidate),
+                fallbackIdentity: nil,
+                tier: .hero,
+                priority: .high
+            )
+        }
+
         return MediaHeaderData(
-            title: album.title,
-            subtitle: album.artistName,
+            title: activeAlbum.title,
+            subtitle: activeAlbum.artistName,
             metadataLine: metadataParts.joined(separator: " · "),
-            artworkPath: album.thumbPath,
-            sourceKey: album.sourceCompositeKey,
-            ratingKey: album.id,
-            artistRatingKey: album.artistRatingKey,
-            trackSourceLabels: displayAlbum.isMerged
+            artworkPath: artworkAlbum.thumbPath,
+            artworkSourceKey: artworkAlbum.sourceCompositeKey,
+            artworkRatingKey: artworkAlbum.id,
+            artworkFallbackRequests: fallbackArtworkRequests,
+            sourceKey: activeAlbum.sourceCompositeKey,
+            ratingKey: activeAlbum.id,
+            artistRatingKey: activeAlbum.artistRatingKey,
+            trackSourceLabels: activeDisplay.isMerged
                 ? mediaDetailTrackSourceLabels(
                     tracks: viewModel.tracks,
                     accountManager: deps.accountManager,

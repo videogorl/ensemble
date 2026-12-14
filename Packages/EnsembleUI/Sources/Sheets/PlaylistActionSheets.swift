@@ -290,7 +290,8 @@ public struct PlaylistPickerSheet: View {
                             ? "Create on \(missingSourceNames(for: playlist))…"
                             : PlaylistActionService.songCount(playlist.trackCount))
             ) {
-                ArtworkView(playlist: playlist.primaryPlaylist, size: .tiny,
+                ArtworkView(
+                    displayPlaylist: playlist, size: .tiny,
                             cornerRadius: ArtworkCornerRadius.square(for: .tiny))
             }
         }
