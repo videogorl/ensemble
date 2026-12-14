@@ -7,7 +7,22 @@ import UIKit
 @MainActor
 @Observable
 final class CollapsingToolbarScrollState {
-    var isTitleVisible = false
+    private(set) var isTitleVisible = false
+    @ObservationIgnored private var visibleTop: CGFloat = 0
+    @ObservationIgnored var titleBottom: CGFloat? {
+        didSet { updateVisibility() }
+    }
+
+    func updateVisibleTop(_ top: CGFloat) {
+        guard visibleTop != top else { return }
+        visibleTop = top
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        let visible = titleBottom.map { $0 <= visibleTop } ?? false
+        if isTitleVisible != visible { isTitleVisible = visible }
+    }
 }
 
 private struct CollapsingToolbarScrollStateKey: EnvironmentKey {

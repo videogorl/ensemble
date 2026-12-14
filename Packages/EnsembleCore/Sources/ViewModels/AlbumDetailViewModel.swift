@@ -63,9 +63,14 @@ public final class AlbumDetailViewModel: MediaDetailViewModelProtocol {
     /// Rich metadata loaded on-demand from the single-item metadata endpoint
     public private(set) var albumDetail: AlbumDetail?
     /// Albums by the same artist, excluding the current album
-    public private(set) var relatedAlbums: [Album] = []
+    public private(set) var relatedAlbums: [Album] = [] {
+        didSet { footerMetadataRevision += 1 }
+    }
     /// Similar/related albums from Plex's recommendation engine
-    public private(set) var similarAlbums: [Album] = []
+    public private(set) var similarAlbums: [Album] = [] {
+        didSet { footerMetadataRevision += 1 }
+    }
+    public private(set) var footerMetadataRevision = 0
     /// Whether detail metadata is still loading
     public private(set) var isLoadingDetail = false
 

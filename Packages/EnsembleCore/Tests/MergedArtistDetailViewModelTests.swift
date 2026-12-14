@@ -115,6 +115,8 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
             return albums
         }
 
+        func getSimilarAlbums(albumKey: String) async throws -> [Album] { albums }
+
         func getArtistTracks(artistKey: String) async throws -> [Track] { [] }
 
         func requestCount() -> Int {
@@ -402,6 +404,47 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         let requestCount = await provider.requestCount()
         XCTAssertEqual(viewModel.albums.map(\.id), ["library-album"])
         XCTAssertEqual(requestCount, 0)
+    }
+
+    func testAlbumDetailFooterRevisionTracksMetadataEditsWithUnchangedShelfIDs() async {
+        let source = MusicSourceIdentifier(type: .plex, accountId: "subscriber", serverId: "server", libraryId: "3")
+        let repository = LibraryRepositorySpy()
+        let coordinator = makeSyncCoordinator(accountManager: makeAccountManager(), libraryRepository: repository)
+        let model = AlbumDetailViewModel(
+            album: Album(
+                id: "1", key: "/1", title: "Current", artistRatingKey: "artist", sourceCompositeKey: source.compositeKey
+            ),
+            libraryRepository: repository,
+            syncCoordinator: coordinator
+        )
+        func setShelf(title: String, cover: String) {
+            let album = Album(
+                id: "2", key: "/2", title: title, thumbPath: cover, sourceCompositeKey: source.compositeKey)
+            let provider = ArtistDetailProvider(sourceIdentifier: source, albums: [album])
+            coordinator.setSyncProvidersForTesting([source.compositeKey: provider])
+        }
+
+        setShelf(title: "Original", cover: "/old")
+        await model.loadRelatedAlbums()
+        await model.loadSimilarAlbums()
+        let initial = model.footerMetadataRevision
+        XCTAssertEqual(initial, 2)
+        XCTAssertEqual(model.relatedAlbums.first?.title, "Original")
+        XCTAssertEqual(model.similarAlbums.first?.thumbPath, "/old")
+
+        setShelf(title: "Renamed", cover: "/old")
+        await model.loadRelatedAlbums()
+        XCTAssertEqual(model.footerMetadataRevision, initial + 1)
+        XCTAssertEqual(model.relatedAlbums.first?.title, "Renamed")
+        await model.loadRelatedAlbums()
+        XCTAssertEqual(model.footerMetadataRevision, initial + 1)
+
+        setShelf(title: "Original", cover: "/new")
+        await model.loadSimilarAlbums()
+        XCTAssertEqual(model.footerMetadataRevision, initial + 2)
+        XCTAssertEqual(model.similarAlbums.first?.thumbPath, "/new")
+        await model.loadSimilarAlbums()
+        XCTAssertEqual(model.footerMetadataRevision, initial + 2)
     }
 
     func testPlexArtistStillMergesRemoteAlbumSupplementWhenOnline() async throws {

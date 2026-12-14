@@ -1683,6 +1683,33 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(selections.map(\.includesAll), [false, true])
     }
 
+    @MainActor
+    func testNativeTrackListToolbarTracksTitleLayoutAndOnlyPublishesVisibilityChanges() {
+        let state = CollapsingToolbarScrollState()
+        state.updateVisibleTop(300)
+        XCTAssertFalse(state.isTitleVisible)
+        state.titleBottom = 300.5
+        XCTAssertFalse(state.isTitleVisible)
+        state.updateVisibleTop(300.5)
+        XCTAssertTrue(state.isTitleVisible)
+
+        state.titleBottom = 345
+        XCTAssertFalse(state.isTitleVisible)
+        state.titleBottom = 140
+        XCTAssertTrue(state.isTitleVisible)
+        state.updateVisibleTop(139)
+        XCTAssertFalse(state.isTitleVisible)
+
+        withObservationTracking {
+            _ = state.isTitleVisible
+        } onChange: {
+            XCTFail("Scrolling and remeasuring on the same side of the title must not publish a change")
+        }
+        state.updateVisibleTop(120)
+        state.titleBottom = 165
+        state.updateVisibleTop(164.5)
+    }
+
     func testTrackListChangeReloadsOnStructureAndRedrawsOnDetailsOrRowState() {
         let source = "plex:subscriber:server:music"
         let a = Track(id: "a", key: "/tracks/a", title: "A", sourceCompositeKey: source)

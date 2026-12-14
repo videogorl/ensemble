@@ -182,6 +182,7 @@ private struct AlbumScrollTracking: ViewModifier {
     @Binding var selectedAlbum: DisplayAlbum?
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         if MainTabStageFlowPolicy.isSupportedDevice {
             content
                 .environment(\.tracksAlbumGridPosition, true)
@@ -215,6 +216,9 @@ private struct AlbumScrollTracking: ViewModifier {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -540,8 +544,6 @@ public struct AlbumDetailView: View {
 
     private var albumMetadataFooterRevision: String {
         let detail = viewModel.albumDetail
-        let relatedIDs = viewModel.relatedAlbums.map(\.sourceScopedID).joined(separator: ",")
-        let similarIDs = viewModel.similarAlbums.map(\.sourceScopedID).joined(separator: ",")
         let mergePrefs = deps.settingsManager.mergingPreferences
         return [
             detail == nil ? "no-detail" : "detail",
@@ -551,8 +553,10 @@ public struct AlbumDetailView: View {
             detail?.summary ?? "",
             detail?.wikipediaURL?.absoluteString ?? "",
             isBioExpanded ? "bio-expanded" : "bio-collapsed",
-            relatedIDs,
-            similarIDs,
+            album.title,
+            album.artistName ?? "",
+            album.year.map(String.init) ?? "",
+            String(viewModel.footerMetadataRevision),
             "\(mergePrefs)",
         ].joined(separator: "|")
     }
