@@ -1929,3 +1929,9 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
   then rotate back and check that the selected album returns in the first visible row.
 - Open album context menus under different letters. Check the playlist picker, info and metadata sheets,
   then open and cancel delete confirmation and confirm the selected album stays in the library.
+
+## App Store 0.3.0 → TestFlight 0.4.0, candidate at `309dfc4b8` (2026-12-14)
+
+- Use a phone still on 0.3.0 or a clean one while the App Store offers it. The SE already has 0.4.0.
+  Follow the [upgrade rehearsal](upgrade-rehearsal.md). Confirm sign-in, playlist order, settings and
+  offline playback before reconnecting, then sync and relaunch. Check production iCloud sharing separately.
