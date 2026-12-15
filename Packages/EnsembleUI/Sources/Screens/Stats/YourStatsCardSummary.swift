@@ -49,13 +49,18 @@ struct YourStatsCardSummary: Codable, Equatable {
 
 @MainActor
 enum YourStatsCardCache {
+    struct Contents: Codable {
+        let sources: Set<String>
+        let summaries: [YourStatsCardSummary]
+    }
+
     private static let url = URL.cachesDirectory.appending(path: "YourStatsCards.json")
 
-    private(set) static var summaries: [YourStatsCardSummary]? =
-        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([YourStatsCardSummary].self, from: $0) }
+    private(set) static var contents: Contents? =
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }
 
-    static func save(_ summaries: [YourStatsCardSummary]) {
-        self.summaries = summaries
-        try? JSONEncoder().encode(summaries).write(to: url, options: .atomic)
+    static func save(_ contents: Contents) {
+        self.contents = contents
+        try? JSONEncoder().encode(contents).write(to: url, options: .atomic)
     }
 }

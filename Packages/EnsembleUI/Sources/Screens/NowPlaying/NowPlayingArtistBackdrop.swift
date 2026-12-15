@@ -53,7 +53,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     @State private var slideshowController = NowPlayingArtistSlideshowController()
 
     private static let maxSlideshowPhotos = 6
-    @MainActor private static var lastFirstPhoto: NowPlayingArtistPhoto?
+    @MainActor private static var lastFirstPhoto: (photo: NowPlayingArtistPhoto, artworkCacheRevision: UInt64)?
 
     func body(content: Content) -> some View {
         let showsLegacyVisualizer =
@@ -66,7 +66,12 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             !showsLegacyVisualizer && dependencies.settingsManager.nowPlayingBackdropMode == .artist
             ? viewModel.artistBackdropReference : nil
         let activePhoto = reference.flatMap { reference in
-            photo ?? Self.lastFirstPhoto.flatMap { $0.reference == reference ? $0 : nil }
+            photo
+                ?? Self.lastFirstPhoto.flatMap {
+                    $0.photo.reference == reference
+                        && $0.artworkCacheRevision == dependencies.libraryChanges.artworkCacheRevision
+                        ? $0.photo : nil
+                }
         }
         content
             .environment(\.nowPlayingArtistPhoto, activePhoto)
@@ -165,7 +170,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
         currentIndex = resolvedFirst.index
         photo = resolvedFirst.photo
-        Self.lastFirstPhoto = resolvedFirst.photo
+        Self.lastFirstPhoto = (resolvedFirst.photo, dependencies.libraryChanges.artworkCacheRevision)
 
         guard !reduceMotion else { return }
         let expanded = await viewModel.artistBackdropSlideshowItems(

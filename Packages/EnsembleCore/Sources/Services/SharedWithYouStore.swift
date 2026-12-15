@@ -40,43 +40,17 @@ public final class SharedWithYouStore {
     }
 
     private struct CachedEntry: Codable {
-        struct Invitation: Codable {
-            let playlistID: CloudPlaylistID
-            let title: String?
-            let ownerName: String?
-        }
-
         let url: URL
         let items: [HubItem]
-        let invitation: Invitation?
 
         init?(_ entry: Entry) {
+            guard case let .library(displayItem) = entry.content else { return nil }
             url = entry.url
-            switch entry.content {
-            case let .library(displayItem):
-                items = displayItem.items
-                invitation = nil
-            case let .sharedPlaylist(invitation) where invitation.isAccepted:
-                items = []
-                self.invitation = Invitation(
-                    playlistID: invitation.playlistID, title: invitation.title, ownerName: invitation.ownerName)
-            case .sharedPlaylist:
-                return nil
-            }
+            items = displayItem.items
         }
 
         var entry: Entry? {
-            if let invitation {
-                return Entry(
-                    url: url,
-                    content: .sharedPlaylist(
-                        SharedPlaylistInvitation(
-                            url: url, playlistID: invitation.playlistID, title: invitation.title,
-                            ownerName: invitation.ownerName, isAccepted: true, metadata: nil)),
-                    highlight: nil)
-            }
-            return items.isEmpty
-                ? nil : Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: nil)
+            items.isEmpty ? nil : Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: nil)
         }
     }
 
@@ -103,7 +77,7 @@ public final class SharedWithYouStore {
     @ObservationIgnored private var centerDelegate: CenterDelegate?
     @ObservationIgnored private var isObservingCloudGeneration = false
     @ObservationIgnored private var lookupGeneration: Int?
-    @ObservationIgnored private var hasRefreshed = false
+    @ObservationIgnored private var highlightsDidArrive = false
     @ObservationIgnored private let cacheURL: URL
 
     public init(
@@ -144,7 +118,10 @@ public final class SharedWithYouStore {
         if center == nil {
             let center = SWHighlightCenter()
             let delegate = CenterDelegate { [weak self] in
-                Task { @MainActor in self?.refresh() }
+                Task { @MainActor in
+                    self?.highlightsDidArrive = true
+                    self?.refresh()
+                }
             }
             center.delegate = delegate
             self.center = center
@@ -152,15 +129,18 @@ public final class SharedWithYouStore {
         }
 
         let links = currentLinks()
-        let linksAreComplete = !links.isEmpty || hasRefreshed
-        hasRefreshed = true
+        let linksAreComplete = !links.isEmpty || highlightsDidArrive
         let remaining = resolvedEntries.compactMap { entry -> Entry? in
             guard let link = links.first(where: { $0.url == entry.url }) else { return linksAreComplete ? nil : entry }
             return entry.with(highlight: link.highlight)
         }
-        if remaining != resolvedEntries { resolvedEntries = remaining }
+        if remaining != resolvedEntries {
+            resolvedEntries = remaining
+            save(remaining)
+        }
 
         resolveTask?.cancel()
+        guard !links.isEmpty else { return }
         var uniqueShareURLs = Set<URL>()
         let shareURLs = Array(
             links.map(\.url).filter { Self.isShareURL($0) && uniqueShareURLs.insert($0).inserted }
@@ -169,50 +149,64 @@ public final class SharedWithYouStore {
         lookupGeneration = generation
         resolveTask = Task { [resolver, cloudPlaylists] in
             async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
-            var found: [Int: Entry] = [:]
-            var failedLookups = Set<Int>()
-            for (index, link) in links.prefix(Self.maximumLookups).enumerated() where found.count < Self.maximumEntries
-            {
+            var answers: [URL: Entry?] = [:]
+            var matchCount = 0
+            for link in links.prefix(Self.maximumLookups) where matchCount < Self.maximumEntries {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
                 do {
                     let items = try await resolver.resolveHubItems(permalink)
-                    guard !items.isEmpty else {
+                    let entry =
+                        items.isEmpty
+                        ? nil
+                        : Entry(
+                            url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
+                    answers.updateValue(entry, forKey: link.url)
+                    if entry == nil {
                         EnsembleLogger.debug("SHARED_WITH_YOU: no match kind=\(permalink.kind.rawValue)")
-                        continue
+                    } else {
+                        matchCount += 1
                     }
-                    found[index] = Entry(
-                        url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
                 } catch is CancellationError {
                     return
                 } catch {
-                    failedLookups.insert(index)
-                    EnsembleLogger.debug("SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
+                    EnsembleLogger.debug(
+                        "SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
                 }
             }
-            for index in failedLookups {
-                let link = links[index]
-                if let prior = self.resolvedEntries.first(where: { $0.url == link.url }) {
-                    found[index] = prior.with(highlight: link.highlight)
-                }
-            }
-            let invited = await invitations
-            for (index, link) in links.enumerated() {
-                if let invitation = invited[link.url] ?? Self.debugInvitation(link.url) {
-                    found[index] = Entry(url: link.url, content: .sharedPlaylist(invitation), highlight: link.highlight)
+            var invited = await invitations
+            for link in links {
+                if let invitation = Self.debugInvitation(link.url) { invited[link.url] = invitation }
+                if let answer = invited[link.url] {
+                    answers.updateValue(
+                        answer.map { Entry(url: link.url, content: .sharedPlaylist($0), highlight: link.highlight) },
+                        forKey: link.url)
                 }
             }
             guard !Task.isCancelled else { return }
-            var seen = Set<String>()
-            let resolved = found.keys.sorted().compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
-                .prefix(Self.maximumEntries)
+            let prior =
+                generation == invitationGeneration
+                ? resolvedEntries
+                : resolvedEntries.filter { if case .library = $0.content { true } else { false } }
+            let resolved = Self.merged(links: links, answers: answers, prior: prior)
             EnsembleLogger.info(
-                "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
-            if generation != invitationGeneration || Array(resolved) != resolvedEntries {
-                resolvedEntries = Array(resolved)
+                "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) answered=\(answers.count)")
+            if generation != invitationGeneration || resolved != resolvedEntries {
+                resolvedEntries = resolved
                 save(resolvedEntries)
             }
             invitationGeneration = generation
         }
+    }
+
+    static func merged(
+        links: [(url: URL, highlight: SWHighlight?)], answers: [URL: Entry?], prior: [Entry]
+    ) -> [Entry] {
+        var seen = Set<String>()
+        let entries = links.compactMap { link -> Entry? in
+            if let answer = answers[link.url] { return answer }
+            return prior.first { $0.url == link.url }?.with(highlight: link.highlight)
+        }
+        return Array(entries.filter { seen.insert($0.id).inserted }.prefix(maximumEntries))
     }
 
     private func save(_ entries: [Entry]) {

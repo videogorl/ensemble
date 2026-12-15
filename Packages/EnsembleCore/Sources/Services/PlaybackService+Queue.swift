@@ -369,9 +369,10 @@ extension PlaybackService {
         // At an Apple Music item with autoplay on, a station replaces the
         // continuation and any fetched autoplay items (Q1).
         if isAutoplayEnabled,
-           let seed = currentTrack,
-           seed.isAppleMusic,
-           Self.appleMusicStationReplacesAdvance(advance, in: queue) {
+            let seed = lastRealTrackIndex.map({ queue[$0].track }) ?? currentTrack,
+            seed.isAppleMusic,
+            Self.appleMusicStationReplacesAdvance(advance, in: queue)
+        {
             if case let .item(index, _) = advance { queue.removeSubrange(index...) }
             if !(await startAppleMusicAutoplayStationIfPossible(seed: seed)) {
                 settleAtEndOfQueue(caller: "handleQueueExhausted")
@@ -1250,7 +1251,7 @@ extension PlaybackService {
                 return
             }
         } else {
-            guard currentTrack?.playbackIdentity == seedTrack.playbackIdentity else {
+            guard lastRealTrackIndex == nil, currentTrack?.playbackIdentity == seedTrack.playbackIdentity else {
                 EnsembleLogger.debug("Discarding Track Radio response after current track changed")
                 return
             }

@@ -28,7 +28,7 @@ public final class LibraryChanges {
     /// Changes that invalidate cached Shared Playlist copies, even before observers receive the event.
     private(set) var playlistCandidateRevision: UInt64 = 0
     private(set) var catalogIndexRevision: UInt64 = 0
-    private(set) var artworkCacheRevision: UInt64 = 0
+    public private(set) var artworkCacheRevision: UInt64 = 0
 
     public init() {}
 
