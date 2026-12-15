@@ -7,12 +7,19 @@ import UIKit
 #endif
 
 struct PlaybackScrubber: View {
+    enum Style {
+        case nowPlaying
+        case waveformOnly(color: Color, opacity: Double)
+    }
+
     let playbackProjection: NowPlayingPlaybackProjection
+    let style: Style
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     let seekToProgress: (Double) -> Void
 
+    @State private var width: CGFloat = 0
     @State private var isDragging = false
     @State private var dragStartY: CGFloat = 0
     @State private var lastDragX: CGFloat = 0
@@ -25,8 +32,13 @@ struct PlaybackScrubber: View {
     @State private var playbackCurrentTime: TimeInterval = 0
     @State private var playbackDuration: TimeInterval = 0
 
-    init(playbackProjection: NowPlayingPlaybackProjection, seekToProgress: @escaping (Double) -> Void) {
+    init(
+        playbackProjection: NowPlayingPlaybackProjection,
+        style: Style = .nowPlaying,
+        seekToProgress: @escaping (Double) -> Void
+    ) {
         self.playbackProjection = playbackProjection
+        self.style = style
         self.seekToProgress = seekToProgress
         _waveformHeights = State(initialValue: playbackProjection.waveformHeights)
     }
@@ -35,42 +47,14 @@ struct PlaybackScrubber: View {
     private var captionFont: Font { .system(size: m.fontSizes.caption).monospacedDigit() }
 
     var body: some View {
-        VStack(spacing: m.scrubberLineSpacing) {
-            GeometryReader { geometry in
-                waveformContent(width: geometry.size.width)
+        content
+            .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) {
+                $0.size.width
+            } action: {
+                width = $0
             }
-            .frame(height: m.waveformHeight)
-            .clipped()
-
-            HStack(spacing: 4 * m.scale) {
-                Text(
-                    isDragging
-                        ? MediaFormatters.trackClock(localProgress * displayDuration)
-                        : MediaFormatters.trackClock(playbackCurrentTime)
-                )
-                .lineLimit(1)
-                .fixedSize()
-
-                status
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .frame(maxWidth: .infinity)
-
-                Text(
-                    isDragging
-                        ? MediaFormatters.trackClock((1 - localProgress) * displayDuration)
-                        : MediaFormatters.negativeTrackClock(max(0, displayDuration - playbackCurrentTime))
-                )
-                .lineLimit(1)
-                .fixedSize()
-            }
-            .font(captionFont)
-            .foregroundStyle(EnsembleDesign.Color.secondaryText)
-            .frame(height: m.captionLineHeight)
-        }
-        .frame(height: m.scrubberHeight)
-        .contentShape(Rectangle())
-        .gesture(scrubberGesture(width: m.column))
+            .gesture(scrubberGesture(width: width))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Playback position")
         .accessibilityValue(accessibilityValue)
@@ -103,6 +87,53 @@ struct PlaybackScrubber: View {
         .onReceive(playbackProjection.durationPublisher) { duration in
             guard isLive, abs(playbackDuration - duration) > 0.001 else { return }
             playbackDuration = duration
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch style {
+        case .nowPlaying:
+            VStack(spacing: m.scrubberLineSpacing) {
+                waveform
+                    .frame(height: m.waveformHeight)
+                    .clipped()
+
+                HStack(spacing: 4 * m.scale) {
+                    Text(
+                        isDragging
+                            ? MediaFormatters.trackClock(localProgress * displayDuration)
+                            : MediaFormatters.trackClock(playbackCurrentTime)
+                    )
+                    .lineLimit(1)
+                    .fixedSize()
+
+                    status
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .frame(maxWidth: .infinity)
+
+                    Text(
+                        isDragging
+                            ? MediaFormatters.trackClock((1 - localProgress) * displayDuration)
+                            : MediaFormatters.negativeTrackClock(max(0, displayDuration - playbackCurrentTime))
+                    )
+                    .lineLimit(1)
+                    .fixedSize()
+                }
+                .font(captionFont)
+                .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                .frame(height: m.captionLineHeight)
+            }
+            .frame(height: m.scrubberHeight)
+        case .waveformOnly:
+            waveform
+        }
+    }
+
+    private var waveform: some View {
+        GeometryReader { geometry in
+            waveformContent(width: geometry.size.width)
         }
     }
 
@@ -195,14 +226,24 @@ struct PlaybackScrubber: View {
     }
 
     private func waveformContent(width: CGFloat) -> some View {
-        WaveformView(
+        let appearance = waveformAppearance
+        return WaveformView(
             progress: isDragging ? localProgress : playbackProgress,
             bufferedProgress: bufferedProgress,
-            color: nowPlayingAccentColor,
+            color: appearance.color,
             heights: waveformHeights
         )
         .frame(width: width)
-        .opacity(EnsembleScaffold.NowPlaying.waveformOpacity)
+        .opacity(appearance.opacity)
+    }
+
+    private var waveformAppearance: (color: Color, opacity: Double) {
+        switch style {
+        case .nowPlaying:
+            (nowPlayingAccentColor, EnsembleScaffold.NowPlaying.waveformOpacity)
+        case let .waveformOnly(color, opacity):
+            (color, opacity)
+        }
     }
 
     private var scrubIndicator: some View {
