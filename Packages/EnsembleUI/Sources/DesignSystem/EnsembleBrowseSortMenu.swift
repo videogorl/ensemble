@@ -55,7 +55,7 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
                 }
             }
         } label: {
-            Label("Sort By", systemImage: EnsembleDesign.Icon.sort)
+            Label("Sort By", systemImage: EnsembleDesign.Icon.sortCircle)
         }
     }
 }

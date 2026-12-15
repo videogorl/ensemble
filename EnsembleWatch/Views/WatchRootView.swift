@@ -39,7 +39,7 @@ struct WatchRootView: View {
                     WatchMediaDetailView(item: destination.mediaSummary)
                 }
         }
-        .tint(accentColor)
+        .easedAccent(accentColor)
         .sheet(isPresented: $showsNowPlaying) {
             NavigationStack {
                 WatchNowPlayingView()
@@ -176,8 +176,8 @@ struct WatchRootView: View {
         .watchNowPlayingToolbar()
     }
 
-    private var accentColor: Color {
-        (AppAccentColor(rawValue: experience.accentColorName) ?? .blue).color
+    private var accentColor: EasedAccentColor {
+        EasedAccentColor(AppAccentColor(rawValue: experience.accentColorName) ?? .blue)
     }
 
     private var queueReplacementConfirmation: Binding<Bool> {

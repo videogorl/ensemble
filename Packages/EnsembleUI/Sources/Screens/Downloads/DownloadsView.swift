@@ -30,32 +30,14 @@ public struct DownloadsView: View {
         }
         .navigationTitle("Downloads")
         .toolbar {
-            #if os(iOS)
-            ToolbarItem(placement: .navigationBarTrailing) {
-                NavigationLink {
-                    DownloadManagerSettingsView(dependencies: dependencies)
-                } label: {
-                    Image(systemName: EnsembleDesign.Icon.editPlaylist)
-                }
-            }
-
-            ToolbarItem(placement: .navigationBarTrailing) {
-                queueControlButton
-            }
-            #else
-            EnsembleToolbarLeadingSpacer()
-            ToolbarItem(placement: .primaryActionIfAvailable) {
+            EnsembleBrowseToolbar {
                 NavigationLink {
                     DownloadManagerSettingsView(dependencies: dependencies)
                 } label: {
                     Label("Settings", systemImage: EnsembleDesign.Icon.editPlaylist)
                 }
-            }
-
-            ToolbarItem(placement: .primaryActionIfAvailable) {
                 queueControlButton
             }
-            #endif
         }
         .task {
             viewModel.start()
