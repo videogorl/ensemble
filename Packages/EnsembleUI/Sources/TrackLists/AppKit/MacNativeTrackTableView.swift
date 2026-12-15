@@ -13,11 +13,11 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     let tableFooterContent: AnyView?
     let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
+    let playingTint: PlayingTint
     let onTrackTap: (Track, Int, String?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
-    @Environment(\.appAccentColor) private var appAccentColor
 
     static var deterministicWideHeaderHeight: CGFloat {
         ArtworkSize.medium.cgSize.height
@@ -42,6 +42,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let tableView = MacNativeContextMenuTableView()
+        context.coordinator.playingTint = playingTint
+        playingTint.tableView = tableView
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.selectionHighlightStyle = .regular
@@ -87,9 +89,6 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
         coordinator.state = newState
         coordinator.configuration = configuration
-        let playingTint = appAccentColor.map { NSColor($0) } ?? .controlAccentColor
-        let playingTintChanged = coordinator.playingTint != playingTint
-        coordinator.playingTint = playingTint
         // Hosted cells are separate SwiftUI roots and do not inherit the environment.
         coordinator.tableHeaderContent = tableHeaderContent.map { AnyView($0.environment(dependencies)) }
         coordinator.tableFooterContent = tableFooterContent.map { AnyView($0.environment(dependencies)) }
@@ -114,8 +113,6 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                 let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false)
                 if change == .reconfigureVisibleRows {
                     coordinator.configure(view: view, row: row)
-                } else if playingTintChanged {
-                    (view as? MacNativeTrackTableCell)?.setPlayingTint(playingTint)
                 }
                 coordinator.configureHostingView(view, row: row, in: tableView)
             }
@@ -169,10 +166,38 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     }
 
     @MainActor
+    final class PlayingTint {
+        private(set) var color: NSColor = .controlAccentColor
+        weak var tableView: NSTableView?
+
+        func update(_ accent: Color?) {
+            let color = accent.map { NSColor($0) } ?? .controlAccentColor
+            guard self.color != color else { return }
+            self.color = color
+            guard let tableView else { return }
+            tableView.enumerateAvailableRowViews { _, row in
+                let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? MacNativeTrackTableCell
+                cell?.setPlayingTint(color)
+            }
+        }
+    }
+
+    struct PlayingTintReader: View {
+        let playingTint: PlayingTint
+        @Environment(\.appAccentColor) private var accent
+
+        var body: some View {
+            Color.clear
+                .onChange(of: accent, initial: true) { _, accent in playingTint.update(accent) }
+                .allowsHitTesting(false)
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
-        var playingTint: NSColor = .controlAccentColor
+        var playingTint: PlayingTint?
         var tableHeaderContent: AnyView?
         var tableFooterContent: AnyView?
         var artworkLoader: ArtworkLoaderProtocol
@@ -411,7 +436,6 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             guard let view = view as? MacNativeTrackTableCell,
                   case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return }
 
-            view.setPlayingTint(playingTint)
             view.configure(
                 track: track,
                 content: TrackRowContent(
@@ -431,6 +455,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                     )
                 }
             )
+            view.setPlayingTint(playingTint?.color ?? .controlAccentColor)
         }
 
         func configureHostingView(_ view: NSView?, row: Int, in tableView: NSTableView) {
@@ -743,6 +768,7 @@ private final class MacNativeTrackTableCell: NSTableCellView {
     }
 
     func setPlayingTint(_ color: NSColor) {
+        guard !playingImageView.isHidden else { return }
         playingImageView.contentTintColor = color
     }
 
