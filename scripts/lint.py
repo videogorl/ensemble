@@ -63,6 +63,10 @@ STAGED_RULES = [
      PRODUCTION, NOT_PRODUCTION,
      "Put an Equatable action struct in the environment, as ViewportNowPlayingDismissal does, not a closure. A closure "
      "is new each time the view that sets it redraws, so every reader redraws too, and an open menu jumps to its top."),
+    ("menu-without-key", r"(?<![\w.])Menu\s*[({]", ["Packages/EnsembleUI/Sources/**/*.swift"],
+     NOT_PRODUCTION + ["**/Utility/KeyedMenu.swift"],
+     "Build the menu with KeyedMenu(rebuildsOn:), keyed on what it shows. A plain Menu is rebuilt whenever the view "
+     "around it redraws, and an open menu jumps to its top."),
     ("three-dot-ellipsis", r'^(?!\s*//)(?!.*Logger\.).*\.\.\."', PRODUCTION,
      NOT_PRODUCTION,
      'Write the ellipsis character in text people read: "Edit Details…", "Saving…". Three dots are not it.'),

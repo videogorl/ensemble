@@ -83,14 +83,14 @@ public struct FavoritesView: View {
     }
 
     private var moreMenu: some View {
-        Menu {
+        let isDownloaded = deps.offlineDownloadService.isFavoritesDownloadEnabled()
+        return KeyedMenu(rebuildsOn: [isDownloaded]) {
             Button {
                 Task {
-                    let isEnabled = deps.offlineDownloadService.isFavoritesDownloadEnabled()
-                    await deps.offlineDownloadService.setFavoritesDownloadEnabled(isEnabled: !isEnabled)
+                    await deps.offlineDownloadService.setFavoritesDownloadEnabled(isEnabled: !isDownloaded)
                 }
             } label: {
-                MediaActionLabel(kind: .download(isDownloaded: deps.offlineDownloadService.isFavoritesDownloadEnabled()))
+                MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
             }
         } label: {
             Label("More", systemImage: EnsembleDesign.Icon.moreCircle)
