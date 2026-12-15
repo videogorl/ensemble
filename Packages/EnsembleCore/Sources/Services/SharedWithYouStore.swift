@@ -149,23 +149,17 @@ public final class SharedWithYouStore {
         lookupGeneration = generation
         resolveTask = Task { [resolver, cloudPlaylists] in
             async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
-            var answers: [URL: Entry?] = [:]
-            var matchCount = 0
-            for link in links.prefix(Self.maximumLookups) where matchCount < Self.maximumEntries {
+            var answers: [URL: Entry] = [:]
+            for link in links.prefix(Self.maximumLookups) where answers.count < Self.maximumEntries {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
                 do {
                     let items = try await resolver.resolveHubItems(permalink)
-                    let entry =
-                        items.isEmpty
-                        ? nil
-                        : Entry(
-                            url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
-                    answers.updateValue(entry, forKey: link.url)
-                    if entry == nil {
+                    guard !items.isEmpty else {
                         EnsembleLogger.debug("SHARED_WITH_YOU: no match kind=\(permalink.kind.rawValue)")
-                    } else {
-                        matchCount += 1
+                        continue
                     }
+                    answers[link.url] = Entry(
+                        url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
                 } catch is CancellationError {
                     return
                 } catch {
@@ -173,13 +167,11 @@ public final class SharedWithYouStore {
                         "SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
                 }
             }
-            var invited = await invitations
+            let invited = await invitations
             for link in links {
-                if let invitation = Self.debugInvitation(link.url) { invited[link.url] = invitation }
-                if let answer = invited[link.url] {
-                    answers.updateValue(
-                        answer.map { Entry(url: link.url, content: .sharedPlaylist($0), highlight: link.highlight) },
-                        forKey: link.url)
+                if let invitation = invited[link.url] ?? Self.debugInvitation(link.url) {
+                    answers[link.url] = Entry(
+                        url: link.url, content: .sharedPlaylist(invitation), highlight: link.highlight)
                 }
             }
             guard !Task.isCancelled else { return }
@@ -199,12 +191,11 @@ public final class SharedWithYouStore {
     }
 
     static func merged(
-        links: [(url: URL, highlight: SWHighlight?)], answers: [URL: Entry?], prior: [Entry]
+        links: [(url: URL, highlight: SWHighlight?)], answers: [URL: Entry], prior: [Entry]
     ) -> [Entry] {
         var seen = Set<String>()
-        let entries = links.compactMap { link -> Entry? in
-            if let answer = answers[link.url] { return answer }
-            return prior.first { $0.url == link.url }?.with(highlight: link.highlight)
+        let entries = links.compactMap { link in
+            answers[link.url] ?? prior.first { $0.url == link.url }?.with(highlight: link.highlight)
         }
         return Array(entries.filter { seen.insert($0.id).inserted }.prefix(maximumEntries))
     }

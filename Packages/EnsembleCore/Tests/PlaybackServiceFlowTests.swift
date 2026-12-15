@@ -907,6 +907,19 @@ final class PlaybackServiceFlowTests: XCTestCase {
         service.audioEngine?.stop()
     }
 
+    func testAutoplaySeedIsTheLastContinuePlayingItemEvenWhenUpNextPlays() async {
+        let service = await makeService()
+        let played = QueueItem(track: makeStreamingTrack("played"))
+        let upNext = QueueItem(track: makeStreamingTrack("upNext"), source: .upNext)
+        service.queue = [played, upNext]
+        service.currentQueueIndex = 1
+        XCTAssertEqual(service.autoplaySeed?.id, played.id)
+
+        service.queue = [upNext]
+        service.currentQueueIndex = 0
+        XCTAssertEqual(service.autoplaySeed?.id, upNext.id)
+    }
+
     /// A failure skip stops being pending once it has decided, so the item it skipped to can fail
     /// (and halt, being reached by a skip) while the skip still waits on autoplay work.
     func testSkippedToItemFailsWhileTheSkipStillRefreshesAutoplay() async throws {
