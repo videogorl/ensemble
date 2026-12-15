@@ -17,6 +17,7 @@ struct SharedWithYouSection: View {
     var body: some View {
         if !entries.isEmpty {
             section
+                .animation(.easeInOut(duration: 0.3), value: entries.map(\.id))
         }
     }
 
@@ -26,7 +27,7 @@ struct SharedWithYouSection: View {
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                HStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
                     ForEach(entries) { entry in
                         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
                             switch entry.content {
@@ -37,7 +38,8 @@ struct SharedWithYouSection: View {
                                     navigationCoordinator: navigationCoordinator,
                                     includesHidden: false,
                                     playlistActionRequest: $playlistActionRequest,
-                                    libraryItemInfoRequest: $libraryItemInfoRequest
+                                    libraryItemInfoRequest: $libraryItemInfoRequest,
+                                    reservesMetadataHeight: true
                                 )
                             case let .sharedPlaylist(invitation):
                                 SharedPlaylistInvitationCard(invitation: invitation)
@@ -45,12 +47,15 @@ struct SharedWithYouSection: View {
                             #if canImport(SharedWithYou)
                             if let highlight = entry.highlight {
                                 SharedWithYouAttribution(highlight: highlight)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
                             }
                             #endif
                         }
+                        .frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal)
             }
         }
@@ -94,19 +99,22 @@ private struct SharedPlaylistInvitationCard: View {
 
     private func content(subtitle: String?) -> some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            SharedPlaylistArtwork(id: invitation.playlistID, size: .thumbnail, isResponsive: true)
+            SharedPlaylistArtwork(id: invitation.playlistID, size: .card, isResponsive: true)
+                .frame(
+                    width: EnsembleScaffold.MediaCard.hubArtworkDimension,
+                    height: EnsembleScaffold.MediaCard.hubArtworkDimension
+                )
             VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
                 Text(invitation.title ?? "Shared Playlist")
                     .font(EnsembleDesign.Typography.cardTitle)
                     .lineLimit(2)
                     .foregroundColor(EnsembleDesign.Color.primaryText)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                }
+                Text(subtitle ?? " ")
+                    .font(EnsembleDesign.Typography.cardSubtitle)
+                    .foregroundColor(EnsembleDesign.Color.secondaryText)
+                    .lineLimit(1)
             }
+            .frame(height: EnsembleScaffold.MediaCard.metadataTextHeight, alignment: .topLeading)
         }
         .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
         .contentShape(Rectangle())

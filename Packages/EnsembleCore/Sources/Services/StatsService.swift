@@ -2,7 +2,7 @@ import EnsembleDomain
 import EnsemblePersistence
 import Foundation
 
-public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
+public enum StatsRange: String, CaseIterable, Identifiable, Sendable, Codable {
     case week
     case month
     case sixMonths

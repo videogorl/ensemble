@@ -33,6 +33,51 @@ public final class SharedWithYouStore {
             guard !items.isEmpty else { return nil }
             return Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: highlight)
         }
+
+        func with(highlight: SWHighlight?) -> Entry {
+            Entry(url: url, content: content, highlight: highlight)
+        }
+    }
+
+    private struct CachedEntry: Codable {
+        struct Invitation: Codable {
+            let playlistID: CloudPlaylistID
+            let title: String?
+            let ownerName: String?
+        }
+
+        let url: URL
+        let items: [HubItem]
+        let invitation: Invitation?
+
+        init?(_ entry: Entry) {
+            url = entry.url
+            switch entry.content {
+            case let .library(displayItem):
+                items = displayItem.items
+                invitation = nil
+            case let .sharedPlaylist(invitation) where invitation.isAccepted:
+                items = []
+                self.invitation = Invitation(
+                    playlistID: invitation.playlistID, title: invitation.title, ownerName: invitation.ownerName)
+            case .sharedPlaylist:
+                return nil
+            }
+        }
+
+        var entry: Entry? {
+            if let invitation {
+                return Entry(
+                    url: url,
+                    content: .sharedPlaylist(
+                        SharedPlaylistInvitation(
+                            url: url, playlistID: invitation.playlistID, title: invitation.title,
+                            ownerName: invitation.ownerName, isAccepted: true, metadata: nil)),
+                    highlight: nil)
+            }
+            return items.isEmpty
+                ? nil : Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: nil)
+        }
     }
 
     /// Feed hub identity; stable because the saved Feed order refers to it.
@@ -58,10 +103,21 @@ public final class SharedWithYouStore {
     @ObservationIgnored private var centerDelegate: CenterDelegate?
     @ObservationIgnored private var isObservingCloudGeneration = false
     @ObservationIgnored private var lookupGeneration: Int?
+    @ObservationIgnored private var hasRefreshed = false
+    @ObservationIgnored private let cacheURL: URL
 
-    public init(resolver: EnsemblePermalinkResolver, cloudPlaylists: CloudPlaylistService) {
+    public init(
+        resolver: EnsemblePermalinkResolver,
+        cloudPlaylists: CloudPlaylistService,
+        cacheURL: URL = .cachesDirectory.appending(path: "SharedWithYouEntries.json")
+    ) {
         self.resolver = resolver
         self.cloudPlaylists = cloudPlaylists
+        self.cacheURL = cacheURL
+        resolvedEntries =
+            (try? JSONDecoder().decode([CachedEntry].self, from: Data(contentsOf: cacheURL)))?
+            .compactMap(\.entry) ?? []
+        invitationGeneration = cloudPlaylists.generation
     }
 
     /// The Feed section for `entries`, or nil when there are none.
@@ -96,8 +152,12 @@ public final class SharedWithYouStore {
         }
 
         let links = currentLinks()
-        let currentURLs = Set(links.map(\.url))
-        let remaining = resolvedEntries.filter { currentURLs.contains($0.url) }
+        let linksAreComplete = !links.isEmpty || hasRefreshed
+        hasRefreshed = true
+        let remaining = resolvedEntries.compactMap { entry -> Entry? in
+            guard let link = links.first(where: { $0.url == entry.url }) else { return linksAreComplete ? nil : entry }
+            return entry.with(highlight: link.highlight)
+        }
         if remaining != resolvedEntries { resolvedEntries = remaining }
 
         resolveTask?.cancel()
@@ -110,6 +170,7 @@ public final class SharedWithYouStore {
         resolveTask = Task { [resolver, cloudPlaylists] in
             async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
             var found: [Int: Entry] = [:]
+            var failedLookups = Set<Int>()
             for (index, link) in links.prefix(Self.maximumLookups).enumerated() where found.count < Self.maximumEntries
             {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
@@ -124,7 +185,14 @@ public final class SharedWithYouStore {
                 } catch is CancellationError {
                     return
                 } catch {
+                    failedLookups.insert(index)
                     EnsembleLogger.debug("SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
+                }
+            }
+            for index in failedLookups {
+                let link = links[index]
+                if let prior = self.resolvedEntries.first(where: { $0.url == link.url }) {
+                    found[index] = prior.with(highlight: link.highlight)
                 }
             }
             let invited = await invitations
@@ -141,9 +209,14 @@ public final class SharedWithYouStore {
                 "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
             if generation != invitationGeneration || Array(resolved) != resolvedEntries {
                 resolvedEntries = Array(resolved)
+                save(resolvedEntries)
             }
             invitationGeneration = generation
         }
+    }
+
+    private func save(_ entries: [Entry]) {
+        try? JSONEncoder().encode(entries.compactMap(CachedEntry.init)).write(to: cacheURL, options: .atomic)
     }
 
     private func observeCloudGeneration() {
