@@ -8,7 +8,6 @@ import UIKit
 
 struct PlaybackScrubber: View {
     let playbackProjection: NowPlayingPlaybackProjection
-    let track: Track?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
@@ -25,6 +24,12 @@ struct PlaybackScrubber: View {
     @State private var bufferedProgress: Double = 0
     @State private var playbackCurrentTime: TimeInterval = 0
     @State private var playbackDuration: TimeInterval = 0
+
+    init(playbackProjection: NowPlayingPlaybackProjection, seekToProgress: @escaping (Double) -> Void) {
+        self.playbackProjection = playbackProjection
+        self.seekToProgress = seekToProgress
+        _waveformHeights = State(initialValue: playbackProjection.waveformHeights)
+    }
 
     private var isLive: Bool { scenePhase != .background }
     private var captionFont: Font { .system(size: m.fontSizes.caption).monospacedDigit() }
@@ -189,9 +194,8 @@ struct PlaybackScrubber: View {
             }
     }
 
-    @ViewBuilder
     private func waveformContent(width: CGFloat) -> some View {
-        let waveform = WaveformView(
+        WaveformView(
             progress: isDragging ? localProgress : playbackProgress,
             bufferedProgress: bufferedProgress,
             color: nowPlayingAccentColor ?? EnsembleDesign.Color.primaryText,
@@ -199,11 +203,6 @@ struct PlaybackScrubber: View {
         )
         .frame(width: width)
         .opacity(EnsembleScaffold.NowPlaying.waveformOpacity)
-
-        waveform
-            .id(track?.playbackIdentity)
-            .transition(.opacity)
-            .animation(.easeInOut, value: track?.playbackIdentity)
     }
 
     private var scrubIndicator: some View {

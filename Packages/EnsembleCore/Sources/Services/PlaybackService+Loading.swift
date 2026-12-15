@@ -215,7 +215,6 @@ extension PlaybackService {
                     currentTrack = queue[currentQueueIndex].track
                     updatePlaybackTimes(rawTime: 0)
                     bufferedProgress = 0
-                    waveformHeights = []
                     playbackState = .loading
                     updateNowPlayingInfo()
                 }
@@ -278,7 +277,6 @@ extension PlaybackService {
             self.currentTrack = track
             self.updatePlaybackTimes(rawTime: request.recoverySeekTime ?? 0)
             self.bufferedProgress = 0
-            self.waveformHeights = []
             audioEngine?.pause(forReplacement: shouldStartPlayback)
             playbackState = .loading
             self.updateNowPlayingInfo()

@@ -77,6 +77,7 @@ extension PlaybackService {
                        !loudness.isEmpty
                     {
                         // Normalize loudness values to 0.0-1.0 range for visualization
+                        guard self.currentTrack?.playbackIdentity == trackIdentity else { return }
                         let normalizedHeights = self.normalizeLoudnessData(loudness)
                         self.waveformHeights = normalizedHeights
                         EnsembleLogger.debug("✅ Replaced fallback with real waveform data from Plex (\(normalizedHeights.count) samples)")

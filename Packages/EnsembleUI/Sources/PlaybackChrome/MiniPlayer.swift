@@ -369,6 +369,12 @@ private struct MiniPlayerWaveform: View {
     @State private var playbackProgress: Double = 0
     @State private var bufferedProgress: Double = 0
 
+    init(playbackProjection: NowPlayingPlaybackProjection, waveformColor: Color) {
+        self.playbackProjection = playbackProjection
+        self.waveformColor = waveformColor
+        _waveformHeights = State(initialValue: playbackProjection.waveformHeights)
+    }
+
     /// A backgrounded scene draws nothing, so progress ticks (2 Hz) would only invalidate
     /// the view. The Lock Screen is driven by MPNowPlayingInfoCenter, not by this view.
     private var isScenePresented: Bool { scenePhase != .background }

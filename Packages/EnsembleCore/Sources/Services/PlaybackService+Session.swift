@@ -503,7 +503,6 @@ extension PlaybackService {
         trackStartWallTime = CACurrentMediaTime()
         updatePlaybackTimes(rawTime: position)
         if isFullyBuffered { bufferedProgress = 1.0 }
-        waveformHeights = []
         reportingController.resetForTrack()
         guard let track = currentTrack else { return }
         generateWaveform(for: track.playbackIdentity)

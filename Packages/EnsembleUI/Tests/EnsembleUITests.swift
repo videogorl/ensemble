@@ -15,9 +15,11 @@ import AppKit
 #endif
 
 final class EnsembleUITests: XCTestCase {
+    #if !os(tvOS)
     func testWaveformDownsamplingBucketsDoNotOverlap() {
         XCTAssertEqual(WaveformView.peakPreservingResample([0, 0, 1, 0, 0], to: 2), [0, 1])
     }
+    #endif
 
     func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
