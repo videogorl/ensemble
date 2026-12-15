@@ -107,6 +107,8 @@ public enum EnsembleScaffold {
 
     public enum BrowseToolbar {
         public static let itemSpacing = EnsembleDesign.Spacing.lg
+        public static let activeBadgeSize = EnsembleDesign.Spacing.sm
+        public static let activeBadgeOffset = EnsembleDesign.Spacing.xxs
     }
 
     public enum BrowseSectionHeader {
@@ -412,7 +414,7 @@ public enum EnsembleScaffold {
         public static let verticalSwipeRubberBandFactor: CGFloat = 0.5
         public static let verticalOpenThreshold: CGFloat = 50
         public static let artworkDimension: CGFloat = 32
-        public static let trackLaneMaximumWidth: CGFloat = 220
+        public static let trackLaneMaximumWidth: CGFloat = 180
         public static let waveformHeight: CGFloat = 18
         public static let waveformOpacity = 0.9
         public static let waveformTouchSize: CGFloat = 44
@@ -609,9 +611,34 @@ public struct EnsembleBrowseFilterButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Image(systemName: EnsembleDesign.Icon.filter(isActive: hasActiveFilters))
+            EnsembleFilterGlyph(isActive: hasActiveFilters)
         }
         .accessibilityLabel(title)
+        .accessibilityValue(hasActiveFilters ? EnsembleFilterGlyph.activeDescription : "")
+    }
+}
+
+struct EnsembleFilterGlyph: View {
+    static let activeDescription = "Filters active"
+
+    let isActive: Bool
+
+    var body: some View {
+        Image(systemName: EnsembleDesign.Icon.filter(isActive: isActive))
+            .overlay(alignment: .topTrailing) {
+                if isActive {
+                    Circle()
+                        .fill(EnsembleDesign.Color.destructive)
+                        .frame(
+                            width: EnsembleScaffold.BrowseToolbar.activeBadgeSize,
+                            height: EnsembleScaffold.BrowseToolbar.activeBadgeSize
+                        )
+                        .offset(
+                            x: EnsembleScaffold.BrowseToolbar.activeBadgeOffset,
+                            y: -EnsembleScaffold.BrowseToolbar.activeBadgeOffset
+                        )
+                }
+            }
     }
 }
 

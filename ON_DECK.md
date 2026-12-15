@@ -5,6 +5,30 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Watch app icon still has the old pale cyan background (2026-12-15)
+
+- Evidence: `EnsembleWatch/Resources/Assets.xcassets/AppIcon.appiconset/Ensemble Watch.png` samples #DFF9FF, and the
+  EnsembleWatch resources phase does not include `AppIcon.icon`, so the watch ships that PNG. The tvOS icon and
+  `AppIcon.icon` use the darker blue (#3F9FFF in sRGB).
+- Impact: the Watch icon no longer matches the other platforms.
+- Next step: regenerate the watch PNG on the darker blue.
+
+## Confirmed: the iOS and Mac `AppIcon.appiconset` is shadowed by `AppIcon.icon` (2026-12-15)
+
+- Evidence: the Ensemble target ships both under the name `AppIcon`. The built iOS app's `AppIcon60x60@2x.png` is the
+  Icon Composer rendering (glass edge, translucent layers), not `Ensemble LIGHT.png`.
+- Impact: edits to the appiconset PNGs do not change what the app shows, so the two can drift unnoticed.
+- Next step: remove `Ensemble/Resources/Assets.xcassets/AppIcon.appiconset` and check the icon on an iOS 17 and a
+  macOS 15 build.
+
+## Confirmed: macOS browse toolbar buttons borrow a sibling's accessibility label (2026-12-15)
+
+- Evidence: on the Mac Albums page the filter button (`line.3.horizontal.decrease.circle`) reads as "Sort By" instead of
+  "Filter Albums", both at `3f6babbe1` and after. On Stats the info button (`stats.about`) reads as "All Sources".
+- Impact: VoiceOver names these buttons wrongly.
+- Next step: in `EnsembleBrowseToolbar` (`EnsembleScaffold.swift`), try `ToolbarItemGroup` in place of the macOS
+  `HStack` and re-read the accessibility tree.
+
 ## Suspected: a Shared Playlist invitation lookup can straddle an iCloud account switch (2026-12-15)
 
 - Evidence: `CloudPlaylistService.invitations(for:generation:)` (`CloudPlaylistService.swift:579`) checks only the
