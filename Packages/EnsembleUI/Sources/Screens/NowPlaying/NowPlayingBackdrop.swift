@@ -25,6 +25,7 @@ public struct NowPlayingBackdrop: View {
     @Environment(\.nowPlayingUsesVisualizerBackdrop) private var usesVisualizerBackdrop
     @Environment(\.nowPlayingVisualizerColorSink) private var visualizerColorSink
     @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     static let colorCrossfadeDuration: TimeInterval = 4
     #endif
 
@@ -68,9 +69,6 @@ public struct NowPlayingBackdrop: View {
             }
         }
         .if(extendsIntoSafeArea) { $0.ignoresSafeArea() }
-        #if !os(tvOS)
-        .nowPlayingAccentScope()
-        #endif
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -122,7 +120,6 @@ public struct NowPlayingBackdrop: View {
                 animates: animatesBackdrop && playbackProjection.isPlaying && viewModel.drawer == nil
                     && (presentationMotion?.isVisible ?? true),
                 reduceMotion: reduceMotion,
-                usesDarkPresentation: usesDarkPresentation,
                 wash: baseBackgroundColor
             ) {
                 colorBackdrop(animates: animatesBackdrop && artistPhoto == nil)
@@ -212,7 +209,7 @@ public struct NowPlayingBackdrop: View {
         #if os(tvOS)
         settingsManager.accentColor.color
         #else
-        .accentColor
+        nowPlayingAccentColor
         #endif
     }
 

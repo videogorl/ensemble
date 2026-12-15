@@ -482,6 +482,8 @@ private struct ChordLyricsLineView: View {
     let isNextActive: Bool
     let opacity: Double
 
+    @Environment(\.nowPlayingAccentColor) private var accent
+
     private let characterWidth: CGFloat = 8.3
     private let chordFontSize: CGFloat = 13
     private let lyricFontSize: CGFloat = 13
@@ -496,7 +498,7 @@ private struct ChordLyricsLineView: View {
                     if row.hasVisibleChords {
                         Text(row.chords)
                             .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
-                            .foregroundColor(EnsembleDesign.Color.accent)
+                            .foregroundStyle(accent)
                             .lineLimit(1)
                     }
                     if row.hasVisibleLyric {

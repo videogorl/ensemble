@@ -1,7 +1,8 @@
+import SwiftUI
+
 #if !os(tvOS)
 import EnsembleCore
 import EnsembleDesignTokens
-import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
@@ -50,8 +51,6 @@ extension EnvironmentValues {
     @Entry var appAccentColor: Color? = nil
     @Entry var nowPlayingUsesBackdropPicker = false
     @Entry var nowPlayingUsesVisualizerBackdrop = false
-    @Entry var nowPlayingHasAccent = false
-    @Entry var nowPlayingAccentColor: Color? = nil
     @Entry var nowPlayingAccentState: NowPlayingAccentState? = nil
     @Entry var nowPlayingVisualizerColorSink: NowPlayingVisualizerColorSink? = nil
 }
@@ -218,23 +217,33 @@ struct NowPlayingAccent: ViewModifier {
 
 private struct NowPlayingAccentScope: ViewModifier {
     @Environment(\.nowPlayingAccentState) private var state
+    @Environment(\.appAccentColor) private var appAccent
+    @Environment(\.self) private var environment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        if let state {
-            content
-                .easedAccent(
-                    EasedAccentColor(
-                        linearRed: state.color.red,
-                        linearGreen: state.color.green,
-                        linearBlue: state.color.blue
-                    ),
-                    duration: state.duration,
-                    publishingTo: \.nowPlayingAccentColor
-                )
-                .environment(\.nowPlayingHasAccent, state.hasAccent)
-        } else {
-            content
+        let artwork = state?.easedAccent
+        let fallback = (appAccent ?? .accentColor).resolve(in: environment)
+        let duration = artwork == nil ? 0 : state?.duration ?? 0
+        content.animation(reduceMotion || duration == 0 ? nil : .easeInOut(duration: duration)) {
+            $0.modifier(
+                NowPlayingAccentTint(
+                    red: artwork?.linearRed ?? Double(fallback.linearRed),
+                    green: artwork?.linearGreen ?? Double(fallback.linearGreen),
+                    blue: artwork?.linearBlue ?? Double(fallback.linearBlue)
+                ))
         }
+    }
+}
+
+@Animatable
+private struct NowPlayingAccentTint: ViewModifier {
+    var red: Double
+    var green: Double
+    var blue: Double
+
+    func body(content: Content) -> some View {
+        content.environment(\.nowPlayingAccentColor, Color(.sRGBLinear, red: red, green: green, blue: blue))
     }
 }
 
@@ -382,3 +391,7 @@ enum NowPlayingAccentContrast {
     }
 }
 #endif
+
+extension EnvironmentValues {
+    @Entry var nowPlayingAccentColor: Color = .accentColor
+}

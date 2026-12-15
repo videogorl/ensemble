@@ -198,7 +198,7 @@ struct PlaybackScrubber: View {
         WaveformView(
             progress: isDragging ? localProgress : playbackProgress,
             bufferedProgress: bufferedProgress,
-            color: nowPlayingAccentColor ?? EnsembleDesign.Color.primaryText,
+            color: nowPlayingAccentColor,
             heights: waveformHeights
         )
         .frame(width: width)

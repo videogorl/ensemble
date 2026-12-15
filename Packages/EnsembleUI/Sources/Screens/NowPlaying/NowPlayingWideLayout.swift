@@ -30,7 +30,7 @@ struct NowPlayingWideLayout: View {
                 } bar: {
                     NowPlayingBar(viewModel: viewModel)
                 }
-                .frame(width: m.controlsWidth, height: max(0, geometry.size.height - outer * 2), alignment: .bottom)
+                .frame(width: m.controlsWidth, height: m.stackHeight, alignment: .bottom)
                 .modifier(
                     WideControlsPlacement(
                         progress: progress,
@@ -54,7 +54,7 @@ struct NowPlayingWideLayout: View {
                 .accessibilityHidden(viewModel.drawerPull != nil)
                 .nowPlayingPresentationControls()
             }
-            .frame(width: available, height: max(0, geometry.size.height - outer * 2))
+            .frame(width: available, height: m.stackHeight)
             .padding(outer)
             .environment(\.nowPlayingMetrics, m)
         }

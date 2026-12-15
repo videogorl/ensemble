@@ -59,7 +59,7 @@ struct NowPlayingBar: View {
         }
         .foregroundStyle(EnsembleDesign.Color.primaryText)
         .background {
-            AirPlayButton(presentation: airPlayPresentation)
+            NowPlayingAirPlayBarButton(presentation: airPlayPresentation)
                 .frame(
                     width: EnsembleScaffold.NowPlaying.routePickerSize,
                     height: EnsembleScaffold.NowPlaying.routePickerSize
@@ -148,11 +148,7 @@ struct NowPlayingBar: View {
         return Button {
             viewModel.toggleDrawer(card, reduceMotion: reduceMotion)
         } label: {
-            NowPlayingNavigationGlyph(symbol: symbol, size: m.barGlyph, isActive: isActive)
-                .frame(width: m.barButton, height: m.barButton)
-                .contentShape(Circle())
-                .barGlass(Circle(), fill: isActive ? EnsembleDesign.Color.accent : nil)
-                .nowPlayingAccentScope()
+            NowPlayingNavigationGlyph(symbol: symbol, isActive: isActive)
         }
         .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
@@ -230,7 +226,6 @@ struct NowPlayingBar: View {
                     size: m.barGlyph,
                     isActive: isActive(action)
                 )
-                .nowPlayingAccentScope()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
@@ -336,65 +331,38 @@ struct NowPlayingBar: View {
 
 private struct NowPlayingNavigationGlyph: View {
     let symbol: String
-    let size: CGFloat
     let isActive: Bool
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
-    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
-    @Environment(\.nowPlayingAccentState) private var accentState
+    @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.nowPlayingAccentColor) private var accent
     @Environment(\.self) private var environment
 
     var body: some View {
-        let accent = EnsembleDesign.Color.accent
         Image(systemName: symbol)
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(
-                isActive
-                    ? activeForeground
-                    : (hasAccent ? accent : EnsembleDesign.Color.primaryText)
-            )
-    }
-
-    private var activeForeground: Color {
-        let fill =
-            nowPlayingAccentColor
-            ?? accentState.map { Color(.sRGBLinear, red: $0.color.red, green: $0.color.green, blue: $0.color.blue) }
-            ?? EnsembleDesign.Color.accent
-        return fill.nowPlayingLabelColor(in: environment)
+            .font(.system(size: m.barGlyph, weight: .semibold))
+            .foregroundStyle(isActive ? accent.nowPlayingLabelColor(in: environment) : accent)
+            .frame(width: m.barButton, height: m.barButton)
+            .contentShape(Circle())
+            .barGlass(Circle(), fill: isActive ? accent : nil)
     }
 }
 
 private struct NowPlayingAirPlayBarButton: View {
-    @Environment(\.nowPlayingAccentState) private var state
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var presentation: AirPlayPresentationController?
+    @Environment(\.nowPlayingAccentColor) private var accent
+    #if os(macOS)
+    @Environment(\.nowPlayingMetrics) private var m
+    #endif
 
     var body: some View {
-        let color = state?.color ?? ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
-        let hasAccent = state?.hasAccent == true
-        let duration = state?.duration ?? 0
-        NowPlayingAnimatedAirPlayButton(
-            red: color.red,
-            green: color.green,
-            blue: color.blue,
-            hasAccent: hasAccent
+        AirPlayButton(presentation: presentation, accentColor: accent)
+            #if os(macOS)
+        .frame(
+            width: EnsembleScaffold.NowPlaying.routePickerSize,
+            height: EnsembleScaffold.NowPlaying.routePickerSize
         )
-        .animation(reduceMotion ? nil : .easeInOut(duration: duration), value: color)
-    }
-}
-
-@Animatable
-private struct NowPlayingAnimatedAirPlayButton: View {
-    var red: Double
-    var green: Double
-    var blue: Double
-    @AnimatableIgnored var hasAccent: Bool
-
-    var body: some View {
-        let accent = Color(.sRGBLinear, red: red, green: green, blue: blue)
-        AirPlayButton(
-            tintColor: hasAccent ? accent.opacity(0.82) : nil,
-            activeTintColor: hasAccent ? accent : nil
-        )
-        .accessibilityLabel("AirPlay")
+        .scaleEffect(m.barGlyph / NowPlayingMetrics.referenceBarGlyph)
+            #endif
+            .accessibilityLabel("AirPlay")
     }
 }
 
@@ -402,26 +370,23 @@ private struct NowPlayingSecondaryBarGlyph: View {
     let symbol: String
     let size: CGFloat
     let isActive: Bool
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     var body: some View {
-        let inactive = hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
         Image(systemName: symbol)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(isActive ? EnsembleDesign.Color.accent : inactive)
+            .foregroundStyle(accent.opacity(isActive ? 1 : 0.82))
     }
 }
 
 private struct NowPlayingOverflowGlyph: View {
     let size: CGFloat
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     var body: some View {
         Image(systemName: EnsembleDesign.Icon.more)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(
-                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.primaryText
-            )
+            .foregroundStyle(accent.opacity(0.82))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
     }
@@ -446,17 +411,12 @@ private struct NowPlayingOverflowMenu: View {
     private var ratingProjection: NowPlayingRatingProjection { viewModel.ratingProjection }
 
     var body: some View {
-        #if os(iOS)
         menu
             .overlay {
                 NowPlayingOverflowGlyph(size: glyphSize)
-                    .nowPlayingAccentScope()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-        #else
-        menu
-        #endif
     }
 
     private var menu: some View {
@@ -498,15 +458,13 @@ private struct NowPlayingOverflowMenu: View {
                 }
             }
         } label: {
-            #if os(iOS)
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-            #else
-            NowPlayingOverflowGlyph(size: glyphSize)
-                .nowPlayingAccentScope()
-            #endif
         }
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
         .menuOrder(.fixed)
         .nowPlayingBarButtonStyle()
         .accessibilityLabel("More Actions")
