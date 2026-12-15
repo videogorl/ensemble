@@ -45,18 +45,19 @@ extension PlaybackService {
     }
 
     func generateWaveform(for trackIdentity: String) {
+        waveformRevision += 1
+        let revision = waveformRevision
         guard currentTrack?.isAppleMusic != true else {
             waveformHeights = []
             return
         }
         EnsembleLogger.debug("🎵 Generating waveform for track: \(trackIdentity)")
-        let generation = sessionGeneration
         let track = currentTrack.flatMap { $0.playbackIdentity == trackIdentity ? $0 : nil }
 
         // Generate fallback waveform immediately for instant feedback
         let fallbackWaveform = generateFallbackWaveform(for: trackIdentity)
         Task { @MainActor in
-            guard self.isWaveformRequestCurrent(trackIdentity, generation: generation) else { return }
+            guard self.waveformRevision == revision else { return }
             self.waveformHeights = fallbackWaveform
             EnsembleLogger.debug("🎵 Using fallback waveform (\(fallbackWaveform.count) samples)")
         }
@@ -79,7 +80,7 @@ extension PlaybackService {
                     !loudness.isEmpty
                 {
                     // Normalize loudness values to 0.0-1.0 range for visualization
-                    guard self.isWaveformRequestCurrent(trackIdentity, generation: generation) else { return }
+                    guard self.waveformRevision == revision else { return }
                     let normalizedHeights = self.normalizeLoudnessData(loudness)
                     self.waveformHeights = normalizedHeights
                     EnsembleLogger.debug(
@@ -90,10 +91,6 @@ extension PlaybackService {
                     "ℹ️ Could not fetch Plex waveform data (using fallback): \(error.localizedDescription)")
             }
         }
-    }
-
-    private func isWaveformRequestCurrent(_ trackIdentity: String, generation: UInt64) -> Bool {
-        sessionGeneration == generation && currentTrack?.playbackIdentity == trackIdentity
     }
 
     /// Normalize Plex loudness data to 0.0-1.0 range for visualization
