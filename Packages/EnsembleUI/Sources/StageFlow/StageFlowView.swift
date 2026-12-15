@@ -196,6 +196,14 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
         .ignoresSafeArea()
     }
 
+    private var auroraAccentColor: Color {
+        #if os(macOS)
+        .accentColor
+        #else
+        settingsManager.accentColor.color
+        #endif
+    }
+
     /// Black, with the visualizer when it is on, as in Now Playing, and otherwise Aurora.
     @ViewBuilder
     private var stageBackground: some View {
@@ -211,7 +219,7 @@ struct StageFlowView<Item: Identifiable, ItemView: View, DetailView: View>: View
                 AuroraVisualizationView(
                     playbackService: dependencies.playbackService,
                     consumer: .stageFlow,
-                    accentColor: settingsManager.accentColor.color,
+                    accentColor: auroraAccentColor,
                     isPaused: false,
                     isLowPowerMode: powerStateMonitor.isLowPowerMode
                 )

@@ -411,16 +411,12 @@ private struct NowPlayingOverflowMenu: View {
     private var ratingProjection: NowPlayingRatingProjection { viewModel.ratingProjection }
 
     var body: some View {
-        #if os(iOS)
         menu
             .overlay {
                 NowPlayingOverflowGlyph(size: glyphSize)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-        #else
-        menu
-        #endif
     }
 
     private var menu: some View {
@@ -462,14 +458,13 @@ private struct NowPlayingOverflowMenu: View {
                 }
             }
         } label: {
-            #if os(iOS)
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
-            #else
-            NowPlayingOverflowGlyph(size: glyphSize)
-            #endif
         }
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
         .menuOrder(.fixed)
         .nowPlayingBarButtonStyle()
         .accessibilityLabel("More Actions")

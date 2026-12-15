@@ -124,7 +124,7 @@ struct NowPlayingPlaybackGroup: View {
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: shouldShowPauseIcon)
                 }
             }
-            .frame(minWidth: 64, minHeight: 64)
+            .frame(minWidth: m.transportHeight, minHeight: m.transportHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(NowPlayingPressStyle())
