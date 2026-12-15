@@ -80,6 +80,7 @@ struct NowPlayingMetrics: Equatable {
     var artworkAreaHeight: CGFloat { max(0, heroHeight - titleRowHeight) }
     var artwork: CGFloat { min(column, max(0, artworkAreaHeight - 2 * Self.minimumArtworkMargin)) }
     var artworkTop: CGFloat { (artworkAreaHeight - artwork - artworkTopExtension) / 2 }
+    var artworkRowTop: CGFloat { max(0, heroHeight - Self.compactArtwork) }
     private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
     var capsuleItemWidth: CGFloat {
         let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)

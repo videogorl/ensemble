@@ -127,43 +127,51 @@ struct NowPlayingTitleRow: View {
 }
 
 struct NowPlayingCompactHeader: View {
-    let onDismiss: () -> Void
+    let action: (() -> Void)?
+    let hint: LocalizedStringKey
     private let playbackProjection: NowPlayingPlaybackProjection
     @Environment(\.nowPlayingMetrics) private var m
 
-    init(viewModel: NowPlayingViewModel, onDismiss: @escaping () -> Void) {
-        self.onDismiss = onDismiss
+    init(viewModel: NowPlayingViewModel, action: (() -> Void)?, hint: LocalizedStringKey) {
+        self.action = action
+        self.hint = hint
         self.playbackProjection = viewModel.playbackProjection
     }
 
     var body: some View {
-        Button(action: onDismiss) {
-            HStack(spacing: 12) {
-                Color.clear
-                    .frame(width: NowPlayingMetrics.compactArtwork)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(playbackProjection.currentTrack?.title ?? "Nothing Playing")
-                        .font(.headline)
-                        .foregroundStyle(EnsembleDesign.Color.primaryText)
-                        .lineLimit(1)
-                    if let artist = playbackProjection.currentTrack?.artistName {
-                        Text(artist)
-                            .font(.subheadline)
-                            .foregroundStyle(
-                                EnsembleDesign.Color.primaryText.opacity(
-                                    EnsembleScaffold.NowPlaying.inactiveControlOpacity)
-                            )
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
-            .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
-            .contentShape(Rectangle())
+        if let action {
+            Button(action: action) { label }
+                .buttonStyle(.plain)
+                .accessibilityHint(hint)
+        } else {
+            label.accessibilityElement(children: .combine)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Closes the drawer")
+    }
+
+    private var label: some View {
+        HStack(spacing: 12) {
+            Color.clear
+                .frame(width: NowPlayingMetrics.compactArtwork)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(playbackProjection.currentTrack?.title ?? "Nothing Playing")
+                    .font(.headline)
+                    .foregroundStyle(EnsembleDesign.Color.primaryText)
+                    .lineLimit(1)
+                if let artist = playbackProjection.currentTrack?.artistName {
+                    Text(artist)
+                        .font(.subheadline)
+                        .foregroundStyle(
+                            EnsembleDesign.Color.primaryText.opacity(
+                                EnsembleScaffold.NowPlaying.inactiveControlOpacity)
+                        )
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
+        .contentShape(Rectangle())
     }
 }
 #endif

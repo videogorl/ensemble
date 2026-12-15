@@ -6,6 +6,7 @@ struct NowPlayingCompactLayout: View {
     let viewModel: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nowPlayingShowsArtworkRow) private var showsArtworkRow
 
     private var dynamicType = NowPlayingDynamicType()
 
@@ -43,10 +44,9 @@ struct NowPlayingCompactLayout: View {
         let progress = viewModel.drawerProgress
         let detailProgress = viewModel.drawerRevealProgress
         let drawerIsOpen = viewModel.drawer != nil && viewModel.drawerPull == nil
-        let headerHeight = NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
-        let drawerHeight = max(
-            0, metrics.heroHeight + metrics.groupGap - headerHeight - NowPlayingMetrics.drawerSpacing
-        )
+        let drawerTop = showsArtworkRow ? 0 : NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
+        let drawerBottom = showsArtworkRow ? metrics.artworkRowTop : metrics.heroHeight + metrics.groupGap
+        let drawerHeight = max(0, drawerBottom - drawerTop - NowPlayingMetrics.drawerSpacing)
 
         return ZStack(alignment: .top) {
             ZStack(alignment: .top) {
@@ -71,7 +71,8 @@ struct NowPlayingCompactLayout: View {
             .frame(width: paneWidth, height: drawerHeight, alignment: .top)
             .clipped()
             .nowPlayingDrawerBottomFade()
-            .offset(y: headerHeight)
+            .offset(y: drawerTop)
+            .animation(.nowPlayingDrawer(reduceMotion: reduceMotion), value: showsArtworkRow)
             .nowPlayingPresentationControls()
             .allowsHitTesting(drawer != nil && drawerIsOpen)
 
