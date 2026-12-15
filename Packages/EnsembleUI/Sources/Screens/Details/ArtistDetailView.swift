@@ -318,14 +318,15 @@ public struct ArtistDetailView: View {
         let downloadState = dependencies.offlineDownloadService.batchState(for: targets)
         let isDownloaded = downloadState.isEnabled
         let downloadableTargets = downloadableActiveArtists(for: targets)
+        let hiddenCandidates = targets.compactMap { $0.hiddenCandidate(deps: dependencies) }
         let key: [any Equatable] = [
-            displayArtist.name, targets.map(\.sourceScopedID), isPinned, isDownloaded,
-            downloadableTargets.map(\.sourceScopedID),
+            displayArtist.name, targets, isPinned, isDownloaded, downloadableTargets.map(\.sourceScopedID),
+            hiddenCandidates,
         ]
         return KeyedMenu(rebuildsOn: key) {
             if !targets.isEmpty {
                 Button {
-                    if isPinned {
+                    if isArtistPinned {
                         dependencies.pinManager.unpinAll(
                             identities: Set(targets.map(\.sourceScopedID))
                         )
@@ -372,7 +373,7 @@ public struct ArtistDetailView: View {
 
             if !targets.isEmpty {
                 HiddenMediaDetailMenuButton(
-                    candidates: targets.compactMap { $0.hiddenCandidate(deps: dependencies) },
+                    candidates: hiddenCandidates,
                     identity: targets.count == 1 ? HiddenMediaIdentity(targets[0]) : nil
                 )
 
