@@ -29,7 +29,8 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Also on macOS: during the Mac Now Playing checks (build near `8bc6868b6`), the Mac app crashed with `SIGBUS` in
   `StreamingPCMBuffer.read` while streaming from Plex (`~/Library/Logs/DiagnosticReports/Ensemble-2026-12-15-130351.ips`).
   It recurred twice during the Mac check pass at `421eb339b` (build `202612151400.3019`); exit logs are in
-  `$TMPDIR/ensemble-ux-polish/checks-mac/first-run-exit.log` and `second-run-exit.log`.
+  `$TMPDIR/ensemble-ux-polish/checks-mac/first-run-exit.log` and `second-run-exit.log`. The same stack overflow also hit the
+  iPhone simulator twice on that build (`$TMPDIR/ensemble-ux-polish/checks-ios/crash-sim-142227.ips`, `-142430.ips`).
 - Next step: check whether the render callback re-enters itself through `connectStreamingSourceIfNeeded`
   (`AudioPlaybackEngine.swift:1462`), then try it on the physical iPhone.
 
@@ -89,6 +90,22 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: AirPlay may be harder to click than the buttons beside it.
 - Next step: compare the `AirPlayButton` frame with the other bar buttons' `barGlyph`-based frames and give it the same
   button frame.
+
+## Confirmed: the iOS track list's now-playing speaker is always system blue (2026-12-15)
+
+- Evidence: `MediaTrackList.swift:242` hard-codes `.systemBlue` for the playing row's speaker icon on iOS; the Mac
+  table now takes the app accent (`a1206d744`). Seen in the iPhone check pass at `421eb339b`.
+- Impact: the speaker ignores the accent color on iPhone and iPad, contrary to the changelog's accent bullet.
+- Next step: pass the app accent into the UIKit list the way `TrackListHost` does for the Mac table, updating visible
+  cells' tint directly so accent animation doesn't re-run the list diff.
+
+## Suspected: Feed's Recently Played flashes other artists right after launch (2026-12-15)
+
+- Evidence: in the iPhone check pass at `421eb339b`, about a second after launch Recently Played briefly showed other
+  artists with placeholder art, then reverted. Not compared with `develop`.
+- Impact: a visible flicker at the top of the Feed on launch.
+- Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
+  restore order in `HomeViewModel`.
 
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
