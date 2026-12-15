@@ -576,7 +576,7 @@ public final class CloudPlaylistService {
         await join { store, generation in try await store.accept(metadata, generation: generation) }
     }
 
-    public func invitations(for urls: [URL], generation: Int?) async -> [URL: SharedPlaylistInvitation?] {
+    public func invitations(for urls: [URL], generation: Int?) async -> [URL: SharedPlaylistInvitation] {
         guard availability == .available, let store, let generation, isCurrent(generation: generation),
             !urls.isEmpty, !Task.isCancelled
         else { return [:] }
@@ -586,16 +586,14 @@ public final class CloudPlaylistService {
         operation.configuration.timeoutIntervalForResource = Self.invitationTimeout
         let found = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                var found: [URL: SharedPlaylistInvitation?] = [:]
+                var found: [URL: SharedPlaylistInvitation] = [:]
                 operation.perShareMetadataResultBlock = { url, result in
-                    guard case let .success(metadata) = result else { return }
-                    let invitation =
-                        metadata.rootRecord == nil
-                        ? nil
-                        : store.playlistID(sharedBy: metadata).flatMap {
-                            SharedPlaylistInvitation(url: url, playlistID: $0, metadata: metadata)
-                        }
-                    found.updateValue(invitation, forKey: url)
+                    guard case let .success(metadata) = result, metadata.rootRecord != nil,
+                        let id = store.playlistID(sharedBy: metadata)
+                    else {
+                        return
+                    }
+                    found[url] = SharedPlaylistInvitation(url: url, playlistID: id, metadata: metadata)
                 }
                 operation.fetchShareMetadataResultBlock = { _ in continuation.resume(returning: found) }
                 CKContainer(identifier: Self.containerIdentifier).add(operation)
