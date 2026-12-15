@@ -1216,4 +1216,10 @@ extension DependencyContainer {
         let current = statsSourceKeys()
         return sources.allSatisfy { current.contains($0) || !configuration.isAuthoritative(for: $0) }
     }
+
+    @MainActor
+    public func statsSourcesAreSettled(_ sources: Set<String>) -> Bool {
+        let configuration = accountManager.sourceConfigurationSnapshot
+        return sources.union(statsSourceKeys()).allSatisfy { configuration.isAuthoritative(for: $0) }
+    }
 }

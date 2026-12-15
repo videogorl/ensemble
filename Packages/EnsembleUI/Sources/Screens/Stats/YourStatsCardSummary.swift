@@ -16,6 +16,7 @@ struct YourStatsCardSummary: Codable, Equatable {
     let topArtist: String?
     let bars: [Bar]
     let inProgressStart: Date?
+    let sources: Set<String>
 
     var comparison: StatsComparison? {
         comparisonText.map { StatsComparison(text: $0, trend: isRising ? .up : .down) }
@@ -31,6 +32,7 @@ struct YourStatsCardSummary: Codable, Equatable {
         self.topArtist = topArtist
         bars = snapshot.buckets.map { Bar(start: $0.start, minutes: $0.minutes) }
         inProgressStart = snapshot.inProgressBucket()?.start
+        sources = snapshot.sources ?? []
     }
 
     private init(placeholderFor range: StatsRange) {
@@ -42,6 +44,7 @@ struct YourStatsCardSummary: Codable, Equatable {
         topArtist = "Artist name"
         bars = []
         inProgressStart = nil
+        sources = []
     }
 
     static func placeholder(for range: StatsRange) -> Self { Self(placeholderFor: range) }
@@ -49,18 +52,13 @@ struct YourStatsCardSummary: Codable, Equatable {
 
 @MainActor
 enum YourStatsCardCache {
-    struct Contents: Codable {
-        let sources: Set<String>
-        let summaries: [YourStatsCardSummary]
-    }
-
     private static let url = URL.cachesDirectory.appending(path: "YourStatsCards.json")
 
-    private(set) static var contents: Contents? =
-        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }
+    private(set) static var summaries: [YourStatsCardSummary]? =
+        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([YourStatsCardSummary].self, from: $0) }
 
-    static func save(_ contents: Contents) {
-        self.contents = contents
-        try? JSONEncoder().encode(contents).write(to: url, options: .atomic)
+    static func save(_ summaries: [YourStatsCardSummary]) {
+        self.summaries = summaries
+        try? JSONEncoder().encode(summaries).write(to: url, options: .atomic)
     }
 }

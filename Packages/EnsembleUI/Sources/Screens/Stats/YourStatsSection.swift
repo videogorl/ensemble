@@ -12,17 +12,14 @@ struct YourStatsSection: View {
     /// One model per range, so each card loads, filters and reloads exactly as Stats does for that range.
     @State private var models: [StatsRange: StatsViewModel] = [:]
     @State private var summaries: [StatsRange: YourStatsCardSummary]
-    @State private var summarySources: Set<String>
     @State private var hasLoadedBefore: Bool
     /// Narrowest a card gets before the section pages; grows with Dynamic Type.
     @ScaledMetric(relativeTo: .title) private var minimumCardWidth: CGFloat = 300
 
     init(stats: StatsViewModel?) {
         self.stats = stats
-        let cached = YourStatsCardCache.contents
-        _summaries = State(
-            initialValue: Dictionary(uniqueKeysWithValues: (cached?.summaries ?? []).map { ($0.range, $0) }))
-        _summarySources = State(initialValue: cached?.sources ?? [])
+        let cached = YourStatsCardCache.summaries
+        _summaries = State(initialValue: Dictionary(uniqueKeysWithValues: (cached ?? []).map { ($0.range, $0) }))
         _hasLoadedBefore = State(initialValue: cached != nil)
     }
 
@@ -32,12 +29,8 @@ struct YourStatsSection: View {
         models.count == ranges.count && models.values.allSatisfy { $0.phase != .loading }
     }
 
-    private var currentSummaries: [StatsRange: YourStatsCardSummary] {
-        deps.statsSourcesAreCurrent(summarySources) ? summaries : [:]
-    }
-
     private var showsSection: Bool {
-        !currentSummaries.isEmpty
+        !summaries.isEmpty
             || models.values.contains { $0.snapshot?.isEmpty == false }
             || (!hasLoadedBefore && !hasFinishedLoading)
     }
@@ -84,7 +77,7 @@ struct YourStatsSection: View {
         ) { _ in
             Task { await reloadAll(force: false) }
         }
-        .onChange(of: summaries) { saveSummaries() }
+        .onChange(of: summaries) { YourStatsCardCache.save(Array(summaries.values)) }
     }
 
     /// Loads the cards one after another in Feed order, so the first one on screen is ready first.
@@ -94,22 +87,14 @@ struct YourStatsSection: View {
             if force { await model.reload() } else { await model.reloadIfNeeded() }
         }
         if !hasLoadedBefore, models.values.allSatisfy({ $0.phase == .loaded }) {
-            saveSummaries()
+            YourStatsCardCache.save(Array(summaries.values))
             hasLoadedBefore = true
         }
     }
 
     private func record(_ summary: YourStatsCardSummary?, for range: StatsRange) {
-        if !deps.statsSourcesAreCurrent(summarySources) {
-            summaries = [:]
-            summarySources = []
-        }
+        guard summary != nil || deps.statsSourcesAreSettled(summaries[range]?.sources ?? []) else { return }
         summaries[range] = summary
-        summarySources.formUnion(deps.statsSourceKeys())
-    }
-
-    private func saveSummaries() {
-        YourStatsCardCache.save(.init(sources: summarySources, summaries: Array(summaries.values)))
     }
 
     private var section: some View {
@@ -122,7 +107,8 @@ struct YourStatsSection: View {
                         YourStatsCard(
                             range: range,
                             model: models[range],
-                            cached: currentSummaries[range],
+                            saved: summaries[range],
+                            savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
                             stats: stats,
                             report: { record($0, for: range) }
                         )
@@ -152,31 +138,11 @@ struct YourStatsSection: View {
 private struct YourStatsCard: View {
     let range: StatsRange
     let model: StatsViewModel?
-    let cached: YourStatsCardSummary?
+    let saved: YourStatsCardSummary?
+    let savedSourcesStillCount: Bool
     let stats: StatsViewModel?
     let report: (YourStatsCardSummary?) -> Void
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @State private var topArtist: String?
-
-    init(
-        range: StatsRange,
-        model: StatsViewModel?,
-        cached: YourStatsCardSummary?,
-        stats: StatsViewModel?,
-        report: @escaping (YourStatsCardSummary?) -> Void
-    ) {
-        self.range = range
-        self.model = model
-        self.cached = cached
-        self.stats = stats
-        self.report = report
-        _topArtist = State(initialValue: cached?.topArtist)
-    }
-
-    private var summary: YourStatsCardSummary? {
-        guard let snapshot = model?.snapshot else { return model?.phase == .loaded ? nil : cached }
-        return snapshot.isEmpty ? nil : YourStatsCardSummary(snapshot: snapshot, topArtist: topArtist)
-    }
 
     var body: some View {
         Button {
@@ -195,34 +161,32 @@ private struct YourStatsCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.yourStatsCard(range))
-        .animation(.easeInOut(duration: 0.3), value: summary)
-        .onChange(of: summary) {
-            if summary != nil || model?.snapshot != nil || model?.phase == .loaded { report(summary) }
-        }
+        .animation(.easeInOut(duration: 0.3), value: saved)
         .task(id: model?.revision) {
-            guard let model, let snapshot = model.snapshot, !snapshot.isEmpty else { return }
+            guard let model, model.revision > 0 else { return }
+            guard let snapshot = model.snapshot, !snapshot.isEmpty else { return report(nil) }
             let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
             let resolved = await model.libraryItems(for: artists, key: "")
-            if !Task.isCancelled { topArtist = resolved.visible(artists).first?.title }
+            guard !Task.isCancelled else { return }
+            report(YourStatsCardSummary(snapshot: snapshot, topArtist: resolved.visible(artists).first?.title))
         }
     }
 
     @ViewBuilder
     private var content: some View {
-        if let summary {
-            card(summary, isPlaceholder: false)
-        } else if model?.snapshot == nil, model?.phase != .failed, model?.phase != .loaded {
-            card(.placeholder(for: range), isPlaceholder: true)
-                .redacted(reason: .placeholder)
-        } else {
+        if let saved, savedSourcesStillCount {
+            card(saved, isPlaceholder: false)
+        } else if saved == nil, let model, model.phase != .loading, model.snapshot?.isEmpty != false {
             // A quiet card, not a missing one, so the three ranges keep their places.
             Text(
-                model?.snapshot == nil && model?.phase == .failed
-                 ? "Couldn't load"
-                    : "No listening \(model.map { StatsFormat.phrase(for: $0.period) } ?? "")"
+                model.snapshot == nil && model.phase == .failed
+                    ? "Couldn't load" : "No listening \(StatsFormat.phrase(for: model.period))"
             )
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+            .font(EnsembleDesign.Typography.cardSubtitle)
+            .foregroundColor(EnsembleDesign.Color.secondaryText)
+        } else {
+            card(.placeholder(for: range), isPlaceholder: true)
+                .redacted(reason: .placeholder)
         }
     }
 
