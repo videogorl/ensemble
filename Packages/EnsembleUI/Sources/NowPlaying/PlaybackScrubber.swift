@@ -140,6 +140,8 @@ struct PlaybackScrubber: View {
             .frame(height: m.scrubberHeight)
         case .waveformOnly:
             waveform
+                .frame(height: EnsembleScaffold.MiniPlayer.waveformHeight)
+                .frame(height: EnsembleScaffold.MiniPlayer.waveformTouchSize)
         }
     }
 
