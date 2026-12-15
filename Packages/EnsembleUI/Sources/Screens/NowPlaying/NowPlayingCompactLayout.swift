@@ -44,8 +44,8 @@ struct NowPlayingCompactLayout: View {
         let progress = viewModel.drawerProgress
         let detailProgress = viewModel.drawerRevealProgress
         let drawerIsOpen = viewModel.drawer != nil && viewModel.drawerPull == nil
-        let drawerTop = showsArtworkRow ? 0 : NowPlayingMetrics.compactArtwork + NowPlayingMetrics.drawerSpacing
-        let drawerBottom = showsArtworkRow ? metrics.artworkRowTop : metrics.heroHeight + metrics.groupGap
+        let drawerTop = showsArtworkRow ? 0 : metrics.compactRowHeight + NowPlayingMetrics.drawerSpacing
+        let drawerBottom = showsArtworkRow ? metrics.compactRowTop : metrics.heroHeight + metrics.groupGap
         let drawerHeight = max(0, drawerBottom - drawerTop - NowPlayingMetrics.drawerSpacing)
 
         return ZStack(alignment: .top) {

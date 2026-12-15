@@ -170,7 +170,7 @@ struct NowPlayingCompactHeader: View {
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
-        .frame(width: m.column, height: NowPlayingMetrics.compactArtwork)
+        .frame(width: m.column, height: m.compactRowHeight)
         .contentShape(Rectangle())
     }
 }

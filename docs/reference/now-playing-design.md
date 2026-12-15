@@ -46,7 +46,8 @@ When the backdrop is the picture (Artist with a photo, or Visualizer), the artwo
 row directly above the scrubber, in place of the title block. The row is the drawer header's component and
 layout: 56 pt artwork, then title and artist, with no album line. Its bottom edge is where the title block's
 bottom edge would be, so the scrubber, transport and bar never move between modes. The freed space above
-belongs to the backdrop.
+belongs to the backdrop. At large text sizes the row and the drawer header grow to fit both lines; the row
+grows upward from its bottom edge.
 
 The row stays put when a drawer opens: the drawer fills the space from the top of the stack to 8 pt above the
 row, with its chips at the top. Tapping the row closes an open drawer; with no drawer open it opens the artist.

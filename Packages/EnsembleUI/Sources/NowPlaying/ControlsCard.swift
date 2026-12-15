@@ -80,21 +80,23 @@ private struct ControlsCardStage: View, Animatable {
                     .opacity((1 - docked) * (1 - row))
                 if docked > 0 && row < 1 {
                     heroArtwork(size: compactSize, compactness: 1)
+                        .offset(y: m.compactArtworkInset)
                         .opacity(docked * (1 - row))
                 }
                 if row > 0 {
                     heroArtwork(size: compactSize, compactness: 1)
-                        .offset(y: m.artworkRowTop)
+                        .offset(y: m.compactRowTop + m.compactArtworkInset)
                         .opacity(row)
                 }
             } else {
                 let dockedSize = m.artwork + (compactSize - m.artwork) * docked
+                let dockedY = m.artworkTop + (m.compactArtworkInset - m.artworkTop) * docked
                 heroArtwork(
                     size: dockedSize + (compactSize - dockedSize) * row,
                     compactness: docked + (1 - docked) * row,
                     x: heroX * (1 - docked) * (1 - row)
                 )
-                .offset(y: m.artworkTop * (1 - docked) * (1 - row) + m.artworkRowTop * row)
+                .offset(y: dockedY + (m.compactRowTop + m.compactArtworkInset - dockedY) * row)
             }
             heroTitle
                 .offset(y: m.artworkAreaHeight)
@@ -102,7 +104,7 @@ private struct ControlsCardStage: View, Animatable {
             compactHeader(isActive: !showsArtworkRow && onDismissDrawer != nil && drawerProgress >= 1)
                 .opacity(max(0, (progress - 0.8) / 0.2) * (1 - row))
             compactHeader(isActive: showsArtworkRow && (drawerProgress == 0 || onDismissDrawer != nil))
-                .offset(y: m.artworkRowTop)
+                .offset(y: m.compactRowTop)
                 .opacity(row)
         }
         .frame(width: m.column, height: m.heroHeight, alignment: .topLeading)
