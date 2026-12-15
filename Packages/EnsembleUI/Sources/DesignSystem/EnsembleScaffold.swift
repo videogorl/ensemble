@@ -412,7 +412,7 @@ public enum EnsembleScaffold {
         public static let verticalSwipeRubberBandFactor: CGFloat = 0.5
         public static let verticalOpenThreshold: CGFloat = 50
         public static let artworkDimension: CGFloat = 32
-        public static let trackLaneMaximumWidth: CGFloat = 220
+        public static let trackLaneMaximumWidth: CGFloat = 180
         public static let waveformHeight: CGFloat = 18
         public static let waveformOpacity = 0.9
         public static let waveformTouchSize: CGFloat = 44
