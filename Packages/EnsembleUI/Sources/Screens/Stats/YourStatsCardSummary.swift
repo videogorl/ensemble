@@ -47,14 +47,15 @@ struct YourStatsCardSummary: Codable, Equatable {
     static func placeholder(for range: StatsRange) -> Self { Self(placeholderFor: range) }
 }
 
+@MainActor
 enum YourStatsCardCache {
     private static let url = URL.cachesDirectory.appending(path: "YourStatsCards.json")
 
-    static func load() -> [YourStatsCardSummary]? {
+    private(set) static var summaries: [YourStatsCardSummary]? =
         (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([YourStatsCardSummary].self, from: $0) }
-    }
 
     static func save(_ summaries: [YourStatsCardSummary]) {
+        self.summaries = summaries
         try? JSONEncoder().encode(summaries).write(to: url, options: .atomic)
     }
 }

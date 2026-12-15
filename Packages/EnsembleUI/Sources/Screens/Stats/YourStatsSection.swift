@@ -18,7 +18,7 @@ struct YourStatsSection: View {
 
     init(stats: StatsViewModel?) {
         self.stats = stats
-        let cached = YourStatsCardCache.load()
+        let cached = YourStatsCardCache.summaries
         _summaries = State(initialValue: Dictionary(uniqueKeysWithValues: (cached ?? []).map { ($0.range, $0) }))
         _hasLoadedBefore = State(initialValue: cached != nil)
     }
