@@ -244,9 +244,8 @@ struct MiniPlayerTrackInfo: View {
             .layoutPriority(1)
 
             PlaybackScrubber(
-                playbackProjection: playbackProjection,
-                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity),
-                seekToProgress: viewModel.seekToProgress
+                viewModel: viewModel,
+                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity)
             )
             .frame(maxWidth: .infinity)
             .frame(height: EnsembleScaffold.MiniPlayer.waveformHeight)

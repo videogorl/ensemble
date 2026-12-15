@@ -31,11 +31,8 @@ struct NowPlayingPlaybackGroup: View {
     }
 
     private var scrubber: some View {
-        PlaybackScrubber(
-            playbackProjection: playbackProjection,
-            seekToProgress: viewModel.seekToProgress
-        )
-        .frame(width: m.column)
+        PlaybackScrubber(viewModel: viewModel)
+            .frame(width: m.column)
     }
 
     private var transportRow: some View {
