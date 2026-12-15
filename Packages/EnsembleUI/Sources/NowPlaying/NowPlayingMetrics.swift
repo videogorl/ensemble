@@ -48,6 +48,7 @@ struct NowPlayingMetrics: Equatable {
     let titleLineHeight: CGFloat
     let artistLineHeight: CGFloat
     let captionLineHeight: CGFloat
+    let compactRowHeight: CGFloat
     private let artworkTopExtension: CGFloat
     var titleLineSpacing: CGFloat { 2 * scale }
     var titleRowHeight: CGFloat { albumLineHeight + titleLineHeight + artistLineHeight + 2 * titleLineSpacing }
@@ -80,6 +81,8 @@ struct NowPlayingMetrics: Equatable {
     var artworkAreaHeight: CGFloat { max(0, heroHeight - titleRowHeight) }
     var artwork: CGFloat { min(column, max(0, artworkAreaHeight - 2 * Self.minimumArtworkMargin)) }
     var artworkTop: CGFloat { (artworkAreaHeight - artwork - artworkTopExtension) / 2 }
+    var compactRowTop: CGFloat { max(0, heroHeight - compactRowHeight) }
+    var compactArtworkInset: CGFloat { (compactRowHeight - Self.compactArtwork) / 2 }
     private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
     var capsuleItemWidth: CGFloat {
         let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)
@@ -133,6 +136,21 @@ struct NowPlayingMetrics: Equatable {
         titleLineHeight = Self.lineHeight(sizes.title)
         artistLineHeight = Self.lineHeight(sizes.artist)
         captionLineHeight = Self.lineHeight(sizes.caption)
+        compactRowHeight = max(Self.compactArtwork, Self.compactTextHeight())
+    }
+
+    private static func compactTextHeight() -> CGFloat {
+        #if canImport(UIKit)
+        let lines = [UIFont.TextStyle.headline, .subheadline].map {
+            ceil(UIFont.preferredFont(forTextStyle: $0).lineHeight)
+        }
+        #elseif os(macOS)
+        let lines = [NSFont.TextStyle.headline, .subheadline].map {
+            let font = NSFont.preferredFont(forTextStyle: $0)
+            return ceil(font.ascender - font.descender + font.leading)
+        }
+        #endif
+        return lines.reduce(2, +)
     }
 
     private static func lineHeight(_ size: CGFloat) -> CGFloat {
