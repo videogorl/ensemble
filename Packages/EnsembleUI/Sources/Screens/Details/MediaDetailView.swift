@@ -118,6 +118,13 @@ public struct PlaylistDetailMenuActions {
     let onDelete: () -> Void
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+
+    var shownState: [any Equatable] {
+        [
+            isFavorite, favoriteAvailability, isDownloaded, downloadAvailability, renameAvailability,
+            addItemsAvailability, editAvailability, deleteAvailability,
+        ]
+    }
 }
 
 public struct CloudDetailMenuActions {
@@ -148,6 +155,13 @@ public struct AlbumDetailMenuActions {
     let onDelete: () -> Void
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+
+    var shownState: [any Equatable] {
+        [
+            isFavorite, favoriteAvailability, isDownloaded, downloadAvailability, editMetadataAvailability,
+            deleteAvailability,
+        ]
+    }
 }
 
 func resolvedPlaylistDetailEditAvailability(
@@ -491,7 +505,21 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
     private func pinMenuButton(ratingKey: String, mediaType: PinnedItemType) -> some View {
         let isPinned = isPinnedForHeader
         let sourceKey = headerData.sourceKey
-        return Menu {
+        let hasFilteredTracks = !viewModel.filteredTracks.isEmpty
+        let hasTracks = !viewModel.tracks.isEmpty
+        let recentPlaylistTitle =
+            isAlbum
+            ? PlaylistActionPresentationHost.recentPlaylistTitle(
+                for: viewModel.filteredTracks,
+                target: lastPlaylistQuickTarget,
+                nowPlayingVM: nowPlayingVM
+            )
+            : nil
+        let key: [any Equatable] =
+            toolbarMenuKey + [
+                mediaType, isPinned, hasFilteredTracks, hasTracks, recentPlaylistTitle,
+            ]
+        return KeyedMenu(rebuildsOn: key) {
             #if os(iOS)
             if let headerRating {
                 MediaRatingMenuRow(control: headerRating)
@@ -507,20 +535,16 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .playNext)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
                     Button {
                         albumMenuActions.onPlayLast()
                     } label: {
                         MediaActionLabel(kind: .playLast)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
-                    if let recentTitle = PlaylistActionPresentationHost.recentPlaylistTitle(
-                        for: viewModel.filteredTracks,
-                        target: lastPlaylistQuickTarget,
-                        nowPlayingVM: nowPlayingVM
-                    ) {
+                    if let recentPlaylistTitle {
                         Button {
                             PlaylistActionPresentationHost.addToRecentPlaylist(
                                 viewModel.filteredTracks,
@@ -528,7 +552,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                                 nowPlayingVM: nowPlayingVM
                             )
                         } label: {
-                            MediaActionLabel(kind: .addToRecentPlaylist(recentTitle))
+                            MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle))
                         }
                     }
 
@@ -539,7 +563,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .addToPlaylist)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
                     Divider()
 
@@ -760,14 +784,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 } label: {
                     MediaActionLabel(kind: .playNext)
                 }
-                .disabled(viewModel.filteredTracks.isEmpty)
+                .disabled(!hasFilteredTracks)
 
                 Button {
                     playlistMenuActions.onPlayLast()
                 } label: {
                     MediaActionLabel(kind: .playLast)
                 }
-                .disabled(viewModel.filteredTracks.isEmpty)
+                .disabled(!hasFilteredTracks)
 
                 Button {
                     let copied = (viewModel as? MergedPlaylistDetailViewModel)?.displayPlaylist.playlists
@@ -779,7 +803,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 } label: {
                     MediaActionLabel(kind: .addToPlaylist)
                 }
-                .disabled(viewModel.tracks.isEmpty)
+                .disabled(!hasTracks)
                 .accessibilityIdentifier("playlist.detail.menu.addToPlaylist")
 
                 Divider()
@@ -899,7 +923,13 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
     private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
-        Menu {
+        let hasPlayableTracks = !playableTracks.isEmpty
+        let hasTracks = !viewModel.tracks.isEmpty
+        let key: [any Equatable] =
+            toolbarMenuKey + [
+                actions.pinID, actions.edit, actions.editing?.target, hasPlayableTracks, hasTracks,
+            ]
+        return KeyedMenu(rebuildsOn: key) {
             #if os(iOS)
             if let headerRating {
                 MediaRatingMenuRow(control: headerRating)
@@ -913,14 +943,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             } label: {
                 MediaActionLabel(kind: .playNext)
             }
-            .disabled(playableTracks.isEmpty)
+            .disabled(!hasPlayableTracks)
 
             Button {
                 actions.onPlayLast()
             } label: {
                 MediaActionLabel(kind: .playLast)
             }
-            .disabled(playableTracks.isEmpty)
+            .disabled(!hasPlayableTracks)
 
             Button {
                 actions.onAddToPlaylist()
@@ -976,7 +1006,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .editPlaylist)
                     }
-                    .disabled(!edit.isAvailable || viewModel.tracks.isEmpty)
+                    .disabled(!edit.isAvailable || !hasTracks)
                     .accessibilityHint(edit.reason ?? "")
                     .accessibilityIdentifier("cloudPlaylist.detail.menu.edit")
                 }
@@ -988,6 +1018,15 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
         .accessibilityIdentifier("cloudPlaylist.detail.menu")
+    }
+
+    private var toolbarMenuKey: [any Equatable] {
+        [
+            headerData.title, headerData.subtitle, headerData.sourceKey, headerData.ratingKey,
+            headerData.artworkPath, headerRating?.selection, showFilter, hiddenCandidates.map(\.id),
+            hiddenIdentity, configuration.menuInfo?.sourceKeys, configuration.menuInfo?.statsKey,
+            configuration.menuInfo?.stats,
+        ] + (albumMenuActions?.shownState ?? []) + (playlistMenuActions?.shownState ?? [])
     }
 
     private var hasHiddenMediaAction: Bool {

@@ -23,7 +23,11 @@ struct EnsembleBrowseSortMenu<Option: EnsembleBrowseSortOption, Model: AnyObject
     var grouping: EnsembleBrowseGrouping?
 
     var body: some View {
-        Menu {
+        let key: [any Equatable] = [
+            options, selection(model), direction(model), toggles.map { $0.isOn.wrappedValue },
+            grouping?.options.map { $0.isSelected.wrappedValue },
+        ]
+        return KeyedMenu(rebuildsOn: key) {
             ForEach(options, id: \.self) { option in
                 Button {
                     let nextDirection = selection(model) == option

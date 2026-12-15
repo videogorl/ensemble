@@ -318,7 +318,11 @@ public struct ArtistDetailView: View {
         let downloadState = dependencies.offlineDownloadService.batchState(for: targets)
         let isDownloaded = downloadState.isEnabled
         let downloadableTargets = downloadableActiveArtists(for: targets)
-        return Menu {
+        let key: [any Equatable] = [
+            displayArtist.name, targets.map(\.sourceScopedID), isPinned, isDownloaded,
+            downloadableTargets.map(\.sourceScopedID),
+        ]
+        return KeyedMenu(rebuildsOn: key) {
             if !targets.isEmpty {
                 Button {
                     if isPinned {
