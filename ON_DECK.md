@@ -5,6 +5,26 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: streaming playback can crash with a render-thread stack overflow (2026-12-15)
+
+- Evidence: on the iPhone 17 Pro simulator (iOS 27, build from `feat/app-ux-polish` near `c5aa7806e`), playback crashed 4 times
+  within about a minute with `EXC_BAD_ACCESS` (stack overflow) on the audio render thread:
+  `StreamingPCMBuffer.read` → `StreamingAudioPipeline.render` (`StreamingAudioPipeline.swift:484`) →
+  `AudioPlaybackEngine.loadStreamingSource` closure (`AudioPlaybackEngine.swift:1310`) with repeated thunks. Reports:
+  `$TMPDIR/ensemble-ux-polish/menus/side-finding-audio-render-crash.ips` and `-2.ips`. The PCM/µ-law decoder fix
+  (`d735bf26b`) is already in `develop`, so this is a different fault.
+- Impact: playback can crash the app outright while streaming.
+- Next step: check whether the render callback re-enters itself through `connectStreamingSourceIfNeeded`
+  (`AudioPlaybackEngine.swift:1462`), then try it on the physical iPhone.
+
+## Suspected: closure-typed environment values redraw Now Playing and the mini player on every root redraw (2026-12-15)
+
+- Evidence: `miniPlayerArtworkFrameChanged`, `miniPlayerSurfaceFrameChanged` and `nowPlayingDismissDrawer` are still
+  closure-typed environment keys; `dismissViewportNowPlaying` caused body re-runs at about 6/s until it became the
+  Equatable `ViewportNowPlayingDismissal`. The `closure-in-environment` lint ratchet blocks new ones.
+- Impact: extra redraws of `MiniPlayer`, `QueueCard` and drawer views (performance only, as far as known).
+- Next step: convert the three keys the same way and compare body re-run counts with `_logChanges`.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
