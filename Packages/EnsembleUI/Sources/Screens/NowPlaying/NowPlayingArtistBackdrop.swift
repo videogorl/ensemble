@@ -136,6 +136,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
     private func loadArtist(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
         guard !Task.isCancelled else { return }
+        let artworkCacheRevision = dependencies.libraryChanges.artworkCacheRevision
         guard let backdrop = await viewModel.artistBackdrop(for: reference),
             !Task.isCancelled,
             viewModel.artistBackdropReference == reference
@@ -162,7 +163,9 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             }
             rejectedKeys.insert(item.cacheKey)
         }
-        guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
+        guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
+            dependencies.libraryChanges.artworkCacheRevision == artworkCacheRevision
+        else { return }
         guard let resolvedFirst else {
             resetSlideshow(clearingCurrent: true)
             return
@@ -170,7 +173,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
         currentIndex = resolvedFirst.index
         photo = resolvedFirst.photo
-        Self.lastFirstPhoto = (resolvedFirst.photo, dependencies.libraryChanges.artworkCacheRevision)
+        Self.lastFirstPhoto = (resolvedFirst.photo, artworkCacheRevision)
 
         guard !reduceMotion else { return }
         let expanded = await viewModel.artistBackdropSlideshowItems(
