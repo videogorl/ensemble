@@ -14,7 +14,7 @@ struct TVNowPlayingControls: View {
 
     private var playback: NowPlayingPlaybackProjection { viewModel.playbackProjection }
     private var settings: SettingsManager { container.settingsManager }
-    private var accent: Color { settings.accentColor.color }
+    private var accent: Color { .accentColor }
     private var isFavorite: Bool { viewModel.ratingProjection.currentRating != .unrated }
     private var isLoading: Bool { playback.playbackState == .loading || playback.playbackState == .buffering }
 

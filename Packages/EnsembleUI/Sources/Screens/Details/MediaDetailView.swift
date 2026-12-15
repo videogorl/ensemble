@@ -887,9 +887,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             } label: {
                 Label(
                     "Filters",
-                    systemImage: viewModel.filterOptions.hasActiveFilters
-                        ? EnsembleDesign.Icon.filterCircleFilled
-                        : EnsembleDesign.Icon.filterCircle
+                    systemImage: EnsembleDesign.Icon.filter(isActive: viewModel.filterOptions.hasActiveFilters)
                 )
             }
 

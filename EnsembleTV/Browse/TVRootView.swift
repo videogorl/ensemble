@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleDesignTokens
 import EnsembleUI
 import SwiftUI
 
@@ -248,7 +249,7 @@ struct TVRootView: View {
                 }
             }
         }
-        .tint(container.settingsManager.accentColor.color)
+        .easedAccent(EasedAccentColor(container.settingsManager.accentColor))
         .environment(shell)
         .overlay(alignment: .bottom) {
             if container.toastCenter.currentToast?.dedupeKey == ToastPayload.sharedPlaylistPlaybackUnavailableKey {

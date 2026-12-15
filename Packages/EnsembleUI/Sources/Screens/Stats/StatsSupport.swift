@@ -535,7 +535,7 @@ struct StatsSourceMenu: View {
             // The filled symbol says a filter is on; the pages below name it.
             Label(
                 selectedLabel,
-                systemImage: viewModel.sourceCompositeKey == nil ? EnsembleDesign.Icon.filterCircle : EnsembleDesign.Icon.filterCircleFilled
+                systemImage: EnsembleDesign.Icon.filter(isActive: viewModel.sourceCompositeKey != nil)
             )
             .labelStyle(.iconOnly)
         }

@@ -858,15 +858,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     }
 
     private static func rgb(for accent: AppAccentColor) -> RGB {
-        switch accent {
-        case .purple: RGB(r: 0.686, g: 0.322, b: 0.871)
-        case .blue: RGB(r: 0.0, g: 0.478, b: 1.0)
-        case .pink: RGB(r: 238 / 255, g: 47 / 255, b: 93 / 255)
-        case .red: RGB(r: 1.0, g: 0.231, b: 0.188)
-        case .orange: RGB(r: 236 / 255, g: 105 / 255, b: 34 / 255)
-        case .yellow: RGB(r: 1.0, g: 0.800, b: 0.0)
-        case .green: RGB(r: 0.204, g: 0.780, b: 0.349)
-        }
+        let rgb = accent.rgb
+        return RGB(r: rgb.red, g: rgb.green, b: rgb.blue)
     }
 }
 #endif

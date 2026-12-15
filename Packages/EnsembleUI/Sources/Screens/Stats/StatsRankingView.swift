@@ -224,7 +224,7 @@ private struct StatsSongsList: View {
         .animation(.default, value: metric)
         .miniPlayerBottomSpacing()
         .toolbar {
-            ToolbarItem {
+            EnsembleBrowseToolbar {
                 Button {
                     playlistActionRequest = PlaylistActionPresentationHost.request(
                         for: playableTracks,

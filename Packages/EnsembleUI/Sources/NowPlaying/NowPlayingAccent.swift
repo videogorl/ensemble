@@ -1,5 +1,6 @@
 #if !os(tvOS)
 import EnsembleCore
+import EnsembleDesignTokens
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -24,9 +25,9 @@ public final class NowPlayingAccentState {
 
     public init() {}
 
-    var accentColor: Color? {
+    var easedAccent: EasedAccentColor? {
         guard hasAccent else { return nil }
-        return Color(.sRGBLinear, red: color.red, green: color.green, blue: color.blue)
+        return EasedAccentColor(linearRed: color.red, linearGreen: color.green, linearBlue: color.blue)
     }
 
     func seedIfNeeded(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
@@ -71,21 +72,23 @@ struct AppAccent: ViewModifier {
         let color =
             switch settings.appAccentSource {
             #if os(macOS)
-            case .system: Color(nsColor: .controlAccentColor)
+            case .system: Self.systemAccent
             #endif
             case .chosenColor:
-                settings.accentColor.color
+                EasedAccentColor(settings.accentColor)
             case .nowPlaying:
-                (sceneAccent ?? sharedAccent)?.accentColor ?? settings.accentColor.color
+                (sceneAccent ?? sharedAccent)?.easedAccent ?? EasedAccentColor(settings.accentColor)
             }
 
-        content
-            .environment(\.appAccentColor, color)
-            .accentColor(color)
-            #if os(macOS)
-        .tint(color)
-            #endif
+        content.easedAccent(color, publishingTo: \.appAccentColor)
     }
+
+    #if os(macOS)
+    private static var systemAccent: EasedAccentColor {
+        let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+        return EasedAccentColor(srgbRed: color.redComponent, green: color.greenComponent, blue: color.blueComponent)
+    }
+    #endif
 }
 
 struct NowPlayingAccent: ViewModifier {
@@ -207,41 +210,23 @@ struct NowPlayingAccent: ViewModifier {
 
 private struct NowPlayingAccentScope: ViewModifier {
     @Environment(\.nowPlayingAccentState) private var state
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         if let state {
             content
-                .animation(reduceMotion ? nil : .easeInOut(duration: state.duration)) {
-                    $0.modifier(
-                        NowPlayingAccentColor(
-                            red: state.color.red,
-                            green: state.color.green,
-                            blue: state.color.blue
-                        )
-                    )
-                }
+                .easedAccent(
+                    EasedAccentColor(
+                        linearRed: state.color.red,
+                        linearGreen: state.color.green,
+                        linearBlue: state.color.blue
+                    ),
+                    duration: state.duration,
+                    publishingTo: \.nowPlayingAccentColor
+                )
                 .environment(\.nowPlayingHasAccent, state.hasAccent)
         } else {
             content
         }
-    }
-}
-
-@Animatable
-private struct NowPlayingAccentColor: ViewModifier {
-    var red: Double
-    var green: Double
-    var blue: Double
-
-    func body(content: Content) -> some View {
-        let color = Color(.sRGBLinear, red: red, green: green, blue: blue)
-        content
-            .accentColor(color)
-            #if os(macOS)
-        .tint(color)
-            #endif
-            .environment(\.nowPlayingAccentColor, color)
     }
 }
 

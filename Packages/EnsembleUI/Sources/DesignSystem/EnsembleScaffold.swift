@@ -107,8 +107,6 @@ public enum EnsembleScaffold {
 
     public enum BrowseToolbar {
         public static let itemSpacing = EnsembleDesign.Spacing.lg
-        public static let activeBadgeSize = EnsembleDesign.Spacing.sm
-        public static let activeBadgeOffset = EnsembleDesign.Spacing.xxs
     }
 
     public enum BrowseSectionHeader {
@@ -616,22 +614,7 @@ public struct EnsembleBrowseFilterButton: View {
 
     public var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: EnsembleDesign.Icon.filter)
-
-                if hasActiveFilters {
-                    Circle()
-                        .fill(EnsembleDesign.Color.destructive)
-                        .frame(
-                            width: EnsembleScaffold.BrowseToolbar.activeBadgeSize,
-                            height: EnsembleScaffold.BrowseToolbar.activeBadgeSize
-                        )
-                        .offset(
-                            x: EnsembleScaffold.BrowseToolbar.activeBadgeOffset,
-                            y: -EnsembleScaffold.BrowseToolbar.activeBadgeOffset
-                        )
-                }
-            }
+            Image(systemName: EnsembleDesign.Icon.filter(isActive: hasActiveFilters))
         }
         .accessibilityLabel(title)
     }
