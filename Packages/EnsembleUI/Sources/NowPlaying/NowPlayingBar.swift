@@ -283,7 +283,7 @@ struct NowPlayingBar: View {
         viewModel: NowPlayingViewModel,
         deps: DependencyContainer,
         navigationCoordinator: NavigationCoordinator,
-        dismissNowPlaying: (() -> Void)?,
+        dismissNowPlaying: ViewportNowPlayingDismissal?,
         dismiss: DismissAction,
         reduceMotion: Bool,
         airPlayPresentation: AirPlayPresentationController,

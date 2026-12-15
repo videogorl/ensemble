@@ -40,6 +40,10 @@ SEARCH_RULES = [
      "Name simulators by exact UDID; the command guard blocks `booted`."),
     ("simctl-driving-in-docs", r"simctl (launch|openurl|terminate|io|ui|location|status_bar|push)\b", AGENT_DOCS, [],
      "Show simulator driving through Device MCP (launch_app, open_url, take_screenshot); the command guard blocks simctl."),
+    ("download-membership-from-progress", r"\btargets\.contains\b",
+     ["Packages/EnsembleCore/Sources/Services/OfflineDownload*.swift"], [],
+     "Answer whether something is downloaded from enabledTargetKeys. `targets` changes on every progress tick, so a "
+     "menu or detail screen that asks would redraw, and an open menu jump to its top, all through a download."),
 ]
 
 
@@ -54,6 +58,11 @@ STAGED_RULES = [
      "Wait through an intent-named helper in EnsembleSupport/Sources/Timing (Debouncer), or add one there. Take "
      "`clock: any Clock<Duration>` with no default value; DependencyContainer passes `dependencies.clock` and tests "
      "pass `ImmediateClock()`. Prefer awaiting the event itself over any wait."),
+    ("closure-in-environment",
+     r"(@Entry\s+(public\s+)?var\s+\w+\s*:|static\s+(let|var)\s+defaultValue\s*:)\s*(\(\s*)?(@\w+\s+)*\([^)]*\)\s*(async\s+)?(throws\s+)?->",
+     PRODUCTION, NOT_PRODUCTION,
+     "Put an Equatable action struct in the environment, as ViewportNowPlayingDismissal does, not a closure. A closure "
+     "is new each time the view that sets it redraws, so every reader redraws too, and an open menu jumps to its top."),
     ("three-dot-ellipsis", r'^(?!\s*//)(?!.*Logger\.).*\.\.\."', PRODUCTION,
      NOT_PRODUCTION,
      'Write the ellipsis character in text people read: "Edit Details…", "Saving…". Three dots are not it.'),
