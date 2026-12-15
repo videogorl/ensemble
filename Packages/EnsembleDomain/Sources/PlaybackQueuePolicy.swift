@@ -248,6 +248,22 @@ public enum EnsembleQueuePolicy {
         return lastUpNextIndex.map { $0 + 1 } ?? firstUpcomingIndex
     }
 
+    public static func autoplaySeedIndex<Item>(
+        in queue: [Item],
+        source: (Item) -> EnsembleQueueItemSource
+    ) -> Int? {
+        queue.indices.last { source(queue[$0]) == .continuePlaying }
+    }
+
+    public static func autoplayLookaheadCount<Item>(
+        in queue: [Item],
+        currentQueueIndex: Int,
+        source: (Item) -> EnsembleQueueItemSource
+    ) -> Int {
+        let firstUpcomingIndex = min(max(currentQueueIndex + 1, 0), queue.count)
+        return queue[firstUpcomingIndex...].filter { source($0) != .upNext }.count
+    }
+
     public static func firstFutureAutoplayIndex<Item>(
         in queue: [Item],
         currentQueueIndex: Int,

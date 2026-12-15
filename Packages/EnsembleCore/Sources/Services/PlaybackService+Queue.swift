@@ -210,14 +210,16 @@ extension PlaybackService {
         })?.id
     }
 
-    /// Index of the last non-autoplay item in the queue (for autoplay seed selection)
     var lastRealTrackIndex: Int? {
-        for i in stride(from: queue.count - 1, through: 0, by: -1) {
-            if queue[i].source != .autoplay {
-                return i
-            }
-        }
-        return nil
+        EnsembleQueuePolicy.autoplaySeedIndex(in: queue, source: { $0.source })
+    }
+
+    var autoplayLookaheadCount: Int {
+        EnsembleQueuePolicy.autoplayLookaheadCount(
+            in: queue,
+            currentQueueIndex: currentQueueIndex,
+            source: { $0.source }
+        )
     }
 
     /// Records the currently playing item to history before advancing
@@ -1172,8 +1174,8 @@ extension PlaybackService {
     func checkAndRefreshAutoplayQueue() async {
         guard isAutoplayEnabled else { return }
 
-        let remainingTracksInQueue = queue.count - currentQueueIndex - 1
-        if remainingTracksInQueue < 5 {
+        let remainingTracksInQueue = autoplayLookaheadCount
+        if remainingTracksInQueue < maxQueueLookahead {
             EnsembleLogger.debug("🎙️ Running low on queued tracks (\(max(0, remainingTracksInQueue)) remaining), refreshing...")
             await refreshAutoplayQueue()
         }
@@ -1221,8 +1223,7 @@ extension PlaybackService {
         removeDuplicateFutureAutoplayItemsIfNeeded(shouldInvalidateGaplessSchedule: true)
         trimAutoplayQueue()
 
-        let futureTracksCount = max(0, queue.count - currentQueueIndex - 1)
-        guard futureTracksCount < maxQueueLookahead else { return }
+        guard autoplayLookaheadCount < maxQueueLookahead else { return }
 
         let seedTrack: Track
         let seedQueueItemID: String?
@@ -1259,7 +1260,7 @@ extension PlaybackService {
             recommendationsExhausted = true
             return
         }
-        guard max(0, queue.count - currentQueueIndex - 1) < maxQueueLookahead else { return }
+        guard autoplayLookaheadCount < maxQueueLookahead else { return }
 
         let newTracks = PlaybackQueueController.autoplayTracksToAppend(
             from: tracks,
