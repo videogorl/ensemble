@@ -5,6 +5,18 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: a Shared Playlist invitation lookup can straddle an iCloud account switch (2026-12-15)
+
+- Evidence: `CloudPlaylistService.invitations(for:generation:)` (`CloudPlaylistService.swift:579`) checks only the
+  service generation, before and after its `CKFetchShareMetadataOperation`. That generation moves only when
+  `CKAccountChanged` arrives, which can be late, so metadata fetched under the old account can still publish as a
+  Shared with You card. `CloudPlaylistStore` already re-checks the live account before shared reads and writes
+  (`confirmSharedAccount`, `CloudPlaylistStore.swift:1397`); invitation publication does not.
+- Impact: after switching iCloud accounts, the Feed could briefly offer an invitation (title and owner) that belongs to
+  the previous account, until the next refresh. Not reproduced.
+- Next step: confirm the live account (as `confirmAccount` does) after the operation finishes and before `invitations`
+  returns, then switch accounts on a device mid-lookup to check.
+
 ## Confirmed: streaming playback can crash with a render-thread stack overflow (2026-12-15)
 
 - Evidence: on the iPhone 17 Pro simulator (iOS 27, build from `feat/app-ux-polish` near `c5aa7806e`), playback crashed 4 times
