@@ -180,7 +180,12 @@ struct MiniPlayerTrackInfo: View {
                     }
                 }
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-                .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding)
+                .padding(
+                    .vertical,
+                    showsWaveform
+                        ? EnsembleScaffold.MiniPlayer.largeRowVerticalPadding
+                        : TrackListLayoutMetrics.rowVerticalPadding
+                )
             } else {
                 // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
@@ -244,12 +249,10 @@ struct MiniPlayerTrackInfo: View {
             .layoutPriority(1)
 
             PlaybackScrubber(
-                playbackProjection: playbackProjection,
-                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity),
-                seekToProgress: viewModel.seekToProgress
+                viewModel: viewModel,
+                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity)
             )
-            .frame(maxWidth: .infinity)
-            .frame(height: EnsembleScaffold.MiniPlayer.waveformHeight)
+            .frame(minWidth: EnsembleScaffold.MiniPlayer.waveformTouchSize, maxWidth: .infinity)
 
             MiniPlayerControls(
                 playbackProjection: playbackProjection,
@@ -258,7 +261,6 @@ struct MiniPlayerTrackInfo: View {
                 showsActionsMenu: true
             )
         }
-        .frame(height: max(artworkDimension, EnsembleScaffold.MiniPlayer.largeRowMinimumHeight))
     }
 
     private func openNowPlayingButton<Content: View>(

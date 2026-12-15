@@ -415,7 +415,8 @@ public enum EnsembleScaffold {
         public static let trackLaneMaximumWidth: CGFloat = 220
         public static let waveformHeight: CGFloat = 18
         public static let waveformOpacity = 0.9
-        public static let largeRowMinimumHeight: CGFloat = 34
+        public static let waveformTouchSize: CGFloat = 44
+        public static let largeRowVerticalPadding: CGFloat = 3
         public static let horizontalSwipeFadeDistance: CGFloat = 200
         public static let horizontalSwipeMaximumFade = 0.5
         public static let horizontalSwipeThreshold: CGFloat = 80

@@ -217,21 +217,17 @@ struct NowPlayingAccent: ViewModifier {
 
 private struct NowPlayingAccentScope: ViewModifier {
     @Environment(\.nowPlayingAccentState) private var state
-    @Environment(\.appAccentColor) private var appAccent
-    @Environment(\.self) private var environment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let artwork = state?.easedAccent
-        let fallback = (appAccent ?? .accentColor).resolve(in: environment)
-        let duration = artwork == nil ? 0 : state?.duration ?? 0
-        content.animation(reduceMotion || duration == 0 ? nil : .easeInOut(duration: duration)) {
-            $0.modifier(
-                NowPlayingAccentTint(
-                    red: artwork?.linearRed ?? Double(fallback.linearRed),
-                    green: artwork?.linearGreen ?? Double(fallback.linearGreen),
-                    blue: artwork?.linearBlue ?? Double(fallback.linearBlue)
-                ))
+        if let state {
+            let color = state.color
+            let duration = state.duration
+            content.animation(reduceMotion || duration == 0 ? nil : .easeInOut(duration: duration)) {
+                $0.modifier(NowPlayingAccentTint(red: color.red, green: color.green, blue: color.blue))
+            }
+        } else {
+            content
         }
     }
 }
