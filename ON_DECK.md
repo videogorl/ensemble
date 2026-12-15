@@ -28,6 +28,8 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: playback can crash the app outright while streaming.
 - Also on macOS: during the Mac Now Playing checks (build near `8bc6868b6`), the Mac app crashed with `SIGBUS` in
   `StreamingPCMBuffer.read` while streaming from Plex (`~/Library/Logs/DiagnosticReports/Ensemble-2026-12-15-130351.ips`).
+  It recurred twice during the Mac check pass at `421eb339b` (build `202612151400.3019`); exit logs are in
+  `$TMPDIR/ensemble-ux-polish/checks-mac/first-run-exit.log` and `second-run-exit.log`.
 - Next step: check whether the render callback re-enters itself through `connectStreamingSourceIfNeeded`
   (`AudioPlaybackEngine.swift:1462`), then try it on the physical iPhone.
 
@@ -79,6 +81,14 @@ An entry does not authorize the work; Felicity picks what gets done.
   the personal-change handler closure captures the outer `[weak self]` from inside a `Task`.
 - Impact: none observed; it becomes an error under strict Swift 6 checking.
 - Next step: capture `[weak self]` in the handler closure itself and rebuild to confirm the warning is gone.
+
+## Suspected: the Mac Now Playing AirPlay button has a smaller hit area than its neighbours (2026-12-15)
+
+- Evidence: in the Mac check pass at `421eb339b`, the AirPlay button's accessibility frame was smaller than
+  Favorite's, although the glyphs match in size (`$TMPDIR/ensemble-ux-polish/checks-mac/now-playing-controls-ax.json`).
+- Impact: AirPlay may be harder to click than the buttons beside it.
+- Next step: compare the `AirPlayButton` frame with the other bar buttons' `barGlyph`-based frames and give it the same
+  button frame.
 
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
