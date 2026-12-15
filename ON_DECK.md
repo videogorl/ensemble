@@ -61,6 +61,13 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: move the 15 calls to the two-parameter `onChange`, and route the TV app's launch URL and activity through
   SwiftUI's `onOpenURL` / `onContinueUserActivity`.
 
+## Confirmed: a Swift 6 concurrency warning in Shared Playlist setup (2026-12-15)
+
+- Evidence: `CloudPlaylistService.swift:321` warns "reference to captured var 'self' in concurrently-executing code":
+  the personal-change handler closure captures the outer `[weak self]` from inside a `Task`.
+- Impact: none observed; it becomes an error under strict Swift 6 checking.
+- Next step: capture `[weak self]` in the handler closure itself and rebuild to confirm the warning is gone.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
