@@ -1,7 +1,8 @@
+import SwiftUI
+
 #if !os(tvOS)
 import EnsembleCore
 import EnsembleDesignTokens
-import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
@@ -50,8 +51,7 @@ extension EnvironmentValues {
     @Entry var appAccentColor: Color? = nil
     @Entry var nowPlayingUsesBackdropPicker = false
     @Entry var nowPlayingUsesVisualizerBackdrop = false
-    @Entry var nowPlayingHasAccent = false
-    @Entry var nowPlayingAccentColor: Color? = nil
+    @Entry fileprivate var nowPlayingArtworkAccentColor: Color? = nil
     @Entry var nowPlayingAccentState: NowPlayingAccentState? = nil
     @Entry var nowPlayingVisualizerColorSink: NowPlayingVisualizerColorSink? = nil
 }
@@ -220,18 +220,8 @@ private struct NowPlayingAccentScope: ViewModifier {
     @Environment(\.nowPlayingAccentState) private var state
 
     func body(content: Content) -> some View {
-        if let state {
-            content
-                .easedAccent(
-                    EasedAccentColor(
-                        linearRed: state.color.red,
-                        linearGreen: state.color.green,
-                        linearBlue: state.color.blue
-                    ),
-                    duration: state.duration,
-                    publishingTo: \.nowPlayingAccentColor
-                )
-                .environment(\.nowPlayingHasAccent, state.hasAccent)
+        if let state, let accent = state.easedAccent {
+            content.easedAccent(accent, duration: state.duration, publishingTo: \.nowPlayingArtworkAccentColor)
         } else {
             content
         }
@@ -382,3 +372,13 @@ enum NowPlayingAccentContrast {
     }
 }
 #endif
+
+extension EnvironmentValues {
+    var nowPlayingAccentColor: Color {
+        #if os(tvOS)
+        .accentColor
+        #else
+        nowPlayingArtworkAccentColor ?? appAccentColor ?? .accentColor
+        #endif
+    }
+}

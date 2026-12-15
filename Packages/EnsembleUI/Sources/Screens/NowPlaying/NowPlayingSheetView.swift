@@ -21,6 +21,7 @@ public struct NowPlayingSheetView: View {
                 activeContentMaxWidth: nowPlayingSheetAuroraActiveContentMaxWidth,
                 forceDarkPresentation: false
             )
+            .nowPlayingAccentScope()
             .opacity(motion?.backdropOpacity ?? 1)
 
             #if os(iOS)

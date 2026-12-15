@@ -17,6 +17,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
+    @Environment(\.appAccentColor) private var appAccentColor
 
     static var deterministicWideHeaderHeight: CGFloat {
         ArtworkSize.medium.cgSize.height
@@ -86,6 +87,9 @@ struct MacNativeTrackTableView: NSViewRepresentable {
         }
         coordinator.state = newState
         coordinator.configuration = configuration
+        let playingTint = appAccentColor.map { NSColor($0) } ?? .controlAccentColor
+        let playingTintChanged = coordinator.playingTint != playingTint
+        coordinator.playingTint = playingTint
         // Hosted cells are separate SwiftUI roots and do not inherit the environment.
         coordinator.tableHeaderContent = tableHeaderContent.map { AnyView($0.environment(dependencies)) }
         coordinator.tableFooterContent = tableFooterContent.map { AnyView($0.environment(dependencies)) }
@@ -110,6 +114,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                 let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false)
                 if change == .reconfigureVisibleRows {
                     coordinator.configure(view: view, row: row)
+                } else if playingTintChanged {
+                    (view as? MacNativeTrackTableCell)?.setPlayingTint(playingTint)
                 }
                 coordinator.configureHostingView(view, row: row, in: tableView)
             }
@@ -166,6 +172,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
+        var playingTint: NSColor = .controlAccentColor
         var tableHeaderContent: AnyView?
         var tableFooterContent: AnyView?
         var artworkLoader: ArtworkLoaderProtocol
@@ -404,6 +411,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
             guard let view = view as? MacNativeTrackTableCell,
                   case let (track, globalIndex, rowID)? = indexedTrack(atRow: row) else { return }
 
+            view.setPlayingTint(playingTint)
             view.configure(
                 track: track,
                 content: TrackRowContent(
@@ -734,6 +742,10 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         menuProvider = nil
     }
 
+    func setPlayingTint(_ color: NSColor) {
+        playingImageView.contentTintColor = color
+    }
+
     func configure(
         track: Track,
         content: TrackRowContent,
@@ -840,7 +852,6 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         addSubview(overflowButton)
 
         playingImageView.image = NSImage(systemSymbolName: EnsembleDesign.Icon.speakerPlaying, accessibilityDescription: "Playing")
-        playingImageView.contentTintColor = .systemBlue
         playingImageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(playingImageView)
 

@@ -14,6 +14,8 @@ struct NowPlayingViewportRoot: View {
                 activeContentMaxWidth: EnsembleScaffold.NowPlaying.auroraActiveContentMaxWidth,
                 forceDarkPresentation: false
             )
+            .nowPlayingAccentScope()
+
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
         }
         .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))

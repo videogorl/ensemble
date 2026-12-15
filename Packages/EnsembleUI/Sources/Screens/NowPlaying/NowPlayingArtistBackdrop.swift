@@ -902,14 +902,12 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     let viewModel: NowPlayingViewModel
     let animates: Bool
     let reduceMotion: Bool
-    let usesDarkPresentation: Bool
     let wash: Color
     @ViewBuilder let fallback: Fallback
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.nowPlayingArtistPhoto) private var photo
     @Environment(\.nowPlayingArtistSlideshow) private var slideshow
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
     @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     @State private var clock = NowPlayingBackdropClock()
     @State private var activeSlide: Slide?
@@ -1026,10 +1024,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     }
 
     private var artistNameColor: Color {
-        if hasAccent, let nowPlayingAccentColor {
-            return nowPlayingAccentColor.opacity(0.60)
-        }
-        return (usesDarkPresentation ? Color.white : Color.black).opacity(0.38)
+        nowPlayingAccentColor.opacity(0.60)
     }
 
     @ViewBuilder

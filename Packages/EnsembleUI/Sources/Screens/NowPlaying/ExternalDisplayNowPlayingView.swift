@@ -26,6 +26,7 @@ public struct ExternalDisplayNowPlayingView: View {
                     activeContentMaxWidth: nil,
                     forceDarkPresentation: true
                 )
+                .nowPlayingAccentScope()
 
                 NowPlayingWideLayout(viewModel: viewModel)
                     .frame(width: Self.reference.width, height: Self.reference.height)
