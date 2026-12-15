@@ -14,6 +14,8 @@ An entry does not authorize the work; Felicity picks what gets done.
   `$TMPDIR/ensemble-ux-polish/menus/side-finding-audio-render-crash.ips` and `-2.ips`. The PCM/µ-law decoder fix
   (`d735bf26b`) is already in `develop`, so this is a different fault.
 - Impact: playback can crash the app outright while streaming.
+- Also on macOS: during the Mac Now Playing checks (build near `8bc6868b6`), the Mac app crashed with `SIGBUS` in
+  `StreamingPCMBuffer.read` while streaming from Plex (`~/Library/Logs/DiagnosticReports/Ensemble-2026-12-15-130351.ips`).
 - Next step: check whether the render callback re-enters itself through `connectStreamingSourceIfNeeded`
   (`AudioPlaybackEngine.swift:1462`), then try it on the physical iPhone.
 
@@ -24,6 +26,40 @@ An entry does not authorize the work; Felicity picks what gets done.
   Equatable `ViewportNowPlayingDismissal`. The `closure-in-environment` lint ratchet blocks new ones.
 - Impact: extra redraws of `MiniPlayer`, `QueueCard` and drawer views (performance only, as far as known).
 - Next step: convert the three keys the same way and compare body re-run counts with `_logChanges`.
+
+## Confirmed by code trace: the Watch appends autoplay with no lookahead cap (2026-12-15)
+
+- Evidence: `EnsembleWatchCore.swift:2129` `refreshAutoplayQueue()` appends up to 10 recommendations every time a
+  track ends (`advanceAfterPlaybackEnded`, :2098), with no check of how many autoplay items are already upcoming. The
+  phone caps this with `maxQueueLookahead` through `EnsembleQueuePolicy.autoplayLookaheadCount`.
+- Impact: with autoplay on, the Watch queue grows by about 10 tracks per song played, which costs memory and makes the
+  queue list long.
+- Next step: guard the Watch refresh with `EnsembleQueuePolicy.autoplayLookaheadCount` and the phone's cap.
+
+## Suspected: the Plex loudness fetch never returns on the simulator (2026-12-15)
+
+- Evidence: during the waveform morph checks (iPhone simulator, Felicity's Plex, build near `c6623a132`), the Plex
+  loudness fetch returned nothing for the tracks played, so the fallback → real morph couldn't be observed. It may be
+  the simulator, the server's analysis state or the endpoint.
+- Impact: unknown on devices; if it also fails there, Plex tracks show the generated fallback waveform.
+- Next step: log the `getLoudnessTimeline` result on the simulator, then compare with the physical iPhone.
+
+## Suspected: the iPhone Settings sheet doesn't take the app accent (2026-12-15)
+
+- Evidence: during the eased-accent checks (`678c11cdf`), the "Chosen Color" picker inside the iPhone Settings sheet
+  stayed system blue, so an accent change couldn't be seen there. Not established whether it predates that commit.
+- Impact: the Settings sheet can look out of step with the rest of the app.
+- Next step: change the accent with the sheet open on the simulator on `develop` and on this branch; if both show it,
+  check whether the sheet sits outside the `easedAccent` modifier's scope.
+
+## Confirmed: the tvOS build has 17 deprecation warnings (2026-12-15)
+
+- Evidence: the tvOS build at `9cf9db9fe` reports 15 `onChange(of:perform:)` uses (for example `HomeView.swift:102`,
+  `LyricsCard.swift:248`, `MediaContextMenus.swift:911`) and `EnsembleTVApp.swift:52-53` reading
+  `userActivityDictionary` and `url`, deprecated in tvOS 26 in favour of the UIScene lifecycle.
+- Impact: none yet; warnings hide new ones and the launch options path will stop working when removed.
+- Next step: move the 15 calls to the two-parameter `onChange`, and route the TV app's launch URL and activity through
+  SwiftUI's `onOpenURL` / `onContinueUserActivity`.
 
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
@@ -57,7 +93,8 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Evidence: Device MCP on the iPhone 17 Pro simulator (iOS 27.0, Now Playing review build
   `202612101152.6280`) listed the Playback position adjustable control with value `nan` after
   restoring the paused Adele queue. The value persisted through three skips and a scrub.
-- Impact: VoiceOver may read an invalid elapsed time for a restored track.
+- Impact: VoiceOver may read an invalid elapsed time for a restored track. Since `6d9b41c9c` the wide mini player's
+  waveform is the same `PlaybackScrubber`, so the mini player can report the same value.
 - Next step: reopen a paused queue on a signed-in test device and trace the initial progress and
   duration through the playback projection before checking the displayed clock and spoken value.
 
