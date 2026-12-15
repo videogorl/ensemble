@@ -60,7 +60,7 @@ STAGED_RULES = [
      PRODUCTION, NOT_PRODUCTION,
      "Put an Equatable action struct in the environment, as ViewportNowPlayingDismissal does, not a closure. A closure "
      "is new each time the view that sets it redraws, so every reader redraws too, and an open menu jumps to its top."),
-    ("menu-without-key", r"^(?:(?!//).)*?(?<![\w.])(?:SwiftUI\.)?Menu\s*[({]", ["Packages/EnsembleUI/Sources/**/*.swift"],
+    ("menu-without-key", r'^(?:"(?:[^"\\]|\\.)*"|(?!//)[^"])*?(?<![\w.])(?:SwiftUI\.)?Menu\s*[({]', ["Packages/EnsembleUI/Sources/**/*.swift"],
      NOT_PRODUCTION + ["**/Utility/KeyedMenu.swift"],
      "Build the menu with KeyedMenu(rebuildsOn:), keyed on what it shows. A plain Menu is rebuilt whenever the view "
      "around it redraws, and an open menu jumps to its top."),
@@ -169,7 +169,9 @@ def download_membership_from_progress():
     identity = r"\.(key|ratingKey|sourceCompositeKey|kind|id)\b"
     progress = r"\.(progress|status|isComplete|\w*TrackCount|downloadedBytes)\b"
     for path in ROOT.glob("Packages/*/Sources/**/*.swift"):
-        receiver = r"(?<![\w.])targets" if path.name.startswith("OfflineDownload") else r"\b\w*[Dd]ownload\w*\.targets"
+        receiver = (
+            r"(?<![\w.])(?:self\.)?targets" if path.name.startswith("OfflineDownload") else r"\b\w*[Dd]ownload\w*\.targets"
+        )
         text = path.read_text(errors="ignore")
         for match in re.finditer(receiver + r"\s*\.\s*(contains|first)\s*(\(\s*where:\s*)?\{", text):
             end = closure_end(text, match.end() - 1)
