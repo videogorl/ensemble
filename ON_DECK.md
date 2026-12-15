@@ -107,6 +107,22 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
   restore order in `HomeViewModel`.
 
+## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
+
+- Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
+  has figures for, and SwiftUI doesn't update a row menu that is already open; the row catches up on its next open.
+  Predates this branch (it came with the menu Stats feature).
+- Impact: a row's Stats section can lag one open behind after a download is added or removed.
+- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` so the preload refetches them.
+
+## Confirmed: app builds from different worktrees share one Products folder (2026-12-15)
+
+- Evidence: builds land in `~/Library/Developer/Xcode/DerivedData.noindex/Build/Products`, not a per-worktree folder;
+  during the UX polish checks a parallel build replaced the Mac app between a checker's build and relaunch.
+- Impact: a check can run a different build than the one just made unless the app is copied out first.
+- Next step: give `scripts/build_serial.py` a per-worktree `-derivedDataPath`, or have it copy the product to a
+  per-worktree folder and print that path.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
