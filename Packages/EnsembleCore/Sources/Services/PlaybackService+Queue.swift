@@ -210,8 +210,9 @@ extension PlaybackService {
         })?.id
     }
 
-    var lastRealTrackIndex: Int? {
-        EnsembleQueuePolicy.autoplaySeedIndex(in: queue, source: { $0.source })
+    var autoplaySeed: QueueItem? {
+        let index = EnsembleQueuePolicy.autoplaySeedIndex(in: queue, source: { $0.source }) ?? currentQueueIndex
+        return queue.indices.contains(index) ? queue[index] : nil
     }
 
     var autoplayLookaheadCount: Int {
@@ -281,7 +282,7 @@ extension PlaybackService {
     /// Returns false when autoplay has nothing to play.
     @MainActor
     func continueWithAutoplay(caller: String) async -> Bool {
-        if let seed = currentTrack,
+        if let seed = autoplaySeed?.track,
            await startAppleMusicAutoplayStationIfPossible(seed: seed) {
             return true
         }
@@ -369,7 +370,7 @@ extension PlaybackService {
         // At an Apple Music item with autoplay on, a station replaces the
         // continuation and any fetched autoplay items (Q1).
         if isAutoplayEnabled,
-            let seed = lastRealTrackIndex.map({ queue[$0].track }) ?? currentTrack,
+            let seed = autoplaySeed?.track,
             seed.isAppleMusic,
             Self.appleMusicStationReplacesAdvance(advance, in: queue)
         {
@@ -1226,35 +1227,16 @@ extension PlaybackService {
 
         guard autoplayLookaheadCount < maxQueueLookahead else { return }
 
-        let seedTrack: Track
-        let seedQueueItemID: String?
-        if let lastRealIdx = lastRealTrackIndex {
-            seedTrack = queue[lastRealIdx].track
-            seedQueueItemID = queue[lastRealIdx].id
-        } else if let currentTrack = currentTrack {
-            seedTrack = currentTrack
-            seedQueueItemID = nil
-        } else {
-            return
-        }
-
-        guard let sourceKey = seedTrack.sourceCompositeKey else { return }
+        guard let seed = autoplaySeed, let sourceKey = seed.track.sourceCompositeKey else { return }
         guard let provider = await MainActor.run(body: {
             syncCoordinator.makeRadioProvider(for: sourceKey)
         }) else { return }
 
-        let recommendations = await provider.getRecommendedTracks(basedOn: seedTrack, limit: 10)
+        let recommendations = await provider.getRecommendedTracks(basedOn: seed.track, limit: 10)
         guard !Task.isCancelled, isAutoplayEnabled else { return }
-        if let seedQueueItemID {
-            guard lastRealTrackIndex.map({ queue[$0].id }) == seedQueueItemID else {
-                EnsembleLogger.debug("Discarding Track Radio response after queue boundary changed")
-                return
-            }
-        } else {
-            guard lastRealTrackIndex == nil, currentTrack?.playbackIdentity == seedTrack.playbackIdentity else {
-                EnsembleLogger.debug("Discarding Track Radio response after current track changed")
-                return
-            }
+        guard autoplaySeed?.id == seed.id else {
+            EnsembleLogger.debug("Discarding Track Radio response after the autoplay seed changed")
+            return
         }
         guard let tracks = recommendations else {
             autoplayTracks = []
