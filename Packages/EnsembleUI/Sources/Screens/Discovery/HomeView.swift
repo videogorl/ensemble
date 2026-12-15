@@ -269,6 +269,7 @@ public struct HomeView: View {
                 }
             }
             .padding(.vertical)
+            .animation(.easeInOut(duration: 0.3), value: viewModel.hubs.map(\.id))
         }
         .refreshable {
             await viewModel.refresh()
@@ -408,6 +409,7 @@ struct HubItemCard: View {
     let includesHidden: Bool
     @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
     @Binding var libraryItemInfoRequest: LibraryItemInfoRequest?
+    var reservesMetadataHeight = false
     @Environment(DependencyContainer.self) private var deps
 
     private let artworkDimension = EnsembleScaffold.MediaCard.hubArtworkDimension
@@ -485,6 +487,8 @@ struct HubItemCard: View {
                 }
             }
             .frame(width: artworkDimension, alignment: isArtist ? .center : .leading)
+            .frame(
+                height: reservesMetadataHeight ? EnsembleScaffold.MediaCard.metadataTextHeight : nil, alignment: .top)
         }
     }
 
