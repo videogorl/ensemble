@@ -66,13 +66,16 @@ struct AppAccent: ViewModifier {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(NowPlayingAccentState.self) private var sharedAccent: NowPlayingAccentState?
     @Environment(\.nowPlayingAccentState) private var sceneAccent
+    #if os(macOS)
+    @State private var systemAccent = Self.currentSystemAccent
+    #endif
 
     func body(content: Content) -> some View {
         let settings = dependencies.settingsManager
         let color =
             switch settings.appAccentSource {
             #if os(macOS)
-            case .system: Self.systemAccent
+            case .system: systemAccent
             #endif
             case .chosenColor:
                 EasedAccentColor(settings.accentColor)
@@ -81,10 +84,15 @@ struct AppAccent: ViewModifier {
             }
 
         content.easedAccent(color, publishingTo: \.appAccentColor)
+            #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSColor.systemColorsDidChangeNotification)) { _ in
+            systemAccent = Self.currentSystemAccent
+        }
+            #endif
     }
 
     #if os(macOS)
-    private static var systemAccent: EasedAccentColor {
+    private static var currentSystemAccent: EasedAccentColor {
         let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .controlAccentColor
         return EasedAccentColor(srgbRed: color.redComponent, green: color.greenComponent, blue: color.blueComponent)
     }
