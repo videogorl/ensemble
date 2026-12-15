@@ -44,7 +44,6 @@ struct NowPlayingContent: View {
     private var dismissPill: some View {
         #if os(iOS)
         NowPlayingDismissPill(close: close)
-            .nowPlayingAccentScope()
             .nowPlayingPresentationControls()
         #endif
     }
@@ -52,7 +51,6 @@ struct NowPlayingContent: View {
     private var closeButton: some View {
         let button = Button(action: close) {
             NowPlayingCloseIcon()
-                .nowPlayingAccentScope()
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)

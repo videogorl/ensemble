@@ -60,7 +60,6 @@ struct NowPlayingBar: View {
         .foregroundStyle(EnsembleDesign.Color.primaryText)
         .background {
             NowPlayingAirPlayBarButton(presentation: airPlayPresentation)
-                .nowPlayingAccentScope()
                 .frame(
                     width: EnsembleScaffold.NowPlaying.routePickerSize,
                     height: EnsembleScaffold.NowPlaying.routePickerSize
@@ -150,7 +149,6 @@ struct NowPlayingBar: View {
             viewModel.toggleDrawer(card, reduceMotion: reduceMotion)
         } label: {
             NowPlayingNavigationGlyph(symbol: symbol, isActive: isActive)
-                .nowPlayingAccentScope()
         }
         .nowPlayingBarButtonStyle()
         .accessibilityLabel(label)
@@ -219,7 +217,6 @@ struct NowPlayingBar: View {
     private func secondaryActionButton(_ action: NowPlayingSecondaryAction) -> some View {
         if action == .airPlay {
             NowPlayingAirPlayBarButton()
-                .nowPlayingAccentScope()
         } else {
             Button {
                 perform(action)
@@ -229,7 +226,6 @@ struct NowPlayingBar: View {
                     size: m.barGlyph,
                     isActive: isActive(action)
                 )
-                .nowPlayingAccentScope()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
             }
@@ -419,7 +415,6 @@ private struct NowPlayingOverflowMenu: View {
         menu
             .overlay {
                 NowPlayingOverflowGlyph(size: glyphSize)
-                    .nowPlayingAccentScope()
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -473,7 +468,6 @@ private struct NowPlayingOverflowMenu: View {
                 .contentShape(Rectangle())
             #else
             NowPlayingOverflowGlyph(size: glyphSize)
-                .nowPlayingAccentScope()
             #endif
         }
         .menuOrder(.fixed)

@@ -21,7 +21,6 @@ public struct NowPlayingSheetView: View {
                 activeContentMaxWidth: nowPlayingSheetAuroraActiveContentMaxWidth,
                 forceDarkPresentation: false
             )
-            .nowPlayingAccentScope()
             .opacity(motion?.backdropOpacity ?? 1)
 
             #if os(iOS)
@@ -35,6 +34,7 @@ public struct NowPlayingSheetView: View {
             NowPlayingContent(viewModel: viewModel, dismissAction: dismissAction)
                 .padding(coverInsets)
         }
+        .nowPlayingAccentScope()
         .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
         .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection, playback: viewModel.playbackProjection))
         #if os(iOS)

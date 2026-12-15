@@ -17,16 +17,11 @@ public struct NowPlayingDetailPanel: View {
     }
 
     public var body: some View {
-        Group {
-            switch drawer {
-            case .queue: QueueCard(viewModel: viewModel, contentInset: queueContentInset)
-            case .lyrics: LyricsCard(viewModel: viewModel, isLowPowerMode: isLowPowerMode)
-            case .info: InfoCard(viewModel: viewModel)
-            }
+        switch drawer {
+        case .queue: QueueCard(viewModel: viewModel, contentInset: queueContentInset)
+        case .lyrics: LyricsCard(viewModel: viewModel, isLowPowerMode: isLowPowerMode)
+        case .info: InfoCard(viewModel: viewModel)
         }
-        #if !os(tvOS)
-        .nowPlayingAccentScope()
-        #endif
     }
 }
 

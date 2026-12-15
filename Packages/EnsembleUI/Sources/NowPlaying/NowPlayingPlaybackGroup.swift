@@ -27,7 +27,6 @@ struct NowPlayingPlaybackGroup: View {
         }
         .disabled(!playbackProjection.hasCurrentTrack)
         .opacity(playbackProjection.hasCurrentTrack ? 1 : EnsembleScaffold.NowPlaying.disabledControlsOpacity)
-        .foregroundStyle(accent)
         .chromelessMediaControlButton()
     }
 
@@ -120,6 +119,7 @@ struct NowPlayingPlaybackGroup: View {
                 } else {
                     Image(systemName: shouldShowPauseIcon ? EnsembleDesign.Icon.pause : EnsembleDesign.Icon.play)
                         .font(.system(size: m.playGlyph, weight: .semibold))
+                        .foregroundStyle(accent)
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: shouldShowPauseIcon)
                 }
@@ -175,6 +175,7 @@ private struct NowPlayingScanButton: View {
     let label: String
     let skip: () -> Void
     @Environment(\.nowPlayingMetrics) private var m
+    @Environment(\.nowPlayingAccentColor) private var accent
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -192,6 +193,7 @@ private struct NowPlayingScanButton: View {
         } label: {
             skipGlyph
                 .font(.system(size: m.skipGlyph, weight: .semibold))
+                .foregroundStyle(accent)
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }

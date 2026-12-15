@@ -26,7 +26,6 @@ public struct ExternalDisplayNowPlayingView: View {
                     activeContentMaxWidth: nil,
                     forceDarkPresentation: true
                 )
-                .nowPlayingAccentScope()
 
                 NowPlayingWideLayout(viewModel: viewModel)
                     .frame(width: Self.reference.width, height: Self.reference.height)
@@ -35,6 +34,7 @@ public struct ExternalDisplayNowPlayingView: View {
             }
         }
         .ignoresSafeArea()
+        .nowPlayingAccentScope()
         .modifier(NowPlayingArtistPhotoLoader(viewModel: viewModel))
         .modifier(NowPlayingAccent(artwork: viewModel.artworkProjection))
         .environment(\.colorScheme, .dark)

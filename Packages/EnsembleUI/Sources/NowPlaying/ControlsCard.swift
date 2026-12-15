@@ -245,7 +245,6 @@ struct NowPlayingControlsStack<Hero: View>: View {
             hero()
                 .frame(height: m.heroHeight + m.groupGap, alignment: .top)
             NowPlayingPlaybackGroup(viewModel: viewModel)
-                .nowPlayingAccentScope()
                 .nowPlayingPresentationControls()
             bar()
                 .nowPlayingPresentationControls()
