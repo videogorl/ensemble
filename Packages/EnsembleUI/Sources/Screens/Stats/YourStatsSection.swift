@@ -12,14 +12,17 @@ struct YourStatsSection: View {
     /// One model per range, so each card loads, filters and reloads exactly as Stats does for that range.
     @State private var models: [StatsRange: StatsViewModel] = [:]
     @State private var summaries: [StatsRange: YourStatsCardSummary]
+    @State private var summarySources: Set<String>
     @State private var hasLoadedBefore: Bool
     /// Narrowest a card gets before the section pages; grows with Dynamic Type.
     @ScaledMetric(relativeTo: .title) private var minimumCardWidth: CGFloat = 300
 
     init(stats: StatsViewModel?) {
         self.stats = stats
-        let cached = YourStatsCardCache.summaries
-        _summaries = State(initialValue: Dictionary(uniqueKeysWithValues: (cached ?? []).map { ($0.range, $0) }))
+        let cached = YourStatsCardCache.contents
+        _summaries = State(
+            initialValue: Dictionary(uniqueKeysWithValues: (cached?.summaries ?? []).map { ($0.range, $0) }))
+        _summarySources = State(initialValue: cached?.sources ?? [])
         _hasLoadedBefore = State(initialValue: cached != nil)
     }
 
@@ -29,8 +32,12 @@ struct YourStatsSection: View {
         models.count == ranges.count && models.values.allSatisfy { $0.phase != .loading }
     }
 
+    private var currentSummaries: [StatsRange: YourStatsCardSummary] {
+        deps.statsSourcesAreCurrent(summarySources) ? summaries : [:]
+    }
+
     private var showsSection: Bool {
-        !summaries.isEmpty
+        !currentSummaries.isEmpty
             || models.values.contains { $0.snapshot?.isEmpty == false }
             || (!hasLoadedBefore && !hasFinishedLoading)
     }
@@ -77,9 +84,7 @@ struct YourStatsSection: View {
         ) { _ in
             Task { await reloadAll(force: false) }
         }
-        .onChange(of: summaries) {
-            YourStatsCardCache.save(Array(summaries.values))
-        }
+        .onChange(of: summaries) { saveSummaries() }
     }
 
     /// Loads the cards one after another in Feed order, so the first one on screen is ready first.
@@ -89,9 +94,22 @@ struct YourStatsSection: View {
             if force { await model.reload() } else { await model.reloadIfNeeded() }
         }
         if !hasLoadedBefore, models.values.allSatisfy({ $0.phase == .loaded }) {
-            YourStatsCardCache.save(Array(summaries.values))
+            saveSummaries()
             hasLoadedBefore = true
         }
+    }
+
+    private func record(_ summary: YourStatsCardSummary?, for range: StatsRange) {
+        if !deps.statsSourcesAreCurrent(summarySources) {
+            summaries = [:]
+            summarySources = []
+        }
+        summaries[range] = summary
+        summarySources.formUnion(deps.statsSourceKeys())
+    }
+
+    private func saveSummaries() {
+        YourStatsCardCache.save(.init(sources: summarySources, summaries: Array(summaries.values)))
     }
 
     private var section: some View {
@@ -104,9 +122,9 @@ struct YourStatsSection: View {
                         YourStatsCard(
                             range: range,
                             model: models[range],
-                            cached: summaries[range],
+                            cached: currentSummaries[range],
                             stats: stats,
-                            report: { summaries[range] = $0 }
+                            report: { record($0, for: range) }
                         )
                         .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
                     }
@@ -156,7 +174,7 @@ private struct YourStatsCard: View {
     }
 
     private var summary: YourStatsCardSummary? {
-        guard let snapshot = model?.snapshot else { return cached }
+        guard let snapshot = model?.snapshot else { return model?.phase == .loaded ? nil : cached }
         return snapshot.isEmpty ? nil : YourStatsCardSummary(snapshot: snapshot, topArtist: topArtist)
     }
 
@@ -179,7 +197,7 @@ private struct YourStatsCard: View {
         .accessibilityIdentifier(StatsIdentifiers.yourStatsCard(range))
         .animation(.easeInOut(duration: 0.3), value: summary)
         .onChange(of: summary) {
-            if summary != nil || model?.snapshot != nil { report(summary) }
+            if summary != nil || model?.snapshot != nil || model?.phase == .loaded { report(summary) }
         }
         .task(id: model?.revision) {
             guard let model, let snapshot = model.snapshot, !snapshot.isEmpty else { return }
@@ -193,13 +211,13 @@ private struct YourStatsCard: View {
     private var content: some View {
         if let summary {
             card(summary, isPlaceholder: false)
-        } else if model?.snapshot == nil, model?.phase != .failed {
+        } else if model?.snapshot == nil, model?.phase != .failed, model?.phase != .loaded {
             card(.placeholder(for: range), isPlaceholder: true)
                 .redacted(reason: .placeholder)
         } else {
             // A quiet card, not a missing one, so the three ranges keep their places.
             Text(
-                model?.snapshot == nil
+                model?.snapshot == nil && model?.phase == .failed
                  ? "Couldn't load"
                     : "No listening \(model.map { StatsFormat.phrase(for: $0.period) } ?? "")"
             )
