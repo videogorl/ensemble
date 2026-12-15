@@ -59,7 +59,7 @@ public struct ProfileView: View {
         SettingsSection(
             "Appearance",
             footer:
-                "Aurora also appears over Artwork, Color, and Artist in Now Playing. Live effects require a supported source."
+                "Aurora glows behind the app and over Now Playing. It requires a supported source."
         ) {
             #if !os(tvOS)
             appAccentSourceRow
@@ -74,7 +74,7 @@ public struct ProfileView: View {
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
-            nowPlayingBackgroundRow
+            auroraVisualizerRow
         }
 
         SettingsSection {
@@ -224,57 +224,15 @@ public struct ProfileView: View {
     private static let swatchHitHeight = EnsembleScaffold.ProfileHeader.accentSwatchSelectionDimension
     #endif
 
-    /// The Now Playing backdrop, derived from the aurora and visualizer settings.
-    private enum NowPlayingBackground: Hashable {
-        case artwork
-        case aurora
-        case visualizer(VisualizerStyle)
-    }
-
-    private var nowPlayingBackground: Binding<NowPlayingBackground> {
-        Binding(
-            get: {
-                if settingsManager.visualizerEnabled {
-                    return .visualizer(settingsManager.visualizerStyle)
-                }
-                return settingsManager.auroraVisualizationEnabled ? .aurora : .artwork
-            },
-            set: { choice in
-                switch choice {
-                case .artwork:
-                    settingsManager.auroraVisualizationEnabled = false
-                    settingsManager.visualizerEnabled = false
-                case .aurora:
-                    settingsManager.auroraVisualizationEnabled = true
-                    settingsManager.visualizerEnabled = false
-                case .visualizer(let style):
-                    settingsManager.visualizerStyle = style
-                    settingsManager.visualizerEnabled = true
-                }
-            }
-        )
-    }
-
-    private var nowPlayingBackgroundRow: some View {
+    private var auroraVisualizerRow: some View {
         SettingsRow {
-            Picker(selection: nowPlayingBackground) {
-                Text("Artwork").tag(NowPlayingBackground.artwork)
-                Text("Aurora").tag(NowPlayingBackground.aurora)
-                Section("Spectrum") {
-                    ForEach(VisualizerStyle.allCases) { style in
-                        Text(style.title).tag(NowPlayingBackground.visualizer(style))
-                    }
-                }
-            } label: {
+            Toggle(isOn: Bindable(settingsManager).auroraVisualizationEnabled) {
                 EnsembleUtilityRowLabel(
                     iconSystemName: EnsembleDesign.Icon.aurora,
-                    title: "Ambient Effects",
+                    title: "Aurora Visualizer",
                     iconColor: EnsembleDesign.Color.primaryText
                 )
             }
-            #if os(iOS)
-            .pickerStyle(.menu)
-            #endif
         }
     }
 

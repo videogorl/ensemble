@@ -6,7 +6,11 @@ import SwiftUI
 @MainActor
 enum NowPlayingVisualizer {
     static func isShowing(settings: SettingsManager, track: Track?) -> Bool {
+        #if os(tvOS)
         settings.visualizerEnabled && supports(track: track)
+        #else
+        settings.nowPlayingBackdropMode == .visualizer && supports(track: track)
+        #endif
     }
 
     static func supports(track: Track?) -> Bool {
