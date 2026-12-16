@@ -210,7 +210,7 @@ public struct FavoritesView: View {
 
     /// Adaptive Favorites header with shared detail artwork and action layout.
     private var favoritesHeaderSurface: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Favorites",
             subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",

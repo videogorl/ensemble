@@ -116,7 +116,7 @@ public struct MoodTracksView: View {
     }
 
     private var headerView: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: mood.title,
             isDisabled: moodTracks.isEmpty,
             artwork: {

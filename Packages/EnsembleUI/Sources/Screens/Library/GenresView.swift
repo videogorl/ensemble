@@ -206,7 +206,7 @@ struct GenreDetailContentView: View {
     }
 
     private func genreHeader(albums: [DisplayAlbum]) -> some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: genre.title,
             subtitle: "\(albums.count) album\(albums.count == 1 ? "" : "s")",
             isDisabled: shuffleRequested != nil || !libraryVM.hasPlaybackTracks(for: albums),

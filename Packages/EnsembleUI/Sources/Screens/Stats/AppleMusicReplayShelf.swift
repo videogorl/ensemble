@@ -181,7 +181,7 @@ struct AppleMusicReplayPage: View {
     }
 
     private var header: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Apple Music Replay",
             subtitle: replay.year.map(String.init) ?? "Latest year",
             tertiary: "\(replay.tracks.count) songs",

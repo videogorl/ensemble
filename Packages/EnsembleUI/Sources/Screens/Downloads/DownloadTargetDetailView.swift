@@ -40,10 +40,7 @@ public struct DownloadTargetDetailView: View {
                 }
             }
         }
-        .navigationTitle(viewModel.summary.title)
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .collapsingDetailHeaderTitle(viewModel.summary.title)
             .toolbar {
                 #if os(iOS)
                     ToolbarItem(placement: .navigationBarTrailing) {
@@ -78,11 +75,12 @@ public struct DownloadTargetDetailView: View {
     // MARK: - Header
 
     private var detailHeader: some View {
-        MediaDetailSurface<EmptyView>.Header(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
+            title: viewModel.summary.title,
+            subtitle: headerSubtitle,
+            titleDestination: canLinkToOriginalItem ? AnyView(originalItemDestination()) : nil,
             artworkWidth: ArtworkSize.medium.cgSize.width,
-            topContent: {
-                EmptyView()
-            },
+            isDisabled: viewModel.playableTracks.isEmpty,
             artwork: {
                 ArtworkView(
                     path: viewModel.thumbPath,
@@ -94,79 +92,21 @@ public struct DownloadTargetDetailView: View {
                 )
                 .elevation(.resting)
             },
-            metadata: { alignment in
-                headerMetadata(alignment: alignment)
-            },
-            compactActions: {
-                actionButtons(horizontalPadding: true)
-            },
-            wideActions: { _ in
-                actionButtons(horizontalPadding: false)
-            }
-        )
-    }
-
-    private func headerMetadata(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: EnsembleScaffold.DownloadDetail.metadataSpacing) {
-            if canLinkToOriginalItem {
-                NavigationLink {
-                    originalItemDestination()
-                } label: {
-                    HStack(spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
-                        Text(viewModel.summary.title)
-                            .font(EnsembleDesign.Typography.stateTitle)
-                            .multilineTextAlignment(alignment == .center ? .center : .leading)
-                            .foregroundColor(EnsembleDesign.Color.accent)
-                        Image(systemName: EnsembleDesign.Icon.externalLink)
-                            .font(EnsembleDesign.Typography.rowSecondary)
-                            .foregroundColor(EnsembleDesign.Color.accent)
-                    }
-                    .frame(maxWidth: alignment == .center ? .infinity : nil, alignment: alignment == .center ? .center : .leading)
-                }
-                .buttonStyle(.plain)
-            } else {
-                Text(viewModel.summary.title)
-                    .font(EnsembleDesign.Typography.stateTitle)
-                    .multilineTextAlignment(alignment == .center ? .center : .leading)
-            }
-
-            Text(headerSubtitle)
-                .font(EnsembleDesign.Typography.stateMessage)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .multilineTextAlignment(alignment == .center ? .center : .leading)
-
-            if viewModel.liveStatus != .completed && viewModel.liveTotalCount > 0 {
-                VStack(alignment: alignment, spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
-                    ProgressView(value: Double(viewModel.liveProgress))
-                        .progressViewStyle(.linear)
-                        .frame(maxWidth: EnsembleScaffold.DownloadDetail.progressMaxWidth)
-
-                    Text("\(viewModel.liveCompletedCount) of \(viewModel.liveTotalCount) tracks • \(viewModel.liveStatus.downloadStatusLabel)")
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(viewModel.liveStatus.downloadStatusColor)
-                        .multilineTextAlignment(alignment == .center ? .center : .leading)
-                }
-                .frame(maxWidth: alignment == .center ? .infinity : nil, alignment: alignment == .center ? .center : .leading)
-            }
-        }
-    }
-
-    // MARK: - Action Buttons
-
-    private func actionButtons(horizontalPadding: Bool) -> some View {
-        MediaDetailSurface<EmptyView>.PlaybackActionRow(
-            horizontalPadding: horizontalPadding ? TrackListLayoutMetrics.rowHorizontalPadding : EnsembleDesign.Spacing.none,
-            bottomPadding: EnsembleDesign.Spacing.lg,
-            isDisabled: viewModel.playableTracks.isEmpty,
             play: {
                 nowPlayingVM.play(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
             },
             shuffle: {
                 nowPlayingVM.shufflePlay(tracks: viewModel.playableTracks, context: PlaybackStartContext(playlistOrigins: viewModel.playlistOrigins))
+            },
+            extraContent: {
+                DownloadDetailProgress(
+                    completedCount: viewModel.liveCompletedCount,
+                    totalCount: viewModel.liveTotalCount,
+                    progress: viewModel.liveProgress,
+                    status: viewModel.liveStatus
+                )
             }
-        ) {
-            EmptyView()
-        }
+        )
     }
 
     // MARK: - Track List
@@ -424,6 +364,27 @@ public struct DownloadTargetDetailView: View {
         return size
     }
 
+}
+
+struct DownloadDetailProgress: View {
+    let completedCount: Int
+    let totalCount: Int
+    let progress: Float
+    let status: CDOfflineDownloadTarget.Status
+
+    var body: some View {
+        if status != .completed && totalCount > 0 {
+            VStack(spacing: EnsembleScaffold.DownloadDetail.progressSpacing) {
+                ProgressView(value: Double(progress))
+                    .progressViewStyle(.linear)
+                    .frame(maxWidth: EnsembleScaffold.DownloadDetail.progressMaxWidth)
+
+                Text("\(completedCount) of \(totalCount) tracks • \(status.downloadStatusLabel)")
+                    .font(EnsembleDesign.Typography.rowSecondary)
+                    .foregroundStyle(status.downloadStatusColor)
+            }
+        }
+    }
 }
 
 extension CDOfflineDownloadTarget.Status {

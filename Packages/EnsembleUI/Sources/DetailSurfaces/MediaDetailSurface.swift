@@ -534,82 +534,38 @@ extension MediaDetailSurface {
         }
     }
 
-    struct MetadataBlock: View {
+    struct PlaybackHeader<Artwork: View, ExtraContent: View>: View {
         let title: String
         let subtitle: String?
         let tertiary: String?
-        let alignment: HorizontalAlignment
-        let titleFont: Font
-
-        init(
-            title: String,
-            subtitle: String? = nil,
-            tertiary: String? = nil,
-            alignment: HorizontalAlignment,
-            titleFont: Font = EnsembleDesign.Typography.sectionTitle
-        ) {
-            self.title = title
-            self.subtitle = subtitle
-            self.tertiary = tertiary
-            self.alignment = alignment
-            self.titleFont = titleFont
-        }
-
-        var body: some View {
-            VStack(alignment: alignment, spacing: EnsembleScaffold.Favorites.metadataSpacing) {
-                Text(title)
-                    .font(titleFont)
-                    .multilineTextAlignment(textAlignment)
-
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(EnsembleDesign.Typography.stateMessage)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .multilineTextAlignment(textAlignment)
-                }
-
-                if let tertiary, !tertiary.isEmpty {
-                    Text(tertiary)
-                        .font(EnsembleDesign.Typography.rowSecondary)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .multilineTextAlignment(textAlignment)
-                }
-            }
-        }
-
-        private var textAlignment: TextAlignment {
-            alignment == .center ? .center : .leading
-        }
-    }
-
-    struct VirtualCollectionHeader<Artwork: View>: View {
-        let title: String
-        let subtitle: String?
-        let tertiary: String?
+        let titleDestination: AnyView?
         let bottomPadding: CGFloat
         let artworkWidth: CGFloat
+        let isDisabled: Bool
         @ViewBuilder private let artwork: () -> Artwork
         private let play: () -> Void
         private let shuffle: () -> Void
-        /// Shown as the album-style radio button when set.
         private let radio: (() -> Void)?
-        private let isDisabled: Bool
+        @ViewBuilder private let extraContent: () -> ExtraContent
 
         init(
             title: String,
             subtitle: String? = nil,
             tertiary: String? = nil,
+            titleDestination: AnyView? = nil,
             bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
             artworkWidth: CGFloat = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension,
             isDisabled: Bool,
             @ViewBuilder artwork: @escaping () -> Artwork,
             play: @escaping () -> Void,
             shuffle: @escaping () -> Void,
-            radio: (() -> Void)? = nil
+            radio: (() -> Void)? = nil,
+            @ViewBuilder extraContent: @escaping () -> ExtraContent = { EmptyView() }
         ) {
             self.title = title
             self.subtitle = subtitle
             self.tertiary = tertiary
+            self.titleDestination = titleDestination
             self.bottomPadding = bottomPadding
             self.artworkWidth = artworkWidth
             self.isDisabled = isDisabled
@@ -617,6 +573,7 @@ extension MediaDetailSurface {
             self.play = play
             self.shuffle = shuffle
             self.radio = radio
+            self.extraContent = extraContent
         }
 
         var body: some View {
@@ -625,12 +582,21 @@ extension MediaDetailSurface {
             } artwork: {
                 artwork()
             } metadata: { alignment in
-                MetadataBlock(
-                    title: title,
-                    subtitle: subtitle,
-                    tertiary: tertiary,
-                    alignment: alignment
-                )
+                VStack(alignment: alignment, spacing: EnsembleDesign.Spacing.xs) {
+                    titleView
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(EnsembleDesign.Typography.stateMessage)
+                            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                    }
+                    if let tertiary, !tertiary.isEmpty {
+                        Text(tertiary)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                            .foregroundStyle(EnsembleDesign.Color.secondaryText)
+                    }
+                    extraContent()
+                }
+                .multilineTextAlignment(alignment == .center ? .center : .leading)
             } compactActions: {
                 PlaybackActionRow(
                     horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
@@ -655,6 +621,27 @@ extension MediaDetailSurface {
             }
             .padding(.bottom, bottomPadding)
             .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
+        }
+
+        @ViewBuilder
+        private var titleView: some View {
+            if let titleDestination {
+                NavigationLink {
+                    titleDestination
+                } label: {
+                    HStack(spacing: EnsembleDesign.Spacing.xs) {
+                        Text(title)
+                            .font(EnsembleDesign.Typography.sectionTitle)
+                        Image(systemName: EnsembleDesign.Icon.externalLink)
+                            .font(EnsembleDesign.Typography.rowSecondary)
+                    }
+                    .foregroundStyle(EnsembleDesign.Color.accent)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(title)
+                    .font(EnsembleDesign.Typography.sectionTitle)
+            }
         }
 
         @ViewBuilder
