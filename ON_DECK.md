@@ -41,23 +41,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: confirm the live account (as `confirmAccount` does) after the operation finishes and before `invitations`
   returns, then switch accounts on a device mid-lookup to check.
 
-## Confirmed: streaming playback can crash with a render-thread stack overflow (2026-12-15)
-
-- Evidence: on the iPhone 17 Pro simulator (iOS 27, build from `feat/app-ux-polish` near `c5aa7806e`), playback crashed 4 times
-  within about a minute with `EXC_BAD_ACCESS` (stack overflow) on the audio render thread:
-  `StreamingPCMBuffer.read` → `StreamingAudioPipeline.render` (`StreamingAudioPipeline.swift:484`) →
-  `AudioPlaybackEngine.loadStreamingSource` closure (`AudioPlaybackEngine.swift:1310`) with repeated thunks. Reports:
-  `$TMPDIR/ensemble-ux-polish/menus/side-finding-audio-render-crash.ips` and `-2.ips`. The PCM/µ-law decoder fix
-  (`d735bf26b`) is already in `develop`, so this is a different fault.
-- Impact: playback can crash the app outright while streaming.
-- Also on macOS: during the Mac Now Playing checks (build near `8bc6868b6`), the Mac app crashed with `SIGBUS` in
-  `StreamingPCMBuffer.read` while streaming from Plex (`~/Library/Logs/DiagnosticReports/Ensemble-2026-12-15-130351.ips`).
-  It recurred twice during the Mac check pass at `421eb339b` (build `202612151400.3019`); exit logs are in
-  `$TMPDIR/ensemble-ux-polish/checks-mac/first-run-exit.log` and `second-run-exit.log`. The same stack overflow also hit the
-  iPhone simulator twice on that build (`$TMPDIR/ensemble-ux-polish/checks-ios/crash-sim-142227.ips`, `-142430.ips`).
-- Next step: check whether the render callback re-enters itself through `connectStreamingSourceIfNeeded`
-  (`AudioPlaybackEngine.swift:1462`), then try it on the physical iPhone.
-
 ## Suspected: closure-typed environment values redraw Now Playing and the mini player on every root redraw (2026-12-15)
 
 - Evidence: `miniPlayerArtworkFrameChanged`, `miniPlayerSurfaceFrameChanged` and `nowPlayingDismissDrawer` are still
