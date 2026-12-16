@@ -117,7 +117,7 @@ struct YourStatsSection: View {
 
     /// All three side by side when they fit; otherwise as many as fit, leaving the next card's edge in view.
     private func cardWidth(in width: CGFloat) -> CGFloat {
-        let spacing = EnsembleScaffold.Discovery.gridSpacing
+        let spacing = EnsembleScaffold.MediaCard.gridSpacing
         let count = ranges.count
         let fitting = min(count, max(1, Int((width + spacing) / (minimumCardWidth + spacing))))
         guard fitting < count else { return (width - spacing * CGFloat(count - 1)) / CGFloat(count) }

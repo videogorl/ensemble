@@ -60,8 +60,7 @@ public struct MediaCard<Artwork: View>: View {
             artwork(layout.artworkSize)
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(artworkShape)
-                .contentShape(artworkShape)
+                .clipShape(MediaArtworkShape(shape: shape))
                 .mediaNavigationTransitionSource(id: transitionID)
 
             VStack(alignment: horizontalAlignment, spacing: EnsembleScaffold.MediaCard.textSpacing) {
@@ -96,15 +95,8 @@ public struct MediaCard<Artwork: View>: View {
         shape == .circle ? .center : .leading
     }
 
-    private var artworkShape: MediaArtworkShape {
-        MediaArtworkShape(shape: shape)
-    }
-
     private var accessibilityText: String {
-        [title, subtitle, metadata]
-            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-            .joined(separator: ", ")
+        [title, subtitle, metadata].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

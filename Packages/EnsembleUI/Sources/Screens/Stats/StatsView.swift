@@ -258,6 +258,7 @@ public struct StatsView: View {
         }
         .overlay(alignment: .topLeading) {
             RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+                .accessibilitySortPriority(1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
@@ -324,6 +325,7 @@ public struct StatsView: View {
         }
         .overlay(alignment: .topLeading) {
             RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+                .accessibilitySortPriority(1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
