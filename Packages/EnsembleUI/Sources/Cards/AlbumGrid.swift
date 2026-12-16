@@ -2,69 +2,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Shared sizing rules for album-focused card grids so the larger artwork stays
-/// consistent between shelves and full-screen album browsing surfaces.
-public enum AlbumCardLayoutMetrics {
-    case compact
-    case shelf
-    case prominent
-
-    public var artworkSize: ArtworkSize {
-        switch self {
-        case .compact:
-            return .thumbnail
-        case .shelf:
-            return .card
-        case .prominent:
-            return .small
-        }
-    }
-
-    public var gridSpacing: CGFloat {
-        switch self {
-        case .shelf:
-            return EnsembleScaffold.MediaCard.albumShelfSpacing
-        case .compact, .prominent:
-            return EnsembleScaffold.MediaCard.gridSpacing
-        }
-    }
-    public var rowSpacing: CGFloat { EnsembleScaffold.MediaCard.albumGridRowSpacing }
-
-    public var columnMinimum: CGFloat {
-        switch self {
-        case .compact:
-            return EnsembleScaffold.MediaCard.compactColumnMinimum
-        case .shelf:
-            return EnsembleScaffold.MediaCard.shelfColumnMinimum
-        case .prominent:
-            return EnsembleScaffold.MediaCard.prominentColumnMinimum
-        }
-    }
-
-    public var columnMaximum: CGFloat {
-        switch self {
-        case .compact:
-            return EnsembleScaffold.MediaCard.compactColumnMaximum
-        case .shelf:
-            return EnsembleScaffold.MediaCard.shelfColumnMaximum
-        case .prominent:
-            return EnsembleScaffold.MediaCard.prominentColumnMaximum
-        }
-    }
-
-    public var horizontalScrollHeight: CGFloat {
-        artworkSize.cgSize.height + EnsembleScaffold.MediaCard.horizontalScrollMetadataHeight
-    }
-
-    public var constrainsToArtworkWidth: Bool {
-        self == .shelf
-    }
-
-    public var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: columnMinimum, maximum: columnMaximum), spacing: gridSpacing, alignment: .top)]
-    }
-}
-
 // MARK: - Album Grid
 
 struct AlbumGridBoundsKey: PreferenceKey {
@@ -93,8 +30,6 @@ public struct AlbumGrid: View {
     let nowPlayingVM: NowPlayingViewModel
     let navigationCoordinator: NavigationCoordinator
     let onAlbumTap: ((DisplayAlbum) -> Void)?
-    let layout: AlbumCardLayoutMetrics
-    let horizontalPadding: CGFloat
     let includesHidden: Bool
 
     @Environment(\.tracksAlbumGridPosition) private var tracksPosition
@@ -110,8 +45,6 @@ public struct AlbumGrid: View {
         sections: [LibraryViewModel.AlbumSection]? = nil,
         nowPlayingVM: NowPlayingViewModel,
         navigationCoordinator: NavigationCoordinator,
-        layout: AlbumCardLayoutMetrics = .prominent,
-        horizontalPadding: CGFloat = TrackListLayoutMetrics.rowHorizontalPadding,
         includesHidden: Bool = false,
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
@@ -120,8 +53,6 @@ public struct AlbumGrid: View {
         self.rawAlbums = nil
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
-        self.layout = layout
-        self.horizontalPadding = horizontalPadding
         self.includesHidden = includesHidden
         self.onAlbumTap = onAlbumTap
     }
@@ -130,8 +61,6 @@ public struct AlbumGrid: View {
         albums: [Album],
         nowPlayingVM: NowPlayingViewModel,
         navigationCoordinator: NavigationCoordinator,
-        layout: AlbumCardLayoutMetrics = .prominent,
-        horizontalPadding: CGFloat = TrackListLayoutMetrics.rowHorizontalPadding,
         includesHidden: Bool = false,
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
@@ -140,8 +69,6 @@ public struct AlbumGrid: View {
         self.rawAlbums = albums
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
-        self.layout = layout
-        self.horizontalPadding = horizontalPadding
         self.includesHidden = includesHidden
         self.onAlbumTap = onAlbumTap
     }
@@ -151,26 +78,21 @@ public struct AlbumGrid: View {
     }
 
     public var body: some View {
-        LazyVGrid(
-            columns: layout.gridColumns,
-            spacing: sections == nil ? layout.rowSpacing : EnsembleDesign.Spacing.none
-        ) {
+        Group {
             if let sections {
-                ForEach(sections) { section in
-                    Section {
-                        cards(section.albums)
-                    } header: {
-                        EnsembleBrowseSectionHeader(section.letter)
-                            .padding(.horizontal, -horizontalPadding)
-                            .padding(.bottom, -layout.rowSpacing)
-                            .id(section.letter)
+                LazyVStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                    ForEach(sections) { section in
+                        MediaGrid(header: section.letter) {
+                            cards(section.albums)
+                        }
                     }
                 }
             } else {
-                cards(displayedAlbums)
+                MediaGrid {
+                    cards(displayedAlbums)
+                }
             }
         }
-        .padding(.horizontal, horizontalPadding)
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .metadataEditorSheet(request: $metadataEditorRequest)
@@ -212,7 +134,6 @@ public struct AlbumGrid: View {
                         [displayAlbum.id: $0]
                     }
             }
-            .padding(.top, sections == nil ? EnsembleDesign.Spacing.none : layout.rowSpacing)
         }
     }
 

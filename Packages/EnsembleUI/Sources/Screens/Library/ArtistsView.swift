@@ -184,11 +184,7 @@ public struct ArtistsView: View {
         ) {
             if isSectioned {
                 ForEach(artistSnapshot.sections) { section in
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
-                        EnsembleBrowseSectionHeader(section.letter)
-                        DisplayArtistGrid(artists: section.artists, nowPlayingVM: nowPlayingVM)
-                    }
-                    .id(section.letter)
+                    DisplayArtistGrid(artists: section.artists, header: section.letter, nowPlayingVM: nowPlayingVM)
                 }
             } else {
                 DisplayArtistGrid(artists: artistSnapshot.displayArtists, nowPlayingVM: nowPlayingVM)
@@ -233,20 +229,18 @@ private struct DisplayArtistRow: View {
 
 private struct DisplayArtistGrid: View {
     let artists: [DisplayArtist]
+    var header: String?
     let nowPlayingVM: NowPlayingViewModel
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @State private var metadataEditorRequest: ContextMenuMetadataEditorRequest?
 
-    private let columns = EnsembleScaffold.MediaCard.personGridColumns
-
     var body: some View {
-        LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
+        MediaGrid(.compact, header: header) {
             ForEach(artists) { displayArtist in
                 artistCardLink(displayArtist)
             }
         }
-        .padding(.horizontal)
         .metadataEditorSheet(request: $metadataEditorRequest)
     }
 

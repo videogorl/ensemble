@@ -331,12 +331,11 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Recommended for You")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(recommendedDisplayItems) { item in
                                     recommendedItemCard(item)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -356,7 +355,7 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Moods")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(viewModel.allMoods) { mood in
                                     navigationCoordinator.routeLink(to: .moodTracks(mood: mood)) {
                                         MediaCard(genre: Genre(id: mood.id, key: mood.key, title: mood.title))
@@ -364,7 +363,6 @@ public struct SearchView: View {
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -520,12 +518,11 @@ public struct SearchView: View {
             EnsembleContentSectionHeader(title)
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+            MediaGrid(.compact) {
                 ForEach(items, id: id) { item in
                     content(item)
                 }
             }
-            .padding(.horizontal)
         }
     }
 
@@ -649,7 +646,7 @@ public struct SearchView: View {
     private func nativePinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
         let items = displayItems.map { PinnedReorderTransfer(id: $0.id) }
 
-        return LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        return MediaGrid(.compact) {
             ForEach(items) { item in
                 VStack(spacing: 0) {
                     if let pin = pinnedVM.resolvedPins.first(where: { $0.id == item.id }) {
@@ -687,17 +684,15 @@ public struct SearchView: View {
                 break
             }
         }
-        .padding(.horizontal)
     }
     #endif
 
     private func legacyPinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
-        LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        MediaGrid(.compact) {
             ForEach(displayItems) { pin in
                 pinnedItemCard(pin)
             }
         }
-        .padding(.horizontal)
     }
 
     #if !os(tvOS)
@@ -1244,12 +1239,6 @@ public struct SearchView: View {
             return .noEnabledLibraries
         }
         return .empty(message: "Try a different search term")
-    }
-
-    // MARK: - Grid Configuration
-
-    private var gridColumns: [GridItem] {
-        AlbumCardLayoutMetrics.compact.gridColumns
     }
 
     private var usesLibrarySyncRecovery: Bool {

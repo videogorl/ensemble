@@ -12,17 +12,6 @@ struct HiddenMediaView: View {
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
 
-    private let columns = [
-        GridItem(
-            .adaptive(
-                minimum: EnsembleScaffold.MediaCard.hubArtworkDimension,
-                maximum: EnsembleScaffold.MediaCard.hubArtworkDimension
-            ),
-            spacing: EnsembleScaffold.MediaCard.gridSpacing,
-            alignment: .top
-        )
-    ]
-
     init(nowPlayingVM: NowPlayingViewModel, viewModel: HiddenMediaViewModel) {
         self.nowPlayingVM = nowPlayingVM
         _viewModel = State(initialValue: viewModel)
@@ -48,7 +37,7 @@ struct HiddenMediaView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding(.vertical)
                 }
             }
         }
@@ -96,8 +85,9 @@ struct HiddenMediaView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
 
-            LazyVGrid(columns: columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
+            MediaGrid {
                 ForEach(displayed) { item in
                     if case .playlist(let playlist) = item, let id = playlist.cloudPlaylistID {
                         navigationCoordinator.routeLink(to: .cloudPlaylist(id: id)) {
