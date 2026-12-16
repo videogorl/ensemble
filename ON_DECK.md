@@ -5,6 +5,27 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
+
+- Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first
+  and four Shared Playlist cards were inserted at the front of the row 2–3 s later
+  (`$TMPDIR/ensemble-ux-polish/hand-checks-iphone/a-relaunch1.mp4`). Invitations are not saved between launches
+  because they belong to one iCloud account. Saving them per account and showing them after the launch's CloudKit
+  account probe was tried (reviewed twice) and dropped: the probe finishes about 2 s after the Feed draws, so the
+  section still slid in (`hand-checks-iphone-r2/relaunch1.mp4`). Felicity chose to keep invitations unsaved.
+- Impact: the row reshuffles once on launch when someone has shared playlists.
+- Next step: only if Felicity reopens it: saved playlist cards as untitled placeholders until the probe confirms the
+  account.
+
+## Suspected: Shared with You's song cards left the Feed during the 2026-12-16 checks
+
+- Evidence: "My TV And You" (VAST) and "Itty Bitty" (Ashnikko) were in the row at `c3d98579d`; at `fc0622ba4`, after
+  40 s on the Feed, only the four playlist cards showed. A card leaves only when its link is absent from a non-empty
+  highlights list (`SharedWithYouStore.refresh()`), and that rule did not change in between.
+- Impact: if the highlight center reports a partial non-empty list at launch, saved cards could be dropped wrongly.
+- Next step: read the `SHARED_WITH_YOU: links=… matched=…` log line on the phone and compare it with Messages' Shared
+  with You for those two links.
+
 ## Confirmed: the Watch app icon still has the old pale cyan background (2026-12-15)
 
 - Evidence: `EnsembleWatch/Resources/Assets.xcassets/AppIcon.appiconset/Ensemble Watch.png` samples #DFF9FF, and the
