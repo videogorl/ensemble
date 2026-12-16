@@ -1063,6 +1063,7 @@ public final class HomeViewModel {
         EnsembleLogger.debug("[HubOrder] Triggering background refresh from server")
         Task {
             await loadHubs(applySavedOrder: false)
+            hubs = hubOrderManager.applyOrder(to: hubs, for: HomeHubLoader.feedOrderKey)
         }
     }
     
