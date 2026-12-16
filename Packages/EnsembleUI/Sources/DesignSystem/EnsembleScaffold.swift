@@ -21,6 +21,10 @@ public enum EnsembleScaffold {
     }
 
     public enum MediaCard {
+        public static let pageMargin = TrackListLayoutMetrics.rowHorizontalPadding
+        public static let shelfCardWidth: CGFloat = 140
+        public static let largeColumnWidth: ClosedRange<CGFloat> = 136...172
+        public static let compactColumnWidth: ClosedRange<CGFloat> = 100...140
         public static let textSpacing = EnsembleDesign.Spacing.cardTextGap
         public static let contentSpacing = EnsembleDesign.Spacing.sm
         public static let gridSpacing = EnsembleDesign.Spacing.cardGridGap
@@ -43,6 +47,11 @@ public enum EnsembleScaffold {
         public static let genrePalette: [Color] = [
             .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo
         ]
+
+        public static func genreColor(for name: String) -> Color {
+            let hash = name.utf8.reduce(0) { ($0 &* genreHashMultiplier) &+ Int($1) }
+            return genrePalette[abs(hash) % genrePalette.count]
+        }
 
         public static var personGridColumns: [GridItem] {
             [
