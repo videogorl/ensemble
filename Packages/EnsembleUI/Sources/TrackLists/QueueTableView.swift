@@ -979,7 +979,6 @@ public struct QueueTableView: UIViewRepresentable {
                 destinationIndex: destinationAbsoluteIndex,
                 destinationSource: queueSource(for: destinationIndexPath)
             )
-            tableView.reloadData()
         }
 
         func isNonTrackRow(_ indexPath: IndexPath) -> Bool {
