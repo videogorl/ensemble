@@ -25,6 +25,7 @@ struct RootSceneLayerHost<Content: View>: View {
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
+    @State private var miniPlayerTop: CGFloat?
     #if os(iOS)
     @State private var coverPresented = false
     @State private var isClosingCover = false
@@ -72,6 +73,7 @@ struct RootSceneLayerHost<Content: View>: View {
                     }
                     .allowsHitTesting(!isViewportNowPlayingActive)
                     .accessibilityHidden(isViewportNowPlayingActive)
+                    .environment(\.miniPlayerTop, miniPlayerTop)
                     .zIndex(1)
 
                 if supportsViewportNowPlayingPresentation && isNowPlayingPresented {
@@ -216,7 +218,8 @@ struct RootSceneLayerHost<Content: View>: View {
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
                 surfaceStyle: miniPlayerSurfaceStyle,
-                presentNowPlaying: openFromMiniPlayer
+                presentNowPlaying: openFromMiniPlayer,
+                topChanged: { miniPlayerTop = $0 }
             )
             #if os(iOS)
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }

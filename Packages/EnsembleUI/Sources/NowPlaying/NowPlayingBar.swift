@@ -75,7 +75,6 @@ struct NowPlayingBar: View {
         )
         .sheet(isPresented: $showingCustomizeSheet) {
             customizeSheet
-                .environment(\.hasMiniPlayer, false)
         }
     }
 

@@ -30,7 +30,6 @@ public struct MoreView: View {
                 browseView
             }
         }
-        .miniPlayerBottomSpacing()
         .navigationTitle(isEditing ? "Edit Tabs" : "More")
         .toolbar {
             #if os(iOS)

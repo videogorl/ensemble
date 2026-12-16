@@ -22,6 +22,12 @@ SEARCH_RULES = [
     ("track-list-host", r"\bMediaTrackList\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
      ["**/TrackListHost.swift"],
      "Build track lists through TrackListHost, which owns MediaTrackList's configuration."),
+    ("manual-mini-player-reserve",
+     r"\b(miniPlayerBottomSpacing|compactMiniPlayerBottomSpacing|hasMiniPlayer)\b|\b(bottomClearance|bottomContentInset)\s*:|"
+     r"\\\.miniPlayerReserve\b",
+     ["Packages/EnsembleUI/Sources/**/*.swift"], ["**/TrackLists/**", "**/Utility/View+Extensions.swift"],
+     "Leave the mini player's space to the root: rootPage() reserves it under every root tab, pushed page and split "
+     "column, and TrackListHost hands it to its table. Remove the screen's own bottom reserve."),
     ("raw-shadow", r"\.shadow\s*\(", ["Packages/EnsembleUI/Sources/**/*.swift"],
      ["**/DesignSystem/View+DesignModifiers.swift"],
      "Use `.elevation(_:)` from EnsembleDesign.Elevation instead of raw `.shadow(...)`."),

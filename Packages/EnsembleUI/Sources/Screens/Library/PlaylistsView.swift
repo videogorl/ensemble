@@ -475,7 +475,6 @@ public struct PlaylistsView: View {
         .redacted(reason: .placeholder)
         .disabled(true)
         .accessibilityLabel("Loading playlists")
-        .miniPlayerBottomSpacing()
     }
 
     @ViewBuilder
@@ -562,7 +561,6 @@ public struct PlaylistsView: View {
         .environment(\.closesMenuAfterRating, true)
         #endif
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func playlistSections(_ playlists: [DisplayPlaylist]) -> [PlaylistSection] {
@@ -643,8 +641,7 @@ public struct PlaylistsView: View {
         let footer = LibraryBrowseCountFooter(
             count: count,
             singular: "playlist",
-            plural: "playlists",
-            bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
+            plural: "playlists"
         )
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)

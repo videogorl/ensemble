@@ -150,8 +150,7 @@ public struct ArtistsView: View {
             }
             LibraryBrowseCountFooter(
                 count: artistSnapshot.displayArtists.count,
-                singular: "artist", plural: "artists",
-                bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
+                singular: "artist", plural: "artists"
             )
         }
         .accessibilityIdentifier("browse.artists")

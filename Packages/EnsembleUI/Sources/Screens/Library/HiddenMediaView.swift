@@ -47,11 +47,10 @@ struct HiddenMediaView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding([.horizontal, .top])
                 }
             }
         }
-        .miniPlayerBottomSpacing()
         .navigationTitle("Hidden")
         .toolbar {
             ToolbarItem(placement: .primaryActionIfAvailable) {

@@ -104,7 +104,6 @@ public struct SearchView: View {
             await viewModel.loadExploreContentIfNeeded()
             await pinnedVM.loadPinnedItemsIfNeeded()
         }
-        .miniPlayerBottomSpacing()
         .nowPlayingTrackListObservation(
             nowPlayingVM: nowPlayingVM,
             currentTrackId: $currentTrackId,
@@ -1041,7 +1040,6 @@ public struct SearchView: View {
                 tracks: tracks,
                 configuration: NativeTrackListConfiguration(
                     managesOwnScrolling: expanded,
-                    bottomContentInset: expanded ? TrackListLayoutMetrics.miniPlayerBottomSpacing : 0,
                     currentTrackId: currentTrackId,
                     availabilityGeneration: availabilityGeneration,
                     activeDownloadTrackIdentities: activeDownloadTrackIdentities,

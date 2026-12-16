@@ -121,7 +121,6 @@ public struct GenresView: View {
         }
         .listStyle(.plain)
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func openGenrePage(_ genre: DisplayGenre) {
@@ -275,9 +274,8 @@ struct GenreDetailContentView: View {
                             )
                         }
                     }
-                    .padding(.vertical)
+                    .padding(.top)
                 }
-                .miniPlayerBottomSpacing()
                 .libraryScrollIndexOverlay(.centered) {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(

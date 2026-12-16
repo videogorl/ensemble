@@ -45,7 +45,6 @@ struct DetailScreen<Actions: View, Content: View>: View {
                     actions()
                 }
             }
-            .modifier(MiniPlayerSpacing(isEnabled: style == .artist))
     }
 
     @ViewBuilder
@@ -95,19 +94,6 @@ struct DetailScreen<Actions: View, Content: View>: View {
                 contentBleedsUnderTopChrome: true,
                 content: content
             )
-        }
-    }
-}
-
-private struct MiniPlayerSpacing: ViewModifier {
-    let isEnabled: Bool
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.miniPlayerBottomSpacing()
-        } else {
-            content
         }
     }
 }

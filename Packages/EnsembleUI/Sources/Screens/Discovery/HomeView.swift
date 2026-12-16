@@ -268,14 +268,13 @@ public struct HomeView: View {
                     #endif
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
             .animation(.easeInOut(duration: 0.3), value: viewModel.hubs.map(\.id))
         }
         .refreshable {
             await viewModel.refresh()
         }
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func refreshableStateScrollView<Content: View>(
@@ -291,7 +290,6 @@ public struct HomeView: View {
                 await viewModel.refresh()
             }
             .foregroundScrollActivity()
-            .miniPlayerBottomSpacing()
         }
     }
 

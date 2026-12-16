@@ -176,7 +176,6 @@ struct LibraryDownloadDetailView: View {
             .background(EnsembleDesign.Color.groupedSurface)
             .cornerRadius(EnsembleDesign.Radius.card)
             .padding(.horizontal)
-            .padding(.bottom, TrackListLayoutMetrics.miniPlayerBottomSpacing)
         }
     }
 

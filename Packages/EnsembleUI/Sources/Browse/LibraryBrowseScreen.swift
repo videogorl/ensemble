@@ -325,14 +325,12 @@ struct LibraryIndexedScroll<ChipBar: View, Content: View, Decoration: ViewModifi
                         LibraryBrowseCountFooter(
                             count: count,
                             singular: singular,
-                            plural: plural,
-                            bottomClearance: TrackListLayoutMetrics.miniPlayerBottomSpacing
+                            plural: plural
                         )
                         .padding(.top)
                     }
                 }
                 .modifier(decoration(proxy, geometry.size))
-                .miniPlayerBottomSpacing()
                 .libraryScrollIndexOverlay {
                     if !letters.isEmpty && count > 0 && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {
                         ScrollIndex(

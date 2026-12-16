@@ -46,7 +46,6 @@ struct PlaylistItemsEditor: View {
                 }
             }
         }
-        .miniPlayerBottomSpacing(TrackListLayoutMetrics.compactMiniPlayerBottomSpacing)
         .toolbar {
             #if os(iOS)
                 ToolbarItem(placement: .navigationBarTrailing) {

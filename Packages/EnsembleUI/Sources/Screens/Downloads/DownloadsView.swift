@@ -127,7 +127,6 @@ public struct DownloadsView: View {
         #else
         .listStyle(.inset)
         #endif
-        .miniPlayerBottomSpacing()
     }
 
     #if os(macOS)
@@ -181,7 +180,6 @@ public struct DownloadsView: View {
                 }
             }
         }
-        .miniPlayerBottomSpacing()
     }
 
     private func macOSLibraryRow(for library: LibraryDownloadSummary) -> some View {

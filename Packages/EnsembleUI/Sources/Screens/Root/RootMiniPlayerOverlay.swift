@@ -7,6 +7,7 @@ struct RootMiniPlayerOverlay: View {
     let layout: RootChromeLayout
     var surfaceStyle: MiniPlayer.SurfaceStyle = .automatic
     let presentNowPlaying: () -> Void
+    let topChanged: (CGFloat) -> Void
 
     var body: some View {
         let miniPlayerWidth = Self.width(in: layout)
@@ -27,6 +28,11 @@ struct RootMiniPlayerOverlay: View {
             }
             .frame(width: miniPlayerWidth)
             .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .global).minY
+            } action: {
+                topChanged($0)
+            }
             .frame(
                 width: layout.frame.width,
                 height: max(0, layout.frame.maxY - layout.bottomPadding),

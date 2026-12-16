@@ -71,10 +71,9 @@ struct InsightsView: View {
                         .accessibilityIdentifier(StatsIdentifiers.insightsThin)
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle("Insights")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -319,10 +318,9 @@ struct InsightDetailView: View {
                     }
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
