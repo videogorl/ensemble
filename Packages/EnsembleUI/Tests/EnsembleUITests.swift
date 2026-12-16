@@ -2481,6 +2481,37 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(cachedPoint, resolvedPoint)
     }
     #endif
+
+    #if canImport(UIKit) && !os(tvOS)
+    func testQueueDragPastTheTracksNeverLandsInAutoplay() {
+        typealias Section = QueueTableView.Coordinator.QueueSection
+        func items(_ ids: [String], _ source: QueueItemSource) -> [QueueItem] {
+            ids.map {
+                QueueItem(
+                    id: $0, track: Track(id: $0, key: "/tracks/\($0)", title: $0, sourceCompositeKey: "plex:a:s:l"),
+                    source: source)
+            }
+        }
+        func sections(upNext: [String], continuePlaying: [String]) -> [Section] {
+            [
+                Section(type: .upNext, items: items(upNext, .upNext)),
+                Section(type: .continuePlaying, items: items(continuePlaying, .continuePlaying)),
+                Section(type: .autoplay, items: items(["x", "y"], .autoplay)),
+                Section(type: .endOfRecommendations, items: []),
+            ]
+        }
+
+        let upNextOnly = sections(upNext: ["a", "b"], continuePlaying: [])
+        XCTAssertEqual(upNextOnly.lastMoveTarget(from: IndexPath(row: 0, section: 0)), IndexPath(row: 1, section: 0))
+        XCTAssertEqual(upNextOnly.lastMoveTarget(from: IndexPath(row: 1, section: 2)), IndexPath(row: 2, section: 0))
+
+        let both = sections(upNext: ["a"], continuePlaying: ["c", "d"])
+        XCTAssertEqual(both.lastMoveTarget(from: IndexPath(row: 0, section: 0)), IndexPath(row: 2, section: 1))
+        XCTAssertEqual(both.lastMoveTarget(from: IndexPath(row: 1, section: 1)), IndexPath(row: 1, section: 1))
+
+        XCTAssertNil(sections(upNext: [], continuePlaying: []).lastMoveTarget(from: IndexPath(row: 0, section: 2)))
+    }
+    #endif
 }
 
 private extension Array where Element == MediaMenuSection {

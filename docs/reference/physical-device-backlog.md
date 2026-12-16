@@ -409,12 +409,15 @@ pass before step 0 is called verified.
   its fix at `0538ab26` (each sort choice should apply at once; it applied one
   choice late before, also on the Mac and iPad flat list, untested).
 
-### Track list rows changed while hidden, `fix/testflight-crash-ensemble-AIX9UGJP`
+### Track list and queue row crashes, `fix/testflight-crash-ensemble-AIX9UGJP`
 
 - With a signed-in Plex library, open a playlist or album track list, switch to another tab, change that
   list (add or remove a song, or let a library sync change it), then switch to another app and back. Return
   to the tab: the list shows the new rows and the app does not crash when artwork reloads. The simulator
   fixture has no songs, so only an empty Songs list and tab switching ran there.
+- With songs in both Up Next and Autoplay, drag an Up Next song down past Autoplay onto End of recommendations.
+  It lands at the end of Continue Playing (or Up Next when that is empty), never in Autoplay, and the queue
+  keeps scrolling and updating without a crash. Repeat with an Autoplay song.
 
 ## Mac
 
