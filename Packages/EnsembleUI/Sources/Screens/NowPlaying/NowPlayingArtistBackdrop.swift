@@ -53,6 +53,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     @State private var slideshowController = NowPlayingArtistSlideshowController()
 
     private static let maxSlideshowPhotos = 6
+    @MainActor private static var lastFirstPhoto: (photo: NowPlayingArtistPhoto, artworkCacheRevision: UInt64)?
 
     func body(content: Content) -> some View {
         let showsLegacyVisualizer =
@@ -64,7 +65,14 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         let reference =
             !showsLegacyVisualizer && dependencies.settingsManager.nowPlayingBackdropMode == .artist
             ? viewModel.artistBackdropReference : nil
-        let activePhoto = reference != nil ? photo : nil
+        let activePhoto = reference.flatMap { reference in
+            photo
+                ?? Self.lastFirstPhoto.flatMap {
+                    $0.photo.reference == reference
+                        && $0.artworkCacheRevision == dependencies.libraryChanges.artworkCacheRevision
+                        ? $0.photo : nil
+                }
+        }
         content
             .environment(\.nowPlayingArtistPhoto, activePhoto)
             .environment(\.nowPlayingArtistSlideshow, slideshowController)
@@ -113,7 +121,10 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     private func resetSlideshow(clearingCurrent: Bool) {
         preloadTask?.cancel()
         preloadTask = nil
-        if clearingCurrent { photo = nil }
+        if clearingCurrent {
+            photo = nil
+            Self.lastFirstPhoto = nil
+        }
         nextPhoto = nil
         nextIndex = nil
         items = []
@@ -125,6 +136,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
     private func loadArtist(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
         guard !Task.isCancelled else { return }
+        let artworkCacheRevision = dependencies.libraryChanges.artworkCacheRevision
         guard let backdrop = await viewModel.artistBackdrop(for: reference),
             !Task.isCancelled,
             viewModel.artistBackdropReference == reference
@@ -151,7 +163,9 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
             }
             rejectedKeys.insert(item.cacheKey)
         }
-        guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
+        guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
+            dependencies.libraryChanges.artworkCacheRevision == artworkCacheRevision
+        else { return }
         guard let resolvedFirst else {
             resetSlideshow(clearingCurrent: true)
             return
@@ -159,6 +173,7 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
 
         currentIndex = resolvedFirst.index
         photo = resolvedFirst.photo
+        Self.lastFirstPhoto = (resolvedFirst.photo, artworkCacheRevision)
 
         guard !reduceMotion else { return }
         let expanded = await viewModel.artistBackdropSlideshowItems(
@@ -895,14 +910,12 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     let viewModel: NowPlayingViewModel
     let animates: Bool
     let reduceMotion: Bool
-    let usesDarkPresentation: Bool
     let wash: Color
     @ViewBuilder let fallback: Fallback
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.nowPlayingArtistPhoto) private var photo
     @Environment(\.nowPlayingArtistSlideshow) private var slideshow
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
     @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     @State private var clock = NowPlayingBackdropClock()
     @State private var activeSlide: Slide?
@@ -1019,10 +1032,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
     }
 
     private var artistNameColor: Color {
-        if hasAccent, let nowPlayingAccentColor {
-            return nowPlayingAccentColor.opacity(0.60)
-        }
-        return (usesDarkPresentation ? Color.white : Color.black).opacity(0.38)
+        nowPlayingAccentColor.opacity(0.60)
     }
 
     @ViewBuilder

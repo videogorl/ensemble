@@ -102,7 +102,7 @@ public struct RootView: View {
         }
         .environment(\.isViewportNowPlayingPresented, supportsViewportNowPlayingPresentation && isNowPlayingPresented)
         .environment(\.isNowPlayingCoverRequested, !supportsViewportNowPlayingPresentation && isNowPlayingPresented)
-        .environment(\.dismissViewportNowPlaying, dismissNowPlaying)
+        .environment(\.dismissViewportNowPlaying, ViewportNowPlayingDismissal(action: dismissNowPlaying))
         .environment(\.isSoftwareKeyboardVisible, isSoftwareKeyboardVisible)
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)
         .environment(\.artistDetailArtworkContinuity, artistDetailArtworkContinuity)

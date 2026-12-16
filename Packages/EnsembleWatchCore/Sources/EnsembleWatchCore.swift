@@ -2128,9 +2128,12 @@ public final class WatchExperienceModel: ObservableObject {
 
     private func refreshAutoplayQueue() {
         autoplayTask?.cancel()
+        let items = playbackQueue.items
         guard playbackQueue.isAutoplayEnabled,
               !libraries.isEmpty,
-              let seed = playbackQueue.items.last(where: { $0.source != .autoplay })?.track else { return }
+            let seedIndex = EnsembleQueuePolicy.autoplaySeedIndex(in: items, source: { $0.source })
+        else { return }
+        let seed = items[seedIndex].track
         let catalog = catalog
         let libraries = libraries
         let revision = queueRevision

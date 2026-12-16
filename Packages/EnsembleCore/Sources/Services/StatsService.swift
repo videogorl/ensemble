@@ -2,7 +2,7 @@ import EnsembleDomain
 import EnsemblePersistence
 import Foundation
 
-public enum StatsRange: String, CaseIterable, Identifiable, Sendable {
+public enum StatsRange: String, CaseIterable, Identifiable, Sendable, Codable {
     case week
     case month
     case sixMonths
@@ -112,7 +112,7 @@ public struct StatsSnapshot: Equatable, Sendable {
     let artists: [StatsEntry]
     let albums: [StatsEntry]
     /// The source scope this snapshot was built for; the previous ranking and every detail reuse it.
-    let sources: Set<String>?
+    public let sources: Set<String>?
     /// The period just before this one, nil for all time and for the first period of history.
     public let previousInterval: DateInterval?
     /// How damaged artist spellings fold into clean ones, built from the names of this period and the

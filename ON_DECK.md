@@ -5,6 +5,152 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
+
+- Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first
+  and four Shared Playlist cards were inserted at the front of the row 2–3 s later
+  (`$TMPDIR/ensemble-ux-polish/hand-checks-iphone/a-relaunch1.mp4`). Invitations are not saved between launches
+  because they belong to one iCloud account. Saving them per account and showing them after the launch's CloudKit
+  account probe was tried (reviewed twice) and dropped: the probe finishes about 2 s after the Feed draws, so the
+  section still slid in (`hand-checks-iphone-r2/relaunch1.mp4`). Felicity chose to keep invitations unsaved.
+- Impact: the row reshuffles once on launch when someone has shared playlists.
+- Next step: only if Felicity reopens it: saved playlist cards as untitled placeholders until the probe confirms the
+  account.
+
+## Suspected: Shared with You's song cards left the Feed during the 2026-12-16 checks
+
+- Evidence: "My TV And You" (VAST) and "Itty Bitty" (Ashnikko) were in the row at `c3d98579d`; at `fc0622ba4`, after
+  40 s on the Feed, only the four playlist cards showed. A card leaves only when its link is absent from a non-empty
+  highlights list (`SharedWithYouStore.refresh()`), and that rule did not change in between.
+- Impact: if the highlight center reports a partial non-empty list at launch, saved cards could be dropped wrongly.
+- Next step: read the `SHARED_WITH_YOU: links=… matched=…` log line on the phone and compare it with Messages' Shared
+  with You for those two links.
+
+## Confirmed: the Watch app icon still has the old pale cyan background (2026-12-15)
+
+- Evidence: `EnsembleWatch/Resources/Assets.xcassets/AppIcon.appiconset/Ensemble Watch.png` samples #DFF9FF, and the
+  EnsembleWatch resources phase does not include `AppIcon.icon`, so the watch ships that PNG. The tvOS icon and
+  `AppIcon.icon` use the darker blue (#3F9FFF in sRGB).
+- Impact: the Watch icon no longer matches the other platforms.
+- Next step: regenerate the watch PNG on the darker blue.
+
+## Confirmed: the iOS and Mac `AppIcon.appiconset` is shadowed by `AppIcon.icon` (2026-12-15)
+
+- Evidence: the Ensemble target ships both under the name `AppIcon`. The built iOS app's `AppIcon60x60@2x.png` is the
+  Icon Composer rendering (glass edge, translucent layers), not `Ensemble LIGHT.png`.
+- Impact: edits to the appiconset PNGs do not change what the app shows, so the two can drift unnoticed.
+- Next step: remove `Ensemble/Resources/Assets.xcassets/AppIcon.appiconset` and check the icon on an iOS 17 and a
+  macOS 15 build.
+
+## Confirmed: macOS browse toolbar buttons borrow a sibling's accessibility label (2026-12-15)
+
+- Evidence: on the Mac Albums page the filter button (`line.3.horizontal.decrease.circle`) reads as "Sort By" instead of
+  "Filter Albums", both at `3f6babbe1` and after. On Stats the info button (`stats.about`) reads as "All Sources".
+- Impact: VoiceOver names these buttons wrongly.
+- Next step: in `EnsembleBrowseToolbar` (`EnsembleScaffold.swift`), try `ToolbarItemGroup` in place of the macOS
+  `HStack` and re-read the accessibility tree.
+
+## Suspected: a Shared Playlist invitation lookup can straddle an iCloud account switch (2026-12-15)
+
+- Evidence: `CloudPlaylistService.invitations(for:generation:)` (`CloudPlaylistService.swift:579`) checks only the
+  service generation, before and after its `CKFetchShareMetadataOperation`. That generation moves only when
+  `CKAccountChanged` arrives, which can be late, so metadata fetched under the old account can still publish as a
+  Shared with You card. `CloudPlaylistStore` already re-checks the live account before shared reads and writes
+  (`confirmSharedAccount`, `CloudPlaylistStore.swift:1397`); invitation publication does not.
+- Impact: after switching iCloud accounts, the Feed could briefly offer an invitation (title and owner) that belongs to
+  the previous account, until the next refresh. Not reproduced.
+- Next step: confirm the live account (as `confirmAccount` does) after the operation finishes and before `invitations`
+  returns, then switch accounts on a device mid-lookup to check.
+
+## Suspected: closure-typed environment values redraw Now Playing and the mini player on every root redraw (2026-12-15)
+
+- Evidence: `miniPlayerArtworkFrameChanged`, `miniPlayerSurfaceFrameChanged` and `nowPlayingDismissDrawer` are still
+  closure-typed environment keys; `dismissViewportNowPlaying` caused body re-runs at about 6/s until it became the
+  Equatable `ViewportNowPlayingDismissal`. The `closure-in-environment` lint ratchet blocks new ones.
+- Impact: extra redraws of `MiniPlayer`, `QueueCard` and drawer views (performance only, as far as known).
+- Next step: convert the three keys the same way and compare body re-run counts with `_logChanges`.
+
+## Confirmed by code trace: the Watch appends autoplay with no lookahead cap (2026-12-15)
+
+- Evidence: `EnsembleWatchCore.swift:2129` `refreshAutoplayQueue()` appends up to 10 recommendations every time a
+  track ends (`advanceAfterPlaybackEnded`, :2098), with no check of how many autoplay items are already upcoming. The
+  phone caps this with `maxQueueLookahead` through `EnsembleQueuePolicy.autoplayLookaheadCount`.
+- Impact: with autoplay on, the Watch queue grows by about 10 tracks per song played, which costs memory and makes the
+  queue list long.
+- Next step: guard the Watch refresh with `EnsembleQueuePolicy.autoplayLookaheadCount` and the phone's cap.
+
+## Suspected: the Plex loudness fetch never returns on the simulator (2026-12-15)
+
+- Evidence: during the waveform morph checks (iPhone simulator, Felicity's Plex, build near `c6623a132`), the Plex
+  loudness fetch returned nothing for the tracks played, so the fallback → real morph couldn't be observed. It may be
+  the simulator, the server's analysis state or the endpoint.
+- Impact: unknown on devices; if it also fails there, Plex tracks show the generated fallback waveform.
+- Next step: log the `getLoudnessTimeline` result on the simulator, then compare with the physical iPhone.
+
+## Suspected: the iPhone Settings sheet doesn't take the app accent (2026-12-15)
+
+- Evidence: during the eased-accent checks (`678c11cdf`), the "Chosen Color" picker inside the iPhone Settings sheet
+  stayed system blue, so an accent change couldn't be seen there. Not established whether it predates that commit.
+- Impact: the Settings sheet can look out of step with the rest of the app.
+- Next step: change the accent with the sheet open on the simulator on `develop` and on this branch; if both show it,
+  check whether the sheet sits outside the `easedAccent` modifier's scope.
+
+## Confirmed: the tvOS build has 17 deprecation warnings (2026-12-15)
+
+- Evidence: the tvOS build at `9cf9db9fe` reports 15 `onChange(of:perform:)` uses (for example `HomeView.swift:102`,
+  `LyricsCard.swift:248`, `MediaContextMenus.swift:911`) and `EnsembleTVApp.swift:52-53` reading
+  `userActivityDictionary` and `url`, deprecated in tvOS 26 in favour of the UIScene lifecycle.
+- Impact: none yet; warnings hide new ones and the launch options path will stop working when removed.
+- Next step: move the 15 calls to the two-parameter `onChange`, and route the TV app's launch URL and activity through
+  SwiftUI's `onOpenURL` / `onContinueUserActivity`.
+
+## Confirmed: a Swift 6 concurrency warning in Shared Playlist setup (2026-12-15)
+
+- Evidence: `CloudPlaylistService.swift:321` warns "reference to captured var 'self' in concurrently-executing code":
+  the personal-change handler closure captures the outer `[weak self]` from inside a `Task`.
+- Impact: none observed; it becomes an error under strict Swift 6 checking.
+- Next step: capture `[weak self]` in the handler closure itself and rebuild to confirm the warning is gone.
+
+## Suspected: the Mac Now Playing AirPlay button has a smaller hit area than its neighbours (2026-12-15)
+
+- Evidence: in the Mac check pass at `421eb339b`, the AirPlay button's accessibility frame was smaller than
+  Favorite's, although the glyphs match in size (`$TMPDIR/ensemble-ux-polish/checks-mac/now-playing-controls-ax.json`).
+- Impact: AirPlay may be harder to click than the buttons beside it.
+- Next step: compare the `AirPlayButton` frame with the other bar buttons' `barGlyph`-based frames and give it the same
+  button frame.
+
+## Confirmed: the iOS track list's now-playing speaker is always system blue (2026-12-15)
+
+- Evidence: `MediaTrackList.swift:242` hard-codes `.systemBlue` for the playing row's speaker icon on iOS; the Mac
+  table now takes the app accent (`a1206d744`). Seen in the iPhone check pass at `421eb339b`.
+- Impact: the speaker ignores the accent color on iPhone and iPad, contrary to the changelog's accent bullet.
+- Next step: pass the app accent into the UIKit list the way `TrackListHost` does for the Mac table, updating visible
+  cells' tint directly so accent animation doesn't re-run the list diff.
+
+## Suspected: Feed's Recently Played flashes other artists right after launch (2026-12-15)
+
+- Evidence: in the iPhone check pass at `421eb339b`, about a second after launch Recently Played briefly showed other
+  artists with placeholder art, then reverted. Not compared with `develop`.
+- Impact: a visible flicker at the top of the Feed on launch.
+- Next step: record a relaunch on `develop` and on this branch; if only this branch shows it, check the cached hub
+  restore order in `HomeViewModel`.
+
+## Suspected: a list row's menu can show an old download count on its first open after a change (2026-12-15)
+
+- Evidence: reported by the menu Stats fix (`973f1079c`): the row context-menu stats preload skips items it already
+  has figures for, and SwiftUI doesn't update a row menu that is already open; the row catches up on its next open.
+  Predates this branch (it came with the menu Stats feature).
+- Impact: a row's Stats section can lag one open behind after a download is added or removed.
+- Next step: invalidate `mediaItemStatsStore` entries on `downloadsChanged` so the preload refetches them.
+
+## Confirmed: app builds from different worktrees share one Products folder (2026-12-15)
+
+- Evidence: builds land in `~/Library/Developer/Xcode/DerivedData.noindex/Build/Products`, not a per-worktree folder;
+  during the UX polish checks a parallel build replaced the Mac app between a checker's build and relaunch.
+- Impact: a check can run a different build than the one just made unless the app is copied out first.
+- Next step: give `scripts/build_serial.py` a per-worktree `-derivedDataPath`, or have it copy the product to a
+  per-worktree folder and print that path.
+
 ## Suspected: queue drops through performDropWith leave the table behind the queue (2026-12-16, queue review)
 
 - Evidence: `QueueTableView.swift` `performDropWith` calls `commitQueueMove` and rebuilds sections without
@@ -53,22 +199,13 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: the combined run can stop before it finishes checking iCloud settings sync.
 - Next step: run the combined filter on the parent commit to see whether the crash predates the accent setting.
 
-## Suspected: the Mac mini player doesn't open Now Playing from accessibility (2026-12-10)
-
-- Evidence: on macOS build `202612101215.5715` at 1100×612, Cua Driver's AXPress on `miniPlayer.open` (twice) and
-  pixel clicks on its frame (background and foreground) left the window on Home. The control is an
-  `onTapGesture` with an `.isButton` trait and no accessibility action (`MiniPlayer.swift:321-331`), so AXPress may have
-  nothing to run. Pixel clicks failing too means the automation itself may be at fault.
-- Impact: VoiceOver and Switch Control users on the Mac may be unable to open Now Playing from the mini player.
-- Next step: with VoiceOver on, press VO-Space on the mini player. If nothing opens, make it a `Button` or add
-  `.accessibilityAction { onOpen() }`.
-
 ## Confirmed: the Now Playing scrubber can report “nan” while paused (2026-12-10)
 
 - Evidence: Device MCP on the iPhone 17 Pro simulator (iOS 27.0, Now Playing review build
   `202612101152.6280`) listed the Playback position adjustable control with value `nan` after
   restoring the paused Adele queue. The value persisted through three skips and a scrub.
-- Impact: VoiceOver may read an invalid elapsed time for a restored track.
+- Impact: VoiceOver may read an invalid elapsed time for a restored track. Since `6d9b41c9c` the wide mini player's
+  waveform is the same `PlaybackScrubber`, so the mini player can report the same value.
 - Next step: reopen a paused queue on a signed-in test device and trace the initial progress and
   duration through the playback projection before checking the displayed clock and spoken value.
 

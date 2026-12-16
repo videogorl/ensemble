@@ -118,6 +118,13 @@ public struct PlaylistDetailMenuActions {
     let onDelete: () -> Void
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+
+    var shownState: [any Equatable] {
+        [
+            isFavorite, favoriteAvailability, isDownloaded, downloadAvailability, renameAvailability,
+            addItemsAvailability, editAvailability, deleteAvailability,
+        ]
+    }
 }
 
 public struct CloudDetailMenuActions {
@@ -148,6 +155,13 @@ public struct AlbumDetailMenuActions {
     let onDelete: () -> Void
     let onPlayNext: () -> Void
     let onPlayLast: () -> Void
+
+    var shownState: [any Equatable] {
+        [
+            isFavorite, favoriteAvailability, isDownloaded, downloadAvailability, editMetadataAvailability,
+            deleteAvailability,
+        ]
+    }
 }
 
 func resolvedPlaylistDetailEditAvailability(
@@ -487,11 +501,85 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         return pinnedIdentities.contains(PinnedItem.sourceScopedID(id: ratingKey, sourceKey: headerData.sourceKey))
     }
 
+    private func togglePin(ratingKey: String, mediaType: PinnedItemType) {
+        let isPinned = isPinnedForHeader
+        if let customAction = configuration.pin?.toggle {
+            customAction(isPinned)
+        } else {
+            deps.pinManager.togglePin(
+                id: ratingKey,
+                sourceKey: headerData.sourceKey ?? "",
+                type: mediaType,
+                title: headerData.title,
+                isPinned: isPinned
+            )
+        }
+    }
+
+    private func headerAlbum(_ ratingKey: String) -> Album {
+        Album(
+            id: ratingKey,
+            key: headerData.ratingKey ?? ratingKey,
+            title: headerData.title,
+            artistName: headerData.subtitle,
+            sourceCompositeKey: headerData.sourceKey
+        )
+    }
+
+    private func headerArtist(_ ratingKey: String) -> Artist {
+        Artist(
+            id: ratingKey,
+            key: headerData.ratingKey ?? ratingKey,
+            name: headerData.title,
+            summary: nil,
+            thumbPath: headerData.artworkPath,
+            artPath: nil,
+            sourceCompositeKey: headerData.sourceKey
+        )
+    }
+
+    private func headerPlaylist(_ ratingKey: String) -> Playlist {
+        Playlist(
+            id: ratingKey,
+            key: headerData.ratingKey ?? ratingKey,
+            title: headerData.title,
+            isSmart: false,
+            trackCount: 0,
+            duration: 0,
+            sourceCompositeKey: headerData.sourceKey
+        )
+    }
+
+    private func isHeaderDownloaded(_ mediaType: PinnedItemType, ratingKey: String) -> Bool {
+        let downloads = deps.offlineDownloadService
+        switch mediaType {
+        case .album: return downloads.isAlbumDownloadEnabled(headerAlbum(ratingKey))
+        case .artist: return downloads.isArtistDownloadEnabled(headerArtist(ratingKey))
+        case .playlist:
+            return playlistMenuActions?.isDownloaded ?? downloads.isPlaylistDownloadEnabled(headerPlaylist(ratingKey))
+        }
+    }
+
     /// Toolbar menu with Pin/Unpin action
     private func pinMenuButton(ratingKey: String, mediaType: PinnedItemType) -> some View {
         let isPinned = isPinnedForHeader
         let sourceKey = headerData.sourceKey
-        return Menu {
+        let hasFilteredTracks = !viewModel.filteredTracks.isEmpty
+        let hasTracks = !viewModel.tracks.isEmpty
+        let recentPlaylistTitle =
+            isAlbum
+            ? PlaylistActionPresentationHost.recentPlaylistTitle(
+                for: viewModel.filteredTracks,
+                target: lastPlaylistQuickTarget,
+                nowPlayingVM: nowPlayingVM
+            )
+            : nil
+        let isDownloaded = isHeaderDownloaded(mediaType, ratingKey: ratingKey)
+        let key: [any Equatable] =
+            toolbarMenuKey + [
+                mediaType, isPinned, isDownloaded, hasFilteredTracks, hasTracks, recentPlaylistTitle,
+            ]
+        return KeyedMenu(rebuildsOn: key) {
             #if os(iOS)
             if let headerRating {
                 MediaRatingMenuRow(control: headerRating)
@@ -507,20 +595,16 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .playNext)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
                     Button {
                         albumMenuActions.onPlayLast()
                     } label: {
                         MediaActionLabel(kind: .playLast)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
-                    if let recentTitle = PlaylistActionPresentationHost.recentPlaylistTitle(
-                        for: viewModel.filteredTracks,
-                        target: lastPlaylistQuickTarget,
-                        nowPlayingVM: nowPlayingVM
-                    ) {
+                    if let recentPlaylistTitle {
                         Button {
                             PlaylistActionPresentationHost.addToRecentPlaylist(
                                 viewModel.filteredTracks,
@@ -528,7 +612,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                                 nowPlayingVM: nowPlayingVM
                             )
                         } label: {
-                            MediaActionLabel(kind: .addToRecentPlaylist(recentTitle))
+                            MediaActionLabel(kind: .addToRecentPlaylist(recentPlaylistTitle))
                         }
                     }
 
@@ -539,7 +623,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .addToPlaylist)
                     }
-                    .disabled(viewModel.filteredTracks.isEmpty)
+                    .disabled(!hasFilteredTracks)
 
                     Divider()
 
@@ -556,13 +640,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                         .accessibilityHint(albumMenuActions.favoriteAvailability.reason ?? "")
                     }
 
-                    let album = Album(
-                        id: ratingKey,
-                        key: headerData.ratingKey ?? ratingKey,
-                        title: headerData.title,
-                        artistName: headerData.subtitle,
-                        sourceCompositeKey: sourceKey
-                    )
+                    let album = headerAlbum(ratingKey)
                     #if !os(tvOS) // The TV app has no share sheet.
                     Button {
                         ShareActions.shareEnsembleLink(album, deps: deps)
@@ -584,17 +662,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     }
 
                     Button {
-                        if let customAction = configuration.pin?.toggle {
-                            customAction(isPinned)
-                        } else {
-                            deps.pinManager.togglePin(
-                                id: ratingKey,
-                                sourceKey: headerData.sourceKey ?? "",
-                                type: mediaType,
-                                title: headerData.title,
-                                isPinned: isPinned
-                            )
-                        }
+                        togglePin(ratingKey: ratingKey, mediaType: mediaType)
                     } label: {
                         MediaActionLabel(kind: .pin(isPinned: isPinned))
                     }
@@ -622,24 +690,10 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     Button {
                         switch mediaType {
                         case .album:
-                            let album = Album(
-                                id: ratingKey,
-                                key: headerData.ratingKey ?? ratingKey,
-                                title: headerData.title,
-                                artistName: headerData.subtitle,
-                                sourceCompositeKey: sourceKey
-                            )
+                            let album = headerAlbum(ratingKey)
                             libraryItemInfoRequest = .album(album)
                         case .playlist:
-                            let playlist = Playlist(
-                                id: ratingKey,
-                                key: headerData.ratingKey ?? ratingKey,
-                                title: headerData.title,
-                                isSmart: false,
-                                trackCount: 0,
-                                duration: 0,
-                                sourceCompositeKey: sourceKey
-                            )
+                            let playlist = headerPlaylist(ratingKey)
                             libraryItemInfoRequest = .playlist(playlist)
                         case .artist:
                             break
@@ -651,17 +705,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 }
 
                 Button {
-                    if let customAction = configuration.pin?.toggle {
-                        customAction(isPinned)
-                    } else {
-                        deps.pinManager.togglePin(
-                            id: ratingKey,
-                            sourceKey: headerData.sourceKey ?? "",
-                            type: mediaType,
-                            title: headerData.title,
-                            isPinned: isPinned
-                        )
-                    }
+                    togglePin(ratingKey: ratingKey, mediaType: mediaType)
                 } label: {
                     MediaActionLabel(kind: .pin(isPinned: isPinned))
                 }
@@ -669,14 +713,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 #if !os(tvOS) // The TV app has no downloads.
                 switch mediaType {
                 case .album:
-                    let album = Album(
-                        id: ratingKey,
-                        key: headerData.ratingKey ?? ratingKey,
-                        title: headerData.title,
-                        artistName: headerData.subtitle,
-                        sourceCompositeKey: sourceKey
-                    )
-                    let isDownloaded = deps.offlineDownloadService.isAlbumDownloadEnabled(album)
+                    let album = headerAlbum(ratingKey)
                     let availability = resolvedDownloadMenuAvailability(
                         isDownloaded: isDownloaded,
                         sourceAvailability: album.actionAvailability(for: .download)
@@ -692,16 +729,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     .accessibilityHint(availability.reason ?? "")
 
                 case .artist:
-                    let artist = Artist(
-                        id: ratingKey,
-                        key: headerData.ratingKey ?? ratingKey,
-                        name: headerData.title,
-                        summary: nil,
-                        thumbPath: headerData.artworkPath,
-                        artPath: nil,
-                        sourceCompositeKey: sourceKey
-                    )
-                    let isDownloaded = deps.offlineDownloadService.isArtistDownloadEnabled(artist)
+                    let artist = headerArtist(ratingKey)
                     let availability = resolvedDownloadMenuAvailability(
                         isDownloaded: isDownloaded,
                         sourceAvailability: artist.actionAvailability(for: .download)
@@ -717,18 +745,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     .accessibilityHint(availability.reason ?? "")
 
                 case .playlist:
-                    let playlist = Playlist(
-                        id: ratingKey,
-                        key: headerData.ratingKey ?? ratingKey,
-                        title: headerData.title,
-                        summary: nil,
-                        isSmart: false,
-                        trackCount: 0,
-                        duration: 0,
-                        sourceCompositeKey: sourceKey
-                    )
-                    let isDownloaded = playlistMenuActions?.isDownloaded
-                        ?? deps.offlineDownloadService.isPlaylistDownloadEnabled(playlist)
+                    let playlist = headerPlaylist(ratingKey)
                     let availability = playlistMenuActions?.downloadAvailability
                         ?? resolvedDownloadMenuAvailability(
                             isDownloaded: isDownloaded,
@@ -760,14 +777,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 } label: {
                     MediaActionLabel(kind: .playNext)
                 }
-                .disabled(viewModel.filteredTracks.isEmpty)
+                .disabled(!hasFilteredTracks)
 
                 Button {
                     playlistMenuActions.onPlayLast()
                 } label: {
                     MediaActionLabel(kind: .playLast)
                 }
-                .disabled(viewModel.filteredTracks.isEmpty)
+                .disabled(!hasFilteredTracks)
 
                 Button {
                     let copied = (viewModel as? MergedPlaylistDetailViewModel)?.displayPlaylist.playlists
@@ -779,7 +796,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 } label: {
                     MediaActionLabel(kind: .addToPlaylist)
                 }
-                .disabled(viewModel.tracks.isEmpty)
+                .disabled(!hasTracks)
                 .accessibilityIdentifier("playlist.detail.menu.addToPlaylist")
 
                 Divider()
@@ -797,15 +814,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     .accessibilityHint(playlistMenuActions.favoriteAvailability.reason ?? "")
                 }
 
-                let playlist = Playlist(
-                    id: ratingKey,
-                    key: headerData.ratingKey ?? ratingKey,
-                    title: headerData.title,
-                    isSmart: false,
-                    trackCount: 0,
-                    duration: 0,
-                    sourceCompositeKey: sourceKey
-                )
+                let playlist = headerPlaylist(ratingKey)
                 Button {
                     if let merged = viewModel as? MergedPlaylistDetailViewModel {
                         let sources = merged.displayPlaylist.playlists
@@ -887,9 +896,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             } label: {
                 Label(
                     "Filters",
-                    systemImage: viewModel.filterOptions.hasActiveFilters
-                        ? EnsembleDesign.Icon.filterCircleFilled
-                        : EnsembleDesign.Icon.filterCircle
+                    systemImage: EnsembleDesign.Icon.filter(isActive: viewModel.filterOptions.hasActiveFilters)
                 )
             }
 
@@ -899,7 +906,17 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
 
     /// A Shared Playlist's menu. Songs that can't play here are left out, as for Play and Shuffle.
     private func cloudMenuButton(_ actions: CloudDetailMenuActions) -> some View {
-        Menu {
+        let hasPlayableTracks = !playableTracks.isEmpty
+        let hasTracks = !viewModel.tracks.isEmpty
+        let row = Playlist(id: actions.pinID, key: Playlist.cloudPlaylistKey, title: headerData.title)
+        let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
+        let isDownloaded = deps.offlineDownloadService.isPlaylistDownloadEnabled(row)
+        let key: [any Equatable] =
+            toolbarMenuKey + [
+                actions.pinID, actions.edit, actions.editing?.target, hasPlayableTracks, hasTracks, isPinned,
+                isDownloaded,
+            ]
+        return KeyedMenu(rebuildsOn: key) {
             #if os(iOS)
             if let headerRating {
                 MediaRatingMenuRow(control: headerRating)
@@ -913,14 +930,14 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             } label: {
                 MediaActionLabel(kind: .playNext)
             }
-            .disabled(playableTracks.isEmpty)
+            .disabled(!hasPlayableTracks)
 
             Button {
                 actions.onPlayLast()
             } label: {
                 MediaActionLabel(kind: .playLast)
             }
-            .disabled(playableTracks.isEmpty)
+            .disabled(!hasPlayableTracks)
 
             Button {
                 actions.onAddToPlaylist()
@@ -938,23 +955,21 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 .accessibilityIdentifier("cloudPlaylist.detail.menu.favorite")
             }
 
-            let isPinned = pinManager.isPinned(id: actions.pinID, sourceKey: "")
             Button {
                 pinManager.togglePin(
-                    id: actions.pinID, sourceKey: "", type: .playlist, title: headerData.title, isPinned: isPinned
+                    id: actions.pinID, sourceKey: "", type: .playlist, title: headerData.title,
+                    isPinned: pinManager.isPinned(id: actions.pinID, sourceKey: "")
                 )
             } label: {
                 MediaActionLabel(kind: .pin(isPinned: isPinned))
             }
             .accessibilityIdentifier("cloudPlaylist.detail.menu.pin")
 
-            let row = Playlist(id: actions.pinID, key: Playlist.cloudPlaylistKey, title: headerData.title)
             #if !os(tvOS)
             Button {
                 Task { await deps.offlineDownloadService.toggleDownloads(for: [row]) }
             } label: {
-                MediaActionLabel(
-                    kind: .download(isDownloaded: deps.offlineDownloadService.isPlaylistDownloadEnabled(row)))
+                MediaActionLabel(kind: .download(isDownloaded: isDownloaded))
             }
             .accessibilityIdentifier("cloudPlaylist.detail.menu.download")
             #endif
@@ -976,7 +991,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                     } label: {
                         MediaActionLabel(kind: .editPlaylist)
                     }
-                    .disabled(!edit.isAvailable || viewModel.tracks.isEmpty)
+                    .disabled(!edit.isAvailable || !hasTracks)
                     .accessibilityHint(edit.reason ?? "")
                     .accessibilityIdentifier("cloudPlaylist.detail.menu.edit")
                 }
@@ -988,6 +1003,16 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Image(systemName: EnsembleDesign.Icon.trackActionsCircle)
         }
         .accessibilityIdentifier("cloudPlaylist.detail.menu")
+    }
+
+    private var toolbarMenuKey: [any Equatable] {
+        [
+            headerData.title, headerData.subtitle, headerData.sourceKey, headerData.ratingKey,
+            headerData.artworkPath, headerRating?.selection, showFilter, viewModel.filterOptions.hasActiveFilters,
+            hiddenCandidates,
+            hiddenIdentity, configuration.menuInfo?.sourceKeys, configuration.menuInfo?.statsKey,
+            configuration.menuInfo?.stats,
+        ] + (albumMenuActions?.shownState ?? []) + (playlistMenuActions?.shownState ?? [])
     }
 
     private var hasHiddenMediaAction: Bool {

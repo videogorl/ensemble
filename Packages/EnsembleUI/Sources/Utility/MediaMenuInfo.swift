@@ -79,8 +79,6 @@ enum MediaMenuInfo {
     }
 }
 
-/// The Stats and Sources sections at the end of a SwiftUI context menu. Figures that need a library read
-/// load when the menu opens into the shared stats store, and fill in while the menu is showing.
 struct MediaMenuInfoSections: View {
     let sourceKeys: [String?]
     var stats: MediaItemStats?
@@ -110,11 +108,19 @@ struct MediaMenuInfoSections: View {
         }
         .task {
             guard stats == nil, let statsKey, let loadStats else { return }
-            do {
-                try await deps.mediaItemStatsStore.refresh(statsKey, load: loadStats)
-            } catch {
-                EnsembleLogger.debug("MediaMenuInfoSections: stats unavailable: \(error.localizedDescription)")
+            let downloadChanges = deps.libraryChanges.events([.downloadsChanged])
+            await refresh(statsKey, load: loadStats)
+            for await _ in downloadChanges {
+                await refresh(statsKey, load: loadStats)
             }
+        }
+    }
+
+    private func refresh(_ statsKey: String, load: @MainActor () async throws -> MediaItemStats) async {
+        do {
+            try await deps.mediaItemStatsStore.refresh(statsKey, load: load)
+        } catch {
+            EnsembleLogger.debug("MediaMenuInfoSections: stats unavailable: \(error.localizedDescription)")
         }
     }
 }

@@ -31,6 +31,9 @@ public struct TrackListHost: View {
 
     @State private var sectionScrollRequestID = 0
     @State private var sectionScrollRequest: TrackSectionScrollRequest?
+    #if os(macOS)
+    @State private var playingTint = MacNativeTrackTableView.PlayingTint()
+    #endif
 
     public init(
         tracks: [Track],
@@ -99,6 +102,7 @@ public struct TrackListHost: View {
         }
         #elseif os(macOS)
         nativeTable
+            .background { MacNativeTrackTableView.PlayingTintReader(playingTint: playingTint) }
             .ignoresSafeArea(.container, edges: .top)
             .libraryScrollIndexOverlay(.centered) { sectionIndex }
         #else
@@ -149,6 +153,7 @@ public struct TrackListHost: View {
             tableFooterContent: tableFooterContent,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             sectionScrollRequest: sectionScrollRequest,
+            playingTint: playingTint,
             onTrackTap: tableTap
         )
     }

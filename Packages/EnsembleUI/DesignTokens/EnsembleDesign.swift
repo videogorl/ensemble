@@ -113,9 +113,13 @@ public enum EnsembleDesign {
         public static let favoriteFilled = "heart.fill"
         public static let favoriteRemove = "heart.slash"
         public static let favoriteRemoveFilled = "heart.slash.fill"
-        public static let filter = "line.3.horizontal.decrease"
         public static let filterCircle = "line.3.horizontal.decrease.circle"
         public static let filterCircleFilled = "line.3.horizontal.decrease.circle.fill"
+
+        public static func filter(isActive: Bool) -> String {
+            isActive ? filterCircleFilled : filterCircle
+        }
+
         public static let forward = "forward.fill"
         public static let generatedBadge = "sparkles"
         public static let genre = "music.note.list"
@@ -164,6 +168,7 @@ public enum EnsembleDesign {
         public static let smartPlaylist = "gearshape.fill"
         public static let sharedPlaylist = "person.2.fill"
         public static let sort = "arrow.up.arrow.down"
+        public static let sortCircle = "arrow.up.arrow.down.circle"
         public static let speakerPlaying = "speaker.wave.3.fill"
         public static let unpin = "pin.slash"
         public static let aurora = "sparkles"
@@ -206,15 +211,7 @@ public enum EnsembleDesign {
 
 public extension AppAccentColor {
     var color: SwiftUI.Color {
-        switch self {
-        case .purple: return .purple
-        case .blue: return .blue
-        // Zune's pink (#EE2F5D) and orange (#EC6922).
-        case .pink: return SwiftUI.Color(red: 238 / 255, green: 47 / 255, blue: 93 / 255)
-        case .red: return .red
-        case .orange: return SwiftUI.Color(red: 236 / 255, green: 105 / 255, blue: 34 / 255)
-        case .yellow: return .yellow
-        case .green: return .green
-        }
+        let rgb = rgb
+        return SwiftUI.Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 }

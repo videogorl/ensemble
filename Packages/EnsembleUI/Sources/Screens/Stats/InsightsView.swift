@@ -81,7 +81,7 @@ struct InsightsView: View {
         #endif
         .accessibilityIdentifier(StatsIdentifiers.insightsScreen)
         .toolbar {
-            ToolbarItem {
+            EnsembleBrowseToolbar {
                 Button("Edit Cards") { isEditing = true }
                     .accessibilityIdentifier(StatsIdentifiers.insightsEdit)
             }

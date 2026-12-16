@@ -13,6 +13,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     let tableFooterContent: AnyView?
     let onRemoveFromPlaylist: ((Track, Int, String?) -> Void)?
     let sectionScrollRequest: TrackSectionScrollRequest?
+    let playingTint: PlayingTint
     let onTrackTap: (Track, Int, String?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
@@ -41,6 +42,8 @@ struct MacNativeTrackTableView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let tableView = MacNativeContextMenuTableView()
+        context.coordinator.playingTint = playingTint
+        playingTint.tableView = tableView
         tableView.headerView = nil
         tableView.backgroundColor = .clear
         tableView.selectionHighlightStyle = .regular
@@ -163,9 +166,38 @@ struct MacNativeTrackTableView: NSViewRepresentable {
     }
 
     @MainActor
+    final class PlayingTint {
+        private(set) var color: NSColor = .controlAccentColor
+        weak var tableView: NSTableView?
+
+        func update(_ accent: Color?) {
+            let color = accent.map { NSColor($0) } ?? .controlAccentColor
+            guard self.color != color else { return }
+            self.color = color
+            guard let tableView else { return }
+            tableView.enumerateAvailableRowViews { _, row in
+                let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? MacNativeTrackTableCell
+                cell?.setPlayingTint(color)
+            }
+        }
+    }
+
+    struct PlayingTintReader: View {
+        let playingTint: PlayingTint
+        @Environment(\.appAccentColor) private var accent
+
+        var body: some View {
+            Color.clear
+                .onChange(of: accent, initial: true) { _, accent in playingTint.update(accent) }
+                .allowsHitTesting(false)
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var state: TrackListChange.State
         var configuration: NativeTrackListConfiguration
+        var playingTint: PlayingTint?
         var tableHeaderContent: AnyView?
         var tableFooterContent: AnyView?
         var artworkLoader: ArtworkLoaderProtocol
@@ -423,6 +455,7 @@ struct MacNativeTrackTableView: NSViewRepresentable {
                     )
                 }
             )
+            view.setPlayingTint(playingTint?.color ?? .controlAccentColor)
         }
 
         func configureHostingView(_ view: NSView?, row: Int, in tableView: NSTableView) {
@@ -734,6 +767,11 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         menuProvider = nil
     }
 
+    func setPlayingTint(_ color: NSColor) {
+        guard !playingImageView.isHidden else { return }
+        playingImageView.contentTintColor = color
+    }
+
     func configure(
         track: Track,
         content: TrackRowContent,
@@ -840,7 +878,6 @@ private final class MacNativeTrackTableCell: NSTableCellView {
         addSubview(overflowButton)
 
         playingImageView.image = NSImage(systemSymbolName: EnsembleDesign.Icon.speakerPlaying, accessibilityDescription: "Playing")
-        playingImageView.contentTintColor = .systemBlue
         playingImageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(playingImageView)
 

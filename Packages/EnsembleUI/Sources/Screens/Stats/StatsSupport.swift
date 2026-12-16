@@ -513,6 +513,8 @@ struct StatsSourceMenu: View {
         ))
     }
 
+    private var isFiltered: Bool { viewModel.sourceCompositeKey != nil }
+
     private var selectedLabel: String {
         sources.first { $0.key == viewModel.sourceCompositeKey }?.label ?? "All Sources"
     }
@@ -532,15 +534,17 @@ struct StatsSourceMenu: View {
                 }
             }
         } label: {
-            // The filled symbol says a filter is on; the pages below name it.
-            Label(
-                selectedLabel,
-                systemImage: viewModel.sourceCompositeKey == nil ? EnsembleDesign.Icon.filterCircle : EnsembleDesign.Icon.filterCircleFilled
-            )
+            Label {
+                Text(selectedLabel)
+            } icon: {
+                EnsembleFilterGlyph(isActive: isFiltered)
+            }
             .labelStyle(.iconOnly)
         }
         .accessibilityLabel("Sources")
-        .accessibilityValue(selectedLabel)
+        .accessibilityValue(
+            isFiltered ? "\(selectedLabel), \(EnsembleFilterGlyph.activeDescription)" : selectedLabel
+        )
         .accessibilityIdentifier(StatsIdentifiers.sourceMenu)
     }
 }

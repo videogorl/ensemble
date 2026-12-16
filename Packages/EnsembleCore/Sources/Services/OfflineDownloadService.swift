@@ -274,8 +274,13 @@ enum OfflineDownloadRecoveryReason: Equatable, Sendable {
 public final class OfflineDownloadService {
     @ObservationIgnored private let libraryChanges: LibraryChanges?
     public private(set) var targets: [OfflineDownloadTargetSnapshot] = [] {
-        didSet { publishSnapshot() }
+        didSet {
+            let keys = Set(targets.map(\.key))
+            if keys != enabledTargetKeys { enabledTargetKeys = keys }
+            publishSnapshot()
+        }
     }
+    private var enabledTargetKeys: Set<String> = []
     public private(set) var isQueueRunning = false {
         didSet {
             guard isQueueRunning != oldValue else { return }
@@ -681,40 +686,41 @@ public final class OfflineDownloadService {
     }
 
     public func isLibraryDownloadEnabled(sourceCompositeKey: String) -> Bool {
-        targets.contains { $0.key == Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey) }
+        enabledTargetKeys.contains(
+            Self.targetKey(kind: .library, ratingKey: nil, sourceCompositeKey: sourceCompositeKey))
     }
 
     public func isAlbumDownloadEnabled(_ album: Album) -> Bool {
         guard let sourceCompositeKey = album.sourceCompositeKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .album,
                 ratingKey: album.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     public func isArtistDownloadEnabled(_ artist: Artist) -> Bool {
         guard let sourceCompositeKey = artist.sourceCompositeKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .artist,
                 ratingKey: artist.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     public func isPlaylistDownloadEnabled(_ playlist: Playlist) -> Bool {
         guard let sourceCompositeKey = playlist.itemSourceKey else { return false }
-        return targets.contains {
-            $0.key == Self.targetKey(
+        return enabledTargetKeys.contains(
+            Self.targetKey(
                 kind: .playlist,
                 ratingKey: playlist.id,
                 sourceCompositeKey: sourceCompositeKey
             )
-        }
+        )
     }
 
     var downloadedPlexPlaylistServerSourceKeys: Set<String> {
@@ -740,7 +746,7 @@ public final class OfflineDownloadService {
     public static let favoritesTargetKey = "offline:favorites:*:*"
 
     public func isFavoritesDownloadEnabled() -> Bool {
-        targets.contains { $0.key == Self.favoritesTargetKey }
+        enabledTargetKeys.contains(Self.favoritesTargetKey)
     }
 
     public func setFavoritesDownloadEnabled(isEnabled: Bool) async {

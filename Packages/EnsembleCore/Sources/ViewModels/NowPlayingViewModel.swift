@@ -1453,6 +1453,12 @@ public final class NowPlayingViewModel {
         playbackService.seek(to: time)
     }
 
+    public var currentQueueItemID: String? {
+        let index = playbackService.currentQueueIndex
+        let queue = playbackService.queue
+        return queue.indices.contains(index) ? queue[index].id : nil
+    }
+
     public func seekToProgress(_ progress: Double) {
         let time = progress * scrubberDuration
         seek(to: time)

@@ -45,46 +45,50 @@ extension PlaybackService {
     }
 
     func generateWaveform(for trackIdentity: String) {
+        waveformRevision += 1
+        let revision = waveformRevision
         guard currentTrack?.isAppleMusic != true else {
             waveformHeights = []
             return
         }
         EnsembleLogger.debug("🎵 Generating waveform for track: \(trackIdentity)")
+        let track = currentTrack.flatMap { $0.playbackIdentity == trackIdentity ? $0 : nil }
 
         // Generate fallback waveform immediately for instant feedback
         let fallbackWaveform = generateFallbackWaveform(for: trackIdentity)
         Task { @MainActor in
+            guard self.waveformRevision == revision else { return }
             self.waveformHeights = fallbackWaveform
             EnsembleLogger.debug("🎵 Using fallback waveform (\(fallbackWaveform.count) samples)")
         }
 
+        // Skip waveform fetch if no stream ID — fallback waveform is already set above
+        guard let streamId = track?.streamId,
+            let identity = MediaSourceIdentity.parse(track?.sourceCompositeKey),
+            let apiClient = syncCoordinator.accountManager.makeAPIClient(
+                accountId: identity.accountId,
+                serverId: identity.serverId
+            )
+        else { return }
+
         // Try to fetch real waveform data from Plex server asynchronously (if sonic analysis has been performed)
         Task { @MainActor in
-            guard let track = self.currentTrack else { return }
-
-            // Skip waveform fetch if no stream ID — fallback waveform is already set above
-            guard let streamId = track.streamId else { return }
-
-            if let identity = MediaSourceIdentity.parse(track.sourceCompositeKey),
-               let apiClient = self.syncCoordinator.accountManager.makeAPIClient(
-                   accountId: identity.accountId,
-                   serverId: identity.serverId
-               ) {
-                do {
-                    // Attempt to fetch loudness timeline from Plex using correct endpoint
-                    if let timeline = try await apiClient.getLoudnessTimeline(forStreamId: streamId, subsample: 128),
-                       let loudness = timeline.loudness,
-                       !loudness.isEmpty
-                    {
-                        // Normalize loudness values to 0.0-1.0 range for visualization
-                        let normalizedHeights = self.normalizeLoudnessData(loudness)
-                        self.waveformHeights = normalizedHeights
-                        EnsembleLogger.debug("✅ Replaced fallback with real waveform data from Plex (\(normalizedHeights.count) samples)")
-                        return
-                    }
-                } catch {
-                    EnsembleLogger.debug("ℹ️ Could not fetch Plex waveform data (using fallback): \(error.localizedDescription)")
+            do {
+                // Attempt to fetch loudness timeline from Plex using correct endpoint
+                if let timeline = try await apiClient.getLoudnessTimeline(forStreamId: streamId, subsample: 128),
+                    let loudness = timeline.loudness,
+                    !loudness.isEmpty
+                {
+                    // Normalize loudness values to 0.0-1.0 range for visualization
+                    guard self.waveformRevision == revision else { return }
+                    let normalizedHeights = self.normalizeLoudnessData(loudness)
+                    self.waveformHeights = normalizedHeights
+                    EnsembleLogger.debug(
+                        "✅ Replaced fallback with real waveform data from Plex (\(normalizedHeights.count) samples)")
                 }
+            } catch {
+                EnsembleLogger.debug(
+                    "ℹ️ Could not fetch Plex waveform data (using fallback): \(error.localizedDescription)")
             }
         }
     }

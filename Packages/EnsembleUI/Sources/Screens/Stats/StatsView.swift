@@ -79,10 +79,10 @@ public struct StatsView: View {
         .accessibilityIdentifier(StatsIdentifiers.screen)
         #if !os(tvOS)
         .toolbar {
-            if StatsSourceMenu.sources(in: deps).count > 1 {
-                ToolbarItem { StatsSourceMenu(viewModel: viewModel) }
-            }
-            ToolbarItem {
+            EnsembleBrowseToolbar {
+                if StatsSourceMenu.sources(in: deps).count > 1 {
+                    StatsSourceMenu(viewModel: viewModel)
+                }
                 Button { showsAbout = true } label: {
                     Label("How Stats Are Counted", systemImage: EnsembleDesign.Icon.info)
                 }

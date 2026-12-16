@@ -26,7 +26,7 @@ private enum PlaylistMutationEvent {
 
 /// What the New Playlist controls offer. The Shared Playlist options are hidden when iCloud can't hold them
 /// (signed out, iCloud Sync off, no CloudKit) and disabled while the account check is unfinished.
-private struct PlaylistCreateOptions {
+private struct PlaylistCreateOptions: Equatable {
     /// Offer a source playlist. Without sources it is hidden, unless Shared Playlists are hidden too (the sheet then explains).
     let offersSource: Bool
     let offersShared: Bool
@@ -817,7 +817,7 @@ private struct PlaylistsNewButton: View {
     var body: some View {
         Group {
             if options.offersSource && options.offersShared {
-                Menu {
+                KeyedMenu(rebuildsOn: [options]) {
                     Button(action: onNewPlaylist) { Label("New Playlist…", systemImage: EnsembleDesign.Icon.add) }
                         .accessibilityIdentifier("playlists.new.source")
                     sharedButton

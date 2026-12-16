@@ -374,7 +374,6 @@ public enum EnsembleScaffold {
         public static let auroraActiveContentMaxWidth: CGFloat = 1080
         public static let dismissPillWidth: CGFloat = 36
         public static let dismissPillHeight: CGFloat = 5
-        public static let dismissPillOpacity = 0.3
         public static let lyricTimedLineSpacing: CGFloat = 24
         public static let lyricPlainLineSpacing = EnsembleDesign.Spacing.md
         public static let lyricTopSpacerHeight: CGFloat = 120
@@ -415,15 +414,11 @@ public enum EnsembleScaffold {
         public static let verticalSwipeRubberBandFactor: CGFloat = 0.5
         public static let verticalOpenThreshold: CGFloat = 50
         public static let artworkDimension: CGFloat = 32
-        public static let compactControlLaneWidth: CGFloat = 78
-        public static let expandedControlLaneWidth: CGFloat = 148
-        public static let trackLaneMinimumWidth: CGFloat = 120
-        public static let trackLaneMaximumWidth: CGFloat = 220
-        public static let trackLaneWidthRatio: CGFloat = 0.42
-        public static let waveformLaneMinimumWidth: CGFloat = 70
+        public static let trackLaneMaximumWidth: CGFloat = 180
         public static let waveformHeight: CGFloat = 18
         public static let waveformOpacity = 0.9
-        public static let largeRowMinimumHeight: CGFloat = 34
+        public static let waveformTouchSize: CGFloat = 44
+        public static let largeRowVerticalPadding: CGFloat = 3
         public static let horizontalSwipeFadeDistance: CGFloat = 200
         public static let horizontalSwipeMaximumFade = 0.5
         public static let horizontalSwipeThreshold: CGFloat = 80
@@ -616,10 +611,22 @@ public struct EnsembleBrowseFilterButton: View {
 
     public var body: some View {
         Button(action: action) {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: EnsembleDesign.Icon.filter)
+            EnsembleFilterGlyph(isActive: hasActiveFilters)
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(hasActiveFilters ? EnsembleFilterGlyph.activeDescription : "")
+    }
+}
 
-                if hasActiveFilters {
+struct EnsembleFilterGlyph: View {
+    static let activeDescription = "Filters active"
+
+    let isActive: Bool
+
+    var body: some View {
+        Image(systemName: EnsembleDesign.Icon.filter(isActive: isActive))
+            .overlay(alignment: .topTrailing) {
+                if isActive {
                     Circle()
                         .fill(EnsembleDesign.Color.destructive)
                         .frame(
@@ -632,8 +639,6 @@ public struct EnsembleBrowseFilterButton: View {
                         )
                 }
             }
-        }
-        .accessibilityLabel(title)
     }
 }
 

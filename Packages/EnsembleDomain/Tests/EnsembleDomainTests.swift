@@ -168,6 +168,23 @@ final class EnsembleDomainTests: XCTestCase {
         XCTAssertEqual(shuffled.items, ["current-auto", "manual", "future-auto"])
     }
 
+    func testAutoplayIgnoresUpNextItemsForSeedAndLookahead() {
+        let source: (String) -> EnsembleQueueItemSource = {
+            $0.hasPrefix("next") ? .upNext : $0.hasPrefix("auto") ? .autoplay : .continuePlaying
+        }
+        let radio = ["radio", "next-1", "auto-1", "auto-2"]
+
+        XCTAssertEqual(EnsembleQueuePolicy.autoplaySeedIndex(in: radio, source: source), 0)
+        XCTAssertEqual(
+            EnsembleQueuePolicy.autoplayLookaheadCount(in: radio, currentQueueIndex: 0, source: source),
+            2
+        )
+
+        let withPlayLast = ["radio", "next-1", "last-1", "auto-1"]
+        XCTAssertEqual(EnsembleQueuePolicy.autoplaySeedIndex(in: withPlayLast, source: source), 2)
+        XCTAssertNil(EnsembleQueuePolicy.autoplaySeedIndex(in: ["next-1", "auto-1"], source: source))
+    }
+
     func testCrossDeviceLibraryFlagsMergeByTimestampAndDecodeLegacyPayload() throws {
         let local = EnsembleLibraryFlagEntry(key: "library", isEnabled: true, updatedAt: 20)
         let staleRemote = EnsembleLibraryFlagEntry(key: "library", isEnabled: false, updatedAt: 10)

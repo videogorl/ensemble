@@ -30,9 +30,13 @@ struct NowPlayingDynamicType: DynamicProperty {
 
 struct NowPlayingMetrics: Equatable {
     static let referenceColumn: CGFloat = 340
+    static let referenceBarGlyph: CGFloat = 18
     static let maxColumn: CGFloat = 520
     static let minimumPaneWidth: CGFloat = 340
     static let controlsPaneFraction: CGFloat = 0.46
+    #if os(macOS)
+    private static let macColumnRange: ClosedRange<CGFloat> = 270...374
+    #endif
     static let compactArtwork: CGFloat = 56
     static let topInset: CGFloat = 6
     static let grabberHitHeight: CGFloat = 44
@@ -48,6 +52,7 @@ struct NowPlayingMetrics: Equatable {
     let titleLineHeight: CGFloat
     let artistLineHeight: CGFloat
     let captionLineHeight: CGFloat
+    let compactRowHeight: CGFloat
     private let artworkTopExtension: CGFloat
     var titleLineSpacing: CGFloat { 2 * scale }
     var titleRowHeight: CGFloat { albumLineHeight + titleLineHeight + artistLineHeight + 2 * titleLineSpacing }
@@ -68,10 +73,16 @@ struct NowPlayingMetrics: Equatable {
     var skipGlyph: CGFloat { 26 * scale }
     var auxGlyph: CGFloat { 17 * scale }
     var barButton: CGFloat { 48 * min(scale, 1.15) }
-    var barGlyph: CGFloat { 18 * min(scale, 1.15) }
+    var barGlyph: CGFloat { Self.referenceBarGlyph * min(scale, 1.15) }
     var waveformHeight: CGFloat { 28 * scale }
 
-    var transportHeight: CGFloat { max(64, playGlyph) }
+    var transportHeight: CGFloat {
+        #if os(macOS)
+        max(44, 64 * scale)
+        #else
+        max(64, playGlyph)
+        #endif
+    }
     var playbackSpacing: CGFloat { 2 * scale }
     private var playbackHeight: CGFloat { scrubberHeight + playbackSpacing + transportHeight }
     var heroHeight: CGFloat {
@@ -80,6 +91,8 @@ struct NowPlayingMetrics: Equatable {
     var artworkAreaHeight: CGFloat { max(0, heroHeight - titleRowHeight) }
     var artwork: CGFloat { min(column, max(0, artworkAreaHeight - 2 * Self.minimumArtworkMargin)) }
     var artworkTop: CGFloat { (artworkAreaHeight - artwork - artworkTopExtension) / 2 }
+    var compactRowTop: CGFloat { max(0, heroHeight - compactRowHeight) }
+    var compactArtworkInset: CGFloat { (compactRowHeight - Self.compactArtwork) / 2 }
     private var capsuleAvailableWidth: CGFloat { column - barButton * 2 - 24 }
     var capsuleItemWidth: CGFloat {
         let items = CGFloat(NowPlayingSecondaryLayout.slotCount + 1)
@@ -120,11 +133,21 @@ struct NowPlayingMetrics: Equatable {
         artworkTopExtension: CGFloat = 0
     ) {
         let margin = min(max(paneWidth * 0.085, 28), 72)
-        let column = max(0, min(paneWidth - margin * 2, Self.maxColumn))
+        let widthColumn = max(0, min(paneWidth - margin * 2, Self.maxColumn))
+        #if os(macOS)
+        let heightColumn = min(max(height / 2, Self.macColumnRange.lowerBound), Self.macColumnRange.upperBound)
+        let column = min(widthColumn, heightColumn)
+        #else
+        let column = widthColumn
+        #endif
         self.margin = margin
         self.column = column
         self.artworkTopExtension = artworkTopExtension
+        #if os(macOS)
+        let scale = max(column, Self.macColumnRange.lowerBound) / Self.referenceColumn
+        #else
         let scale = min(max(column / Self.referenceColumn, 1), 1.3)
+        #endif
         self.scale = scale
         stackHeight = max(0, height)
         let sizes = fontSizes.scaled(by: scale)
@@ -133,6 +156,21 @@ struct NowPlayingMetrics: Equatable {
         titleLineHeight = Self.lineHeight(sizes.title)
         artistLineHeight = Self.lineHeight(sizes.artist)
         captionLineHeight = Self.lineHeight(sizes.caption)
+        compactRowHeight = max(Self.compactArtwork, Self.compactTextHeight())
+    }
+
+    private static func compactTextHeight() -> CGFloat {
+        #if canImport(UIKit)
+        let lines = [UIFont.TextStyle.headline, .subheadline].map {
+            ceil(UIFont.preferredFont(forTextStyle: $0).lineHeight)
+        }
+        #elseif os(macOS)
+        let lines = [NSFont.TextStyle.headline, .subheadline].map {
+            let font = NSFont.preferredFont(forTextStyle: $0)
+            return ceil(font.ascender - font.descender + font.leading)
+        }
+        #endif
+        return lines.reduce(2, +)
     }
 
     private static func lineHeight(_ size: CGFloat) -> CGFloat {

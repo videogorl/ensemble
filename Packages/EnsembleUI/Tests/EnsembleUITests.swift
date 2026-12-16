@@ -15,9 +15,11 @@ import AppKit
 #endif
 
 final class EnsembleUITests: XCTestCase {
+    #if !os(tvOS)
     func testWaveformDownsamplingBucketsDoNotOverlap() {
         XCTAssertEqual(WaveformView.peakPreservingResample([0, 0, 1, 0, 0], to: 2), [0, 1])
     }
+    #endif
 
     func testNowPlayingOverflowIncludesEveryActionOnceAndGroupsSharing() {
         let sections = NowPlayingSecondaryMenuSection.allCases
@@ -555,9 +557,20 @@ final class EnsembleUITests: XCTestCase {
         )
     }
 
-    func testPinkAndOrangeAccentsAreZunes() {
-        XCTAssertEqual(AppAccentColor.pink.color, Color(red: 238 / 255, green: 47 / 255, blue: 93 / 255))
-        XCTAssertEqual(AppAccentColor.orange.color, Color(red: 236 / 255, green: 105 / 255, blue: 34 / 255))
+    func testAccentPaletteUsesFixedValues() {
+        let expected: [AppAccentColor: (Double, Double, Double)] = [
+            .purple: (0xAA, 0x43, 0xB8),
+            .blue: (0x04, 0x78, 0xE2),
+            .pink: (0xEE, 0x2F, 0x5D),
+            .red: (0xDC, 0x3E, 0x3D),
+            .orange: (0xEC, 0x69, 0x22),
+            .yellow: (0xEA, 0xBB, 0x02),
+            .green: (0x20, 0xB5, 0x4B),
+        ]
+        XCTAssertEqual(Set(expected.keys), Set(AppAccentColor.allCases))
+        for (accent, value) in expected {
+            XCTAssertEqual(accent.color, Color(red: value.0 / 255, green: value.1 / 255, blue: value.2 / 255))
+        }
     }
 
     func testMediaHeaderArtworkIdentityIsSourceScopedAndTracksFallbackRelinking() throws {

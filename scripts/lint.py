@@ -54,13 +54,36 @@ STAGED_RULES = [
      "Wait through an intent-named helper in EnsembleSupport/Sources/Timing (Debouncer), or add one there. Take "
      "`clock: any Clock<Duration>` with no default value; DependencyContainer passes `dependencies.clock` and tests "
      "pass `ImmediateClock()`. Prefer awaiting the event itself over any wait."),
+    ("closure-in-environment",
+     r"(@Entry\s+((public|internal|fileprivate|private)\s+)?var\s+\w+\s*:|static\s+(let|var)\s+defaultValue\s*:)"
+     r"\s*(\(\s*)?(@\w+\s+)*\([^)]*\)\s*(async\s+)?(throws\s+)?->",
+     PRODUCTION, NOT_PRODUCTION,
+     "Put an Equatable action struct in the environment, as ViewportNowPlayingDismissal does, not a closure. A closure "
+     "is new each time the view that sets it redraws, so every reader redraws too, and an open menu jumps to its top."),
+    ("menu-without-key", r'^(?:"(?:[^"\\]|\\.)*"|(?!//)[^"])*?(?<![\w.])(?:SwiftUI\.)?Menu\s*[({]', ["Packages/EnsembleUI/Sources/**/*.swift"],
+     NOT_PRODUCTION + ["**/Utility/KeyedMenu.swift"],
+     "Build the menu with KeyedMenu(rebuildsOn:), keyed on what it shows. A plain Menu is rebuilt whenever the view "
+     "around it redraws, and an open menu jumps to its top."),
     ("three-dot-ellipsis", r'^(?!\s*//)(?!.*Logger\.).*\.\.\."', PRODUCTION,
      NOT_PRODUCTION,
      'Write the ellipsis character in text people read: "Edit Details…", "Saving…". Three dots are not it.'),
 ]
 
 
-def staged_additions(pattern, globs, excluded):
+def declares_environment_value(path, number, line):
+    """`defaultValue` matters only in an EnvironmentKey; a PreferenceKey's default is not read by every view."""
+    if "defaultValue" not in line:
+        return True
+    lines = (ROOT / path).read_text(errors="ignore").splitlines()[:number]
+    declaration = next((text for text in reversed(lines) if re.match(r"\s*(\w+\s+)*(struct|enum|extension)\s", text)), "")
+    return "EnvironmentKey" in declaration
+
+
+STAGED_CONTEXT = {"closure-in-environment": declares_environment_value}
+
+
+def staged_additions(name, pattern, globs, excluded):
+    applies = STAGED_CONTEXT.get(name, lambda path, number, line: True)
     pathspecs = [f":(glob){glob}" for glob in globs] + [f":(glob,exclude){glob}" for glob in excluded]
     diff = subprocess.run(["git", "diff", "--cached", "-U0", "--diff-filter=AMR", "--no-color", "--", *pathspecs],
                           cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -71,7 +94,7 @@ def staged_additions(pattern, globs, excluded):
         elif line.startswith("@@"):
             number = int(re.search(r"\+(\d+)", line).group(1))
         elif line.startswith("+") and path:
-            if re.search(pattern, line[1:]):
+            if re.search(pattern, line[1:]) and applies(path, number, line[1:]):
                 hits.append(f"./{path}:{number}:{line[1:].strip()}")
             number += 1
     return hits
@@ -131,7 +154,40 @@ def dangling_doc_paths():
     return hits
 
 
+def closure_end(text, start):
+    depth = 0
+    for index in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return index + 1
+    return len(text)
+
+
+def download_membership_from_progress():
+    """A yes-or-no question about which targets exist reads enabledTargetKeys, not `targets`."""
+    hits = []
+    identity = r"\.(key|ratingKey|sourceCompositeKey|kind|id)\b"
+    progress = r"\.(progress|status|isComplete|\w*TrackCount|downloadedBytes)\b"
+    for path in ROOT.glob("Packages/*/Sources/**/*.swift"):
+        receiver = (
+            r"(?<![\w.])(?:self\.)?targets" if path.name.startswith("OfflineDownload") else r"\b\w*[Dd]ownload\w*\.targets"
+        )
+        text = path.read_text(errors="ignore")
+        for match in re.finditer(receiver + r"\s*\.\s*(contains|first)\s*(\(\s*where:\s*)?\{", text):
+            end = closure_end(text, match.end() - 1)
+            predicate = text[match.end():end]
+            asks_existence = match.group(1) == "contains" or re.match(r"\s*\)?\s*[!=]=\s*nil", text[end:])
+            if asks_existence and re.search(identity, predicate) and not re.search(progress, predicate):
+                number = text.count("\n", 0, match.start()) + 1
+                line = text.splitlines()[number - 1].strip()
+                hits.append(f"./{path.relative_to(ROOT)}:{number}:{line}")
+    return hits
+
+
 CODE_RULES = [
+    ("download-membership-from-progress", download_membership_from_progress,
+     "Answer whether something is downloaded from enabledTargetKeys. `targets` changes on every progress tick, so a "
+     "menu or detail screen that asks would redraw, and an open menu jump to its top, all through a download."),
     ("broken-doc-link", broken_doc_links, "Point the link at an existing file, or drop it."),
     ("dangling-doc-path", dangling_doc_paths, "Name an existing doc, or cite history as `git show <sha>:<path>`."),
     ("view-model-observation", view_models_without_observation,
@@ -144,7 +200,7 @@ CODE_RULES = [
 def main():
     failed = False
     checks = [(name, lambda p=p, g=g, x=x: search(p, g, x), fix) for name, p, g, x, fix in SEARCH_RULES]
-    staged = [(name, lambda p=p, g=g, x=x: staged_additions(p, g, x), fix) for name, p, g, x, fix in STAGED_RULES]
+    staged = [(name, lambda n=name, p=p, g=g, x=x: staged_additions(n, p, g, x), fix) for name, p, g, x, fix in STAGED_RULES]
     for name, check, fix in checks + staged + CODE_RULES:
         hits = [hit for hit in check() if not re.search(rf"lint:allow {re.escape(name)}\b", hit)]
         if hits:

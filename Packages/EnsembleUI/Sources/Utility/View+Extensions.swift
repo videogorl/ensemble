@@ -9,7 +9,17 @@ private struct ViewportNowPlayingPresentedKey: EnvironmentKey {
 }
 
 private struct DismissViewportNowPlayingKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: ViewportNowPlayingDismissal? = nil
+}
+
+public struct ViewportNowPlayingDismissal: Equatable {
+    let action: () -> Void
+
+    func callAsFunction() {
+        action()
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool { true }
 }
 
 private struct StageFlowActiveKey: EnvironmentKey {
@@ -33,7 +43,7 @@ public extension EnvironmentValues {
         set { self[ViewportNowPlayingPresentedKey.self] = newValue }
     }
 
-    var dismissViewportNowPlaying: (() -> Void)? {
+    var dismissViewportNowPlaying: ViewportNowPlayingDismissal? {
         get { self[DismissViewportNowPlayingKey.self] }
         set { self[DismissViewportNowPlayingKey.self] = newValue }
     }

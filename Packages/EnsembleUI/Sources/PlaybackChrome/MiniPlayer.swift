@@ -164,9 +164,6 @@ struct MiniPlayerTrackInfo: View {
     @State private var opacity: Double = 1.0
 
     private let artworkDimension: CGFloat = EnsembleScaffold.MiniPlayer.artworkDimension
-    private let expandedControlMinimumWidth: CGFloat = EnsembleDesign.Breakpoint.compactControlMinimumWidth
-    private let compactControlLaneWidth: CGFloat = EnsembleScaffold.MiniPlayer.compactControlLaneWidth
-    private let expandedControlLaneWidth: CGFloat = EnsembleScaffold.MiniPlayer.expandedControlLaneWidth
 
     private var artworkCornerRadius: CGFloat {
         ArtworkCornerRadius.square(for: artworkDimension)
@@ -183,7 +180,12 @@ struct MiniPlayerTrackInfo: View {
                     }
                 }
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-                .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding)
+                .padding(
+                    .vertical,
+                    showsWaveform
+                        ? EnsembleScaffold.MiniPlayer.largeRowVerticalPadding
+                        : TrackListLayoutMetrics.rowVerticalPadding
+                )
             } else {
                 // Nothing Playing state
                 HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
@@ -239,59 +241,39 @@ struct MiniPlayerTrackInfo: View {
     }
 
     private func largeScreenTrackRow(for track: Track) -> some View {
-        GeometryReader { geometry in
-            let laneSpacing = TrackListLayoutMetrics.rowInterItemSpacing
-            let showsExpandedControls = geometry.size.width >= expandedControlMinimumWidth
-            let controlLaneWidth = showsExpandedControls ? expandedControlLaneWidth : compactControlLaneWidth
-            let availableWidth = max(geometry.size.width - controlLaneWidth - (laneSpacing * 2), 0)
-            let trackLaneWidth = min(
-                max(
-                    availableWidth * EnsembleScaffold.MiniPlayer.trackLaneWidthRatio,
-                    EnsembleScaffold.MiniPlayer.trackLaneMinimumWidth
-                ),
-                EnsembleScaffold.MiniPlayer.trackLaneMaximumWidth
-            )
-            let waveformLaneWidth = max(
-                availableWidth - trackLaneWidth,
-                EnsembleScaffold.MiniPlayer.waveformLaneMinimumWidth
-            )
-
-            HStack(spacing: laneSpacing) {
-                openNowPlayingButton {
-                    trackInfoLane(for: track)
-                }
-                    .frame(width: trackLaneWidth, alignment: .leading)
-
-                MiniPlayerWaveform(
-                    playbackProjection: playbackProjection,
-                    waveformColor: waveformColor
-                )
-                .frame(width: waveformLaneWidth, height: EnsembleScaffold.MiniPlayer.waveformHeight)
-
-                MiniPlayerControls(
-                    playbackProjection: playbackProjection,
-                    viewModel: viewModel,
-                    showsPreviousButton: showsExpandedControls,
-                    showsActionsMenu: showsExpandedControls
-                )
-                .frame(width: controlLaneWidth, alignment: .trailing)
+        HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+            openNowPlayingButton {
+                trackInfoLane(for: track)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: EnsembleScaffold.MiniPlayer.trackLaneMaximumWidth, alignment: .leading)
+            .layoutPriority(1)
+
+            PlaybackScrubber(
+                viewModel: viewModel,
+                style: .waveformOnly(color: waveformColor, opacity: EnsembleScaffold.MiniPlayer.waveformOpacity)
+            )
+            .frame(minWidth: EnsembleScaffold.MiniPlayer.waveformTouchSize, maxWidth: .infinity)
+
+            MiniPlayerControls(
+                playbackProjection: playbackProjection,
+                viewModel: viewModel,
+                showsPreviousButton: true,
+                showsActionsMenu: true
+            )
         }
-        .frame(height: max(artworkDimension, EnsembleScaffold.MiniPlayer.largeRowMinimumHeight))
     }
 
     private func openNowPlayingButton<Content: View>(
         @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Show Now Playing")
-            .accessibilityAction { onOpen() }
-            .accessibilityIdentifier("miniPlayer.open")
+        Button(action: onOpen) {
+            content()
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(MiniPlayerOpenButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Show Now Playing")
+        .accessibilityIdentifier("miniPlayer.open")
     }
 
     private func trackArtwork(image: PlatformImage?) -> some View {
@@ -361,49 +343,32 @@ struct MiniPlayerTrackInfo: View {
     }
 }
 
-private struct MiniPlayerWaveform: View {
-    let playbackProjection: NowPlayingPlaybackProjection
-    let waveformColor: Color
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var waveformHeights: [Double] = []
-    @State private var playbackProgress: Double = 0
-    @State private var bufferedProgress: Double = 0
-
-    /// A backgrounded scene draws nothing, so progress ticks (2 Hz) would only invalidate
-    /// the view. The Lock Screen is driven by MPNowPlayingInfoCenter, not by this view.
-    private var isScenePresented: Bool { scenePhase != .background }
-
-    var body: some View {
-        WaveformView(
-            progress: playbackProgress,
-            bufferedProgress: bufferedProgress,
-            color: waveformColor,
-            heights: waveformHeights
-        )
-        .opacity(EnsembleScaffold.MiniPlayer.waveformOpacity)
-        .onAppear(perform: syncFromProjection)
-        .onChange(of: isScenePresented) { _, isPresented in
-            if isPresented { syncFromProjection() }
-        }
-        .onReceive(playbackProjection.waveformPublisher) { heights in
-            guard isScenePresented else { return }
-            waveformHeights = heights
-        }
-        .onReceive(playbackProjection.progressPublisher) { progress in
-            guard isScenePresented else { return }
-            playbackProgress = progress
-        }
-        .onReceive(playbackProjection.bufferedProgressPublisher) { progress in
-            guard isScenePresented else { return }
-            bufferedProgress = progress
-        }
+private struct MiniPlayerOpenButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(MiniPlayerOpenHover())
     }
+}
 
-    private func syncFromProjection() {
-        waveformHeights = playbackProjection.waveformHeights
-        playbackProgress = playbackProjection.progress
-        bufferedProgress = playbackProjection.bufferedProgress
+private struct MiniPlayerOpenHover: ViewModifier {
+    #if os(macOS)
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                RoundedRectangle(cornerRadius: EnsembleDesign.Radius.compactControl, style: .continuous)
+                    .fill(Color.primary.opacity(isHovering ? 0.08 : 0))
+                    .padding(-EnsembleDesign.Spacing.xs)
+            }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+            .onHover { isHovering = $0 }
+            .pointerStyle(.link)
     }
+    #else
+    func body(content: Content) -> some View {
+        content.hoverEffect(.highlight)
+    }
+    #endif
 }
 
 // MARK: - Controls Sub-View

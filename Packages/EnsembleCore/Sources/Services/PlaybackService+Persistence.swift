@@ -231,7 +231,6 @@ extension PlaybackService {
         currentTrack = decision.track
         beginSession()
         updatePlaybackTimes(rawTime: decision.restoredTime)
-        waveformHeights = []
         generateWaveform(for: decision.track.playbackIdentity)
         playbackState = .paused
         updateNowPlayingInfo()

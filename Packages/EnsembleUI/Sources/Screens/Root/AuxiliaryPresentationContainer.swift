@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleDesignTokens
 import SwiftUI
 
 private struct AuxiliaryDismissToolbarModifier: ViewModifier {
@@ -41,7 +42,7 @@ public struct ProfilePresentationContainer: View {
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
             #if os(tvOS)
-            .accentColor(settingsManager.accentColor.color)
+        .easedAccent(EasedAccentColor(settingsManager.accentColor))
             #endif
         #endif
     }

@@ -50,7 +50,6 @@ public extension EnsembleDesign {
     }
 
     enum Breakpoint {
-        public static let compactControlMinimumWidth: CGFloat = 430
         public static let detailWideHeader: CGFloat = 620
         public static let browseSplitMinimumWidth: CGFloat = 760
         public static let auxiliaryWindowMaxWidth: CGFloat = 420

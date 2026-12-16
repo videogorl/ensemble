@@ -1073,14 +1073,17 @@ public final class PlaylistDetailViewModel: MediaDetailViewModelProtocol {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            self.isLoading = true
-            self.error = nil
+            let isFirstLoad = !self.hasLoadedTracks
+            if isFirstLoad { self.isLoading = true }
+            if self.error != nil { self.error = nil }
             repeat {
                 self.hasPendingTrackLoad = false
                 await self.performTrackLoad()
             } while self.hasPendingTrackLoad
-            self.hasLoadedTracks = true
-            self.isLoading = false
+            if isFirstLoad {
+                self.hasLoadedTracks = true
+                self.isLoading = false
+            }
             self.trackLoadTask = nil
         }
         trackLoadTask = task

@@ -3,9 +3,34 @@ import EnsembleCore
 import EnsembleDesignTokens
 import SwiftUI
 
-struct ControlsCard: View, Animatable {
+extension EnvironmentValues {
+    var nowPlayingShowsArtworkRow: Bool {
+        nowPlayingArtistPhoto != nil || nowPlayingUsesVisualizerBackdrop
+    }
+}
+
+struct ControlsCard: View {
+    let viewModel: NowPlayingViewModel
+    var drawerProgress: CGFloat = 0
+    var onDismissDrawer: (() -> Void)?
+    @Environment(\.nowPlayingShowsArtworkRow) private var showsArtworkRow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ControlsCardStage(
+            viewModel: viewModel,
+            drawerProgress: drawerProgress,
+            rowProgress: showsArtworkRow ? 1 : 0,
+            onDismissDrawer: onDismissDrawer
+        )
+        .animation(.nowPlayingDrawer(reduceMotion: reduceMotion), value: showsArtworkRow)
+    }
+}
+
+private struct ControlsCardStage: View, Animatable {
     let viewModel: NowPlayingViewModel
     var drawerProgress: CGFloat
+    var rowProgress: CGFloat
     var onDismissDrawer: (() -> Void)?
     private let playbackProjection: NowPlayingPlaybackProjection
     private let artworkProjection: NowPlayingArtworkProjection
@@ -17,52 +42,70 @@ struct ControlsCard: View, Animatable {
     @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
-    @Environment(\.nowPlayingUsesVisualizerBackdrop) private var usesVisualizerBackdrop
+    @Environment(\.nowPlayingShowsArtworkRow) private var showsArtworkRow
 
-    var animatableData: CGFloat {
-        get { drawerProgress }
-        set { drawerProgress = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(drawerProgress, rowProgress) }
+        set {
+            drawerProgress = newValue.first
+            rowProgress = newValue.second
+        }
     }
 
     init(
         viewModel: NowPlayingViewModel,
-        drawerProgress: CGFloat = 0,
-        onDismissDrawer: (() -> Void)? = nil
+        drawerProgress: CGFloat,
+        rowProgress: CGFloat,
+        onDismissDrawer: (() -> Void)?
     ) {
         self.viewModel = viewModel
         self.drawerProgress = drawerProgress
+        self.rowProgress = rowProgress
         self.onDismissDrawer = onDismissDrawer
         self.playbackProjection = viewModel.playbackProjection
         self.artworkProjection = viewModel.artworkProjection
     }
 
-    private var hidesHeroArtwork: Bool {
-        artistPhoto != nil || usesVisualizerBackdrop
-    }
-
     var body: some View {
         let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
         let progress = min(max(drawerProgress, 0), 1)
-        let artworkProgress = min(progress / 0.8, 1)
-        let fadesInPlace = reduceMotion || hidesHeroArtwork
+        let docked = min(progress / 0.8, 1)
+        let row = min(max(rowProgress, 0), 1)
         let compactSize = NowPlayingMetrics.compactArtwork
-        let heroSize = fadesInPlace ? m.artwork : m.artwork + (compactSize - m.artwork) * artworkProgress
-        let heroX = direction * (m.column - m.artwork) / 2 * (fadesInPlace ? 1 : 1 - artworkProgress)
-        let heroY = m.artworkTop * (fadesInPlace ? 1 : 1 - artworkProgress)
+        let heroX = direction * (m.column - m.artwork) / 2
         ZStack(alignment: .topLeading) {
-            heroArtwork(size: heroSize, compactness: fadesInPlace ? 0 : artworkProgress, x: heroX)
-                .offset(y: heroY)
-                .opacity(fadesInPlace ? 1 - artworkProgress : 1)
-            if fadesInPlace && artworkProgress > 0 {
-                heroArtwork(size: compactSize, compactness: 1)
-                    .opacity(artworkProgress)
+            if reduceMotion {
+                heroArtwork(size: m.artwork, compactness: 0, x: heroX)
+                    .offset(y: m.artworkTop)
+                    .opacity((1 - docked) * (1 - row))
+                if docked > 0 && row < 1 {
+                    heroArtwork(size: compactSize, compactness: 1)
+                        .offset(y: m.compactArtworkInset)
+                        .opacity(docked * (1 - row))
+                }
+                if row > 0 {
+                    heroArtwork(size: compactSize, compactness: 1)
+                        .offset(y: m.compactRowTop + m.compactArtworkInset)
+                        .opacity(row)
+                }
+            } else {
+                let dockedSize = m.artwork + (compactSize - m.artwork) * docked
+                let dockedY = m.artworkTop + (m.compactArtworkInset - m.artworkTop) * docked
+                heroArtwork(
+                    size: dockedSize + (compactSize - dockedSize) * row,
+                    compactness: docked + (1 - docked) * row,
+                    x: heroX * (1 - docked) * (1 - row)
+                )
+                .offset(y: dockedY + (m.compactRowTop + m.compactArtworkInset - dockedY) * row)
             }
             heroTitle
                 .offset(y: m.artworkAreaHeight)
-                .opacity(max(0, 1 - progress / 0.3))
-            compactHeader
-                .opacity(max(0, (progress - 0.8) / 0.2))
+                .opacity(max(0, 1 - progress / 0.3) * (1 - row))
+            compactHeader(isActive: !showsArtworkRow && onDismissDrawer != nil && drawerProgress >= 1)
+                .opacity(max(0, (progress - 0.8) / 0.2) * (1 - row))
+            compactHeader(isActive: showsArtworkRow && (drawerProgress == 0 || onDismissDrawer != nil))
+                .offset(y: m.compactRowTop)
+                .opacity(row)
         }
         .frame(width: m.column, height: m.heroHeight, alignment: .topLeading)
     }
@@ -71,22 +114,30 @@ struct ControlsCard: View, Animatable {
         titleBlock
             .frame(height: m.titleRowHeight)
             .nowPlayingPresentationControls()
-            .allowsHitTesting(drawerProgress <= 0)
-            .accessibilityHidden(drawerProgress > 0)
+            .allowsHitTesting(!showsArtworkRow && drawerProgress <= 0)
+            .accessibilityHidden(showsArtworkRow || drawerProgress > 0)
     }
 
-    private var compactHeader: some View {
-        NowPlayingCompactHeader(viewModel: viewModel) { onDismissDrawer?() }
-            .nowPlayingPresentationControls()
-            .allowsHitTesting(onDismissDrawer != nil && drawerProgress >= 1)
-            .accessibilityHidden(onDismissDrawer == nil || drawerProgress < 1)
+    private func compactHeader(isActive: Bool) -> some View {
+        NowPlayingCompactHeader(
+            viewModel: viewModel,
+            action: onDismissDrawer ?? openArtist,
+            hint: onDismissDrawer == nil ? "Opens artist" : "Closes the drawer"
+        )
+        .nowPlayingPresentationControls()
+        .allowsHitTesting(isActive)
+        .accessibilityHidden(!isActive)
+    }
+
+    private var openArtist: (() -> Void)? {
+        guard let track = playbackProjection.currentTrack, let id = track.artistRatingKey else { return nil }
+        return { open(.artist(id: id, sourceKey: track.sourceCompositeKey)) }
     }
 
     private func heroArtwork(size: CGFloat, compactness: CGFloat, x: CGFloat = 0) -> some View {
         let isPaused = playbackProjection.playbackState == .paused
         let pauseScale: CGFloat = !reduceMotion && isPaused ? 0.86 : 1
         let scale = pauseScale + (1 - pauseScale) * compactness
-        let hidesHeroArtwork = self.hidesHeroArtwork
         let playPauseAnimation: Animation =
             reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.7)
         return Color.clear
@@ -96,7 +147,6 @@ struct ControlsCard: View, Animatable {
                     let source = presentationMotion?.source
                     let target = geometry.frame(in: .named(NowPlayingCoverSpace.presentation))
                     let closed = 1 - (presentationMotion?.progress ?? 1)
-                    let opacity = hidesHeroArtwork ? max(compactness, 1 - (1 - closed) / 0.7) : 1
                     let travel = presentationMotion?.surfaceTravel ?? 0
                     let appearanceScale = source.map { scale + ($0.width / max(1, size) - scale) * closed } ?? scale
                     let radius = ArtworkCornerRadius.square(for: size)
@@ -124,15 +174,14 @@ struct ControlsCard: View, Animatable {
                             x: source.map { x + ($0.midX - target.midX - x) * closed } ?? x,
                             y: source.map { ($0.midY - target.midY - travel) * closed } ?? 0
                         )
-                        .opacity(Double(opacity * (source == nil ? 1 - closed : 1)))
-                        .animation(reduceMotion ? nil : .nowPlayingArtistPhoto, value: hidesHeroArtwork)
+                        .opacity(source == nil ? 1 - closed : 1)
                 }
             }
             .allowsHitTesting(
-                !hidesHeroArtwork && compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false
+                !showsArtworkRow && compactness == 0 && drawerProgress == 0 && presentationMotion?.isVisible != false
             )
             .accessibilityHidden(
-                hidesHeroArtwork || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
+                showsArtworkRow || compactness > 0 || drawerProgress > 0 || presentationMotion?.isVisible == false)
     }
 
     private var artworkShadowColor: Color {
@@ -196,7 +245,6 @@ struct NowPlayingControlsStack<Hero: View>: View {
             hero()
                 .frame(height: m.heroHeight + m.groupGap, alignment: .top)
             NowPlayingPlaybackGroup(viewModel: viewModel)
-                .nowPlayingAccentScope()
                 .nowPlayingPresentationControls()
             bar()
                 .nowPlayingPresentationControls()

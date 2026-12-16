@@ -412,7 +412,11 @@ final class PlaybackQueueController {
         currentQueueIndex: Int,
         maximumFutureCount: Int
     ) -> [Track] {
-        let futureCount = max(0, queue.count - currentQueueIndex - 1)
+        let futureCount = EnsembleQueuePolicy.autoplayLookaheadCount(
+            in: queue,
+            currentQueueIndex: currentQueueIndex,
+            source: { $0.source }
+        )
         let openSlots = max(0, maximumFutureCount - futureCount)
         guard openSlots > 0 else { return [] }
 

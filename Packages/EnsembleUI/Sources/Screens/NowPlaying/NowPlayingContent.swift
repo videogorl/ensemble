@@ -44,7 +44,6 @@ struct NowPlayingContent: View {
     private var dismissPill: some View {
         #if os(iOS)
         NowPlayingDismissPill(close: close)
-            .nowPlayingAccentScope()
             .nowPlayingPresentationControls()
         #endif
     }
@@ -52,7 +51,6 @@ struct NowPlayingContent: View {
     private var closeButton: some View {
         let button = Button(action: close) {
             NowPlayingCloseIcon()
-                .nowPlayingAccentScope()
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.cancelAction)
@@ -91,15 +89,11 @@ struct NowPlayingContent: View {
 #if os(iOS)
 private struct NowPlayingDismissPill: View {
     let close: () -> Void
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     var body: some View {
         Capsule()
-            .fill(
-                hasAccent
-                    ? EnsembleDesign.Color.accent.opacity(0.40)
-                    : EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.dismissPillOpacity)
-            )
+            .fill(accent.opacity(0.40))
             .frame(
                 width: EnsembleScaffold.NowPlaying.dismissPillWidth,
                 height: EnsembleScaffold.NowPlaying.dismissPillHeight
@@ -113,14 +107,12 @@ private struct NowPlayingDismissPill: View {
 #endif
 
 private struct NowPlayingCloseIcon: View {
-    @Environment(\.nowPlayingHasAccent) private var hasAccent
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     var body: some View {
         Image(systemName: EnsembleDesign.Icon.closeCircle)
             .font(.system(size: EnsembleDesign.Spacing.xl))
-            .foregroundStyle(
-                hasAccent ? EnsembleDesign.Color.accent.opacity(0.82) : EnsembleDesign.Color.secondaryText
-            )
+            .foregroundStyle(accent.opacity(0.82))
             .frame(minWidth: 44, minHeight: 44)
     }
 }

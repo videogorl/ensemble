@@ -33,6 +33,25 @@ public final class SharedWithYouStore {
             guard !items.isEmpty else { return nil }
             return Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: highlight)
         }
+
+        func with(highlight: SWHighlight?) -> Entry {
+            Entry(url: url, content: content, highlight: highlight)
+        }
+    }
+
+    private struct CachedEntry: Codable {
+        let url: URL
+        let items: [HubItem]
+
+        init?(_ entry: Entry) {
+            guard case let .library(displayItem) = entry.content else { return nil }
+            url = entry.url
+            items = displayItem.items
+        }
+
+        var entry: Entry? {
+            items.isEmpty ? nil : Entry(url: url, content: .library(DisplayHubItem(items: items)), highlight: nil)
+        }
     }
 
     /// Feed hub identity; stable because the saved Feed order refers to it.
@@ -58,10 +77,21 @@ public final class SharedWithYouStore {
     @ObservationIgnored private var centerDelegate: CenterDelegate?
     @ObservationIgnored private var isObservingCloudGeneration = false
     @ObservationIgnored private var lookupGeneration: Int?
+    @ObservationIgnored private var highlightsDidArrive = false
+    @ObservationIgnored private let cacheURL: URL
 
-    public init(resolver: EnsemblePermalinkResolver, cloudPlaylists: CloudPlaylistService) {
+    public init(
+        resolver: EnsemblePermalinkResolver,
+        cloudPlaylists: CloudPlaylistService,
+        cacheURL: URL = .cachesDirectory.appending(path: "SharedWithYouEntries.json")
+    ) {
         self.resolver = resolver
         self.cloudPlaylists = cloudPlaylists
+        self.cacheURL = cacheURL
+        resolvedEntries =
+            (try? JSONDecoder().decode([CachedEntry].self, from: Data(contentsOf: cacheURL)))?
+            .compactMap(\.entry) ?? []
+        invitationGeneration = cloudPlaylists.generation
     }
 
     /// The Feed section for `entries`, or nil when there are none.
@@ -88,7 +118,10 @@ public final class SharedWithYouStore {
         if center == nil {
             let center = SWHighlightCenter()
             let delegate = CenterDelegate { [weak self] in
-                Task { @MainActor in self?.refresh() }
+                Task { @MainActor in
+                    self?.highlightsDidArrive = true
+                    self?.refresh()
+                }
             }
             center.delegate = delegate
             self.center = center
@@ -96,11 +129,18 @@ public final class SharedWithYouStore {
         }
 
         let links = currentLinks()
-        let currentURLs = Set(links.map(\.url))
-        let remaining = resolvedEntries.filter { currentURLs.contains($0.url) }
-        if remaining != resolvedEntries { resolvedEntries = remaining }
+        let linksAreComplete = !links.isEmpty || highlightsDidArrive
+        let remaining = resolvedEntries.compactMap { entry -> Entry? in
+            guard let link = links.first(where: { $0.url == entry.url }) else { return linksAreComplete ? nil : entry }
+            return entry.with(highlight: link.highlight)
+        }
+        if remaining != resolvedEntries {
+            resolvedEntries = remaining
+            save(remaining)
+        }
 
         resolveTask?.cancel()
+        guard !links.isEmpty else { return }
         var uniqueShareURLs = Set<URL>()
         let shareURLs = Array(
             links.map(\.url).filter { Self.isShareURL($0) && uniqueShareURLs.insert($0).inserted }
@@ -109,9 +149,8 @@ public final class SharedWithYouStore {
         lookupGeneration = generation
         resolveTask = Task { [resolver, cloudPlaylists] in
             async let invitations = cloudPlaylists.invitations(for: shareURLs, generation: generation)
-            var found: [Int: Entry] = [:]
-            for (index, link) in links.prefix(Self.maximumLookups).enumerated() where found.count < Self.maximumEntries
-            {
+            var answers: [URL: Entry] = [:]
+            for link in links.prefix(Self.maximumLookups) where answers.count < Self.maximumEntries {
                 guard let permalink = EnsemblePermalink(url: link.url) else { continue }
                 do {
                     let items = try await resolver.resolveHubItems(permalink)
@@ -119,31 +158,50 @@ public final class SharedWithYouStore {
                         EnsembleLogger.debug("SHARED_WITH_YOU: no match kind=\(permalink.kind.rawValue)")
                         continue
                     }
-                    found[index] = Entry(
+                    answers[link.url] = Entry(
                         url: link.url, content: .library(DisplayHubItem(items: items)), highlight: link.highlight)
                 } catch is CancellationError {
                     return
                 } catch {
-                    EnsembleLogger.debug("SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
+                    EnsembleLogger.debug(
+                        "SHARED_WITH_YOU: match failed kind=\(permalink.kind.rawValue): \(error.localizedDescription)")
                 }
             }
             let invited = await invitations
-            for (index, link) in links.enumerated() {
+            for link in links {
                 if let invitation = invited[link.url] ?? Self.debugInvitation(link.url) {
-                    found[index] = Entry(url: link.url, content: .sharedPlaylist(invitation), highlight: link.highlight)
+                    answers[link.url] = Entry(
+                        url: link.url, content: .sharedPlaylist(invitation), highlight: link.highlight)
                 }
             }
             guard !Task.isCancelled else { return }
-            var seen = Set<String>()
-            let resolved = found.keys.sorted().compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
-                .prefix(Self.maximumEntries)
+            let prior =
+                generation == invitationGeneration
+                ? resolvedEntries
+                : resolvedEntries.filter { if case .library = $0.content { true } else { false } }
+            let resolved = Self.merged(links: links, answers: answers, prior: prior)
             EnsembleLogger.info(
-                "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) invitations=\(invited.count)")
-            if generation != invitationGeneration || Array(resolved) != resolvedEntries {
-                resolvedEntries = Array(resolved)
+                "SHARED_WITH_YOU: links=\(links.count) matched=\(resolved.count) answered=\(answers.count)")
+            if generation != invitationGeneration || resolved != resolvedEntries {
+                resolvedEntries = resolved
+                save(resolvedEntries)
             }
             invitationGeneration = generation
         }
+    }
+
+    static func merged(
+        links: [(url: URL, highlight: SWHighlight?)], answers: [URL: Entry], prior: [Entry]
+    ) -> [Entry] {
+        var seen = Set<String>()
+        let entries = links.compactMap { link in
+            answers[link.url] ?? prior.first { $0.url == link.url }?.with(highlight: link.highlight)
+        }
+        return Array(entries.filter { seen.insert($0.id).inserted }.prefix(maximumEntries))
+    }
+
+    private func save(_ entries: [Entry]) {
+        try? JSONEncoder().encode(entries.compactMap(CachedEntry.init)).write(to: cacheURL, options: .atomic)
     }
 
     private func observeCloudGeneration() {

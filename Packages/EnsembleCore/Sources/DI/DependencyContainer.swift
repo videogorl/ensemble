@@ -1209,4 +1209,17 @@ extension DependencyContainer {
 
     @MainActor
     public func statsSourceKeys() -> Set<String> { Set(statsSources().map(\.compositeKey)) }
+
+    @MainActor
+    public func statsSourcesAreCurrent(_ sources: Set<String>) -> Bool {
+        let configuration = accountManager.sourceConfigurationSnapshot
+        let current = statsSourceKeys()
+        return sources.allSatisfy { current.contains($0) || !configuration.isAuthoritative(for: $0) }
+    }
+
+    @MainActor
+    public func statsSourcesAreSettled(_ sources: Set<String>) -> Bool {
+        let configuration = accountManager.sourceConfigurationSnapshot
+        return sources.union(statsSourceKeys()).allSatisfy { configuration.isAuthoritative(for: $0) }
+    }
 }

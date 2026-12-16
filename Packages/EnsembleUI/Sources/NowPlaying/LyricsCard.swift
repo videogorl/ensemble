@@ -124,12 +124,7 @@ struct LyricsCard: View {
                 .font(EnsembleDesign.Typography.actionLabel)
                 .foregroundColor(EnsembleDesign.Color.primaryText.opacity(EnsembleScaffold.NowPlaying.lyricIndicatorFilledOpacity))
 
-            Button {
-                viewModel.retryLyrics()
-            } label: {
-                Label("Retry", systemImage: EnsembleDesign.Icon.retry)
-            }
-            .buttonStyle(.bordered)
+            LyricsRetryButton { viewModel.retryLyrics() }
         }
     }
 
@@ -476,11 +471,26 @@ struct LyricsCard: View {
 
 // MARK: - Equatable Lyrics Line
 
+private struct LyricsRetryButton: View {
+    let action: () -> Void
+    @Environment(\.nowPlayingAccentColor) private var accent
+
+    var body: some View {
+        Button(action: action) {
+            Label("Retry", systemImage: EnsembleDesign.Icon.retry)
+        }
+        .buttonStyle(.bordered)
+        .tint(accent)
+    }
+}
+
 private struct ChordLyricsLineView: View {
     let line: LyricsLine
     let isActive: Bool
     let isNextActive: Bool
     let opacity: Double
+
+    @Environment(\.nowPlayingAccentColor) private var accent
 
     private let characterWidth: CGFloat = 8.3
     private let chordFontSize: CGFloat = 13
@@ -496,7 +506,7 @@ private struct ChordLyricsLineView: View {
                     if row.hasVisibleChords {
                         Text(row.chords)
                             .font(.system(size: chordFontSize, weight: .semibold, design: .monospaced))
-                            .foregroundColor(EnsembleDesign.Color.accent)
+                            .foregroundStyle(accent)
                             .lineLimit(1)
                     }
                     if row.hasVisibleLyric {
