@@ -5,6 +5,15 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: a queue drag onto End of recommendations can land in Autoplay (2026-12-15, AIX9UGJP review)
+
+- Evidence: `QueueTableView.swift:863-880` blocks a direct drop into Autoplay, but the non-track fallback
+  takes the last non-empty track section, which can be Autoplay. `commitQueueMove` (`:1025-1047`) then
+  keeps the item's Up Next source, so the rebuilt section counts may not match the move UIKit applied.
+- Impact: possible invalid batch update crash while reordering the queue with Up Next and Autoplay both shown.
+- Next step: with Up Next and Autoplay populated, drag an Up Next row onto End of recommendations; if it
+  reproduces, exclude Autoplay from the fallback as the direct-drop rule does.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
