@@ -229,7 +229,7 @@ public final class HomeViewModel {
 
     static func inserting(_ sharedHub: Hub?, into hubs: [Hub], savedOrder: [String]?) -> [Hub] {
         var result = hubs.filter { $0.id != SharedWithYouStore.hubID }
-        guard let sharedHub else { return result }
+        guard let sharedHub, !result.isEmpty else { return result }
         let index: Int
         if let savedOrder, let position = savedOrder.firstIndex(of: sharedHub.id) {
             let preceding = Set(savedOrder[..<position])

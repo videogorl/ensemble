@@ -2155,6 +2155,8 @@ final class HomeViewModelRefreshPolicyTests: XCTestCase {
             (["c", "a", "b"], ["c", shared, "a", "b"], ["c", shared, "a", "b"]),
             (["c", "a", "b"], ["c", "a", "b", shared], ["c", "a", "b", shared]),
             ([shared, "a", "b", "c"], nil, ["a", "b", shared, "c"]),
+            ([], nil, []),
+            ([shared], nil, []),
         ]
         for testCase in cases {
             let result = HomeViewModel.inserting(
