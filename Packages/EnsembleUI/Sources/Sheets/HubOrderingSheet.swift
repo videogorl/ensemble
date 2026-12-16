@@ -10,8 +10,8 @@ import SwiftUI
 public struct HubOrderingSheet: View {
     let viewModel: HomeViewModel
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.dismiss) private var dismiss
     private var settingsManager: SettingsManager { dependencies.settingsManager }
-    @State private var reorderedHubs: [Hub] = []
     @State private var isConfirmingReset = false
 
     public init(viewModel: HomeViewModel) {
@@ -19,72 +19,53 @@ public struct HubOrderingSheet: View {
     }
 
     public var body: some View {
-        #if os(macOS)
-        macOSBody
-        #else
-        iOSBody
-        #endif
+        Group {
+            #if os(macOS)
+            DesktopSheetScaffold(
+                title: "Home Screen",
+                subtitle: headerSubtitle
+            ) {
+                hubList
+            } footer: {
+                Button("Reset…", role: .destructive) {
+                    isConfirmingReset = true
+                }
+
+                Button("Done") {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+            #else
+            VStack(spacing: EnsembleDesign.Spacing.none) {
+                headerBanner
+                hubList
+            }
+            .navigationTitle("Home Screen")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                toolbarContent
+            }
+            .nativeSheetNavigationContainer()
+            #endif
+        }
+        .confirmationDialog(
+            "Reset Home Screen Order?",
+            isPresented: $isConfirmingReset,
+            titleVisibility: .visible
+        ) {
+            Button("Reset Order", role: .destructive) {
+                viewModel.resetOrder()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This restores the default Home Screen section order.")
+        }
     }
 
     #if os(macOS)
-    private var macOSBody: some View {
-        DesktopSheetScaffold(
-            title: "Home Screen",
-            subtitle: headerSubtitle
-        ) {
-            hubList
-        } footer: {
-            Button("Reset…", role: .destructive) {
-                requestReset()
-            }
-
-            Button("Done") {
-                viewModel.exitEditMode(save: true)
-            }
-            .keyboardShortcut(.defaultAction)
-        }
-        .onAppear {
-            reorderedHubs = viewModel.editableHubs
-        }
-        .onChange(of: reorderedHubs) { newValue in
-            viewModel.editableHubs = newValue
-        }
-        .onChange(of: viewModel.editableHubs) { newValue in
-            reorderedHubs = newValue
-        }
-        .resetOrderConfirmation(isPresented: $isConfirmingReset) {
-            handleReset()
-        }
-    }
-    #endif
-
-    private var iOSBody: some View {
-        VStack(spacing: EnsembleDesign.Spacing.none) {
-            headerBanner
-            hubList
-        }
-        .navigationTitle("Home Screen")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .toolbar {
-            toolbarContent
-        }
-        .nativeSheetNavigationContainer()
-        .onAppear {
-            reorderedHubs = viewModel.editableHubs
-        }
-        .onChange(of: reorderedHubs) { newValue in
-            viewModel.editableHubs = newValue
-        }
-        .onChange(of: viewModel.editableHubs) { newValue in
-            reorderedHubs = newValue
-        }
-        .resetOrderConfirmation(isPresented: $isConfirmingReset) {
-            handleReset()
-        }
-    }
-
     private var headerSubtitle: String {
         if viewModel.currentSourceName.isEmpty {
             return "Drag to reorder sections"
@@ -92,7 +73,7 @@ public struct HubOrderingSheet: View {
             return "Drag to reorder sections\n\(displaySourceName(viewModel.currentSourceName))"
         }
     }
-
+    #else
     private var headerBanner: some View {
         VStack(spacing: EnsembleDesign.Spacing.xs) {
             Text("Drag to reorder sections")
@@ -108,16 +89,40 @@ public struct HubOrderingSheet: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, TrackListLayoutMetrics.rowVerticalPadding + EnsembleDesign.Spacing.xs)
         .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        .background(headerBackgroundColor)
+        .background(EnsembleDesign.Color.groupedSurface)
     }
 
-    private var headerBackgroundColor: Color {
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
         #if os(iOS)
-        return EnsembleDesign.Color.groupedSurface
+        ToolbarItem(placement: .navigationBarLeading) {
+            Button("Reset…") {
+                isConfirmingReset = true
+            }
+            .foregroundColor(EnsembleDesign.Color.destructive)
+        }
+
+        ToolbarItem(placement: .navigationBarTrailing) {
+            Button("Done") {
+                dismiss()
+            }
+            .font(EnsembleDesign.Typography.rowPrimary.bold())
+        }
         #else
-        return EnsembleDesign.Color.secondaryText.opacity(EnsembleScaffold.FilterSheet.subtleSectionBackgroundOpacity)
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Reset…", role: .destructive) {
+                isConfirmingReset = true
+            }
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Done") {
+                dismiss()
+            }
+        }
         #endif
     }
+    #endif
 
     private func displaySourceName(_ sourceName: String) -> String {
         guard settingsManager.demoModeEnabled else { return sourceName }
@@ -129,100 +134,22 @@ public struct HubOrderingSheet: View {
     }
 
     private var hubList: some View {
-        List {
-            ForEach(reorderedHubs.indices, id: \.self) { index in
-                let hub = reorderedHubs[index]
-                let libraryName = viewModel.libraryName(forHubId: hub.id)
-                let displayInfo = Self.displayInfo(for: hub, libraryName: libraryName)
-
-                HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
-                    // Drag handle (6-dot grid like Plexamp)
-                    Image(systemName: EnsembleDesign.Icon.dragHandle)
+        ReorderList(viewModel.hubs, onMove: viewModel.moveHubs) { hub in
+            let displayInfo = Self.displayInfo(for: hub, libraryName: viewModel.libraryName(forHubId: hub.id))
+            ReorderRow(title: displayInfo.title, subtitle: displayInfo.subtitle) {
+                if let badge = displayInfo.badge {
+                    Text(badge)
+                        .font(EnsembleDesign.Typography.cardMetadata)
                         .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .font(EnsembleDesign.Typography.rowSecondary)
-
-                    VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xxs) {
-                        // Category name (generic for dynamic hubs)
-                        Text(displayInfo.title)
-                            .lineLimit(1)
-
-                        // Subtitle showing current value for dynamic hubs
-                        if let subtitle = displayInfo.subtitle {
-                            Text(subtitle)
-                                .font(EnsembleDesign.Typography.rowSecondary)
-                                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    Spacer()
-
-                    // Library badge for artist hubs from specific libraries
-                    if let badge = displayInfo.badge {
-                        Text(badge)
-                            .font(EnsembleDesign.Typography.cardMetadata)
-                            .foregroundColor(EnsembleDesign.Color.secondaryText)
-                            .padding(.horizontal, EnsembleDesign.Spacing.chipVertical)
-                            .padding(.vertical, EnsembleDesign.Spacing.xxs)
-                            .background(
-                                Capsule()
-                                    .fill(EnsembleDesign.Color.neutralBadge.opacity(0.8))
-                            )
-                    }
+                        .padding(.horizontal, EnsembleDesign.Spacing.chipVertical)
+                        .padding(.vertical, EnsembleDesign.Spacing.xxs)
+                        .background(
+                            Capsule()
+                                .fill(EnsembleDesign.Color.neutralBadge.opacity(0.8))
+                        )
                 }
-                .padding(.vertical, EnsembleDesign.Spacing.xs)
-            }
-            .onMove(perform: moveHub)
-        }
-        .listStyle(.inset)
-        #if os(iOS)
-        .environment(\.editMode, .constant(.active))
-        #endif
-    }
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .navigationBarLeading) {
-            Button("Reset…") {
-                requestReset()
-            }
-            .foregroundColor(EnsembleDesign.Color.destructive)
-        }
-
-        ToolbarItem(placement: .navigationBarTrailing) {
-            Button("Done") {
-                viewModel.exitEditMode(save: true)
-            }
-            .font(EnsembleDesign.Typography.rowPrimary.bold())
-        }
-        #else
-        ToolbarItem(placement: .cancellationAction) {
-            Button("Reset…", role: .destructive) {
-                requestReset()
             }
         }
-
-        ToolbarItem(placement: .confirmationAction) {
-            Button("Done") {
-                viewModel.exitEditMode(save: true)
-            }
-        }
-        #endif
-    }
-
-    // MARK: - Actions
-
-    private func moveHub(from source: IndexSet, to destination: Int) {
-        reorderedHubs.move(fromOffsets: source, toOffset: destination)
-    }
-
-    private func requestReset() {
-        isConfirmingReset = true
-    }
-
-    private func handleReset() {
-        viewModel.resetOrder()
     }
 
     // MARK: - Hub Display Mapping
@@ -302,26 +229,6 @@ public struct HubOrderingSheet: View {
         guard title.count > prefix.count else { return nil }
         let remainder = title.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
         return remainder.isEmpty ? nil : remainder
-    }
-}
-
-private extension View {
-    func resetOrderConfirmation(
-        isPresented: Binding<Bool>,
-        onReset: @escaping () -> Void
-    ) -> some View {
-        confirmationDialog(
-            "Reset Home Screen Order?",
-            isPresented: isPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Reset Order", role: .destructive) {
-                onReset()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This restores the default Home Screen section order.")
-        }
     }
 }
 #endif
