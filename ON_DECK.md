@@ -5,15 +5,14 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Confirmed: a TestFlight build crashed on an invalid table view row reload (2026-12-16)
+## Suspected: a queue drag onto End of recommendations can land in Autoplay (2026-12-15, AIX9UGJP review)
 
-- Evidence: Felicity's iPhone 16 Pro, TestFlight build `202603240734`, 2026-12-15 19:37 PT, foreground:
-  `NSInternalInconsistencyException` from `-[UITableView _Bug_Detected_In_Client_Of_UITableView_Invalid_Batch_Updates:]`
-  under `reloadRowsAtIndexPaths:` called from a Swift concurrency task on the main thread. The Ensemble frames are
-  unsymbolicated. The only callers are `QueueTableView.swift:526` and `MediaTrackList.swift:827`.
-- Impact: the app closes while a queue or track list updates. This affects Release builds.
-- Next step: symbolicate the report (Device MCP `get_crash` on Bigmac, path `/Retired/Ensemble-2026-12-15-193704.ips`)
-  with that build's dSYM. Then check whether the reloaded index paths can outlive a data change that removed rows.
+- Evidence: `QueueTableView.swift:863-880` blocks a direct drop into Autoplay, but the non-track fallback
+  takes the last non-empty track section, which can be Autoplay. `commitQueueMove` (`:1025-1047`) then
+  keeps the item's Up Next source, so the rebuilt section counts may not match the move UIKit applied.
+- Impact: possible invalid batch update crash while reordering the queue with Up Next and Autoplay both shown.
+- Next step: with Up Next and Autoplay populated, drag an Up Next row onto End of recommendations; if it
+  reproduces, exclude Autoplay from the fallback as the direct-drop rule does.
 
 ## Confirmed: the streaming render closure still dispatches from the audio thread (2026-12-15)
 
