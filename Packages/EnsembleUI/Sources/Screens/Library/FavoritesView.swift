@@ -214,13 +214,11 @@ public struct FavoritesView: View {
             title: "Favorites",
             subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",
-            bottomPadding: EnsembleScaffold.Favorites.headerBottomPadding,
             isDisabled: viewModel.filteredTracks.isEmpty,
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.favoriteFilled,
-                    foregroundColor: EnsembleDesign.Color.favorite,
-                    backgroundColor: EnsembleDesign.Color.favorite.opacity(0.16)
+                    foregroundColor: EnsembleDesign.Color.favorite
                 )
             },
             play: {

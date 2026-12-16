@@ -122,10 +122,7 @@ public struct MoodTracksView: View {
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.playlist,
-                    foregroundColor: moodColor,
-                    backgroundColor: moodColor.opacity(EnsembleScaffold.MoodDetail.symbolBackgroundOpacity),
-                    dimension: EnsembleScaffold.MoodDetail.heroArtworkDimension,
-                    iconSize: EnsembleScaffold.MoodDetail.heroIconSize
+                    foregroundColor: moodColor
                 )
             },
             play: {

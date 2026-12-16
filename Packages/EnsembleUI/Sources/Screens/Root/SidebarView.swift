@@ -500,8 +500,9 @@ public struct SidebarView: View {
         switch selection {
         case .library(.favorites), .playlist, .mergedPlaylist, .cloudPlaylist: return ""
         case .library(let tab): return tab.rawValue
-        case .pin(let id, let sourceKey, let type):
-            return resolvedPin(id: id, sourceKey: sourceKey, type: type)?.pinnedItem.title ?? ""
+        case .pin(let id, let sourceKey, .artist):
+            return resolvedPin(id: id, sourceKey: sourceKey, type: .artist)?.pinnedItem.title ?? ""
+        case .pin: return ""
         case .hidden: return "Hidden"
         case nil: return ""
         }

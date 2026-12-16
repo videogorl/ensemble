@@ -539,7 +539,6 @@ extension MediaDetailSurface {
         let subtitle: String?
         let tertiary: String?
         let titleDestination: AnyView?
-        let bottomPadding: CGFloat
         let artworkWidth: CGFloat
         let isDisabled: Bool
         @ViewBuilder private let artwork: () -> Artwork
@@ -553,8 +552,7 @@ extension MediaDetailSurface {
             subtitle: String? = nil,
             tertiary: String? = nil,
             titleDestination: AnyView? = nil,
-            bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
-            artworkWidth: CGFloat = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension,
+            artworkWidth: CGFloat = EnsembleScaffold.DetailSurface.symbolArtworkDimension,
             isDisabled: Bool,
             @ViewBuilder artwork: @escaping () -> Artwork,
             play: @escaping () -> Void,
@@ -566,7 +564,6 @@ extension MediaDetailSurface {
             self.subtitle = subtitle
             self.tertiary = tertiary
             self.titleDestination = titleDestination
-            self.bottomPadding = bottomPadding
             self.artworkWidth = artworkWidth
             self.isDisabled = isDisabled
             self.artwork = artwork
@@ -577,11 +574,7 @@ extension MediaDetailSurface {
         }
 
         var body: some View {
-            Header(artworkWidth: artworkWidth) {
-                EmptyView()
-            } artwork: {
-                artwork()
-            } metadata: { alignment in
+            Header(artworkWidth: artworkWidth, artwork: artwork) { alignment in
                 VStack(alignment: alignment, spacing: EnsembleDesign.Spacing.xs) {
                     titleView
                     if let subtitle, !subtitle.isEmpty {
@@ -619,7 +612,6 @@ extension MediaDetailSurface {
                 }
                 .padding(.bottom, EnsembleDesign.Spacing.lg)
             }
-            .padding(.bottom, bottomPadding)
             .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
         }
 
@@ -659,32 +651,15 @@ extension MediaDetailSurface {
     struct SymbolArtwork: View {
         let systemImage: String
         let foregroundColor: Color
-        let backgroundColor: Color
-        let dimension: CGFloat
-        let iconSize: CGFloat
-
-        init(
-            systemImage: String,
-            foregroundColor: Color,
-            backgroundColor: Color? = nil,
-            dimension: CGFloat = EnsembleScaffold.Favorites.heroArtworkDimension,
-            iconSize: CGFloat = EnsembleScaffold.Favorites.heroIconSize
-        ) {
-            self.systemImage = systemImage
-            self.foregroundColor = foregroundColor
-            self.backgroundColor =
-                backgroundColor ?? foregroundColor.opacity(EnsembleScaffold.VirtualDetailHeader.symbolBackgroundOpacity)
-            self.dimension = dimension
-            self.iconSize = iconSize
-        }
+        private let dimension = EnsembleScaffold.DetailSurface.symbolArtworkDimension
 
         var body: some View {
             ZStack {
                 RoundedRectangle(cornerRadius: ArtworkCornerRadius.square(for: dimension), style: .continuous)
-                    .fill(backgroundColor)
+                    .fill(foregroundColor.opacity(EnsembleScaffold.DetailSurface.symbolBackgroundOpacity))
 
                 Image(systemName: systemImage)
-                    .font(.system(size: iconSize))
+                    .font(.system(size: EnsembleScaffold.DetailSurface.symbolIconSize))
                     .foregroundColor(foregroundColor)
             }
             .frame(width: dimension, height: dimension)
@@ -693,7 +668,6 @@ extension MediaDetailSurface {
     }
 
     struct Header<
-        TopContent: View,
         Artwork: View,
         Metadata: View,
         CompactActions: View,
@@ -702,39 +676,27 @@ extension MediaDetailSurface {
         @Environment(\.nativeTrackListHeaderWidth) private var nativeTrackListHeaderWidth
         @State private var containerWidth: CGFloat = 0
 
-        private let wideLayoutThreshold: CGFloat
         private let artworkWidth: CGFloat
-        private let horizontalPadding: CGFloat
+        private let horizontalPadding = EnsembleScaffold.DetailSurface.headerPadding
         private let topPadding: CGFloat
         private let bottomPadding: CGFloat
-        private let topContentVerticalPadding: CGFloat
-        @ViewBuilder private let topContent: () -> TopContent
         @ViewBuilder private let artwork: () -> Artwork
         private let metadata: (HorizontalAlignment) -> Metadata
         @ViewBuilder private let compactActions: () -> CompactActions
         private let wideActions: (CGFloat) -> WideActions
 
         init(
-            wideLayoutThreshold: CGFloat = EnsembleScaffold.DetailSurface.wideHeaderThreshold,
             artworkWidth: CGFloat,
-            horizontalPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
-            verticalPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
-            topPadding: CGFloat? = nil,
-            bottomPadding: CGFloat? = nil,
-            topContentVerticalPadding: CGFloat = 0,
-            @ViewBuilder topContent: @escaping () -> TopContent,
+            topPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
+            bottomPadding: CGFloat = EnsembleScaffold.DetailSurface.headerPadding,
             @ViewBuilder artwork: @escaping () -> Artwork,
             metadata: @escaping (HorizontalAlignment) -> Metadata,
             @ViewBuilder compactActions: @escaping () -> CompactActions,
             wideActions: @escaping (CGFloat) -> WideActions
         ) {
-            self.wideLayoutThreshold = wideLayoutThreshold
             self.artworkWidth = artworkWidth
-            self.horizontalPadding = horizontalPadding
-            self.topPadding = topPadding ?? verticalPadding
-            self.bottomPadding = bottomPadding ?? verticalPadding
-            self.topContentVerticalPadding = topContentVerticalPadding
-            self.topContent = topContent
+            self.topPadding = topPadding
+            self.bottomPadding = bottomPadding
             self.artwork = artwork
             self.metadata = metadata
             self.compactActions = compactActions
@@ -742,42 +704,16 @@ extension MediaDetailSurface {
         }
 
         var body: some View {
-            VStack(spacing: EnsembleDesign.Spacing.none) {
-                topSpacer
-                topContent()
-                    .padding(.vertical, topContentVerticalPadding)
-                adaptiveBody
-            }
-            .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onAppear {
-                            updateContainerWidth(geometry.size.width)
-                        }
-                        .onChange(of: geometry.size.width) { newWidth in
-                            updateContainerWidth(newWidth)
-                        }
-                }
-            }
-        }
-
-        @ViewBuilder
-        private var topSpacer: some View {
-            if topPadding > 0 {
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: topPadding)
-            }
-        }
-
-        private var adaptiveBody: some View {
             Group {
-                if effectiveContainerWidth >= wideLayoutThreshold {
+                if effectiveContainerWidth >= EnsembleScaffold.DetailSurface.wideHeaderThreshold {
                     wideHeader
                 } else {
                     compactHeader
                 }
             }
+            .padding(.top, topPadding)
+            .frame(maxWidth: .infinity)
+            .measuredWidth(onChange: updateContainerWidth)
         }
 
         private var compactHeader: some View {

@@ -1867,7 +1867,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             artworkWidth: ArtworkSize.medium.cgSize.width,
             topPadding: tableHeaderTopPadding,
             bottomPadding: tableHeaderBottomPadding,
-            topContent: { EmptyView() },
             artwork: {
                 headerArtwork
                     .elevation(.resting)

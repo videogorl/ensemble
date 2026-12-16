@@ -189,8 +189,7 @@ struct AppleMusicReplayPage: View {
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.stats,
-                    foregroundColor: EnsembleDesign.Color.accent,
-                    backgroundColor: EnsembleDesign.Color.accent.opacity(0.16)
+                    foregroundColor: EnsembleDesign.Color.accent
                 )
             },
             play: { nowPlayingVM.play(tracks: replay.tracks) },
