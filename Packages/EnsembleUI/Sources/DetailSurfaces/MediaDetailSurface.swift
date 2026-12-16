@@ -234,23 +234,32 @@ extension MediaDetailSurface {
         let horizontalPadding: CGFloat
         let bottomPadding: CGFloat
         let isDisabled: Bool
+        let stacksVertically: Bool
         @ViewBuilder private let content: () -> RowContent
 
         init(
             horizontalPadding: CGFloat = EnsembleDesign.Spacing.none,
             bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
             isDisabled: Bool = false,
+            stacksVertically: Bool = false,
             @ViewBuilder content: @escaping () -> RowContent
         ) {
             self.horizontalPadding = horizontalPadding
             self.bottomPadding = bottomPadding
             self.isDisabled = isDisabled
+            self.stacksVertically = stacksVertically
             self.content = content
+        }
+
+        private var layout: AnyLayout {
+            let spacing = TrackListLayoutMetrics.rowInterItemSpacing
+            return stacksVertically
+                ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
         }
 
         var body: some View {
             DetailActionGlassGroup {
-                HStack(spacing: TrackListLayoutMetrics.rowInterItemSpacing) {
+                layout {
                     content()
                 }
             }
@@ -318,9 +327,12 @@ extension MediaDetailSurface {
     /// download detail headers. Extra actions allow Artist/Album radio buttons
     /// to keep the same spacing and disabled behavior without forking the row.
     struct PlaybackActionRow<ExtraActions: View>: View {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
         let horizontalPadding: CGFloat
         let bottomPadding: CGFloat
         let isDisabled: Bool
+        let stacksAtAccessibilitySizes: Bool
         let play: () -> Void
         let shuffle: () -> Void
         @ViewBuilder private let extraActions: () -> ExtraActions
@@ -329,6 +341,7 @@ extension MediaDetailSurface {
             horizontalPadding: CGFloat = EnsembleDesign.Spacing.none,
             bottomPadding: CGFloat = EnsembleDesign.Spacing.none,
             isDisabled: Bool = false,
+            stacksAtAccessibilitySizes: Bool = false,
             play: @escaping () -> Void,
             shuffle: @escaping () -> Void,
             @ViewBuilder extraActions: @escaping () -> ExtraActions
@@ -336,6 +349,7 @@ extension MediaDetailSurface {
             self.horizontalPadding = horizontalPadding
             self.bottomPadding = bottomPadding
             self.isDisabled = isDisabled
+            self.stacksAtAccessibilitySizes = stacksAtAccessibilitySizes
             self.play = play
             self.shuffle = shuffle
             self.extraActions = extraActions
@@ -345,7 +359,8 @@ extension MediaDetailSurface {
             ActionRow(
                 horizontalPadding: horizontalPadding,
                 bottomPadding: bottomPadding,
-                isDisabled: isDisabled
+                isDisabled: isDisabled,
+                stacksVertically: stacksAtAccessibilitySizes && dynamicTypeSize.isAccessibilitySize
             ) {
                 Button(action: play) {
                     ActionLabel(
@@ -595,6 +610,7 @@ extension MediaDetailSurface {
                     horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
                     bottomPadding: EnsembleDesign.Spacing.lg,
                     isDisabled: isDisabled,
+                    stacksAtAccessibilitySizes: true,
                     play: play,
                     shuffle: shuffle
                 ) {
@@ -673,6 +689,7 @@ extension MediaDetailSurface {
         CompactActions: View,
         WideActions: View
     >: View {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         @Environment(\.nativeTrackListHeaderWidth) private var nativeTrackListHeaderWidth
         @State private var containerWidth: CGFloat = 0
 
@@ -705,7 +722,9 @@ extension MediaDetailSurface {
 
         var body: some View {
             Group {
-                if effectiveContainerWidth >= EnsembleScaffold.DetailSurface.wideHeaderThreshold {
+                if effectiveContainerWidth >= EnsembleScaffold.DetailSurface.wideHeaderThreshold,
+                    !dynamicTypeSize.isAccessibilitySize
+                {
                     wideHeader
                 } else {
                     compactHeader

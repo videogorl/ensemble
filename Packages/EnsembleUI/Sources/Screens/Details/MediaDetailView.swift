@@ -1521,6 +1521,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
             bottomPadding: EnsembleDesign.Spacing.lg,
             isDisabled: playableTracks.isEmpty,
+            stacksAtAccessibilitySizes: true,
             play: { playDetail(shuffle: false) },
             shuffle: { playDetail(shuffle: true) }
         ) {
