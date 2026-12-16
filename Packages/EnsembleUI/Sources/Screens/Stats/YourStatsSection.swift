@@ -98,31 +98,21 @@ struct YourStatsSection: View {
     }
 
     private var section: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            EnsembleContentSectionHeader("Your Stats")
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(ranges) { range in
-                        YourStatsCard(
-                            range: range,
-                            model: models[range],
-                            saved: summaries[range],
-                            savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
-                            stats: stats,
-                            report: { record($0, for: range) }
-                        )
-                        .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
-                    }
-                }
-                // Every card as tall as the tallest, whichever lines each one has.
-                .fixedSize(horizontal: false, vertical: true)
-                .scrollTargetLayout()
+        MediaShelf("Your Stats") {
+            ForEach(ranges) { range in
+                YourStatsCard(
+                    range: range,
+                    model: models[range],
+                    saved: summaries[range],
+                    savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
+                    stats: stats,
+                    report: { record($0, for: range) }
+                )
+                .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
             }
-            .contentMargins(.horizontal, EnsembleDesign.Spacing.lg, for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
     /// All three side by side when they fit; otherwise as many as fit, leaving the next card's edge in view.
@@ -149,14 +139,18 @@ private struct YourStatsCard: View {
             Task { await stats?.show(StatsPeriod(range: range)) }
             navigationCoordinator.route(to: .view(.stats))
         } label: {
-            content
-                .padding(EnsembleDesign.Spacing.lg)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(
-                    EnsembleDesign.Color.statsCardSurface,
-                    in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
-                )
-                .contentShape(Rectangle())
+            ZStack(alignment: .topLeading) {
+                card(.placeholder(for: range), isPlaceholder: true)
+                    .hidden()
+                content
+            }
+            .padding(EnsembleDesign.Spacing.lg)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(
+                EnsembleDesign.Color.statsCardSurface,
+                in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)

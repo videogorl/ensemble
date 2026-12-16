@@ -229,16 +229,21 @@ public struct StatsView: View {
         .padding(.horizontal)
     }
 
+    private func shelf<Content: View>(_ kind: StatsRankingKind, @ViewBuilder content: () -> Content) -> some View {
+        MediaShelf(
+            kind.title,
+            seeAll: .stats(.ranking(kind.entryKind)),
+            seeAllIdentifier: StatsIdentifiers.seeAll(kind),
+            content: content
+        )
+    }
+
     private var artistsSection: some View {
         VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            sectionHeader(.artists)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(Array(topArtists.enumerated()), id: \.element.id) { index, entry in
-                        artistCard(rank: index + 1, entry: entry)
-                    }
+            shelf(.artists) {
+                ForEach(Array(topArtists.enumerated()), id: \.element.id) { index, entry in
+                    artistCard(rank: index + 1, entry: entry)
                 }
-                .padding(.horizontal)
             }
             // Once, under the first ranked section, to say what the marks beside the ranks mean.
             RankMovementFootnote(viewModel: viewModel, kind: .artist)
@@ -301,15 +306,9 @@ public struct StatsView: View {
     }
 
     private var albumsSection: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            sectionHeader(.albums)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(Array(topAlbums.enumerated()), id: \.element.id) { index, entry in
-                        albumTile(rank: index + 1, entry: entry)
-                    }
-                }
-                .padding(.horizontal)
+        shelf(.albums) {
+            ForEach(Array(topAlbums.enumerated()), id: \.element.id) { index, entry in
+                albumTile(rank: index + 1, entry: entry)
             }
         }
     }

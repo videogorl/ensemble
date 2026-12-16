@@ -1058,22 +1058,12 @@ public struct ArtistDetailView: View {
     /// Shows only related artists that exist in the user's library (across all sources)
     private func relatedArtistsSection(artists: [Artist]) -> some View {
         let displayArtists = DisplayArtist.group(artists, preferences: settingsManager.mergingPreferences)
-        return VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.aboutSpacing) {
-            EnsembleContentSectionHeader("Related Artists")
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: EnsembleDesign.Spacing.lg) {
-                    ForEach(displayArtists) { displayArtist in
-                        navigationCoordinator.routeLink(
-                            to: .displayArtist(id: displayArtist.id)
-                        ) {
-                            MediaCard(artist: displayArtist)
-                        }
-                        .buttonStyle(.plain)
-                    }
+        return MediaShelf("Related Artists") {
+            ForEach(displayArtists) { displayArtist in
+                navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
+                    MediaCard(artist: displayArtist)
                 }
-                .padding(.horizontal)
+                .buttonStyle(.plain)
             }
         }
     }

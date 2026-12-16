@@ -354,47 +354,22 @@ struct HubSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            // Section header — navigable when hub is artist-scoped
-            sectionHeader
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(displayItems) { item in
-                        HubItemLink(
-                            displayItem: item,
-                            nowPlayingVM: nowPlayingVM,
-                            navigationCoordinator: navigationCoordinator,
-                            includesHidden: false,
-                            playlistActionRequest: $playlistActionRequest,
-                            libraryItemInfoRequest: $libraryItemInfoRequest
-                        )
-                    }
-                }
-                .padding(.horizontal)
+        MediaShelf(hub.title, destination: artistDestination) {
+            ForEach(displayItems) { item in
+                HubItemLink(
+                    displayItem: item,
+                    nowPlayingVM: nowPlayingVM,
+                    navigationCoordinator: navigationCoordinator,
+                    includesHidden: false,
+                    playlistActionRequest: $playlistActionRequest,
+                    libraryItemInfoRequest: $libraryItemInfoRequest
+                )
             }
         }
     }
 
-    @ViewBuilder
-    private var sectionHeader: some View {
-        if let artistId = hub.contextArtistId {
-            let sourceKey = hub.contextArtistSourceCompositeKey
-            let destination = NavigationCoordinator.Destination.artist(id: artistId, sourceKey: sourceKey)
-            navigationCoordinator.routeLink(to: destination) {
-                sectionHeaderLabel
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        } else {
-            EnsembleContentSectionHeader(hub.title)
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-        }
-    }
-
-    private var sectionHeaderLabel: some View {
-        EnsembleContentSectionHeader(hub.title, showsDisclosure: true)
+    private var artistDestination: NavigationCoordinator.Destination? {
+        hub.contextArtistId.map { .artist(id: $0, sourceKey: hub.contextArtistSourceCompositeKey) }
     }
 }
 

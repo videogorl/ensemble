@@ -22,39 +22,29 @@ struct SharedWithYouSection: View {
     }
 
     private var section: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.Discovery.subsectionSpacing) {
-            EnsembleContentSectionHeader(title)
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
-                    ForEach(entries) { entry in
-                        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-                            switch entry.content {
-                            case let .library(displayItem):
-                                HubItemLink(
-                                    displayItem: displayItem,
-                                    nowPlayingVM: nowPlayingVM,
-                                    navigationCoordinator: navigationCoordinator,
-                                    includesHidden: false,
-                                    playlistActionRequest: $playlistActionRequest,
-                                    libraryItemInfoRequest: $libraryItemInfoRequest
-                                )
-                            case let .sharedPlaylist(invitation):
-                                SharedPlaylistInvitationLink(invitation: invitation)
-                            }
-                            #if canImport(SharedWithYou)
-                            if let highlight = entry.highlight {
-                                SharedWithYouAttribution(highlight: highlight)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            #endif
-                        }
-                        .frame(maxHeight: .infinity, alignment: .top)
+        MediaShelf(title) {
+            ForEach(entries) { entry in
+                VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
+                    switch entry.content {
+                    case let .library(displayItem):
+                        HubItemLink(
+                            displayItem: displayItem,
+                            nowPlayingVM: nowPlayingVM,
+                            navigationCoordinator: navigationCoordinator,
+                            includesHidden: false,
+                            playlistActionRequest: $playlistActionRequest,
+                            libraryItemInfoRequest: $libraryItemInfoRequest
+                        )
+                    case let .sharedPlaylist(invitation):
+                        SharedPlaylistInvitationLink(invitation: invitation)
                     }
+                    #if canImport(SharedWithYou)
+                    if let highlight = entry.highlight {
+                        SharedWithYouAttribution(highlight: highlight)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    #endif
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal)
             }
         }
     }
