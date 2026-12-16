@@ -23,10 +23,6 @@ public enum ArtistPhotoFocus {
         return cache
     }()
 
-    static func cachedFaces(forKey key: String) -> [ArtistDetectedFace]? {
-        cache.object(forKey: key as NSString)?.faces
-    }
-
     static func cachedPoint(forKey key: String) -> CGPoint? {
         cache.object(forKey: key as NSString)?.faces.first?.center
     }
@@ -120,7 +116,7 @@ public enum ArtistPhotoFocus {
         )
     }
 
-    static func importance(of face: ArtistDetectedFace) -> CGFloat {
+    nonisolated static func importance(of face: ArtistDetectedFace) -> CGFloat {
         let distanceFromCenter = hypot(face.center.x - 0.5, face.center.y - 0.5)
         return max(0.0001, face.area) * max(0.2, 1 - 0.4 * distanceFromCenter)
     }

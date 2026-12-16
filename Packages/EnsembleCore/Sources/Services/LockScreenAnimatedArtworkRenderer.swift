@@ -487,10 +487,6 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
     ) throws -> CIImage {
         let bounds = CGRect(x: 0, y: 0, width: variant.width, height: variant.height)
         let progress = CGFloat(frame) / CGFloat(max(1, frameCount))
-        let phase = progress * 2 * .pi
-        let morph = (1 - cos(phase)) * 0.5
-        let morphedAccent = scene.palette.albumPrimary.blended(with: scene.palette.glowSecondary, weight: morph)
-
         let background: CIImage
         switch (scene.content, session) {
         case (.artistSlideshow(let slideshows), _):
@@ -498,6 +494,9 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             return slideshow.frame(frame, frameCount: frameCount)
 
         case (.blurredArtwork(let blurredCover), _):
+            let phase = progress * 2 * .pi
+            let morph = (1 - cos(phase)) * 0.5
+            let morphedAccent = scene.palette.albumPrimary.blended(with: scene.palette.glowSecondary, weight: morph)
             let sourceExtent = blurredCover.extent
             let baseScale = max(bounds.width / sourceExtent.width, bounds.height / sourceExtent.height)
             let scale = baseScale * (1.18 + 0.045 * sin(phase))

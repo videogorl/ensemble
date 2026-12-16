@@ -1,8 +1,8 @@
 import Foundation
 
 public enum NowPlayingAccentContrast {
-    static let darkWashOpacity = 0.55
-    static let lightWashOpacity = 0.50
+    public static let darkWashOpacity = 0.55
+    public static let lightWashOpacity = 0.50
     static let defaultContrastRatio = 2.2
     static let increasedContrastRatio = 3.1
 

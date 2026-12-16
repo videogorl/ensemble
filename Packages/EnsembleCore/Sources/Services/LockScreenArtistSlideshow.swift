@@ -10,7 +10,7 @@ struct LockScreenArtistSlideshow: Sendable {
         let faces: [ArtistDetectedFace]
     }
 
-    struct Transition: Equatable {
+    private struct Transition {
         let incomingIndex: Int
         let incomingTime: TimeInterval
         let outgoingTime: TimeInterval?
@@ -82,7 +82,7 @@ struct LockScreenArtistSlideshow: Sendable {
 
     func frame(_ index: Int, frameCount: Int) -> CIImage {
         let time = Double(index) / Double(frameCount - 1) * Double(Self.duration)
-        let transition = Transition(time: time, hasSecondPhoto: photos.count == 2)
+        let transition = Transition(time: time, hasSecondPhoto: photos.count > 1)
         let incoming = slide(at: transition.incomingTime, index: transition.incomingIndex)
         var background = incoming.image
         var nameY = incoming.nameY
@@ -220,7 +220,7 @@ struct LockScreenArtistSlideshow: Sendable {
             options: []
         )
         guard let image = context.makeImage() else { throw RenderError.scrim }
-        return CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: bounds.width, y: 1))
+        return CIImage(cgImage: image).clampedToExtent().cropped(to: bounds)
     }
 }
 #endif

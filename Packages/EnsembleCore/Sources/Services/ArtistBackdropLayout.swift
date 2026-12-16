@@ -136,10 +136,7 @@ public struct ArtistBackdropFrame: Equatable {
                 return lhs.center.y == rhs.center.y ? lhs.center.x < rhs.center.x : lhs.center.y < rhs.center.y
             }
             let targets = ordered.map { clampedTarget(for: $0.center) }
-            let importances = ordered.map { face in
-                let dist = hypot(face.center.x - 0.5, face.center.y - 0.5)
-                return max(0.0001, face.area) * max(0.2, 1 - 0.4 * dist)
-            }
+            let importances = ordered.map(ArtistPhotoFocus.importance(of:))
             let maxTravel = maxCosineSweepTravel(for: viewport)
             var waypoints = selectMultiFaceWaypoints(
                 targets: targets,

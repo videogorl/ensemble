@@ -299,7 +299,13 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         let accent = userAccent
         let mode = backdropMode
         let style = visualizerStyle
-        let artistKey = track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
+        let artistKey =
+            if mode == .artist {
+                [track.artistRatingKey ?? "", track.artistName ?? "", track.albumArtistName ?? ""].joined(
+                    separator: "\u{1F}")
+            } else {
+                track.artistRatingKey ?? track.albumArtistName ?? track.artistName ?? ""
+            }
         let albumKey = track.albumRatingKey ?? track.albumName ?? track.id
         let currentPoolFingerprint = mode == .artist ? assetPoolFingerprint : ""
         let artworkID = Self.makeArtworkID(
@@ -465,7 +471,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         func load(
             _ request: ArtworkRequest,
             requiresMinimumSize: Bool
-        ) async -> (key: String, photo: LockScreenArtistSlideshow.Photo, fingerprint: Data?)? {
+        ) async -> (photo: LockScreenArtistSlideshow.Photo, fingerprint: Data?)? {
             guard !Task.isCancelled, let path = request.path,
                 case let .resolved(result) = await artworkLoader.resolve(request, policy: .transient),
                 !requiresMinimumSize || ArtistPhotoFocus.isUsablePhoto(result.image),
@@ -475,7 +481,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             let analysis = await ArtistPhotoFocus.resolveAnalysis(result.image, key: key)
             guard !Task.isCancelled else { return nil }
             let image = CIImage(cgImage: pixels).oriented(orientation)
-            return (key, LockScreenArtistSlideshow.Photo(image: image, faces: analysis.faces), analysis.fingerprint)
+            return (LockScreenArtistSlideshow.Photo(image: image, faces: analysis.faces), analysis.fingerprint)
         }
 
         for request in backdrop.requests {
@@ -487,7 +493,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
                 sourceKey: source,
                 existingRequests: backdrop.requests
             )
-            let firstIndex = candidates.firstIndex { "\($0.sourceKey ?? "")|\($0.path ?? "")" == first.key }
+            let firstIndex = candidates.firstIndex { $0.sourceKey == request.sourceKey && $0.path == request.path }
             let nextRequests =
                 if let firstIndex {
                     Array(candidates.dropFirst(firstIndex + 1)) + candidates.prefix(firstIndex)
