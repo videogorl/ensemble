@@ -27,7 +27,7 @@ extension EnvironmentValues {
 
 extension Animation {
     static let nowPlayingArtistPhoto = Self.easeInOut(duration: 0.7)
-    static let nowPlayingArtistSlide = Self.easeInOut(duration: 1.5)
+    static let nowPlayingArtistSlide = Self.easeInOut(duration: ArtistBackdropFrame.crossfadeDuration)
 }
 
 struct NowPlayingArtistPhotoLoader: ViewModifier {
@@ -521,14 +521,9 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                     .mask { NowPlayingLowerBackdropMask() }
             }
             LinearGradient(
-                stops: [
-                    .init(color: wash.opacity(0.30), location: 0),
-                    .init(color: .clear, location: 0.14),
-                    .init(color: .clear, location: 0.36),
-                    .init(color: wash.opacity(usesFade ? 0.72 : 0.56), location: 0.56),
-                    .init(color: wash.opacity(usesFade ? 0.90 : 0.78), location: 0.76),
-                    .init(color: wash.opacity(usesFade ? 0.94 : 0.84), location: 1),
-                ],
+                stops: ArtistBackdropScrim.stops(usesFade: usesFade).map { stop in
+                    .init(color: stop.opacity == 0 ? .clear : wash.opacity(stop.opacity), location: stop.location)
+                },
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -621,8 +616,8 @@ struct NowPlayingLowerBackdropMask: View {
     var body: some View {
         LinearGradient(
             stops: [
-                .init(color: .clear, location: 0.42),
-                .init(color: .black, location: 0.78),
+                .init(color: .clear, location: ArtistBackdropScrim.blurStart),
+                .init(color: .black, location: ArtistBackdropScrim.blurEnd),
             ],
             startPoint: .top,
             endPoint: .bottom

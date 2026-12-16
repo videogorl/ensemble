@@ -16,6 +16,7 @@ public struct ArtistBackdropFrame: Equatable {
     public let nameY: CGFloat
 
     public static let sweepDuration: TimeInterval = 24
+    public static let crossfadeDuration: TimeInterval = 1.5
     static let maxPanSpeedViewportFraction: CGFloat = 0.04
     static let maxSingleFaceZoomDelta: CGFloat = 0.24
     static let multiFaceScale: CGFloat = 1.12
@@ -353,7 +354,7 @@ public struct ArtistBackdropFrame: Equatable {
     }
 }
 
-public struct ArtistNameLayout: Equatable {
+public struct ArtistNameLayout: Equatable, Sendable {
     static let targetWidthMultiplier: CGFloat = 1.38
     static let reduceMotionWidthFraction: CGFloat = 0.88
     static let minimumFontSize: CGFloat = 56
@@ -448,6 +449,22 @@ public struct ArtistNameLayout: Equatable {
         let font = NSFont.systemFont(ofSize: fontSize, weight: .black)
         return (ceil(font.ascender - font.descender + font.leading), font.capHeight)
         #endif
+    }
+}
+
+public enum ArtistBackdropScrim {
+    public static let blurStart: CGFloat = 0.42
+    public static let blurEnd: CGFloat = 0.78
+
+    public static func stops(usesFade: Bool) -> [(opacity: Double, location: CGFloat)] {
+        [
+            (0.30, 0),
+            (0, 0.14),
+            (0, 0.36),
+            (usesFade ? 0.72 : 0.56, 0.56),
+            (usesFade ? 0.90 : 0.78, 0.76),
+            (usesFade ? 0.94 : 0.84, 1),
+        ]
     }
 }
 #endif

@@ -17,6 +17,7 @@ struct LockScreenAnimatedArtworkSpec: Sendable {
     let cover: CGImage
     let artistPhoto: CGImage?
     let tileImages: [CGImage]
+    let artistPhotos: [LockScreenArtistSlideshow.Photo]
     let userAccent: AppAccentColor
 }
 
@@ -95,6 +96,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
     enum SceneContent: @unchecked Sendable {
         case artistTileWall(sheet: CIImage)
+        case artistSlideshow([LockScreenAnimatedArtworkVariant: LockScreenArtistSlideshow])
         case blurredArtwork(blurredCover: CIImage)
         case colorMesh
         case visualizer(style: VisualizerStyle)
@@ -151,11 +153,23 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         switch spec.mode {
         case .artist:
-            if spec.tileImages.isEmpty && spec.artistPhoto == nil {
-                content = .blurredArtwork(blurredCover: try makeBlurredCover(spec.cover))
-            } else {
-                content = .artistTileWall(sheet: try makeTileSheet(spec: spec, palette: palette))
+            if !spec.artistPhotos.isEmpty {
+                let accent = NowPlayingAccentContrast.resolve(palette.albumPalette, dark: true)
+                let slideshows = try Dictionary(
+                    uniqueKeysWithValues: variants.map { variant in
+                        let size = CGSize(width: variant.width, height: variant.height)
+                        let slideshow = try LockScreenArtistSlideshow(
+                            photos: spec.artistPhotos,
+                            name: spec.artistName,
+                            accent: accent,
+                            size: size,
+                            colorSpace: Self.sRGBSpace
+                        )
+                        return (variant, slideshow)
+                    })
+                return PreparedScene(content: .artistSlideshow(slideshows), palette: palette, overlays: [:])
             }
+            content = .blurredArtwork(blurredCover: try makeBlurredCover(spec.cover))
         case .color:
             if metalBackdrop != nil {
                 content = .colorMesh
@@ -197,6 +211,8 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             switch content {
             case .visualizer:
                 Self(fps: visualizerFPS, durationSeconds: visualizerDurationSeconds)
+            case .artistSlideshow:
+                Self(fps: ambientFPS, durationSeconds: LockScreenArtistSlideshow.duration)
             case .artistTileWall, .blurredArtwork, .colorMesh:
                 Self(fps: ambientFPS, durationSeconds: ambientDurationSeconds)
             }
@@ -355,7 +371,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         warmUpVisualizer: Bool
     ) throws -> FrameSession {
         switch scene.content {
-        case .artistTileWall, .blurredArtwork:
+        case .artistSlideshow, .artistTileWall, .blurredArtwork:
             return .none
         case .colorMesh:
             guard let metalBackdrop,
@@ -484,6 +500,10 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
 
         let background: CIImage
         switch (scene.content, session) {
+        case (.artistSlideshow(let slideshows), _):
+            guard let slideshow = slideshows[variant] else { throw RenderError.frame }
+            return slideshow.frame(at: Double(frame) / Double(Self.ambientFPS))
+
         case (.artistTileWall(let sheet), _):
             let tile = CIFilter.affineTile()
             tile.inputImage = sheet

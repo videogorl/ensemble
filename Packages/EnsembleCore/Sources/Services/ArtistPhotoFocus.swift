@@ -132,7 +132,7 @@ public enum ArtistPhotoFocus {
         return image.size
     }
 
-    private static func cgImageAndOrientation(for image: PlatformImage) -> (CGImage, CGImagePropertyOrientation)? {
+    static func cgImageAndOrientation(for image: PlatformImage) -> (CGImage, CGImagePropertyOrientation)? {
         #if os(macOS)
         guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         return (pixels, .up)
