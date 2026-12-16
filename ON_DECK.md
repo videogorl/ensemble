@@ -5,14 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: a queue drag onto End of recommendations can land in Autoplay (2026-12-15, AIX9UGJP review)
+## Suspected: queue drops through performDropWith leave the table behind the queue (2026-12-16, queue review)
 
-- Evidence: `QueueTableView.swift:863-880` blocks a direct drop into Autoplay, but the non-track fallback
-  takes the last non-empty track section, which can be Autoplay. `commitQueueMove` (`:1025-1047`) then
-  keeps the item's Up Next source, so the rebuilt section counts may not match the move UIKit applied.
-- Impact: possible invalid batch update crash while reordering the queue with Up Next and Autoplay both shown.
-- Next step: with Up Next and Autoplay populated, drag an Up Next row onto End of recommendations; if it
-  reproduces, exclude Autoplay from the fallback as the direct-drop rule does.
+- Evidence: `QueueTableView.swift` `performDropWith` calls `commitQueueMove` and rebuilds sections without
+  updating the table's rows. UIKit uses it when a local reorder loses its source index path, for example
+  after a queue reload during the drag. A footer drop there also skips the `lastMoveTarget` fallback, so
+  the coordinator keeps Autoplay while `PlaybackQueueController.moveItem` promotes it (`:298`).
+- Impact: section counts can disagree until SwiftUI delivers the controller's queue; a batch update in that
+  window could hit the invalid-update crash.
+- Next step: reload or apply the move once the drop ends (`dropSessionDidEnd`), not inside `performDropWith`,
+  where `hasUncommittedUpdates` warns against `reloadData`. Route footer drops through `lastMoveTarget`.
 
 ## Confirmed: the streaming render closure still dispatches from the audio thread (2026-12-15)
 

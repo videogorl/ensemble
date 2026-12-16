@@ -460,6 +460,14 @@ public struct QueueTableView: UIViewRepresentable {
                     }
                 }
 
+                var moveSource: QueueItemSource? {
+                    switch self {
+                    case .upNext: .upNext
+                    case .continuePlaying: .continuePlaying
+                    case .history, .autoplay, .more, .endOfRecommendations: nil
+                    }
+                }
+
                 var headerTitle: String? {
                     switch self {
                     case .upNext: return "Up Next"
@@ -872,13 +880,9 @@ public struct QueueTableView: UIViewRepresentable {
                 return proposedDestinationIndexPath
             }
 
-            let lastMovableSectionIndex = sections.lastIndex { section in
-                !section.type.isNonTrack && !section.items.isEmpty
-            }
-            guard let sectionIndex = lastMovableSectionIndex else {
+            guard let targetIndexPath = sections.lastMoveTarget(from: sourceIndexPath) else {
                 return sourceIndexPath
             }
-            let targetIndexPath = IndexPath(row: sections[sectionIndex].items.count - 1, section: sectionIndex)
             triggerQueueMoveFeedbackIfNeeded(for: targetIndexPath)
             return targetIndexPath
         }
@@ -991,28 +995,11 @@ public struct QueueTableView: UIViewRepresentable {
             let sourceItem = sections[sourceIndexPath.section].items[sourceIndexPath.row]
             guard let sourceAbsoluteIndex = queueItems.firstIndex(where: { $0.id == sourceItem.id }) else { return }
 
-            let destinationAbsoluteIndex: Int
-            if isNonTrackRow(destinationIndexPath) {
-                destinationAbsoluteIndex = queueItems.count
-            } else if sections.indices.contains(destinationIndexPath.section) {
-                let destinationItems = sections[destinationIndexPath.section].items
-                if destinationItems.indices.contains(destinationIndexPath.row),
-                   let index = queueItems.firstIndex(where: { $0.id == destinationItems[destinationIndexPath.row].id }) {
-                    destinationAbsoluteIndex = index
-                } else if let lastItem = destinationItems.last,
-                          let lastIndex = queueItems.firstIndex(where: { $0.id == lastItem.id }) {
-                    destinationAbsoluteIndex = lastIndex + 1
-                } else {
-                    destinationAbsoluteIndex = queueItems.count
-                }
-            } else {
-                destinationAbsoluteIndex = queueItems.count
-            }
-
             commitQueueMove(
                 itemId: sourceItem.id,
                 sourceIndex: sourceAbsoluteIndex,
-                destinationIndex: destinationAbsoluteIndex,
+                destinationIndex: sections.queueIndex(
+                    movingFrom: sourceIndexPath, to: destinationIndexPath, in: queueItems),
                 destinationSource: queueSource(for: destinationIndexPath)
             )
         }
@@ -1048,12 +1035,7 @@ public struct QueueTableView: UIViewRepresentable {
         }
 
         private func queueSource(for indexPath: IndexPath) -> QueueItemSource? {
-            guard sections.indices.contains(indexPath.section) else { return nil }
-            switch sections[indexPath.section].type {
-            case .upNext: return .upNext
-            case .continuePlaying: return .continuePlaying
-            case .history, .autoplay, .more, .endOfRecommendations: return nil
-            }
+            section(at: indexPath.section)?.type.moveSource
         }
 
         private func triggerQueueMoveFeedbackIfNeeded(for indexPath: IndexPath) {
@@ -1064,6 +1046,27 @@ public struct QueueTableView: UIViewRepresentable {
             reorderFeedback.selectionChanged()
             reorderFeedback.prepare()
         }
+    }
+}
+
+extension Array where Element == QueueTableView.Coordinator.QueueSection {
+    func lastMoveTarget(from source: IndexPath) -> IndexPath? {
+        guard let section = lastIndex(where: { $0.type.moveSource != nil && !$0.items.isEmpty }) else { return nil }
+        let count = self[section].items.count
+        return IndexPath(row: section == source.section ? count - 1 : count, section: section)
+    }
+
+    func queueIndex(movingFrom source: IndexPath, to destination: IndexPath, in queue: [QueueItem]) -> Int {
+        guard indices.contains(destination.section), !self[destination.section].type.isNonTrack else {
+            return queue.count
+        }
+        let items = self[destination.section].items
+        let landsAtRow = items.indices.contains(destination.row)
+        guard let item = landsAtRow ? items[destination.row] : items.last,
+            let index = queue.firstIndex(where: { $0.id == item.id })
+        else { return queue.count }
+        let movesDownInSection = destination.section == source.section && destination.row > source.row
+        return landsAtRow && !movesDownInSection ? index : index + 1
     }
 }
 #endif
