@@ -257,30 +257,18 @@ struct PreferredLibrariesView: View {
     @State private var sourceKeys: [String] = []
 
     var body: some View {
-        List {
-            Section {
-                ForEach(sourceKeys, id: \.self) { sourceKey in
-                    let presentation = accountManager.sourcePresentation(for: sourceKey)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(presentation?.libraryName ?? "Music Library")
-                        if let presentation {
-                            Text("\(presentation.serverName) · \(presentation.accountName)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .onMove { source, destination in
-                    sourceKeys.move(fromOffsets: source, toOffset: destination)
-                    settingsManager.updateMergingPreferences {
-                        $0.replaceVisibleSourceOrder(sourceKeys)
-                    }
-                }
-            } footer: {
-                Text("Ensemble falls through to the next available library when a preferred source is unavailable.")
-            }
+        ReorderList(
+            sourceKeys,
+            id: \.self,
+            footer: "Ensemble falls through to the next available library when a preferred source is unavailable.",
+            onMove: moveSources
+        ) { sourceKey in
+            let presentation = accountManager.sourcePresentation(for: sourceKey)
+            ReorderRow(
+                title: presentation?.libraryName ?? "Music Library",
+                subtitle: presentation.map { "\($0.serverName) · \($0.accountName)" }
+            )
         }
-        .preferredLibrariesEditMode()
         .navigationTitle("Preferred Libraries")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -292,16 +280,12 @@ struct PreferredLibrariesView: View {
             )
         }
     }
-}
 
-private extension View {
-    @ViewBuilder
-    func preferredLibrariesEditMode() -> some View {
-        #if os(iOS)
-        environment(\.editMode, .constant(.active))
-        #else
-        self
-        #endif
+    private func moveSources(from source: IndexSet, to destination: Int) {
+        sourceKeys.move(fromOffsets: source, toOffset: destination)
+        settingsManager.updateMergingPreferences {
+            $0.replaceVisibleSourceOrder(sourceKeys)
+        }
     }
 }
 

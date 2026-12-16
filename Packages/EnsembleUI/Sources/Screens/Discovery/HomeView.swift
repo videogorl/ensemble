@@ -6,7 +6,7 @@ import SwiftUI
 /// Hubs include Recently Added, Recently Played, Most Played, etc.
 public struct HomeView: View {
     @Environment(DependencyContainer.self) private var dependencies
-    @Bindable private var viewModel: HomeViewModel
+    private let viewModel: HomeViewModel
     let nowPlayingVM: NowPlayingViewModel
     private var profileStore: UserProfileStore { dependencies.userProfileStore }
     @State private var profileBackgroundImage: PlatformImage?
@@ -16,6 +16,7 @@ public struct HomeView: View {
     private var isSyncing: Bool { dependencies.syncCoordinator.isSyncing }
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
+    @State private var isEditingOrder = false
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     private let isSelectedRoot: Bool
@@ -70,13 +71,12 @@ public struct HomeView: View {
             ToolbarItemGroup(placement: .primaryActionIfAvailable) {
                 if viewModel.hasEnabledLibraries && !viewModel.hubs.isEmpty {
                     Button("Edit") {
-                        viewModel.enterEditMode()
-                        viewModel.isEditingOrder = true
+                        isEditingOrder = true
                     }
                 }
             }
         }
-        .sheet(isPresented: $viewModel.isEditingOrder) {
+        .sheet(isPresented: $isEditingOrder) {
             HubOrderingSheet(viewModel: viewModel)
         }
         #endif

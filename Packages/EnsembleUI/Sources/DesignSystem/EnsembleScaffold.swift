@@ -284,7 +284,6 @@ public enum EnsembleScaffold {
 
     public enum TabEditor {
         public static let maximumTabBarItems = 4
-        public static let rowIconWidth = EnsembleScaffold.UtilityRow.statusIconWidth
         public static let addRemoveAnimationDuration = EnsembleDesign.Animation.quickDuration
     }
 

@@ -175,29 +175,19 @@ private struct HiddenSectionOrderView: View {
 
     var body: some View {
         NavigationStack {
-            orderedList
+            ReorderList(store.sectionOrder, onMove: store.moveSections) { kind in
+                ReorderRow(iconSystemName: icon(for: kind), title: kind.title)
+            }
             .navigationTitle("Edit Hidden")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private var orderedList: some View {
-        let list = List {
-            ForEach(store.sectionOrder) { kind in
-                Label(kind.title, systemImage: icon(for: kind))
-            }
-            .onMove(perform: store.moveSections)
-        }
-        #if os(iOS)
-        list.environment(\.editMode, .constant(.active))
-        #else
-        list
-        #endif
     }
 
     private func icon(for kind: HiddenMediaKind) -> String {
