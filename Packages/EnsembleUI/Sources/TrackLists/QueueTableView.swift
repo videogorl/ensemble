@@ -979,6 +979,7 @@ public struct QueueTableView: UIViewRepresentable {
                 destinationIndex: destinationAbsoluteIndex,
                 destinationSource: queueSource(for: destinationIndexPath)
             )
+            tableView.reloadData()
         }
 
         func isNonTrackRow(_ indexPath: IndexPath) -> Bool {
@@ -995,28 +996,11 @@ public struct QueueTableView: UIViewRepresentable {
             let sourceItem = sections[sourceIndexPath.section].items[sourceIndexPath.row]
             guard let sourceAbsoluteIndex = queueItems.firstIndex(where: { $0.id == sourceItem.id }) else { return }
 
-            let destinationAbsoluteIndex: Int
-            if isNonTrackRow(destinationIndexPath) {
-                destinationAbsoluteIndex = queueItems.count
-            } else if sections.indices.contains(destinationIndexPath.section) {
-                let destinationItems = sections[destinationIndexPath.section].items
-                if destinationItems.indices.contains(destinationIndexPath.row),
-                   let index = queueItems.firstIndex(where: { $0.id == destinationItems[destinationIndexPath.row].id }) {
-                    destinationAbsoluteIndex = index
-                } else if let lastItem = destinationItems.last,
-                          let lastIndex = queueItems.firstIndex(where: { $0.id == lastItem.id }) {
-                    destinationAbsoluteIndex = lastIndex + 1
-                } else {
-                    destinationAbsoluteIndex = queueItems.count
-                }
-            } else {
-                destinationAbsoluteIndex = queueItems.count
-            }
-
             commitQueueMove(
                 itemId: sourceItem.id,
                 sourceIndex: sourceAbsoluteIndex,
-                destinationIndex: destinationAbsoluteIndex,
+                destinationIndex: sections.queueIndex(
+                    movingFrom: sourceIndexPath, to: destinationIndexPath, in: queueItems),
                 destinationSource: queueSource(for: destinationIndexPath)
             )
         }
@@ -1071,6 +1055,19 @@ extension Array where Element == QueueTableView.Coordinator.QueueSection {
         guard let section = lastIndex(where: { $0.type.moveSource != nil && !$0.items.isEmpty }) else { return nil }
         let count = self[section].items.count
         return IndexPath(row: section == source.section ? count - 1 : count, section: section)
+    }
+
+    func queueIndex(movingFrom source: IndexPath, to destination: IndexPath, in queue: [QueueItem]) -> Int {
+        guard indices.contains(destination.section), !self[destination.section].type.isNonTrack else {
+            return queue.count
+        }
+        let items = self[destination.section].items
+        let landsAtRow = items.indices.contains(destination.row)
+        guard let item = landsAtRow ? items[destination.row] : items.last,
+            let index = queue.firstIndex(where: { $0.id == item.id })
+        else { return queue.count }
+        let movesDownInSection = destination.section == source.section && destination.row > source.row
+        return landsAtRow && !movesDownInSection ? index : index + 1
     }
 }
 #endif

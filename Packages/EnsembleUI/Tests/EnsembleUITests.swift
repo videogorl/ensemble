@@ -2483,7 +2483,7 @@ final class EnsembleUITests: XCTestCase {
     #endif
 
     #if canImport(UIKit) && !os(tvOS)
-    func testQueueDragPastTheTracksNeverLandsInAutoplay() {
+    func testQueueReorderLandsWhereTheTableShowsIt() {
         typealias Section = QueueTableView.Coordinator.QueueSection
         func items(_ ids: [String], _ source: QueueItemSource) -> [QueueItem] {
             ids.map {
@@ -2510,6 +2510,30 @@ final class EnsembleUITests: XCTestCase {
         XCTAssertEqual(both.lastMoveTarget(from: IndexPath(row: 1, section: 1)), IndexPath(row: 1, section: 1))
 
         XCTAssertNil(sections(upNext: [], continuePlaying: []).lastMoveTarget(from: IndexPath(row: 0, section: 2)))
+
+        func order(_ sections: [Section], moving source: IndexPath, to destination: IndexPath) -> [String] {
+            var queue = sections.flatMap(\.items)
+            let sourceIndex = queue.firstIndex { $0.id == sections[source.section].items[source.row].id }!
+            let destinationIndex = sections.queueIndex(movingFrom: source, to: destination, in: queue)
+            let item = queue.remove(at: sourceIndex)
+            queue.insert(item, at: destinationIndex > sourceIndex ? destinationIndex - 1 : destinationIndex)
+            return queue.map(\.id)
+        }
+        XCTAssertEqual(
+            order(upNextOnly, moving: IndexPath(row: 0, section: 0), to: IndexPath(row: 1, section: 0)),
+            ["b", "a", "x", "y"])
+        XCTAssertEqual(
+            order(both, moving: IndexPath(row: 0, section: 1), to: IndexPath(row: 1, section: 1)),
+            ["a", "d", "c", "x", "y"])
+        XCTAssertEqual(
+            order(both, moving: IndexPath(row: 1, section: 1), to: IndexPath(row: 0, section: 1)),
+            ["a", "d", "c", "x", "y"])
+        XCTAssertEqual(
+            order(both, moving: IndexPath(row: 0, section: 0), to: IndexPath(row: 1, section: 1)),
+            ["c", "a", "d", "x", "y"])
+        XCTAssertEqual(
+            order(both, moving: IndexPath(row: 0, section: 0), to: IndexPath(row: 2, section: 1)),
+            ["c", "d", "a", "x", "y"])
     }
     #endif
 }

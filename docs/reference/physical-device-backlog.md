@@ -418,6 +418,8 @@ pass before step 0 is called verified.
 - With songs in both Up Next and Autoplay, drag an Up Next song down past Autoplay onto End of recommendations.
   It lands at the end of Continue Playing (or Up Next when that is empty), never in Autoplay, and the queue
   keeps scrolling and updating without a crash. Repeat with an Autoplay song.
+- In Up Next, drag a song down one row, then down several rows: it lands exactly where it was dropped and stays
+  there after the queue updates.
 
 ## Mac
 
