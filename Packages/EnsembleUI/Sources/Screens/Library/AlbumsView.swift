@@ -680,7 +680,6 @@ public struct AlbumDetailView: View {
             }
             .padding(.horizontal, EnsembleDesign.Spacing.lg)
             .padding(.top, EnsembleDesign.Spacing.xxl)
-            .padding(.bottom, EnsembleDesign.Spacing.lg)
         }
     }
 

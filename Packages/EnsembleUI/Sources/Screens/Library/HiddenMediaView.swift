@@ -47,7 +47,7 @@ struct HiddenMediaView: View {
                             }
                         }
                     }
-                    .padding()
+                    .padding([.horizontal, .top])
                 }
             }
         }

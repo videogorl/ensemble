@@ -274,7 +274,7 @@ struct GenreDetailContentView: View {
                             )
                         }
                     }
-                    .padding(.vertical)
+                    .padding(.top)
                 }
                 .libraryScrollIndexOverlay(.centered) {
                     if isSortIndexed && !sections.isEmpty && ScrollIndex.isVisible(forContainerWidth: geometry.size.width) {

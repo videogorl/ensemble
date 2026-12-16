@@ -71,7 +71,7 @@ struct InsightsView: View {
                         .accessibilityIdentifier(StatsIdentifiers.insightsThin)
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .navigationTitle("Insights")
@@ -318,7 +318,7 @@ struct InsightDetailView: View {
                     }
                 }
             }
-            .padding()
+            .padding([.horizontal, .top])
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .navigationTitle(kind.label)

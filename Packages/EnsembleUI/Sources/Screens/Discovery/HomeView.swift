@@ -268,7 +268,7 @@ public struct HomeView: View {
                     #endif
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
             .animation(.easeInOut(duration: 0.3), value: viewModel.hubs.map(\.id))
         }
         .refreshable {

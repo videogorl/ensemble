@@ -144,7 +144,7 @@ public struct StatsView: View {
                     InsightsTeaser(viewModel: viewModel, nowPlayingVM: nowPlayingVM)
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
         }
         // The Sources menu is an icon, so the bar names a chosen source here too.
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
