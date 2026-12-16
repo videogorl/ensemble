@@ -41,23 +41,26 @@ struct MiniPlayerActionsMenuButton: View {
             .accessibilityLabel("Track Actions")
             .accessibilityIdentifier("miniPlayer.actions")
             .popover(isPresented: $showingActionsPopover, arrowEdge: .bottom) {
+            let removal = viewModel.currentPlaylistRemoval
                 MiniPlayerActionsPopoverContent(
                     rating: ratingControl,
-                    sections: menuSections,
+                sections: menuSections(canRemoveFromPlaylist: removal != nil),
                     infoSections: infoSections,
-                    state: menuState,
-                    handlers: menuHandlers,
+                state: menuState(playlistTitle: removal?.origin.title),
+                handlers: menuHandlers(removeFromPlaylist: removal?.remove),
                     onAction: { showingActionsPopover = false }
                 )
             }
         #elseif os(macOS)
-            NativeMiniPlayerActionsMenuButton(
-                isEnabled: playbackProjection.currentTrack != nil,
-                sections: menuSections,
-                infoSections: infoSections,
-                state: menuState,
-                handlers: menuHandlers
+        NativeMiniPlayerActionsMenuButton(isEnabled: playbackProjection.currentTrack != nil) {
+            let removal = viewModel.currentPlaylistRemoval
+            return AppKitMediaMenuRenderer.contextMenu(
+                sections: menuSections(canRemoveFromPlaylist: removal != nil),
+                state: menuState(playlistTitle: removal?.origin.title),
+                handlers: menuHandlers(removeFromPlaylist: removal?.remove),
+                infoSections: infoSections
             )
+        }
             .frame(
                 width: EnsembleScaffold.MiniPlayer.actionButtonDimension,
                 height: EnsembleScaffold.MiniPlayer.actionButtonDimension
@@ -80,13 +83,7 @@ struct MiniPlayerActionsMenuButton: View {
         )
     }
 
-    /// The playlist of the current queue item, not of any item with the same song: the song can be queued
-    /// from two playlists.
-    private var currentPlaylistOrigin: PlaylistQueueOrigin? {
-        viewModel.currentPlaylistRemoval?.origin
-    }
-
-    private var menuSections: [MediaMenuSection] {
+    private func menuSections(canRemoveFromPlaylist: Bool) -> [MediaMenuSection] {
         guard let track = playbackProjection.currentTrack else { return [] }
         return MediaMenuCatalog.sections(
             for: .track,
@@ -107,7 +104,7 @@ struct MiniPlayerActionsMenuButton: View {
                 canRename: false,
                 canEditPlaylist: false,
                 canRemoveFromQueue: false,
-                canRemoveFromOriginPlaylist: currentPlaylistOrigin != nil,
+                canRemoveFromOriginPlaylist: canRemoveFromPlaylist,
                 itemActions: [
                     .favorite: track.actionAvailability(
                         for: .favorite,
@@ -123,7 +120,7 @@ struct MiniPlayerActionsMenuButton: View {
         return MediaMenuInfo.sections(stats: .song(copies: [track]), sourceKeys: [track.sourceCompositeKey], deps: deps)
     }
 
-    private var menuState: MediaMenuState {
+    private func menuState(playlistTitle: String?) -> MediaMenuState {
         guard let track = playbackProjection.currentTrack else {
             return MediaMenuState(
                 recentPlaylistTitle: nil,
@@ -133,14 +130,14 @@ struct MiniPlayerActionsMenuButton: View {
         }
         return MediaMenuState(
             recentPlaylistTitle: currentTrackRecentPlaylistTitle,
-            removeFromPlaylistTitle: currentPlaylistOrigin?.title,
+            removeFromPlaylistTitle: playlistTitle,
             isFavorited: ratingProjection.isTrackFavorited(track),
             isShuffleEnabled: playbackProjection.isShuffleEnabled,
             repeatMode: playbackProjection.repeatMode
         )
     }
 
-    private var menuHandlers: MediaMenuHandlers {
+    private func menuHandlers(removeFromPlaylist: (() -> Void)?) -> MediaMenuHandlers {
         MediaMenuHandlers(
             toggleShuffle: toggleShuffle,
             repeatAll: repeatAll,
@@ -158,11 +155,6 @@ struct MiniPlayerActionsMenuButton: View {
             shareAudioFile: shareTrackFile,
             removeFromPlaylist: removeFromPlaylist
         )
-    }
-
-    /// Bound to the item the menu was built for, so a song change while it is open cannot redirect it.
-    private var removeFromPlaylist: (() -> Void)? {
-        viewModel.currentPlaylistRemoval?.remove
     }
 
     private func playNext() {
@@ -322,10 +314,7 @@ struct MiniPlayerActionsMenuButton: View {
 #elseif os(macOS)
     private struct NativeMiniPlayerActionsMenuButton: NSViewRepresentable {
         let isEnabled: Bool
-        let sections: [MediaMenuSection]
-        let infoSections: [MediaMenuInfoSection]
-        let state: MediaMenuState
-        let handlers: MediaMenuHandlers
+    let makeMenu: @MainActor () -> NSMenu?
 
         func makeNSView(context: Context) -> NSButton {
             let button = NSButton()
@@ -357,13 +346,8 @@ struct MiniPlayerActionsMenuButton: View {
                 self.parent = parent
             }
 
-            @objc func showMenu(_ sender: NSButton) {
-                guard let menu = AppKitMediaMenuRenderer.contextMenu(
-                    sections: parent.sections,
-                    state: parent.state,
-                    handlers: parent.handlers,
-                    infoSections: parent.infoSections
-                ) else { return }
+        @MainActor @objc func showMenu(_ sender: NSButton) {
+            guard let menu = parent.makeMenu() else { return }
                 menu.popUp(
                     positioning: nil,
                     at: NSPoint(x: sender.bounds.minX, y: sender.bounds.maxY + EnsembleScaffold.MiniPlayer.macMenuYOffset),

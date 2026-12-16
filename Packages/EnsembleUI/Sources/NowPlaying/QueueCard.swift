@@ -103,7 +103,7 @@ struct QueueCard: View {
                     onRemoveFromQueue: viewModel.removeUpcomingQueueItem,
                     swipeLayout: deps.settingsManager.trackSwipeLayout,
                     onDrawerDismiss: dismissDrawer,
-                    playlistRemoval: { viewModel.playlistRemoval(for: $0, track: $1) },
+                    playlistRemoval: viewModel.playlistRemoval,
                         onMoveItem: { itemId, sourceIndex, destinationIndex, destinationSource in
                             let offset = capturedCurrentIndex + 1
                             viewModel.moveQueueItem(
@@ -407,7 +407,7 @@ struct QueueCard: View {
                     libraryItemInfoRequest = .track(item.track)
                 },
                 onRemoveFromQueue: onRemoveFromQueue,
-                playlistOrigin: item.playlistOrigin
+            playlistRemoval: viewModel.playlistRemoval(for: item.playlistOrigin, track: item.track)
             )
         }
     #endif

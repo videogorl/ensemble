@@ -68,18 +68,13 @@ struct TrackActionsContextMenu: View {
     var onGetInfo: (() -> Void)? = nil
     var onRemoveFromQueue: (() -> Void)? = nil
     var onRemoveFromPlaylist: (() -> Void)? = nil
-    /// The playlist entry this queued song came from; offers removing it from that playlist.
-    var playlistOrigin: PlaylistQueueOrigin? = nil
+    var playlistRemoval: NowPlayingViewModel.PlaylistRemoval? = nil
     var onEditMetadata: ((Track) -> Void)? = nil
     var onDelete: ((Track) -> Void)? = nil
 
     @Environment(DependencyContainer.self) private var deps
     @Environment(MediaSourceActionPresenter.self) private var sourceActionPresenter
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-
-    private var originRemoval: (() -> Void)? {
-        nowPlayingVM.playlistRemoval(for: playlistOrigin, track: track)
-    }
 
     private var mutationTracks: [Track] {
         sourceTracks.isEmpty ? [track] : sourceTracks
@@ -143,7 +138,7 @@ struct TrackActionsContextMenu: View {
                     canEditPlaylist: false,
                     canRemoveFromPlaylist: onRemoveFromPlaylist != nil,
                     canRemoveFromQueue: onRemoveFromQueue != nil,
-                    canRemoveFromOriginPlaylist: originRemoval != nil,
+                    canRemoveFromOriginPlaylist: playlistRemoval != nil,
                     itemActions: [
                         .favorite: favoriteAvailability,
                         .editMetadata: editAvailability,
@@ -153,7 +148,7 @@ struct TrackActionsContextMenu: View {
             ),
             state: MediaMenuState(
                 recentPlaylistTitle: recentTitle,
-                removeFromPlaylistTitle: playlistOrigin?.title,
+                removeFromPlaylistTitle: playlistRemoval?.origin.title,
                 isFavorited: isFavorited,
                 isHidden: isHidden,
                 hideRequiresSourceSelection: hiddenMediaRequiresSourceSelection(
@@ -259,7 +254,7 @@ struct TrackActionsContextMenu: View {
                 shareAudioFile: {
                     ShareActions.shareTrackFile(track, deps: deps)
                 },
-                removeFromPlaylist: onRemoveFromPlaylist ?? originRemoval,
+                removeFromPlaylist: onRemoveFromPlaylist ?? playlistRemoval?.remove,
                 removeFromQueue: onRemoveFromQueue,
                 deleteTrack: onDelete.flatMap { callback in
                     sourceMutationAction(

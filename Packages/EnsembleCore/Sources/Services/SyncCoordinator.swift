@@ -1029,6 +1029,10 @@ public final class SyncCoordinator {
 
     // MARK: - Playlist Mutations
 
+    func cachedPlaylistTitle(id: String, sourceCompositeKey: String) -> String? {
+        try? playlistRepository.fetchPlaylistTitle(ratingKey: id, sourceCompositeKey: sourceCompositeKey)
+    }
+
     /// Fetch playlists from local cache, optionally scoped to a specific server-level source key.
     public func fetchPlaylists(forServerSourceKey sourceKey: String? = nil) async throws -> [Playlist] {
         let playlists = try await playlistRepository.fetchPlaylists(sourceCompositeKey: sourceKey)
