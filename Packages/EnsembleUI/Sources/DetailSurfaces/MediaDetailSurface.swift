@@ -654,6 +654,7 @@ extension MediaDetailSurface {
                 .padding(.bottom, EnsembleDesign.Spacing.lg)
             }
             .padding(.bottom, bottomPadding)
+            .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
         }
 
         @ViewBuilder
@@ -678,13 +679,14 @@ extension MediaDetailSurface {
         init(
             systemImage: String,
             foregroundColor: Color,
-            backgroundColor: Color,
+            backgroundColor: Color? = nil,
             dimension: CGFloat = EnsembleScaffold.Favorites.heroArtworkDimension,
             iconSize: CGFloat = EnsembleScaffold.Favorites.heroIconSize
         ) {
             self.systemImage = systemImage
             self.foregroundColor = foregroundColor
-            self.backgroundColor = backgroundColor
+            self.backgroundColor =
+                backgroundColor ?? foregroundColor.opacity(EnsembleScaffold.VirtualDetailHeader.symbolBackgroundOpacity)
             self.dimension = dimension
             self.iconSize = iconSize
         }

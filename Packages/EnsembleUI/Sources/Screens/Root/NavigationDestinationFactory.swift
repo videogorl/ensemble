@@ -47,8 +47,7 @@ struct NavigationDestinationFactory {
                 GenreDetailContentView(
                     libraryVM: libraryVM,
                     genre: displayGenre,
-                    nowPlayingVM: nowPlayingVM,
-                    presentationStyle: .navigationPage
+                    nowPlayingVM: nowPlayingVM
                 )
             } else {
                 EnsembleStateScaffold(kind: .empty, title: "Genre not found")
@@ -216,7 +215,7 @@ struct NavigationDestinationFactory {
 
     @MainActor
     static func selectionDetail(genre: DisplayGenre, nowPlayingVM: NowPlayingViewModel, viewModels: RootScreenModels) -> some View {
-        GenreDetailContentView(libraryVM: viewModels.library, genre: genre, nowPlayingVM: nowPlayingVM, presentationStyle: .splitPane)
+        GenreDetailContentView(libraryVM: viewModels.library, genre: genre, nowPlayingVM: nowPlayingVM)
             .id(genre.id)
     }
 
