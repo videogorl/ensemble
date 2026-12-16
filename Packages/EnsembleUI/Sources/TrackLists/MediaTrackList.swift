@@ -595,7 +595,7 @@ struct MediaTrackList: UIViewRepresentable {
         tableView.sectionHeaderTopPadding = 0
 
         // Lets content scroll behind the mini player/tab bar with blur effect.
-        if managesOwnScrolling && configuration.bottomContentInset > 0 {
+        if managesOwnScrolling {
             tableView.contentInset.bottom = configuration.bottomContentInset
         }
 
@@ -625,7 +625,7 @@ struct MediaTrackList: UIViewRepresentable {
         if managesOwnScrolling && tableView.contentInset.top != 0 {
             tableView.contentInset.top = 0
         }
-        if managesOwnScrolling && bottomContentInset > 0 && tableView.contentInset.bottom != bottomContentInset {
+        if managesOwnScrolling && tableView.contentInset.bottom != bottomContentInset {
             EnsembleLogger.debug("MediaTrackList re-applying bottomContentInset: was \(tableView.contentInset.bottom), setting to \(bottomContentInset)")
             tableView.contentInset.bottom = bottomContentInset
         }

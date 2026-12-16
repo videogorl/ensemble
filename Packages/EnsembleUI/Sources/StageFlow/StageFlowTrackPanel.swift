@@ -128,7 +128,6 @@ struct StageFlowTrackPanel: View {
                         showTrackNumbers: true,
                         showAlbumName: false,
                         rowHeight: 58,
-                        bottomContentInset: 4,
                         currentTrackId: currentTrackId,
                         availabilityGeneration: availabilityGeneration,
                         activeDownloadTrackIdentities: activeDownloadTrackIdentities,

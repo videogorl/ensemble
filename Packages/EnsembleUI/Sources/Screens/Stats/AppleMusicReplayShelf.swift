@@ -142,7 +142,6 @@ struct AppleMusicReplayPage: View {
             tracks: replay.tracks,
             configuration: NativeTrackListConfiguration(
                 showTrackNumbers: true,
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 rowAnnotations: rowAnnotations,
                 currentTrackId: currentTrackId,

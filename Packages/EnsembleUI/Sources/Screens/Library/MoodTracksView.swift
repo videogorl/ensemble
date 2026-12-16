@@ -35,7 +35,6 @@ public struct MoodTracksView: View {
             TrackListHost(
                 tracks: moodTracks,
                 configuration: NativeTrackListConfiguration(
-                    bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
                     supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                     currentTrackId: currentTrackId,
                     availabilityGeneration: availabilityGeneration,

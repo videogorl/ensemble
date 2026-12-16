@@ -26,7 +26,7 @@ public struct NativeTrackListConfiguration {
     /// sizes it. macOS tables always own their scroll view.
     public var managesOwnScrolling: Bool
     public var rowHeight: CGFloat
-    public var bottomContentInset: CGFloat
+    var bottomContentInset: CGFloat = 0
     public var usesDynamicTableHeaderHeight: Bool
     public var supplementalMetadataWidth: CGFloat?
     public var trackSourceLabels: [String: String]
@@ -51,7 +51,6 @@ public struct NativeTrackListConfiguration {
         showsSectionIndex: Bool = false,
         managesOwnScrolling: Bool = true,
         rowHeight: CGFloat = TrackListLayoutMetrics.defaultRowHeight,
-        bottomContentInset: CGFloat = 0,
         usesDynamicTableHeaderHeight: Bool = false,
         supplementalMetadataWidth: CGFloat? = nil,
         trackSourceLabels: [String: String] = [:],
@@ -72,7 +71,6 @@ public struct NativeTrackListConfiguration {
         self.showsSectionIndex = showsSectionIndex
         self.managesOwnScrolling = managesOwnScrolling
         self.rowHeight = rowHeight
-        self.bottomContentInset = bottomContentInset
         self.usesDynamicTableHeaderHeight = usesDynamicTableHeaderHeight
         self.supplementalMetadataWidth = supplementalMetadataWidth
         self.trackSourceLabels = trackSourceLabels

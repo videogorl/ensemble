@@ -203,7 +203,6 @@ public struct DownloadTargetDetailView: View {
                     }
                 )
             }
-            .padding(.bottom, TrackListLayoutMetrics.miniPlayerBottomSpacing)
         }
     }
 

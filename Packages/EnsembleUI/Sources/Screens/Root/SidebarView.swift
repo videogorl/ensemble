@@ -732,7 +732,6 @@ public struct SidebarView: View {
             }
         }
         .environment(\.mediaNavigationTransitionNamespace, mediaNavigationNamespace)
-        .auroraBackgroundSupport()
     }
 
     private var detailRootIdentity: SidebarSelection {
@@ -891,6 +890,7 @@ public struct SidebarView: View {
     ) -> some View {
         content()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .rootPage()
     }
 
     @ViewBuilder

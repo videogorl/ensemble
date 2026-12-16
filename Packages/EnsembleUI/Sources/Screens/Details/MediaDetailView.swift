@@ -1779,7 +1779,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 showTrackNumbers: showTrackNumbers,
                 showAlbumName: !isAlbum,
                 groupByDisc: groupByDisc,
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 trackSourceLabels: headerData.trackSourceLabels,
                 currentTrackId: currentTrackId,

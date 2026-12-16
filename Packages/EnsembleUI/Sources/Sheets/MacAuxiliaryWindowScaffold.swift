@@ -22,7 +22,6 @@ public struct MacAuxiliaryWindowScaffold<Content: View>: View {
                 .ignoresSafeArea()
             content
                 .frame(maxWidth: configuration.maxWidth, maxHeight: .infinity, alignment: .top)
-                .environment(\.hasMiniPlayer, false)
         }
         .frame(
             minWidth: configuration.minWidth,

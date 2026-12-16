@@ -275,7 +275,6 @@ public struct HomeView: View {
             await viewModel.refresh()
         }
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     private func refreshableStateScrollView<Content: View>(
@@ -291,7 +290,6 @@ public struct HomeView: View {
                 await viewModel.refresh()
             }
             .foregroundScrollActivity()
-            .miniPlayerBottomSpacing()
         }
     }
 

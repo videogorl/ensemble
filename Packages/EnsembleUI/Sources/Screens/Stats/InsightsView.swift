@@ -74,7 +74,6 @@ struct InsightsView: View {
             .padding()
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle("Insights")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -322,7 +321,6 @@ struct InsightDetailView: View {
             .padding()
         }
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
-        .miniPlayerBottomSpacing()
         .navigationTitle(kind.label)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

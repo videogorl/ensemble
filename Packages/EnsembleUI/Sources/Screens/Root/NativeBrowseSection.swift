@@ -58,6 +58,7 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
         } content: {
             if tab != nil {
                 selectionColumn
+                    .rootPage()
                     .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 360)
                     #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
@@ -120,10 +121,12 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
     private func detailStack(for tab: TabItem) -> some View {
         NavigationStack(path: navigationCoordinator.pathBinding(for: tab, isActive: { rootSelection == .library(tab) && !navigationCoordinator.routesHiddenTabsThroughMore })) {
             detailRoot(for: tab)
+                .rootPage()
                 .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
                     NavigationDestinationFactory.destinationContent(
                         for: destination, nowPlayingVM: nowPlayingVM, viewModels: viewModels
                     )
+                    .rootPage()
                     #if os(macOS)
                     // Pushed pages miss the stack's environment; a second toolbar
                     // search here crashes the window's NSToolbar.
@@ -202,7 +205,6 @@ struct NativeBrowseScrollView<Content: View>: View {
             .scrollPosition(id: position, anchor: .top)
             .restoringScrollPosition { restore(with: proxy) }
             .foregroundScrollActivity()
-            .miniPlayerBottomSpacing()
         }
     }
 }

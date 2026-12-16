@@ -169,7 +169,6 @@ public struct FavoritesView: View {
         TrackListHost(
             tracks: viewModel.filteredTracks,
             configuration: NativeTrackListConfiguration(
-                bottomContentInset: TrackListLayoutMetrics.miniPlayerBottomSpacing,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 currentTrackId: currentTrackId,
                 availabilityGeneration: availabilityGeneration,

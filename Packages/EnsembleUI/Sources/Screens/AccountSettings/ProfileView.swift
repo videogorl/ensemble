@@ -19,7 +19,6 @@ public struct ProfileView: View {
 
     public var body: some View {
         content
-            .miniPlayerBottomSpacing()
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

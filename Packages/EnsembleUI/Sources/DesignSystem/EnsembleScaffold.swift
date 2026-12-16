@@ -668,13 +668,11 @@ public struct LibraryBrowseCountFooter: View {
     private let count: Int
     private let singular: String
     private let plural: String
-    private let bottomClearance: CGFloat
 
-    public init(count: Int, singular: String, plural: String, bottomClearance: CGFloat = EnsembleDesign.Spacing.none) {
+    public init(count: Int, singular: String, plural: String) {
         self.count = count
         self.singular = singular
         self.plural = plural
-        self.bottomClearance = bottomClearance
     }
 
     public var body: some View {
@@ -684,7 +682,6 @@ public struct LibraryBrowseCountFooter: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, EnsembleDesign.Spacing.lg)
             .padding(.top, EnsembleDesign.Spacing.lg)
-            .padding(.bottom, EnsembleDesign.Spacing.xxl + bottomClearance)
             .accessibilityLabel(label)
     }
 

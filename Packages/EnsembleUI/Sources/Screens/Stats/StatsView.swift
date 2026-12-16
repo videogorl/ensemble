@@ -149,7 +149,6 @@ public struct StatsView: View {
         // The Sources menu is an icon, so the bar names a chosen source here too.
         .statsPeriodBar(viewModel, indicatesSourceFilter: true)
         .foregroundScrollActivity()
-        .miniPlayerBottomSpacing()
     }
 
     // MARK: - Hero

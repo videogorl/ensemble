@@ -64,11 +64,15 @@ public enum TrackListLayoutMetrics {
     public static let supplementalAlbumColumnMinimum: CGFloat = 180
     public static let supplementalAlbumColumnMaximum: CGFloat = 360
 
-    public static let miniPlayerBottomSpacing: CGFloat = 140
-    public static let compactMiniPlayerBottomSpacing: CGFloat = 110
+    public static let miniPlayerBreathingRoom: CGFloat = 24
     public static let miniPlayerContainerInset: CGFloat = 70
     public static let miniPlayerBottomLiftBase: CGFloat = 52
     public static let miniPlayerAdditionalBottomPadding: CGFloat = 12
+
+    public static func miniPlayerReserve(pageBottom: CGFloat, miniPlayerTop: CGFloat?) -> CGFloat {
+        guard let miniPlayerTop else { return 0 }
+        return max(pageBottom - miniPlayerTop + miniPlayerBreathingRoom, 0).rounded()
+    }
 
     public static func detailMiniPlayerBottomLift(safeAreaBottom: CGFloat) -> CGFloat {
         min(max(safeAreaBottom + 12, 20), 32)
