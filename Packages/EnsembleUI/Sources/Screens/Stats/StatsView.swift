@@ -248,25 +248,12 @@ public struct StatsView: View {
 
     @ViewBuilder
     private func artistCard(rank: Int, entry: StatsEntry) -> some View {
-        let card = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.sm) {
-            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: .card, dimension: 124)
-                .overlay(alignment: .topLeading) {
-                    RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
-                }
-            Text(entry.title)
-                .font(EnsembleDesign.Typography.cardTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(1)
-            Text(StatsFormat.minutes(entry.seconds))
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        let card = MediaCard(title: entry.title, subtitle: StatsFormat.minutes(entry.seconds), shape: .circle) { size in
+            StatsEntryArtwork(kind: .artists, entry: entry, items: currentItems, size: size)
         }
-        .padding(EnsembleDesign.Spacing.md)
-        .frame(width: 148, alignment: .leading)
-        .background(
-            EnsembleDesign.Color.statsCardSurface,
-            in: RoundedRectangle(cornerRadius: EnsembleDesign.Radius.card, style: .continuous)
-        )
+        .overlay(alignment: .topLeading) {
+            RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.artists, rank: rank))
 
@@ -329,27 +316,16 @@ public struct StatsView: View {
 
     @ViewBuilder
     private func albumTile(rank: Int, entry: StatsEntry) -> some View {
-        let tile = VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.xs) {
-            StatsEntryArtwork(
-                kind: .albums, entry: entry, items: currentItems, size: .card,
-                dimension: EnsembleScaffold.MediaCard.hubArtworkDimension
-            )
-            .overlay(alignment: .topLeading) {
-                RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
-            }
-            Text(entry.title)
-                .font(EnsembleDesign.Typography.cardTitle)
-                .foregroundColor(EnsembleDesign.Color.primaryText)
-                .lineLimit(1)
-            Text(entry.subtitle ?? StatsService.unknownArtistName)
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
-                .lineLimit(1)
-            Text(StatsFormat.minutes(entry.seconds))
-                .font(EnsembleDesign.Typography.cardMetadata)
-                .foregroundColor(EnsembleDesign.Color.secondaryText)
+        let tile = MediaCard(
+            title: entry.title,
+            subtitle: entry.subtitle ?? StatsService.unknownArtistName,
+            metadata: StatsFormat.minutes(entry.seconds)
+        ) { size in
+            StatsEntryArtwork(kind: .albums, entry: entry, items: currentItems, size: size)
         }
-        .frame(width: EnsembleScaffold.MediaCard.hubArtworkDimension, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            RankBadge(rank: rank, movement: movement(entry, rank), period: viewModel.period)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.row(.albums, rank: rank))
 

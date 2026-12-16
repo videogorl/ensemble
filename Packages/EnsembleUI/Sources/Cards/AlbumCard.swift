@@ -65,102 +65,6 @@ public enum AlbumCardLayoutMetrics {
     }
 }
 
-public struct AlbumCard: View {
-    let displayAlbum: DisplayAlbum
-    let layout: AlbumCardLayoutMetrics
-    let allowsDragExport: Bool
-
-    public init(
-        album: Album,
-        layout: AlbumCardLayoutMetrics = .compact,
-        allowsDragExport: Bool = true
-    ) {
-        self.displayAlbum = .single(album)
-        self.layout = layout
-        self.allowsDragExport = allowsDragExport
-    }
-
-    public init(
-        displayAlbum: DisplayAlbum,
-        layout: AlbumCardLayoutMetrics = .compact,
-        allowsDragExport: Bool = true
-    ) {
-        self.displayAlbum = displayAlbum
-        self.layout = layout
-        self.allowsDragExport = allowsDragExport
-    }
-
-    public var body: some View {
-        let album = displayAlbum.primaryAlbum
-        let artworkCornerRadius = ArtworkCornerRadius.square(for: layout.artworkSize)
-        let artistLine = album.artistName ?? " "
-        let yearLine = displayAlbum.year.map(String.init) ?? " "
-        let artworkWidth = layout.artworkSize.cgSize.width
-
-        let cardContent = VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(
-                displayAlbum: displayAlbum,
-                size: layout.artworkSize,
-                cornerRadius: artworkCornerRadius,
-                isResponsive: true
-            )
-            .mediaNavigationTransitionSource(id: displayAlbum.id)
-
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(album.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                if let artist = album.artistName {
-                    Text(artist)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                } else {
-                    Text(artistLine)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(.clear)
-                        .lineLimit(1)
-                }
-
-                if let year = displayAlbum.year {
-                    Text(String(year))
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                } else {
-                    Text(yearLine)
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(.clear)
-                        .lineLimit(1)
-                }
-            }
-            .frame(height: EnsembleScaffold.MediaCard.metadataTextHeight, alignment: .topLeading)
-        }
-        .multilineTextAlignment(.leading)
-
-        Group {
-            if layout.constrainsToArtworkWidth {
-                cardContent
-                    .frame(width: artworkWidth, alignment: .topLeading)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                cardContent
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-        #if !os(tvOS)
-        .if(allowsDragExport) { view in
-            view.onDrag {
-                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.album(album))
-            }
-        }
-        #endif
-    }
-
-}
-
 // MARK: - Album Grid
 
 struct AlbumGridBoundsKey: PreferenceKey {
@@ -286,13 +190,15 @@ public struct AlbumGrid: View {
                     Button {
                         onAlbumTap(displayAlbum)
                     } label: {
-                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                        MediaCard(album: displayAlbum)
+                            .albumDragExport(displayAlbum.primaryAlbum)
                     }
                 } else {
                     navigationCoordinator.routeLink(
                         to: .albumDetail(displayAlbum, includesHidden: includesHidden)
                     ) {
-                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                        MediaCard(album: displayAlbum)
+                            .albumDragExport(displayAlbum.primaryAlbum)
                     }
                 }
             }

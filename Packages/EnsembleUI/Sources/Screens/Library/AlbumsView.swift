@@ -760,7 +760,8 @@ public struct AlbumDetailView: View {
         navigationCoordinator.routeLink(
             to: .albumDetail(scrollAlbum, includesHidden: includesHidden)
         ) {
-            AlbumCard(displayAlbum: scrollAlbum, layout: .shelf)
+            MediaCard(album: scrollAlbum)
+                .albumDragExport(scrollAlbum.primaryAlbum)
         }
         .buttonStyle(.plain)
     }

@@ -361,7 +361,7 @@ struct HubSection: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: EnsembleScaffold.Discovery.gridSpacing) {
                     ForEach(displayItems) { item in
-                        HubItemCard(
+                        HubItemLink(
                             displayItem: item,
                             nowPlayingVM: nowPlayingVM,
                             navigationCoordinator: navigationCoordinator,
@@ -398,97 +398,36 @@ struct HubSection: View {
     }
 }
 
-// MARK: - Hub Item Card
+// MARK: - Hub Item Link
 
-/// Card view for individual hub items (albums, artists, tracks, playlists)
-/// Uses local-first artwork loading and skeleton models for offline-friendly navigation
-struct HubItemCard: View {
+struct HubItemLink: View {
     let displayItem: DisplayHubItem
     let nowPlayingVM: NowPlayingViewModel
     let navigationCoordinator: NavigationCoordinator
     let includesHidden: Bool
     @Binding var playlistActionRequest: PlaylistActionPresentationRequest?
     @Binding var libraryItemInfoRequest: LibraryItemInfoRequest?
-    var reservesMetadataHeight = false
     @Environment(DependencyContainer.self) private var deps
 
-    private let artworkDimension = EnsembleScaffold.MediaCard.hubArtworkDimension
-
     private var item: HubItem { displayItem.primaryItem }
-    private var artworkItem: HubItem { displayItem.artworkItem }
-    private var fallbackArtworkItem: HubItem? { displayItem.artworkCandidates.dropFirst().first }
-
-    private var isArtist: Bool {
-        item.type == "artist"
-    }
 
     var body: some View {
         Group {
             if item.type == "track" {
                 Button(action: handleTrackTap) {
-                    cardContent
+                    MediaCard(hubItem: displayItem)
                 }
             } else if let destination = navigationDestination {
                 navigationCoordinator.routeLink(to: destination) {
-                    cardContent
+                    MediaCard(hubItem: displayItem)
                 }
             } else {
-                cardContent
+                MediaCard(hubItem: displayItem)
             }
         }
         .buttonStyle(.plain)
         .contextMenu {
             hubItemContextMenu
-        }
-    }
-
-    private var cardContent: some View {
-        VStack(alignment: isArtist ? .center : .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            // Artwork with circular corners for artists, rounded for others
-            ArtworkView(
-                path: artworkItem.thumbPath,
-                sourceKey: artworkItem.sourceCompositeKey,
-                ratingKey: artworkItem.id,
-                fallbackPath: fallbackArtworkItem?.thumbPath,
-                fallbackRatingKey: fallbackArtworkItem?.id,
-                fallbackSourceKey: fallbackArtworkItem?.sourceCompositeKey,
-                identity: artworkIdentity(for: artworkItem),
-                fallbackIdentity: fallbackArtworkItem.flatMap(artworkIdentity(for:)),
-                size: .card,
-                cornerRadius: isArtist
-                    ? ArtworkCornerRadius.circle(for: artworkDimension)
-                    : ArtworkCornerRadius.square(for: artworkDimension),
-                isResponsive: true
-            )
-            .frame(width: artworkDimension, height: artworkDimension)
-            .elevation(.resting)
-            .mediaNavigationTransitionSource(id: mediaNavigationTransitionID)
-
-            // Text content
-            VStack(alignment: isArtist ? .center : .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(item.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-                    .multilineTextAlignment(isArtist ? .center : .leading)
-
-                if let subtitle = item.subtitle {
-                    Text(subtitle)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                        .multilineTextAlignment(isArtist ? .center : .leading)
-                }
-
-                if item.type == "album", let year = item.year {
-                    Text(String(year))
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                }
-            }
-            .frame(width: artworkDimension, alignment: isArtist ? .center : .leading)
-            .frame(
-                height: reservesMetadataHeight ? EnsembleScaffold.MediaCard.metadataTextHeight : nil, alignment: .top)
         }
     }
 
@@ -524,47 +463,6 @@ struct HubItemCard: View {
                 return .playlistDetail(playlist, includesHidden: includesHidden)
             }
             return .playlist(id: item.id, sourceKey: item.sourceCompositeKey)
-        default:
-            return nil
-        }
-    }
-
-    private var mediaNavigationTransitionID: String? {
-        displayItem.id
-    }
-
-    private func artworkIdentity(for candidate: HubItem) -> ArtworkRequest.Identity? {
-        switch candidate.type {
-        case "album":
-            if let album = candidate.album {
-                return ArtworkRequest.Identity(album: album)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: candidate.id,
-                kind: .album,
-                sourcePath: candidate.thumbPath,
-                sourceCompositeKey: candidate.sourceCompositeKey
-            )
-        case "artist":
-            if let artist = candidate.artist {
-                return ArtworkRequest.Identity(artist: artist)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: candidate.id,
-                kind: .artist,
-                sourcePath: candidate.thumbPath,
-                sourceCompositeKey: candidate.sourceCompositeKey
-            )
-        case "playlist":
-            if let playlist = candidate.playlist {
-                return ArtworkRequest.Identity(playlist: playlist)
-            }
-            return ArtworkRequest.Identity(
-                ratingKey: candidate.id,
-                kind: .playlist,
-                sourcePath: candidate.thumbPath,
-                sourceCompositeKey: candidate.sourceCompositeKey
-            )
         default:
             return nil
         }

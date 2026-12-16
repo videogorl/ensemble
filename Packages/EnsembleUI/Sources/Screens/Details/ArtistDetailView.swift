@@ -1068,31 +1068,13 @@ public struct ArtistDetailView: View {
                         navigationCoordinator.routeLink(
                             to: .displayArtist(id: displayArtist.id)
                         ) {
-                            similarArtistCard(artist: displayArtist.artworkArtist)
+                            MediaCard(artist: displayArtist)
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal)
             }
-        }
-    }
-
-    /// Card for a related artist in the user's library
-    private func similarArtistCard(artist: Artist) -> some View {
-        VStack(spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
-            ArtworkView(
-                artist: artist,
-                size: .thumbnail,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.thumbnail.cgSize.width)
-            )
-
-            Text(artist.name)
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .fontWeight(.medium)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(width: ArtworkSize.thumbnail.cgSize.width)
         }
     }
 

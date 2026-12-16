@@ -253,7 +253,7 @@ private struct DisplayArtistGrid: View {
     @ViewBuilder
     private func artistCardLink(_ displayArtist: DisplayArtist) -> some View {
         navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
-            artistCardContent(displayArtist)
+            MediaCard(artist: displayArtist)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -274,25 +274,6 @@ private struct DisplayArtistGrid: View {
         } else {
             MergedArtistHiddenContextMenu(displayArtist: displayArtist)
         }
-    }
-
-    private func artistCardContent(_ displayArtist: DisplayArtist) -> some View {
-        VStack(spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(
-                artist: displayArtist.artworkArtist,
-                size: .thumbnail,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.thumbnail.cgSize.width)
-            )
-
-            VStack(spacing: EnsembleDesign.Spacing.xs) {
-                Text(displayArtist.name)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-            }
-        }
-        .frame(width: ArtworkSize.thumbnail.cgSize.width)
     }
 
     private func presentArtistMetadataEditor(_ artist: Artist) {

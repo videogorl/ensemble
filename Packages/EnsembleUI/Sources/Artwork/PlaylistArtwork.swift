@@ -205,34 +205,3 @@ enum PlaylistCoverImage {
         return renderer.cgImage.flatMap(jpeg).map { .set($0) } ?? .keep
     }
 }
-
-// MARK: - Display Playlist Card
-
-/// Grid card for a DisplayPlaylist with aggregated track count from all constituents.
-public struct DisplayPlaylistCard: View {
-    let displayPlaylist: DisplayPlaylist
-
-    public init(displayPlaylist: DisplayPlaylist) {
-        self.displayPlaylist = displayPlaylist
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            PlaylistArtwork(displayPlaylist: displayPlaylist, size: .thumbnail, isResponsive: true)
-                .mediaNavigationTransitionSource(id: displayPlaylist.primaryPlaylist.sourceScopedID)
-
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(displayPlaylist.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                Text(PlaylistActionService.songCount(displayPlaylist.trackCount))
-                    .font(EnsembleDesign.Typography.cardSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
-    }
-}

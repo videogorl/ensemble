@@ -6,6 +6,7 @@ struct HiddenMediaView: View {
     let nowPlayingVM: NowPlayingViewModel
     @State private var viewModel: HiddenMediaViewModel
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
+    @Environment(DependencyContainer.self) private var deps
     @State private var expandedSections = Set<HiddenMediaKind>()
     @State private var isEditingOrder = false
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -100,11 +101,14 @@ struct HiddenMediaView: View {
                 ForEach(displayed) { item in
                     if case .playlist(let playlist) = item, let id = playlist.cloudPlaylistID {
                         navigationCoordinator.routeLink(to: .cloudPlaylist(id: id)) {
-                            PlaylistCard(playlist: playlist, nowPlayingVM: nowPlayingVM, allowsDragExport: false)
+                            MediaCard(
+                                playlist: playlist, status: deps.cloudPlaylistService.joinedStatusText(for: playlist)
+                            )
+                            .sharedPlaylistMenu(playlist, nowPlayingVM: nowPlayingVM)
                         }
                         .buttonStyle(.plain)
                     } else {
-                        HubItemCard(
+                        HubItemLink(
                             displayItem: DisplayHubItem(items: [item.hubItem]),
                             nowPlayingVM: nowPlayingVM,
                             navigationCoordinator: navigationCoordinator,
