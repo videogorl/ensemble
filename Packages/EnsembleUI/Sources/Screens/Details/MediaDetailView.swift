@@ -1596,12 +1596,18 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
     }
 
-    /// Footer content shown when the track list is loading or empty.
-    /// Displayed as the UITableView's tableFooterView so the header stays
-    /// in the same position regardless of track count.
+    private var tableFooterContent: AnyView? {
+        guard viewModel.filteredTracks.isEmpty else { return additionalFooterContent }
+        return AnyView(
+            VStack(spacing: EnsembleDesign.Spacing.none) {
+                emptyStateFooter
+                if let additionalFooterContent { additionalFooterContent }
+            })
+    }
+
     @ViewBuilder
     private var emptyStateFooter: some View {
-        if (viewModel.isLoading || !viewModel.hasLoadedTracks) && viewModel.filteredTracks.isEmpty {
+        if viewModel.isLoading || !viewModel.hasLoadedTracks {
             EnsembleStateScaffold(
                 kind: .loading,
                 title: "Loading songs…",
@@ -1616,7 +1622,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 presentation: .compactFooter
             )
             .accessibilityIdentifier("playlist.detail.empty")
-        } else if viewModel.filteredTracks.isEmpty {
+        } else {
             EnsembleStateScaffold(
                 kind: .empty,
                 title: viewModel.tracks.isEmpty ? "No Songs" : "No Matching Songs",
@@ -1786,10 +1792,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             ),
             tableHeaderContent: AnyView(tableHeaderForTrackList),
             tableHeaderRevision: tableHeaderRevision,
-            tableFooterContent: AnyView(VStack(spacing: EnsembleDesign.Spacing.none) {
-                emptyStateFooter
-                if let additionalFooterContent { additionalFooterContent }
-            }),
+            tableFooterContent: tableFooterContent,
             tableFooterRevision: tableFooterRevision,
             onRemoveFromPlaylist: playlistTrackRemovalHandler,
             onRowTap: cloudViewModel.map { cloud in
