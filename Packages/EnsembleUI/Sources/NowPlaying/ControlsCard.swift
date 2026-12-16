@@ -35,8 +35,6 @@ private struct ControlsCardStage: View, Animatable {
     private let playbackProjection: NowPlayingPlaybackProjection
     private let artworkProjection: NowPlayingArtworkProjection
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingPresentationMotion) private var presentationMotion
@@ -227,11 +225,6 @@ private struct ControlsCardStage: View, Animatable {
 
     private func open(_ destination: NavigationCoordinator.Destination) {
         navigationCoordinator.navigateFromNowPlaying(to: destination)
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
-        }
     }
 }
 struct NowPlayingControlsStack<Hero: View>: View {

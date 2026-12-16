@@ -1,4 +1,5 @@
 import EnsembleCore
+import EnsembleDesignTokens
 import SwiftUI
 
 struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
@@ -128,6 +129,16 @@ struct NativeBrowseSection<Sidebar: View, FallbackDetail: View>: View {
                     // Pushed pages miss the stack's environment; a second toolbar
                     // search here crashes the window's NSToolbar.
                     .environment(\.isBesideBrowseList, true)
+                    .navigationBarBackButtonHidden(true)
+                    .toolbar {
+                        ToolbarItem {
+                            Button("Back", systemImage: EnsembleDesign.Icon.back) {
+                                navigationCoordinator.setPath(
+                                    Array(navigationCoordinator.pathSnapshot(for: tab).dropLast()), for: tab)
+                            }
+                            .keyboardShortcut("[", modifiers: .command)
+                        }
+                    }
                     #endif
                 }
         }

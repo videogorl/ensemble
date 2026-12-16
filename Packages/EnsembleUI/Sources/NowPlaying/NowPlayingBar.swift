@@ -11,8 +11,6 @@ struct NowPlayingBar: View {
     private let lyricsProjection: NowPlayingLyricsProjection
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingMetrics) private var m
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -262,8 +260,6 @@ struct NowPlayingBar: View {
             viewModel: viewModel,
             deps: deps,
             navigationCoordinator: navigationCoordinator,
-            dismissNowPlaying: dismissNowPlaying,
-            dismiss: dismiss,
             reduceMotion: reduceMotion,
             airPlayPresentation: airPlayPresentation,
             lastPlaylistQuickTarget: lastPlaylistQuickTarget,
@@ -278,8 +274,6 @@ struct NowPlayingBar: View {
         viewModel: NowPlayingViewModel,
         deps: DependencyContainer,
         navigationCoordinator: NavigationCoordinator,
-        dismissNowPlaying: ViewportNowPlayingDismissal?,
-        dismiss: DismissAction,
         reduceMotion: Bool,
         airPlayPresentation: AirPlayPresentationController,
         lastPlaylistQuickTarget: Playlist?,
@@ -298,11 +292,6 @@ struct NowPlayingBar: View {
         guard let track = viewModel.playbackProjection.currentTrack else { return }
         func open(_ destination: NavigationCoordinator.Destination) {
             navigationCoordinator.navigateFromNowPlaying(to: destination)
-            if let dismissNowPlaying {
-                dismissNowPlaying()
-            } else {
-                dismiss()
-            }
         }
         switch action {
         case .airPlay, .customize: break
@@ -403,8 +392,6 @@ private struct NowPlayingOverflowMenu: View {
     @Binding var showingCustomizeSheet: Bool
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var playbackProjection: NowPlayingPlaybackProjection { viewModel.playbackProjection }
@@ -488,8 +475,6 @@ private struct NowPlayingOverflowMenu: View {
                 viewModel: viewModel,
                 deps: deps,
                 navigationCoordinator: navigationCoordinator,
-                dismissNowPlaying: dismissNowPlaying,
-                dismiss: dismiss,
                 reduceMotion: reduceMotion,
                 airPlayPresentation: airPlayPresentation,
                 lastPlaylistQuickTarget: lastPlaylistQuickTarget,

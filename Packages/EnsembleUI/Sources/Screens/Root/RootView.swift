@@ -102,7 +102,6 @@ public struct RootView: View {
         }
         .environment(\.isViewportNowPlayingPresented, supportsViewportNowPlayingPresentation && isNowPlayingPresented)
         .environment(\.isNowPlayingCoverRequested, !supportsViewportNowPlayingPresentation && isNowPlayingPresented)
-        .environment(\.dismissViewportNowPlaying, ViewportNowPlayingDismissal(action: dismissNowPlaying))
         .environment(\.isSoftwareKeyboardVisible, isSoftwareKeyboardVisible)
         .environment(\.artworkDetailBackgroundContinuity, artworkDetailBackgroundContinuity)
         .environment(\.artistDetailArtworkContinuity, artistDetailArtworkContinuity)
@@ -158,6 +157,14 @@ public struct RootView: View {
             }
             if isNowPlayingPresented {
                 dismissNowPlaying()
+            }
+        }
+        .onChange(of: navigationCoordinator.pendingNavigation != nil) { _, hasPendingNavigation in
+            guard hasPendingNavigation else { return }
+            if isNowPlayingPresented {
+                dismissNowPlaying()
+            } else {
+                completeNowPlayingDismissal()
             }
         }
         .onChange(of: navigationCoordinator.pendingNowPlayingRequest) {

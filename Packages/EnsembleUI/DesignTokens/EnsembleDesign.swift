@@ -143,7 +143,7 @@ public enum EnsembleDesign {
         public static let selectionCircle = "circle"
         public static let server = "server.rack"
         public static let stats = "chart.bar.xaxis"
-        public static let pin = "pin.fill"
+        public static let pin = "pin"
         public static let playLast = "text.append"
         public static let playNext = "text.insert"
         public static let play = "play.fill"

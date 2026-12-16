@@ -45,7 +45,7 @@ public enum EnsembleMediaActionCatalog {
         .init(action: .addToPlaylist, title: "Add to Playlist…", systemImage: "text.badge.plus"),
         .init(action: .addToRecentPlaylist, title: "Add to Recent Playlist", systemImage: "clock.arrow.circlepath"),
         .init(action: .favorite, title: "Favorite", systemImage: "heart"),
-        .init(action: .pin, title: "Pin", systemImage: "pin.fill"),
+        .init(action: .pin, title: "Pin", systemImage: "pin"),
         .init(action: .goToAlbum, title: "Go to Album", systemImage: "square.stack"),
         .init(action: .goToArtist, title: "Go to Artist", systemImage: "music.mic"),
         .init(action: .share, title: "Share Ensemble Link…", systemImage: "link"),
