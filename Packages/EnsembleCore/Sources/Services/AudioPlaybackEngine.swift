@@ -3,7 +3,6 @@ import AVFoundation
 import Combine
 import EnsembleSupport
 import QuartzCore
-import os
 
 /// General-purpose AVAudioEngine wrapper for file-based audio playback.
 /// Replaces AVQueuePlayer with direct PCM scheduling for gapless transitions,
@@ -34,7 +33,7 @@ public final class AudioPlaybackEngine {
     private let primarySourceMixer = AVAudioMixerNode()
     private var streamingSourceNode: AVAudioSourceNode?
     private var loadedStreamingRender: AVAudioSourceNodeRenderBlock?
-    private let streamingRender = OSAllocatedUnfairLock(initialState: AVAudioSourceNodeRenderBlock?.none)
+    private let streamingRenderSlot = StreamingRenderSlot()
     @MainActor private lazy var streamSuspension = Debouncer(delay: .milliseconds(300), clock: ContinuousClock())
     private var streamSuspensionGeneration: UInt64 = 0
     var onStreamingBufferPressureChanged: ((Bool) -> Void)?
@@ -1441,7 +1440,7 @@ public final class AudioPlaybackEngine {
     }
 
     private func clearStreamingPipeline(keepingSourceNode: Bool = false) {
-        streamingRender.withLockUnchecked { $0 = nil }
+        streamingRenderSlot.install(nil)
         loadedStreamingRender = nil
         if !keepingSourceNode { detachStreamingSource() }
         streamingPipeline?.cancel()
@@ -1457,17 +1456,7 @@ public final class AudioPlaybackEngine {
     private func connectStreamingSourceIfNeeded(format: AVAudioFormat) {
         guard streamingSourceNode?.outputFormat(forBus: 0) != format else { return }
         detachStreamingSource()
-        let sourceNode = AVAudioSourceNode(format: format) { [streamingRender] silent, time, frames, buffers in
-            let status = streamingRender.withLockIfAvailableUnchecked { render in
-                render?(silent, time, frames, buffers)
-            }
-            guard let result = status ?? nil else {
-                StreamingPCMBuffer.silence(buffers, frameCount: frames)
-                silent.pointee = true
-                return noErr
-            }
-            return result
-        }
+        let sourceNode = AVAudioSourceNode(format: format, renderBlock: streamingRenderSlot.render)
         streamingSourceNode = sourceNode
         engine.attach(sourceNode)
         engine.connect(sourceNode, to: primarySourceMixer, format: format)
@@ -1954,7 +1943,7 @@ public final class AudioPlaybackEngine {
                 try engine.start()
                 applyIsolationParameters()
             }
-            streamingRender.withLockUnchecked { $0 = loadedStreamingRender }
+            streamingRenderSlot.install(loadedStreamingRender)
             wasPlaying = true
             startTimeUpdates(from: startPosition)
             EnsembleLogger.debug("[AudioEngine] Streaming play from \(String(format: "%.1f", startPosition))s")
@@ -2055,7 +2044,7 @@ public final class AudioPlaybackEngine {
     private func silenceStreamForReplacement() {
         streamSuspensionGeneration &+= 1
         let suspensionGeneration = streamSuspensionGeneration
-        streamingRender.withLockUnchecked { $0 = nil }
+        streamingRenderSlot.install(nil)
         streamSuspension.schedule { [weak self, weak node = streamingSourceNode] in
             guard let self,
                 suspensionGeneration == streamSuspensionGeneration,
@@ -2080,7 +2069,7 @@ public final class AudioPlaybackEngine {
                 try engine.start()
                 applyIsolationParameters()
             }
-            streamingRender.withLockUnchecked { $0 = loadedStreamingRender }
+            streamingRenderSlot.install(loadedStreamingRender)
             let observedPosition = currentTimeSubject.value.time
             wasPlaying = true
             startTimeUpdates(from: observedPosition)

@@ -5,6 +5,26 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: a TestFlight build crashed on an invalid table view row reload (2026-12-16)
+
+- Evidence: Felicity's iPhone 16 Pro, TestFlight build `202603240734`, 2026-12-15 19:37 PT, foreground:
+  `NSInternalInconsistencyException` from `-[UITableView _Bug_Detected_In_Client_Of_UITableView_Invalid_Batch_Updates:]`
+  under `reloadRowsAtIndexPaths:` called from a Swift concurrency task on the main thread. The Ensemble frames are
+  unsymbolicated. The only callers are `QueueTableView.swift:526` and `MediaTrackList.swift:827`.
+- Impact: the app closes while a queue or track list updates. This affects Release builds.
+- Next step: symbolicate the report (Device MCP `get_crash` on Bigmac, path `/Retired/Ensemble-2026-12-15-193704.ips`)
+  with that build's dSYM. Then check whether the reloaded index paths can outlive a data change that removed rows.
+
+## Confirmed: the streaming render closure still dispatches from the audio thread (2026-12-15)
+
+- Evidence: the render closure in `AudioPlaybackEngine.loadStreamingSource` calls `DispatchQueue.main.async` on the
+  first audible render and on every render that returns `.drained`; `StreamingAudioPipeline.render` dispatches to a
+  global queue for a drained failure. Each dispatch allocates on the IO thread.
+- Impact: a few allocations per track on the real-time thread (a possible glitch, not a crash). Found while fixing
+  the render-thread stack overflow in `d6917e515`.
+- Next step: record first-audible and drained as atomic flags the existing time updates read on the main thread,
+  then check that track end and the first-audible mark still fire once.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
