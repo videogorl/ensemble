@@ -238,6 +238,9 @@ private struct BrowseToolbarModifier<Controls: View>: ViewModifier {
                     EnsembleBrowseToolbar(isVisible: isVisible, pushesTrailing: !isBrowseListColumn, content: controls)
                 }
                 .ensembleBrowseToolbarMinimization()
+        } else if isBrowseListColumn {
+            content
+                .toolbar { EnsembleToolbarLeadingSpacer() }
         } else {
             content
         }
