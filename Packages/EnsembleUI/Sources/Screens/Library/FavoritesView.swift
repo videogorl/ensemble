@@ -41,11 +41,12 @@ public struct FavoritesView: View {
         Group {
             if shouldShowTrackList {
                 trackListView
+                    .collapsingTrackListTitle("Favorites")
             } else {
                 emptyView
+                    .navigationTitle("Favorites")
             }
         }
-        .navigationTitle("Favorites")
         .searchable(text: $viewModel.filterOptions.searchText, prompt: "Filter favorites")
         .toolbar {
             EnsembleBrowseToolbar(isVisible: !viewModel.tracks.isEmpty) {
@@ -169,6 +170,7 @@ public struct FavoritesView: View {
         TrackListHost(
             tracks: viewModel.filteredTracks,
             configuration: NativeTrackListConfiguration(
+                usesDynamicTableHeaderHeight: true,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 currentTrackId: currentTrackId,
                 availabilityGeneration: availabilityGeneration,

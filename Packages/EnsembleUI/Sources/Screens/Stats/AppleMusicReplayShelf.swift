@@ -142,6 +142,7 @@ struct AppleMusicReplayPage: View {
             tracks: replay.tracks,
             configuration: NativeTrackListConfiguration(
                 showTrackNumbers: true,
+                usesDynamicTableHeaderHeight: true,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 rowAnnotations: rowAnnotations,
                 currentTrackId: currentTrackId,
@@ -167,10 +168,7 @@ struct AppleMusicReplayPage: View {
         .measuredWidth(onChange: { width in
             if abs(trackListSupplementalMetadataWidth - width) > 1 { trackListSupplementalMetadataWidth = width }
         })
-        .navigationTitle("Apple Music Replay")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .collapsingTrackListTitle("Apple Music Replay")
         .nowPlayingTrackListObservation(
             nowPlayingVM: nowPlayingVM,
             currentTrackId: $currentTrackId,
