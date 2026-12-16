@@ -428,7 +428,6 @@ public final class NavigationCoordinator {
         }
     }
     
-    /// Request navigation from NowPlaying sheet (handles dismiss-then-navigate)
     /// Uses current tab (or first visible if currently in Search)
     public func navigateFromNowPlaying(to destination: Destination) {
         let targetTab = activeNavigationTab()

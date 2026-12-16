@@ -124,7 +124,6 @@ struct RootSceneLayerHost<Content: View>: View {
                         didOpen: onCoverAppear,
                         didClose: closeCover
                     )
-                    .environment(\.dismissViewportNowPlaying, ViewportNowPlayingDismissal(action: dismissNowPlaying))
                 }
                 .onChange(of: isNowPlayingPresented, initial: true) {
                     if isNowPlayingPresented {

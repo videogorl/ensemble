@@ -12,8 +12,6 @@ struct QueueCard: View {
     private let queueProjection: NowPlayingQueueProjection
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
-    @Environment(\.dismissViewportNowPlaying) private var dismissNowPlaying
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
     private let contentInset: CGFloat
 
@@ -460,10 +458,5 @@ struct QueueCard: View {
 
     private func navigateFromNowPlaying(to destination: NavigationCoordinator.Destination) {
         navigationCoordinator.navigateFromNowPlaying(to: destination)
-        if let dismissNowPlaying {
-            dismissNowPlaying()
-        } else {
-            dismiss()
-        }
     }
 }
