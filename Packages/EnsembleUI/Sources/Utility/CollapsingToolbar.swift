@@ -7,22 +7,7 @@ import UIKit
 @MainActor
 @Observable
 final class CollapsingToolbarScrollState {
-    private(set) var isTitleVisible = false
-    @ObservationIgnored private var visibleTop: CGFloat = 0
-    @ObservationIgnored var titleBottom: CGFloat? {
-        didSet { updateVisibility() }
-    }
-
-    func updateVisibleTop(_ top: CGFloat) {
-        guard visibleTop != top else { return }
-        visibleTop = top
-        updateVisibility()
-    }
-
-    private func updateVisibility() {
-        let visible = titleBottom.map { $0 <= visibleTop } ?? false
-        if isTitleVisible != visible { isTitleVisible = visible }
-    }
+    var isTitleVisible = false
 }
 
 private struct CollapsingToolbarScrollStateKey: EnvironmentKey {
@@ -55,19 +40,11 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
     let threshold: CGFloat  // maxY value below which toolbar title appears
     @Binding var showToolbarTitle: Bool
 
-    private var shouldEnableCollapsingToolbarTitle: Bool {
-        #if os(macOS) || os(tvOS)
-        return false
-        #elseif os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        return true
-        #endif
-    }
+    var isEnabled: Bool = true
 
     func body(content: Content) -> some View {
         Group {
-            if shouldEnableCollapsingToolbarTitle {
+            if isEnabled {
                 content
                     .onPreferenceChange(TitleOffsetPreferenceKey.self) { maxY in
                         let shouldShow = maxY < threshold
@@ -88,28 +65,26 @@ struct CollapsingToolbarTitleModifier: ViewModifier {
     }
 }
 
-struct CollapsingScrollStateToolbarTitleModifier: ViewModifier {
+private struct CollapsingTrackListTitleModifier: ViewModifier {
     let title: String
-    let state: CollapsingToolbarScrollState
-
-    private var shouldEnableCollapsingToolbarTitle: Bool {
-        #if os(macOS) || os(tvOS)
-        return false
-        #elseif os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        return true
-        #endif
-    }
+    @State private var state = CollapsingToolbarScrollState()
 
     func body(content: Content) -> some View {
-        if shouldEnableCollapsingToolbarTitle {
-            content
-                .modifier(CollapsingToolbarChromeModifier(title: title, isVisible: state.isTitleVisible))
-                .animation(.easeInOut(duration: 0.2), value: state.isTitleVisible)
-        } else {
-            content
-        }
+        content
+            .environment(\.collapsingToolbarScrollState, state)
+            .modifier(CollapsingToolbarChromeModifier(title: title, isVisible: state.isTitleVisible))
+            .animation(.easeInOut(duration: 0.2), value: state.isTitleVisible)
+    }
+}
+
+private struct CollapsingDetailHeaderTitleModifier: ViewModifier {
+    let title: String
+    @State private var isVisible = false
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: DetailScreen<EmptyView, EmptyView>.scrollSpace)
+            .collapsingToolbarTitle(title, showToolbarTitle: $isVisible)
     }
 }
 
@@ -119,12 +94,17 @@ private struct CollapsingToolbarChromeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .navigationTitle("")
+            #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(title)
                         .font(EnsembleDesign.Typography.toolbarTitle)
                         .lineLimit(1)
                         .opacity(isVisible ? 1 : 0)
+                        .accessibilityHidden(!isVisible)
                 }
             }
             #if os(iOS)
@@ -172,24 +152,23 @@ extension View {
     func collapsingToolbarTitle(
         _ title: String,
         threshold: CGFloat = 0,
-        showToolbarTitle: Binding<Bool>
+        showToolbarTitle: Binding<Bool>,
+        isEnabled: Bool = true
     ) -> some View {
         self.modifier(CollapsingToolbarTitleModifier(
             title: title,
             threshold: threshold,
-            showToolbarTitle: showToolbarTitle
+                showToolbarTitle: showToolbarTitle,
+                isEnabled: isEnabled
         ))
     }
 
-    func collapsingToolbarTitle(
-        _ title: String,
-        scrollState: CollapsingToolbarScrollState
-    ) -> some View {
-        self.modifier(
-            CollapsingScrollStateToolbarTitleModifier(
-                title: title,
-                state: scrollState
-            ))
+    func collapsingTrackListTitle(_ title: String) -> some View {
+        modifier(CollapsingTrackListTitleModifier(title: title))
+    }
+
+    func collapsingDetailHeaderTitle(_ title: String) -> some View {
+        modifier(CollapsingDetailHeaderTitleModifier(title: title))
     }
 
     /// Keeps top-edge content visible behind platform toolbar chrome.

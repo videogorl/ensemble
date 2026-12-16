@@ -1,6 +1,9 @@
 import EnsembleCore
 import EnsembleDesignTokens
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// The blurred artwork behind a detail screen.
 struct DetailBackdrop {
@@ -32,14 +35,9 @@ struct DetailScreen<Actions: View, Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @State private var showToolbarTitle = false
-    @State private var trackListToolbarState = CollapsingToolbarScrollState()
 
     var body: some View {
         chromeContent
-            .navigationTitle("")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 EnsembleDetailToolbarActions {
                     actions()
@@ -49,24 +47,25 @@ struct DetailScreen<Actions: View, Content: View>: View {
 
     @ViewBuilder
     private var chromeContent: some View {
-        #if os(iOS)
-        if style == .trackList {
+        switch style {
+        case .trackList:
             surface
-                .environment(\.collapsingToolbarScrollState, trackListToolbarState)
-                .collapsingToolbarTitle(title, scrollState: trackListToolbarState)
-                .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: false)
-        } else {
+                .collapsingTrackListTitle(title)
+                .artworkBackedToolbarBleed()
+        case .artist:
             surface
+                .navigationTitle("")
                 .coordinateSpace(name: Self.scrollSpace)
-                .collapsingToolbarTitle(title, threshold: 0, showToolbarTitle: $showToolbarTitle)
+                #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .collapsingToolbarTitle(
+                title,
+                showToolbarTitle: $showToolbarTitle,
+                isEnabled: UIDevice.current.userInterfaceIdiom == .phone
+            )
+                #endif
                 .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: !showToolbarTitle)
         }
-        #else
-        surface
-            .coordinateSpace(name: Self.scrollSpace)
-            .collapsingToolbarTitle(title, threshold: 0, showToolbarTitle: $showToolbarTitle)
-            .artworkBackedToolbarBleed(hidesTopScrollEdgeEffect: style == .artist && !showToolbarTitle)
-        #endif
     }
 
     @ViewBuilder

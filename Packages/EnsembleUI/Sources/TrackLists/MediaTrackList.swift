@@ -505,19 +505,10 @@ struct MediaTrackList: UIViewRepresentable {
     let onTrackTap: (Track, Int, String?) -> Void
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
-    @Environment(\.collapsingToolbarScrollState) private var toolbarState
-
-    private var collapsingToolbarScrollState: CollapsingToolbarScrollState? {
-        UIDevice.current.userInterfaceIdiom == .phone ? toolbarState : nil
-    }
+    @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
 
     private var hostedHeader: AnyView? {
-        tableHeaderContent.map {
-            AnyView(
-                $0.environment(dependencies)
-                    .environment(\.collapsingToolbarScrollState, collapsingToolbarScrollState)
-            )
-        }
+        tableHeaderContent.map { AnyView($0.environment(dependencies)) }
     }
 
     init(
@@ -716,7 +707,7 @@ struct MediaTrackList: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ tableView: UITableView, coordinator: Coordinator) {
-        coordinator.collapsingToolbarScrollState?.titleBottom = nil
+        coordinator.collapsingToolbarScrollState?.isTitleVisible = false
         coordinator.unregisterContentScrollView(tableView)
     }
 
@@ -1057,9 +1048,16 @@ struct MediaTrackList: UIViewRepresentable {
         }
 
         fileprivate func updateToolbarTitle() {
-            guard let collapsingToolbarScrollState, let tableView, tableHeaderContent != nil else { return }
-            collapsingToolbarScrollState.updateVisibleTop(
-                tableView.contentOffset.y + tableView.adjustedContentInset.top)
+            guard let collapsingToolbarScrollState, let tableView,
+                tableHeaderContent != nil, tableView.numberOfSections > 0,
+                tableView.numberOfRows(inSection: 0) > 0
+            else { return }
+            let header = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+            let visibleTop = tableView.contentOffset.y + tableView.adjustedContentInset.top
+            let isVisible = header.height > 0 && header.maxY <= visibleTop
+            if collapsingToolbarScrollState.isTitleVisible != isVisible {
+                collapsingToolbarScrollState.isTitleVisible = isVisible
+            }
         }
 
         public func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
