@@ -660,7 +660,7 @@ struct MediaTrackList: UIViewRepresentable {
         // in sync with the backing data. Previously there was a ~85 line gap between the
         // data assignment and reloadData(), during which delegate methods could fire with
         // stale index paths against the new (possibly shorter) data — causing crashes.
-        if tableView.window != nil && change == .reload {
+        if change == .reload {
             tableView.reloadData()
             if let selectedRowIdentity,
                let indexPath = coordinator.indexPath(forTrackId: selectedRowIdentity) {

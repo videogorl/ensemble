@@ -151,6 +151,27 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Next step: give `scripts/build_serial.py` a per-worktree `-derivedDataPath`, or have it copy the product to a
   per-worktree folder and print that path.
 
+## Suspected: queue drops through performDropWith leave the table behind the queue (2026-12-16, queue review)
+
+- Evidence: `QueueTableView.swift` `performDropWith` calls `commitQueueMove` and rebuilds sections without
+  updating the table's rows. UIKit uses it when a local reorder loses its source index path, for example
+  after a queue reload during the drag. A footer drop there also skips the `lastMoveTarget` fallback, so
+  the coordinator keeps Autoplay while `PlaybackQueueController.moveItem` promotes it (`:298`).
+- Impact: section counts can disagree until SwiftUI delivers the controller's queue; a batch update in that
+  window could hit the invalid-update crash.
+- Next step: reload or apply the move once the drop ends (`dropSessionDidEnd`), not inside `performDropWith`,
+  where `hasUncommittedUpdates` warns against `reloadData`. Route footer drops through `lastMoveTarget`.
+
+## Confirmed: the streaming render closure still dispatches from the audio thread (2026-12-15)
+
+- Evidence: the render closure in `AudioPlaybackEngine.loadStreamingSource` calls `DispatchQueue.main.async` on the
+  first audible render and on every render that returns `.drained`; `StreamingAudioPipeline.render` dispatches to a
+  global queue for a drained failure. Each dispatch allocates on the IO thread.
+- Impact: a few allocations per track on the real-time thread (a possible glitch, not a crash). Found while fixing
+  the render-thread stack overflow in `d6917e515`.
+- Next step: record first-audible and drained as atomic flags the existing time updates read on the main thread,
+  then check that track end and the first-audible mark still fire once.
+
 ## Confirmed: shared artwork loads outlive scrolling rows (2026-12-14, W2)
 
 - Evidence: `ArtworkLoader.swift:133-161` shares a task by key without tracking cancelled waiters.
