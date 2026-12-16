@@ -80,7 +80,8 @@ struct LockScreenArtistSlideshow: Sendable {
         blurMask = mask.cropped(to: bounds)
     }
 
-    func frame(at time: TimeInterval) -> CIImage {
+    func frame(_ index: Int, frameCount: Int) -> CIImage {
+        let time = Double(index) / Double(frameCount - 1) * Double(Self.duration)
         let transition = Transition(time: time, hasSecondPhoto: photos.count == 2)
         let incoming = slide(at: transition.incomingTime, index: transition.incomingIndex)
         var background = incoming.image

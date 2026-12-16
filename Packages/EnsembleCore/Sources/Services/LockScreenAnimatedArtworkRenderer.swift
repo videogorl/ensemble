@@ -289,18 +289,23 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
             }
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-        let input = AVAssetWriterInput(
-            mediaType: .video,
-            outputSettings: [
-                AVVideoCodecKey: AVVideoCodecType.hevc,
-                AVVideoWidthKey: variant.width,
-                AVVideoHeightKey: variant.height,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: bitRate,
-                    AVVideoExpectedSourceFrameRateKey: timing.fps
-                ],
+        var settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.hevc,
+            AVVideoWidthKey: variant.width,
+            AVVideoHeightKey: variant.height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: bitRate,
+                AVVideoExpectedSourceFrameRateKey: timing.fps,
+            ],
+        ]
+        if #available(iOS 18, *), case .artistSlideshow = scene.content {
+            settings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_IEC_sRGB,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
             ]
-        )
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
@@ -490,7 +495,7 @@ final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
         switch (scene.content, session) {
         case (.artistSlideshow(let slideshows), _):
             guard let slideshow = slideshows[variant] else { throw RenderError.frame }
-            return slideshow.frame(at: Double(frame) / Double(Self.ambientFPS))
+            return slideshow.frame(frame, frameCount: frameCount)
 
         case (.blurredArtwork(let blurredCover), _):
             let sourceExtent = blurredCover.extent
