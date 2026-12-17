@@ -616,7 +616,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
         private weak var appliedWindow: NSWindow?
         private var didCaptureOriginalChrome = false
         private var originalTitle: String?
-        private var originalStyleMask: NSWindow.StyleMask?
+        private var originallyUsedFullSizeContentView = false
         private var originalTitleVisibility: NSWindow.TitleVisibility?
         private var originalTitlebarAppearsTransparent: Bool?
         private var originalTitlebarSeparatorStyle: NSTitlebarSeparatorStyle?
@@ -691,7 +691,7 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
 
             didCaptureOriginalChrome = true
             originalTitle = window.title
-            originalStyleMask = window.styleMask
+            originallyUsedFullSizeContentView = window.styleMask.contains(.fullSizeContentView)
             originalTitleVisibility = window.titleVisibility
             originalTitlebarAppearsTransparent = window.titlebarAppearsTransparent
             originalTitlebarSeparatorStyle = window.titlebarSeparatorStyle
@@ -707,8 +707,8 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
                 window.title = originalTitle
             }
 
-            if let originalStyleMask {
-                window.styleMask = originalStyleMask
+            if !originallyUsedFullSizeContentView && window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.remove(.fullSizeContentView)
             }
 
             if let originalTitleVisibility {
@@ -729,7 +729,6 @@ private struct MacWindowNowPlayingChromeBridge: NSViewRepresentable {
 
             didCaptureOriginalChrome = false
             originalTitle = nil
-            originalStyleMask = nil
             originalTitleVisibility = nil
             originalTitlebarAppearsTransparent = nil
             originalTitlebarSeparatorStyle = nil
