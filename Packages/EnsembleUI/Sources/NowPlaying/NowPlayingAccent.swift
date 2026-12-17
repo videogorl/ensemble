@@ -20,6 +20,7 @@ final class NowPlayingVisualizerColorSink {
 @Observable
 public final class NowPlayingAccentState {
     private(set) var color = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
+    private(set) var appColor = ArtworkPalette.RGB(red: 1, green: 1, blue: 1)
     private(set) var hasAccent = false
     private(set) var duration: TimeInterval = 0
     @ObservationIgnored private var isSeeded = false
@@ -28,13 +29,14 @@ public final class NowPlayingAccentState {
 
     var easedAccent: EasedAccentColor? {
         guard hasAccent else { return nil }
-        return EasedAccentColor(linearRed: color.red, linearGreen: color.green, linearBlue: color.blue)
+        return EasedAccentColor(linearRed: appColor.red, linearGreen: appColor.green, linearBlue: appColor.blue)
     }
 
     func seedIfNeeded(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
         guard !isSeeded else { return }
         isSeeded = true
         _color = color
+        _appColor = color
         _hasAccent = hasAccent
         _duration = duration
     }
@@ -42,7 +44,13 @@ public final class NowPlayingAccentState {
     func update(color: ArtworkPalette.RGB, hasAccent: Bool, duration: TimeInterval) {
         isSeeded = true
         if self.color != color { self.color = color }
+        if appColor != color { appColor = color }
         if self.hasAccent != hasAccent { self.hasAccent = hasAccent }
+        if self.duration != duration { self.duration = duration }
+    }
+
+    func updateLiveColor(_ color: ArtworkPalette.RGB, duration: TimeInterval) {
+        if self.color != color { self.color = color }
         if self.duration != duration { self.duration = duration }
     }
 }
@@ -204,11 +212,7 @@ struct NowPlayingAccent: ViewModifier {
                         let resolved = NowPlayingAccentContrast.resolve(
                             [color], dark: true, increasedContrast: next.increasedContrast
                         )
-                        state.update(
-                            color: resolved,
-                            hasAccent: true,
-                            duration: Self.visualizerAccentDuration
-                        )
+                        state.updateLiveColor(resolved, duration: Self.visualizerAccentDuration)
                     }
                 } else {
                     visualizerColorSink.onColor = nil
