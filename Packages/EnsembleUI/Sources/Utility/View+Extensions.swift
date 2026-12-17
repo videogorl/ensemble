@@ -88,6 +88,7 @@ private struct RootPageModifier: ViewModifier {
             .background(Color.clear)
             .safeAreaPadding(.bottom, reserve)
             .environment(\.miniPlayerReserve, reserve)
+            .frame(minHeight: 0, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .global).maxY
             } action: {
