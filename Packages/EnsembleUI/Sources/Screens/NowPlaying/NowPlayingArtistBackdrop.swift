@@ -131,43 +131,30 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     private func loadArtist(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
         guard !Task.isCancelled else { return }
         let artworkCacheRevision = dependencies.libraryChanges.artworkCacheRevision
-        guard let backdrop = await viewModel.artistBackdrop(for: reference),
-            !Task.isCancelled,
-            viewModel.artistBackdropReference == reference
-        else {
-            if !Task.isCancelled, viewModel.artistBackdropReference == reference {
-                resetSlideshow(clearingCurrent: true)
-            }
-            return
-        }
-
-        artistName = backdrop.name
-        items = Array(backdrop.items.prefix(Self.maxSlideshowPhotos))
-        var resolvedFirst: (index: Int, photo: NowPlayingArtistPhoto)?
-        for (index, item) in items.enumerated() {
-            guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
-            if let loaded = await loadUsableSlide(
-                item: item,
-                reference: reference,
-                name: backdrop.name,
-                requireMinimumSize: items.count > 1
-            ) {
-                resolvedFirst = (index, loaded)
-                break
-            }
-            rejectedKeys.insert(item.cacheKey)
-        }
+        let first = await Self.firstPhoto(
+            for: reference,
+            viewModel: viewModel,
+            artworkCacheRevision: artworkCacheRevision
+        )
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
             dependencies.libraryChanges.artworkCacheRevision == artworkCacheRevision
         else { return }
-        guard let resolvedFirst else {
-            resetSlideshow(clearingCurrent: true)
+        guard let first else {
+            photo = nil
             return
         }
 
-        currentIndex = resolvedFirst.index
-        photo = resolvedFirst.photo
-        Self.lastFirstPhoto = (resolvedFirst.photo, artworkCacheRevision)
+        artistName = first.name
+        photo = first
+        if let fingerprint = await ArtistPhotoFocus.resolveAnalysis(first.image, key: first.cacheKey).fingerprint {
+            acceptedFingerprints[first.cacheKey] = fingerprint
+        }
+        guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
+            let backdrop = await viewModel.artistBackdrop(for: reference),
+            !Task.isCancelled, viewModel.artistBackdropReference == reference
+        else { return }
+        items = Array(backdrop.items.prefix(Self.maxSlideshowPhotos))
+        currentIndex = items.firstIndex(where: { $0.cacheKey == first.cacheKey }) ?? -1
 
         guard !reduceMotion else { return }
         let expanded = await viewModel.artistBackdropSlideshowItems(
@@ -177,10 +164,49 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         )
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
         items = Array(expanded.prefix(Self.maxSlideshowPhotos))
-        currentIndex = items.firstIndex(where: { $0.cacheKey == resolvedFirst.photo.cacheKey }) ?? -1
+        currentIndex = items.firstIndex(where: { $0.cacheKey == first.cacheKey }) ?? -1
         if items.count > 1 || (currentIndex < 0 && !items.isEmpty) {
             schedulePreloadNext(for: reference)
         }
+    }
+
+    @MainActor static func firstPhoto(
+        for reference: NowPlayingViewModel.ArtistBackdropReference,
+        viewModel: NowPlayingViewModel,
+        artworkCacheRevision: UInt64
+    ) async -> NowPlayingArtistPhoto? {
+        if let last = lastFirstPhoto, last.photo.reference == reference,
+            last.artworkCacheRevision == artworkCacheRevision
+        {
+            return last.photo
+        }
+        let backdrop = await viewModel.artistBackdrop(for: reference)
+        if let backdrop {
+            let candidates = backdrop.items.prefix(maxSlideshowPhotos)
+            for item in candidates {
+                guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return nil }
+                guard let image = await viewModel.image(for: item), !Task.isCancelled,
+                    candidates.count == 1 || ArtistPhotoFocus.isUsablePhoto(image)
+                else { continue }
+                let analysis = await ArtistPhotoFocus.resolveAnalysis(
+                    image, key: item.cacheKey, includeFingerprint: false)
+                let photo = NowPlayingArtistPhoto(
+                    reference: reference,
+                    cacheKey: item.cacheKey,
+                    name: backdrop.name,
+                    image: image,
+                    faces: analysis.faces,
+                    hasNextSlide: false
+                )
+                lastFirstPhoto = (photo, artworkCacheRevision)
+                return photo
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        EnsembleLogger.info(
+            "[NowPlayingArtist] No artist photo loaded artist=\"\(backdrop?.name ?? "unresolved")\" candidates=\(backdrop?.items.count ?? 0)"
+        )
+        return nil
     }
 
     private func advanceSlide(for reference: NowPlayingViewModel.ArtistBackdropReference) {
@@ -288,11 +314,32 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     }
 }
 
+struct NowPlayingArtistPhotoWarmer: ViewModifier {
+    let viewModel: NowPlayingViewModel
+    @Environment(DependencyContainer.self) private var dependencies
+
+    func body(content: Content) -> some View {
+        let reference =
+            dependencies.settingsManager.nowPlayingBackdropMode == .artist ? viewModel.artistBackdropReference : nil
+        content.task(id: reference) {
+            guard let reference else { return }
+            _ = await NowPlayingArtistPhotoLoader.firstPhoto(
+                for: reference,
+                viewModel: viewModel,
+                artworkCacheRevision: dependencies.libraryChanges.artworkCacheRevision
+            )
+        }
+    }
+}
+
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private struct Slide {
-        let photo: NowPlayingArtistPhoto
+        var photo: NowPlayingArtistPhoto
         let startedAt: TimeInterval
         let reversePan: Bool
+        let startFaceOffset: Int
+
+        var canAdvance: Bool { photo.hasNextSlide || photo.faces.count > 1 }
     }
 
     let viewModel: NowPlayingViewModel
@@ -324,7 +371,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                         let time = clock.time(at: context.date, isRunning: isRunning)
                         let shouldAdvance =
                             isRunning && !reduceMotion
-                            && activeSlide?.photo.hasNextSlide == true
+                            && activeSlide?.canAdvance == true
                             && time - (activeSlide?.startedAt ?? 0) >= ArtistBackdropFrame.sweepDuration
                             && advanceRequestedKey != activeSlide?.photo.cacheKey
                         ZStack {
@@ -345,9 +392,18 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                             clock.recordFrame(at: time)
                         }
                         .onChange(of: shouldAdvance) { _, shouldAdvance in
-                            guard shouldAdvance, let key = activeSlide?.photo.cacheKey else { return }
-                            advanceRequestedKey = key
-                            slideshow?.advance()
+                            guard shouldAdvance, let current = activeSlide else { return }
+                            if current.photo.hasNextSlide {
+                                advanceRequestedKey = current.photo.cacheKey
+                                slideshow?.advance()
+                            } else {
+                                crossfade(
+                                    from: current,
+                                    to: current.photo,
+                                    startFaceOffset: current.startFaceOffset
+                                        + Int.random(in: 1..<current.photo.faces.count)
+                                )
+                            }
                         }
                     }
                 }
@@ -365,8 +421,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             syncPhoto(isRunning: animates && photo != nil)
         }
         .onChange(of: photo?.hasNextSlide) {
-            guard let photo, let current = activeSlide, current.photo.cacheKey == photo.cacheKey else { return }
-            activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
+            guard let photo, activeSlide?.photo.cacheKey == photo.cacheKey else { return }
+            activeSlide?.photo = photo
         }
     }
 
@@ -382,41 +438,51 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         }
         if let current = activeSlide {
             if current.photo.reference == photo.reference, current.photo.cacheKey == photo.cacheKey {
-                activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
-                return
-            }
-            let sameArtist = current.photo.reference == photo.reference
-            slideGeneration &+= 1
-            let generation = slideGeneration
-            let startTime = clock.currentTime
-            advanceRequestedKey = nil
-            withTransaction(Transaction(animation: nil)) {
-                outgoingSlide = current
-                activeSlide = Slide(
-                    photo: photo,
-                    startedAt: startTime,
-                    reversePan: sameArtist ? !current.reversePan : false
-                )
-                slideOpacity = 0
-            }
-            withAnimation(
-                reduceMotion ? nil : (sameArtist ? .nowPlayingArtistSlide : .nowPlayingArtistPhoto),
-                completionCriteria: .logicallyComplete
-            ) {
-                slideOpacity = 1
-            } completion: {
-                if slideGeneration == generation {
-                    outgoingSlide = nil
-                }
+                activeSlide?.photo = photo
+            } else {
+                crossfade(from: current, to: photo, startFaceOffset: Int.random(in: 0..<max(1, photo.faces.count)))
             }
             return
         }
         slideGeneration &+= 1
         outgoingSlide = nil
-        activeSlide = Slide(photo: photo, startedAt: 0, reversePan: false)
+        activeSlide = Slide(
+            photo: photo,
+            startedAt: 0,
+            reversePan: false,
+            startFaceOffset: Int.random(in: 0..<max(1, photo.faces.count))
+        )
         slideOpacity = 1
         advanceRequestedKey = nil
         clock.reset(isRunning: isRunning)
+    }
+
+    private func crossfade(from current: Slide, to photo: NowPlayingArtistPhoto, startFaceOffset: Int) {
+        let sameArtist = current.photo.reference == photo.reference
+        slideGeneration &+= 1
+        let generation = slideGeneration
+        let startTime = clock.currentTime
+        advanceRequestedKey = nil
+        withTransaction(Transaction(animation: nil)) {
+            outgoingSlide = current
+            activeSlide = Slide(
+                photo: photo,
+                startedAt: startTime,
+                reversePan: sameArtist ? !current.reversePan : false,
+                startFaceOffset: startFaceOffset
+            )
+            slideOpacity = 0
+        }
+        withAnimation(
+            reduceMotion ? nil : (sameArtist ? .nowPlayingArtistSlide : .nowPlayingArtistPhoto),
+            completionCriteria: .logicallyComplete
+        ) {
+            slideOpacity = 1
+        } completion: {
+            if slideGeneration == generation {
+                outgoingSlide = nil
+            }
+        }
     }
 
     private var artistNameColor: Color {
@@ -575,6 +641,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             time: max(0, time - slide.startedAt),
             reduceMotion: reduceMotion,
             reversePan: slide.reversePan,
+            startFaceOffset: slide.startFaceOffset,
             allowsMirroredBottomExtension: allowsMirroredBottomExtension
         )
     }

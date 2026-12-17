@@ -514,6 +514,46 @@ final class EnsembleUITests: XCTestCase {
         _ = verifyCoverageAndSpeed(imageSize: wide, faces: [], allowsMirroredBottomExtension: false)
     }
 
+    func testArtistBackdropFrameStartFaceOffsetVariesWhereMultiFacePanStarts() {
+        let viewport = CGSize(width: 402, height: 874)
+        let wide = CGSize(width: 1920, height: 1080)
+        let faces = [
+            ArtistDetectedFace(center: CGPoint(x: 0.30, y: 0.35), area: 0.06),
+            ArtistDetectedFace(center: CGPoint(x: 0.50, y: 0.32), area: 0.08),
+            ArtistDetectedFace(center: CGPoint(x: 0.72, y: 0.36), area: 0.06),
+        ]
+        func frame(at time: TimeInterval, startFaceOffset: Int) -> ArtistBackdropFrame {
+            ArtistBackdropFrame.compute(
+                imageSize: wide,
+                viewport: viewport,
+                faces: faces,
+                time: time,
+                reduceMotion: false,
+                startFaceOffset: startFaceOffset
+            )
+        }
+        let defaultStart = ArtistBackdropFrame.compute(
+            imageSize: wide, viewport: viewport, faces: faces, time: 0, reduceMotion: false
+        )
+
+        XCTAssertEqual(frame(at: 0, startFaceOffset: 0), defaultStart)
+        XCTAssertEqual(frame(at: 0, startFaceOffset: faces.count), defaultStart)
+        let startXs = Set((0..<faces.count).map { frame(at: 0, startFaceOffset: $0).offset.width })
+        XCTAssertEqual(startXs.count, faces.count)
+
+        let steps = 48
+        let dt = ArtistBackdropFrame.sweepDuration / Double(steps)
+        let maxSpeed = ArtistBackdropFrame.maxPanSpeed(for: viewport)
+        for offset in 0..<faces.count {
+            for step in 1...steps {
+                let previous = frame(at: Double(step - 1) * dt, startFaceOffset: offset).offset
+                let current = frame(at: Double(step) * dt, startFaceOffset: offset).offset
+                let speed = hypot(current.width - previous.width, current.height - previous.height) / dt
+                XCTAssertLessThanOrEqual(speed, maxSpeed + 0.5)
+            }
+        }
+    }
+
     @MainActor
     func testArtistPhotoFocusDetectsDuplicateFingerprints() {
         let first = Data(repeating: 120, count: 64)

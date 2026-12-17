@@ -26,6 +26,7 @@ struct RootMiniPlayerOverlay: View {
                     presentNowPlaying()
                 }
             }
+            .modifier(NowPlayingArtistPhotoWarmer(viewModel: nowPlayingVM))
             .frame(width: miniPlayerWidth)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) {

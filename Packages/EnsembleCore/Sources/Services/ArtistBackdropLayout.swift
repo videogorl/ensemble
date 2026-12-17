@@ -63,6 +63,7 @@ public struct ArtistBackdropFrame: Equatable {
         time: TimeInterval,
         reduceMotion: Bool,
         reversePan: Bool = false,
+        startFaceOffset: Int = 0,
         allowsMirroredBottomExtension: Bool = false
     ) -> Self {
         let fill = max(viewport.width / max(1, imageSize.width), viewport.height / max(1, imageSize.height))
@@ -142,7 +143,8 @@ public struct ArtistBackdropFrame: Equatable {
                 targets: targets,
                 faces: ordered,
                 importances: importances,
-                maxTravel: maxTravel
+                maxTravel: maxTravel,
+                startFaceOffset: startFaceOffset
             )
             if reversePan { waypoints.reverse() }
 
@@ -243,9 +245,23 @@ public struct ArtistBackdropFrame: Equatable {
         targets: [CGSize],
         faces: [ArtistDetectedFace],
         importances: [CGFloat],
-        maxTravel: CGFloat
+        maxTravel: CGFloat,
+        startFaceOffset: Int
     ) -> [CGSize] {
         guard targets.count > 1 else { return targets }
+
+        func window(from anchor: Int, step: Int) -> [CGSize] {
+            var path = [targets[anchor]]
+            var length: CGFloat = 0
+            var index = anchor + step
+            while targets.indices.contains(index) {
+                length += distance(path[path.count - 1], targets[index])
+                if length > maxTravel { break }
+                path.append(targets[index])
+                index += step
+            }
+            return path
+        }
 
         var bestStart = 0
         var bestEnd = 0
@@ -281,11 +297,18 @@ public struct ArtistBackdropFrame: Equatable {
             }
         }
 
-        if bestEnd > bestStart {
+        let shift = (startFaceOffset % targets.count + targets.count) % targets.count
+        let anchorIndex = (bestStart + shift) % targets.count
+        if shift == 0, bestEnd > bestStart {
             return Array(targets[bestStart...bestEnd])
         }
+        if shift != 0 {
+            let forward = window(from: anchorIndex, step: 1)
+            if forward.count > 1 { return forward }
+            let backward = window(from: anchorIndex, step: -1)
+            if backward.count > 1 { return backward }
+        }
 
-        let anchorIndex = bestStart
         let leftCandidate = anchorIndex > 0 ? anchorIndex - 1 : nil
         let rightCandidate = anchorIndex + 1 < targets.count ? anchorIndex + 1 : nil
         let neighborIndex: Int?
