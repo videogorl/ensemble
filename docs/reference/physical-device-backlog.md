@@ -20,6 +20,17 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Shared UI pieces and the Lock Screen backdrop, `refactor/ui-consistency-audit` at `2e54be72f` or later
+
+- Play a song by an artist with at least two photos and lock the phone. The Lock Screen should loop the moving
+  artist photos and large artist name for 48 seconds with no cover in the middle and no jump where it restarts.
+  Deferred by Felicity on 2026-12-17.
+- On the iPhone SE, open an album, an artist and Home and scroll each to the end. The header should sit below the
+  bar and the last item should end about 24 pt above the mini player. Device MCP could not drive the SE simulator.
+- Open a merged playlist whose servers have different covers. The cover should come from the preferred library.
+- Rotate to landscape on Albums and Songs and back. StageFlow should open and the page should return unchanged.
+- Open Hidden with items in it. The cards should match the ones in Albums and Artists.
+
 ### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
 
 - Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
