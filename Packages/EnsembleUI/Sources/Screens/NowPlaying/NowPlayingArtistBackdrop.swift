@@ -131,43 +131,30 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     private func loadArtist(for reference: NowPlayingViewModel.ArtistBackdropReference) async {
         guard !Task.isCancelled else { return }
         let artworkCacheRevision = dependencies.libraryChanges.artworkCacheRevision
-        guard let backdrop = await viewModel.artistBackdrop(for: reference),
-            !Task.isCancelled,
-            viewModel.artistBackdropReference == reference
-        else {
-            if !Task.isCancelled, viewModel.artistBackdropReference == reference {
-                resetSlideshow(clearingCurrent: true)
-            }
-            return
-        }
-
-        artistName = backdrop.name
-        items = Array(backdrop.items.prefix(Self.maxSlideshowPhotos))
-        var resolvedFirst: (index: Int, photo: NowPlayingArtistPhoto)?
-        for (index, item) in items.enumerated() {
-            guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
-            if let loaded = await loadUsableSlide(
-                item: item,
-                reference: reference,
-                name: backdrop.name,
-                requireMinimumSize: items.count > 1
-            ) {
-                resolvedFirst = (index, loaded)
-                break
-            }
-            rejectedKeys.insert(item.cacheKey)
-        }
+        let first = await Self.firstPhoto(
+            for: reference,
+            viewModel: viewModel,
+            artworkCacheRevision: artworkCacheRevision
+        )
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
             dependencies.libraryChanges.artworkCacheRevision == artworkCacheRevision
         else { return }
-        guard let resolvedFirst else {
-            resetSlideshow(clearingCurrent: true)
+        guard let first else {
+            photo = nil
             return
         }
 
-        currentIndex = resolvedFirst.index
-        photo = resolvedFirst.photo
-        Self.lastFirstPhoto = (resolvedFirst.photo, artworkCacheRevision)
+        artistName = first.name
+        photo = first
+        if let fingerprint = await ArtistPhotoFocus.resolveAnalysis(first.image, key: first.cacheKey).fingerprint {
+            acceptedFingerprints[first.cacheKey] = fingerprint
+        }
+        guard !Task.isCancelled, viewModel.artistBackdropReference == reference,
+            let backdrop = await viewModel.artistBackdrop(for: reference),
+            !Task.isCancelled, viewModel.artistBackdropReference == reference
+        else { return }
+        items = Array(backdrop.items.prefix(Self.maxSlideshowPhotos))
+        currentIndex = items.firstIndex(where: { $0.cacheKey == first.cacheKey }) ?? -1
 
         guard !reduceMotion else { return }
         let expanded = await viewModel.artistBackdropSlideshowItems(
@@ -177,10 +164,49 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
         )
         guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return }
         items = Array(expanded.prefix(Self.maxSlideshowPhotos))
-        currentIndex = items.firstIndex(where: { $0.cacheKey == resolvedFirst.photo.cacheKey }) ?? -1
+        currentIndex = items.firstIndex(where: { $0.cacheKey == first.cacheKey }) ?? -1
         if items.count > 1 || (currentIndex < 0 && !items.isEmpty) {
             schedulePreloadNext(for: reference)
         }
+    }
+
+    @MainActor static func firstPhoto(
+        for reference: NowPlayingViewModel.ArtistBackdropReference,
+        viewModel: NowPlayingViewModel,
+        artworkCacheRevision: UInt64
+    ) async -> NowPlayingArtistPhoto? {
+        if let last = lastFirstPhoto, last.photo.reference == reference,
+            last.artworkCacheRevision == artworkCacheRevision
+        {
+            return last.photo
+        }
+        let backdrop = await viewModel.artistBackdrop(for: reference)
+        if let backdrop {
+            let candidates = backdrop.items.prefix(maxSlideshowPhotos)
+            for item in candidates {
+                guard !Task.isCancelled, viewModel.artistBackdropReference == reference else { return nil }
+                guard let image = await viewModel.image(for: item), !Task.isCancelled,
+                    candidates.count == 1 || ArtistPhotoFocus.isUsablePhoto(image)
+                else { continue }
+                let analysis = await ArtistPhotoFocus.resolveAnalysis(
+                    image, key: item.cacheKey, includeFingerprint: false)
+                let photo = NowPlayingArtistPhoto(
+                    reference: reference,
+                    cacheKey: item.cacheKey,
+                    name: backdrop.name,
+                    image: image,
+                    faces: analysis.faces,
+                    hasNextSlide: false
+                )
+                lastFirstPhoto = (photo, artworkCacheRevision)
+                return photo
+            }
+        }
+        guard !Task.isCancelled else { return nil }
+        EnsembleLogger.info(
+            "[NowPlayingArtist] No artist photo loaded artist=\"\(backdrop?.name ?? "unresolved")\" candidates=\(backdrop?.items.count ?? 0)"
+        )
+        return nil
     }
 
     private func advanceSlide(for reference: NowPlayingViewModel.ArtistBackdropReference) {
