@@ -1,0 +1,16 @@
+{
+  "name": "Ensemble",
+  "assets": {
+    "include": [
+      "design/images",
+      "design/icons",
+      "Ensemble/Resources/Assets.xcassets",
+      "AppIcon.icon/Assets",
+      "EnsembleTV/Resources/Assets.xcassets",
+      "EnsembleWatch/Resources/Assets.xcassets"
+    ]
+  },
+  "git": {
+    "flow": "relaxed"
+  }
+}

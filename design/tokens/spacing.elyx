@@ -1,0 +1,28 @@
+// Spacing scale from Packages/EnsembleUI/DesignTokens/EnsembleDesign.swift (EnsembleDesign.Spacing).
+export spacing = tokens {
+  none: 0,
+  xxs: 2,
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32,
+  row-horizontal: lg,
+  row-vertical: sm,
+  row-item-gap: md,
+  detail-gutter: 40,
+  card-text-gap: xxs,
+  card-grid-gap: lg,
+  card-row-gap: xl,
+  chip-horizontal: md,
+  chip-vertical: 6,
+  sheet-row-vertical: 10,
+  sheet-outer-horizontal: xxxl,
+  sheet-outer-vertical: 28,
+  sheet-section-padding: 18,
+  popover-action-horizontal: 14,
+  popover-action-vertical: 9,
+  compact-control-vertical: 10
+}

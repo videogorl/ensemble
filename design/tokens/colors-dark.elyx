@@ -1,0 +1,33 @@
+@context(appearance="dark")
+file {}
+
+export darkColors = tokens {
+  system-red: rgb(100%, 27.0588%, 22.7451%),
+  system-orange: rgb(100%, 62.3529%, 3.9216%),
+  system-yellow: rgb(100%, 83.9216%, 3.9216%),
+  system-green: rgb(18.8235%, 81.9608%, 34.5098%),
+  system-pink: rgb(100%, 21.5686%, 37.2549%),
+  system-purple: rgb(74.902%, 35.2941%, 94.902%),
+  system-gray: rgb(55.6863%, 55.6863%, 57.6471%),
+  accent: rgb(10.1961%, 55.6863%, 91.7647%),
+  primary-text: .white,
+  secondary-text: rgb(92.1569%, 92.1569%, 96.0784%, 60%),
+  muted-primary-text: opacity(primary-text, 70%),
+  placeholder-text: secondary-text,
+  accent-selection: opacity(accent, 12%),
+  accent-badge: opacity(accent, 15%),
+  neutral-badge: rgb(92.1569%, 92.1569%, 96.0784%, 9%),
+  secondary-control-fill: opacity(system-gray, 20%),
+  subtle-fill: rgb(92.1569%, 92.1569%, 96.0784%, 10.8%),
+  destructive: system-red,
+  warning: system-orange,
+  pending: system-yellow,
+  success: system-green,
+  neutral-status: system-gray,
+  favorite: system-pink,
+  generated: system-purple,
+  add-to-playlist: system-orange,
+  divider: subtle-fill,
+  placeholder-artwork: opacity(primary-text, 10%),
+  placeholder-artwork-icon: opacity(system-gray, 50%)
+}

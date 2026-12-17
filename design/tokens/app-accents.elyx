@@ -1,0 +1,11 @@
+// The seven accent colors a user can pick, from Packages/EnsembleDomain/Sources/AppAccentColor.swift.
+// They are fixed values, not system colors, so they don't change with appearance.
+export appAccent = tokens {
+  purple: rgb(66.6667%, 26.2745%, 72.1569%),
+  blue: rgb(1.5686%, 47.0588%, 88.6274%),
+  pink: rgb(93.3333%, 18.4314%, 36.4706%),
+  red: rgb(86.2745%, 24.3137%, 23.9216%),
+  orange: rgb(92.549%, 41.1765%, 13.3333%),
+  yellow: rgb(91.7647%, 73.3333%, 0.7843%),
+  green: rgb(12.549%, 70.9804%, 29.4118%)
+}
