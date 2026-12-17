@@ -332,6 +332,31 @@ struct NowPlayingArtistPhotoWarmer: ViewModifier {
     }
 }
 
+enum NowPlayingArtistBackdropAdvance: Equatable {
+    case nextSlide(cacheKey: String)
+    case replayFace(startFaceOffset: Int)
+
+    static func action(
+        hasNextSlide: Bool,
+        cacheKey: String,
+        faceCount: Int,
+        currentFaceOffset: Int,
+        startedAt: TimeInterval,
+        time: TimeInterval,
+        advanceRequestedKey: String?,
+        randomStep: (Range<Int>) -> Int = { Int.random(in: $0) }
+    ) -> Self? {
+        guard time - startedAt >= ArtistBackdropFrame.sweepDuration,
+            advanceRequestedKey != cacheKey
+        else { return nil }
+        if hasNextSlide {
+            return .nextSlide(cacheKey: cacheKey)
+        }
+        guard faceCount > 1 else { return nil }
+        return .replayFace(startFaceOffset: currentFaceOffset + randomStep(1..<faceCount))
+    }
+}
+
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private struct Slide {
         var photo: NowPlayingArtistPhoto
@@ -393,16 +418,22 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                         }
                         .onChange(of: shouldAdvance) { _, shouldAdvance in
                             guard shouldAdvance, let current = activeSlide else { return }
-                            if current.photo.hasNextSlide {
-                                advanceRequestedKey = current.photo.cacheKey
+                            switch NowPlayingArtistBackdropAdvance.action(
+                                hasNextSlide: current.photo.hasNextSlide,
+                                cacheKey: current.photo.cacheKey,
+                                faceCount: current.photo.faces.count,
+                                currentFaceOffset: current.startFaceOffset,
+                                startedAt: current.startedAt,
+                                time: time,
+                                advanceRequestedKey: advanceRequestedKey
+                            ) {
+                            case let .nextSlide(cacheKey):
+                                advanceRequestedKey = cacheKey
                                 slideshow?.advance()
-                            } else {
-                                crossfade(
-                                    from: current,
-                                    to: current.photo,
-                                    startFaceOffset: current.startFaceOffset
-                                        + Int.random(in: 1..<current.photo.faces.count)
-                                )
+                            case let .replayFace(startFaceOffset):
+                                crossfade(from: current, to: current.photo, startFaceOffset: startFaceOffset)
+                            case nil:
+                                break
                             }
                         }
                     }
@@ -462,8 +493,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         slideGeneration &+= 1
         let generation = slideGeneration
         let startTime = clock.currentTime
-        advanceRequestedKey = nil
         withTransaction(Transaction(animation: nil)) {
+            advanceRequestedKey = nil
             outgoingSlide = current
             activeSlide = Slide(
                 photo: photo,

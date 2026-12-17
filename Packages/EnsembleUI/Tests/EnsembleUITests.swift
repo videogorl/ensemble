@@ -554,6 +554,90 @@ final class EnsembleUITests: XCTestCase {
         }
     }
 
+    func testArtistBackdropAdvanceGuardsSingleFaceAndFreshSlides() {
+        let sweep = ArtistBackdropFrame.sweepDuration
+        XCTAssertNil(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: false,
+                cacheKey: "photo-2",
+                faceCount: 1,
+                currentFaceOffset: 0,
+                startedAt: sweep,
+                time: sweep,
+                advanceRequestedKey: nil
+            )
+        )
+        XCTAssertNil(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: false,
+                cacheKey: "photo-2",
+                faceCount: 1,
+                currentFaceOffset: 0,
+                startedAt: 0,
+                time: sweep,
+                advanceRequestedKey: nil
+            )
+        )
+        XCTAssertNil(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: false,
+                cacheKey: "photo-0",
+                faceCount: 0,
+                currentFaceOffset: 0,
+                startedAt: 0,
+                time: sweep,
+                advanceRequestedKey: nil
+            )
+        )
+        XCTAssertNil(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: true,
+                cacheKey: "photo-1",
+                faceCount: 1,
+                currentFaceOffset: 0,
+                startedAt: 0,
+                time: sweep,
+                advanceRequestedKey: "photo-1"
+            )
+        )
+        XCTAssertNil(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: false,
+                cacheKey: "group-2",
+                faceCount: 3,
+                currentFaceOffset: 0,
+                startedAt: sweep,
+                time: sweep + 0.02,
+                advanceRequestedKey: nil
+            )
+        )
+        XCTAssertEqual(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: true,
+                cacheKey: "photo-1",
+                faceCount: 1,
+                currentFaceOffset: 0,
+                startedAt: 0,
+                time: sweep,
+                advanceRequestedKey: nil
+            ),
+            .nextSlide(cacheKey: "photo-1")
+        )
+        XCTAssertEqual(
+            NowPlayingArtistBackdropAdvance.action(
+                hasNextSlide: false,
+                cacheKey: "group-1",
+                faceCount: 3,
+                currentFaceOffset: 1,
+                startedAt: 0,
+                time: sweep,
+                advanceRequestedKey: nil,
+                randomStep: { $0.upperBound - 1 }
+            ),
+            .replayFace(startFaceOffset: 3)
+        )
+    }
+
     @MainActor
     func testArtistPhotoFocusDetectsDuplicateFingerprints() {
         let first = Data(repeating: 120, count: 64)
