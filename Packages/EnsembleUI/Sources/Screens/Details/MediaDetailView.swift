@@ -1498,6 +1498,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         return VStack(alignment: alignment, spacing: EnsembleScaffold.DetailSurface.metadataSpacing) {
             Text(headerData.title)
                 .font(EnsembleDesign.Typography.sectionTitle)
+                .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(textAlignment)
                 .if(headerData.titleIdentifier != nil) { $0.accessibilityIdentifier(headerData.titleIdentifier ?? "") }
 

@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
+
+- Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
+  - iPad: tapping "Taron Egerton & Sebastian Rich" in Now Playing opens "Various Artists", the album artist.
+  - Mac: after deleting a playlist that is open in the third pane, its title and songs stay there.
+  - iPhone: the Now Playing scrubber reports "nan" as its VoiceOver value while paused before any play.
+- Impact: a link to the wrong artist, a page for something that no longer exists, and a meaningless spoken position.
+- Next step: check `Track.artistRatingKey` against the track artist, clear the Playlists selection when its row goes,
+  and guard the scrubber's value when the duration is zero.
+
 ## Confirmed: four Now Playing sizing tests fail on the Mac (2026-12-16)
 
 - Evidence: `swift test --package-path Packages/EnsembleUI --filter testNowPlaying` fails the same 11 assertions on

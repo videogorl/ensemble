@@ -106,17 +106,27 @@ private struct CollapsingToolbarChromeModifier: ViewModifier {
         .navigationTitle("")
             #endif
             .toolbar {
+                #if os(macOS)
+                if isVisible {
+                    ToolbarItem(placement: .principal) { toolbarTitle }
+                }
+                #else
                 ToolbarItem(placement: .principal) {
-                    Text(title)
-                        .font(EnsembleDesign.Typography.toolbarTitle)
-                        .lineLimit(1)
+                    toolbarTitle
                         .opacity(isVisible ? 1 : 0)
                         .accessibilityHidden(!isVisible)
                 }
+                #endif
             }
             #if os(iOS)
         .modifier(ToolbarBackgroundModifier(isTransparent: !isVisible))
             #endif
+    }
+
+    private var toolbarTitle: some View {
+        Text(title)
+            .font(EnsembleDesign.Typography.toolbarTitle)
+            .lineLimit(1)
     }
 }
 
