@@ -14,17 +14,6 @@ An entry does not authorize the work; Felicity picks what gets done.
 - Impact: a playlist that exists on more than one server can't be deleted from the Mac app.
 - Next step: give the source list in the delete sheet a size it can't collapse below (or a fitted height), then
   delete a disposable "ZZ Test…" playlist that exists on two servers.
-## Confirmed: a loaded playlist page ends with an empty ~52 pt footer row (2026-12-16)
-
-- Evidence: on the iPhone 17 Pro simulator (iOS 27.0, `33c63b44b`), "just a little bit sad" ends 76 pt above the mini
-  player while Favorites, Search songs and Genres end 24 pt above it. The accessibility tree shows an empty
-  StaticText after the last song: `MediaDetailView` always passes `tableFooterContent`, and when `emptyStateFooter`
-  draws nothing and there is no extra footer, `MediaTrackList`'s self-sizing hosted footer cell still takes ~52 pt.
-  The same row was there before the root reserve change (gap 132 pt then).
-- Impact: playlist and other detail pages without footer content stop about 50 pt higher than every other screen.
-- Next step: give an empty hosted footer zero height in `MediaTrackList` (or pass no footer when it would be empty,
-  checking that a footer appearing later does not change the section count without a reload).
-
 ## Confirmed: Shared Playlist cards in Shared with You arrive 2–3 s after launch and shift the row (2026-12-16)
 
 - Evidence: on Felicity's iPhone 16 Pro (build `202612160922.3985`, `c3d98579d`) the saved song cards showed first

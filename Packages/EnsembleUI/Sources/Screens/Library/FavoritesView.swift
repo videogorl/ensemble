@@ -41,11 +41,12 @@ public struct FavoritesView: View {
         Group {
             if shouldShowTrackList {
                 trackListView
+                    .collapsingTrackListTitle("Favorites")
             } else {
                 emptyView
+                    .navigationTitle("Favorites")
             }
         }
-        .navigationTitle("Favorites")
         .searchable(text: $viewModel.filterOptions.searchText, prompt: "Filter favorites")
         .toolbar {
             EnsembleBrowseToolbar(isVisible: !viewModel.tracks.isEmpty) {
@@ -169,6 +170,7 @@ public struct FavoritesView: View {
         TrackListHost(
             tracks: viewModel.filteredTracks,
             configuration: NativeTrackListConfiguration(
+                usesDynamicTableHeaderHeight: true,
                 supplementalMetadataWidth: trackListSupplementalMetadataWidth,
                 currentTrackId: currentTrackId,
                 availabilityGeneration: availabilityGeneration,
@@ -208,17 +210,15 @@ public struct FavoritesView: View {
 
     /// Adaptive Favorites header with shared detail artwork and action layout.
     private var favoritesHeaderSurface: some View {
-        MediaDetailSurface<EmptyView>.VirtualCollectionHeader(
+        MediaDetailSurface<EmptyView>.PlaybackHeader(
             title: "Favorites",
             subtitle: "\(viewModel.filteredTracks.count) tracks \u{2022} \(viewModel.totalDuration)",
             tertiary: "All libraries",
-            bottomPadding: EnsembleScaffold.Favorites.headerBottomPadding,
             isDisabled: viewModel.filteredTracks.isEmpty,
             artwork: {
                 MediaDetailSurface<EmptyView>.SymbolArtwork(
                     systemImage: EnsembleDesign.Icon.favoriteFilled,
-                    foregroundColor: EnsembleDesign.Color.favorite,
-                    backgroundColor: EnsembleDesign.Color.favorite.opacity(0.16)
+                    foregroundColor: EnsembleDesign.Color.favorite
                 )
             },
             play: {

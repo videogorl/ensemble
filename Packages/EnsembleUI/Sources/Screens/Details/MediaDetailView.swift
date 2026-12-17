@@ -1499,11 +1499,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             Text(headerData.title)
                 .font(EnsembleDesign.Typography.sectionTitle)
                 .multilineTextAlignment(textAlignment)
-                #if os(iOS)
-            .modifier(TrackListTitleMeasurement())
-                #else
-                .background(TitleOffsetTracker(coordinateSpace: DetailScreen<EmptyView, EmptyView>.scrollSpace))
-                #endif
                 .if(headerData.titleIdentifier != nil) { $0.accessibilityIdentifier(headerData.titleIdentifier ?? "") }
 
             subtitleView(alignment: textAlignment)
@@ -1526,6 +1521,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             horizontalPadding: TrackListLayoutMetrics.rowHorizontalPadding,
             bottomPadding: EnsembleDesign.Spacing.lg,
             isDisabled: playableTracks.isEmpty,
+            stacksAtAccessibilitySizes: true,
             play: { playDetail(shuffle: false) },
             shuffle: { playDetail(shuffle: true) }
         ) {
@@ -1601,12 +1597,18 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         MediaDetailSurface<EmptyView>.IconActionLabel(systemImage: EnsembleDesign.Icon.radio)
     }
 
-    /// Footer content shown when the track list is loading or empty.
-    /// Displayed as the UITableView's tableFooterView so the header stays
-    /// in the same position regardless of track count.
+    private var tableFooterContent: AnyView? {
+        guard viewModel.filteredTracks.isEmpty else { return additionalFooterContent }
+        return AnyView(
+            VStack(spacing: EnsembleDesign.Spacing.none) {
+                emptyStateFooter
+                if let additionalFooterContent { additionalFooterContent }
+            })
+    }
+
     @ViewBuilder
     private var emptyStateFooter: some View {
-        if (viewModel.isLoading || !viewModel.hasLoadedTracks) && viewModel.filteredTracks.isEmpty {
+        if viewModel.isLoading || !viewModel.hasLoadedTracks {
             EnsembleStateScaffold(
                 kind: .loading,
                 title: "Loading songs…",
@@ -1621,7 +1623,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 presentation: .compactFooter
             )
             .accessibilityIdentifier("playlist.detail.empty")
-        } else if viewModel.filteredTracks.isEmpty {
+        } else {
             EnsembleStateScaffold(
                 kind: .empty,
                 title: viewModel.tracks.isEmpty ? "No Songs" : "No Matching Songs",
@@ -1791,10 +1793,7 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             ),
             tableHeaderContent: AnyView(tableHeaderForTrackList),
             tableHeaderRevision: tableHeaderRevision,
-            tableFooterContent: AnyView(VStack(spacing: EnsembleDesign.Spacing.none) {
-                emptyStateFooter
-                if let additionalFooterContent { additionalFooterContent }
-            }),
+            tableFooterContent: tableFooterContent,
             tableFooterRevision: tableFooterRevision,
             onRemoveFromPlaylist: playlistTrackRemovalHandler,
             onRowTap: cloudViewModel.map { cloud in
@@ -1869,7 +1868,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
             artworkWidth: ArtworkSize.medium.cgSize.width,
             topPadding: tableHeaderTopPadding,
             bottomPadding: tableHeaderBottomPadding,
-            topContent: { EmptyView() },
             artwork: {
                 headerArtwork
                     .elevation(.resting)
@@ -1884,9 +1882,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
                 wideActionButtons(availableWidth: availableWidth)
             }
         )
-        #if os(iOS)
-        .coordinateSpace(name: TrackListTitleMeasurement.headerSpace)
-        #endif
     }
 
     private func updateTrackListSupplementalMetadataWidth(_ newWidth: CGFloat) {
@@ -1895,25 +1890,6 @@ public struct MediaDetailView<ViewModel: MediaDetailViewModelProtocol>: View {
         }
     }
 }
-
-#if os(iOS)
-private struct TrackListTitleMeasurement: ViewModifier {
-    static let headerSpace = "trackListHeader"
-    @Environment(\.collapsingToolbarScrollState) private var state
-
-    func body(content: Content) -> some View {
-        if let state {
-            content.onGeometryChange(for: CGFloat.self) {
-                $0.frame(in: .named(Self.headerSpace)).maxY
-            } action: { bottom in
-                state.titleBottom = bottom
-            }
-        } else {
-            content
-        }
-    }
-}
-#endif
 
 private struct MediaHeaderDescription: View {
     let text: String

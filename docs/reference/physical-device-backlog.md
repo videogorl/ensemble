@@ -20,6 +20,14 @@ These items were deferred on 2026-11-02 and written for the iPhone 16 Pro. On
 2026-11-09 Felicity moved them to the iPhone SE. They are not passed and not
 verified until they run there.
 
+### Media detail headers, `refactor/shared-detail-header` at `15a7a1dba` or later
+
+- Open an existing downloaded album or playlist from Downloads > Items and a library with downloaded tracks.
+  Check the header title during scrolling and the available playback, status, progress, and error details.
+  The signed-in simulator had no offline items and could only show an empty library detail.
+- Open an Apple Music Replay playlist and scroll past its artwork. Check that the title moves from the
+  header to the toolbar. This needs signed-in Apple Music with an available Replay collection.
+
 ### Now Playing layout and controls, `feature/now-playing-motion` at `afe2ddd3` or later
 
 - iPhone: Open a track with album metadata and synced lyrics in both appearances. Check the album, title and

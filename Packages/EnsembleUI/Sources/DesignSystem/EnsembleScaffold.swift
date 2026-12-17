@@ -125,32 +125,6 @@ public enum EnsembleScaffold {
         public static let fillColor = EnsembleDesign.Material.Role.selection.fallbackBackgroundColor
     }
 
-    public enum VirtualDetailHeader {
-        public static let heroIconSize: CGFloat = 80
-        public static let heroArtworkDimension: CGFloat = 140
-        public static let symbolBackgroundOpacity = 0.16
-    }
-
-    public enum Favorites {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let headerBottomPadding = EnsembleDesign.Spacing.xl
-        public static let metadataSpacing = EnsembleDesign.Spacing.xs
-    }
-
-    public enum MoodDetail {
-        public static let heroIconSize = EnsembleScaffold.VirtualDetailHeader.heroIconSize
-        public static let heroArtworkDimension = EnsembleScaffold.VirtualDetailHeader.heroArtworkDimension
-        public static let backgroundHeight: CGFloat = 400
-        public static let backgroundStrongOpacity = 0.6
-        public static let backgroundSoftOpacity = 0.3
-        public static let symbolBackgroundOpacity = EnsembleScaffold.VirtualDetailHeader.symbolBackgroundOpacity
-    }
-
-    public enum Genres {
-        public static let detailHeaderSpacing = EnsembleDesign.Spacing.xs
-    }
-
     public enum Discovery {
         public static let sectionSpacing = EnsembleDesign.Spacing.xxl
         public static let exploreSectionSpacing = EnsembleDesign.Spacing.xxxl
@@ -303,6 +277,9 @@ public enum EnsembleScaffold {
     }
 
     public enum DetailSurface {
+        public static let symbolIconSize: CGFloat = 80
+        public static let symbolArtworkDimension: CGFloat = 140
+        public static let symbolBackgroundOpacity = 0.16
         public static let wideHeaderThreshold = EnsembleDesign.Breakpoint.detailWideHeader
         public static let compactHeaderSpacing = EnsembleDesign.Spacing.lg
         public static let wideHeaderSpacing = EnsembleDesign.Spacing.xxl
@@ -332,15 +309,9 @@ public enum EnsembleScaffold {
     }
 
     public enum DownloadDetail {
-        public static let headerSpacing = EnsembleDesign.Spacing.lg
-        public static let metadataSpacing = EnsembleDesign.Spacing.sm
         public static let progressSpacing = EnsembleDesign.Spacing.xs
         public static let bannerSpacing = EnsembleDesign.Spacing.sm
-        public static let headerIconDimension: CGFloat = 120
-        public static let headerIconSize = EnsembleDesign.Typography.emptyStateIcon
-        public static let backgroundHeight: CGFloat = 400
         public static let progressMaxWidth: CGFloat = 280
-        public static let backgroundAccentOpacity = 0.3
     }
 
     public enum NowPlaying {
