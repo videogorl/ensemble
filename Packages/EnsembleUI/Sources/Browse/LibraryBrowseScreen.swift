@@ -184,9 +184,8 @@ private struct StageFlowChrome: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         content
-            .navigationBarHidden(hidesChrome)
-            .if(hidesChrome) { $0.toolbar(.hidden, for: .navigationBar) }
-            .statusBar(hidden: hidesChrome)
+            .toolbar(hidesChrome ? .hidden : .automatic, for: .navigationBar)
+            .statusBarHidden(hidesChrome)
         #else
         content
         #endif
