@@ -5,6 +5,16 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
+## Confirmed: the Mac app crashes when Now Playing closes in full screen (2026-12-16)
+
+- Evidence: open Now Playing from the mini player, choose View > Enter Full Screen, then Close Now Playing. The app
+  freezes, grows to several GB and dies with SIGSEGV within about 12 seconds. It happened 1 of 1 on develop at
+  0d62a8b20 and 2 of 2 on both c7f81e225 and 0c3f42156. Entering full screen and leaving Now Playing open is fine.
+  The main thread is in SwiftUI's `OutlineListCoordinator.applyContext`, reading `ScrollEnvironmentStorage`.
+- Impact: anyone who uses Now Playing in full screen on the Mac loses the app when they close it.
+- Next step: the sidebar list seems to update without end when it comes back. Try it with the sidebar hidden, then
+  look at how `isViewportNowPlayingActive` hides the split view and the window toolbar in `RootSceneLayerHost`.
+
 ## Suspected: three small playback and playlist slips seen during UI checks (2026-12-16)
 
 - Evidence, all on `refactor/ui-consistency-audit` at c7f81e225 or ff39414e4, not compared with develop:
