@@ -334,9 +334,12 @@ struct NowPlayingArtistPhotoWarmer: ViewModifier {
 
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private struct Slide {
-        let photo: NowPlayingArtistPhoto
+        var photo: NowPlayingArtistPhoto
         let startedAt: TimeInterval
         let reversePan: Bool
+        let startFaceOffset: Int
+
+        var canAdvance: Bool { photo.hasNextSlide || photo.faces.count > 1 }
     }
 
     let viewModel: NowPlayingViewModel
@@ -368,7 +371,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                         let time = clock.time(at: context.date, isRunning: isRunning)
                         let shouldAdvance =
                             isRunning && !reduceMotion
-                            && activeSlide?.photo.hasNextSlide == true
+                            && activeSlide?.canAdvance == true
                             && time - (activeSlide?.startedAt ?? 0) >= ArtistBackdropFrame.sweepDuration
                             && advanceRequestedKey != activeSlide?.photo.cacheKey
                         ZStack {
@@ -389,9 +392,18 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
                             clock.recordFrame(at: time)
                         }
                         .onChange(of: shouldAdvance) { _, shouldAdvance in
-                            guard shouldAdvance, let key = activeSlide?.photo.cacheKey else { return }
-                            advanceRequestedKey = key
-                            slideshow?.advance()
+                            guard shouldAdvance, let current = activeSlide else { return }
+                            if current.photo.hasNextSlide {
+                                advanceRequestedKey = current.photo.cacheKey
+                                slideshow?.advance()
+                            } else {
+                                crossfade(
+                                    from: current,
+                                    to: current.photo,
+                                    startFaceOffset: current.startFaceOffset
+                                        + Int.random(in: 1..<current.photo.faces.count)
+                                )
+                            }
                         }
                     }
                 }
@@ -409,8 +421,8 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             syncPhoto(isRunning: animates && photo != nil)
         }
         .onChange(of: photo?.hasNextSlide) {
-            guard let photo, let current = activeSlide, current.photo.cacheKey == photo.cacheKey else { return }
-            activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
+            guard let photo, activeSlide?.photo.cacheKey == photo.cacheKey else { return }
+            activeSlide?.photo = photo
         }
     }
 
@@ -426,41 +438,51 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
         }
         if let current = activeSlide {
             if current.photo.reference == photo.reference, current.photo.cacheKey == photo.cacheKey {
-                activeSlide = Slide(photo: photo, startedAt: current.startedAt, reversePan: current.reversePan)
-                return
-            }
-            let sameArtist = current.photo.reference == photo.reference
-            slideGeneration &+= 1
-            let generation = slideGeneration
-            let startTime = clock.currentTime
-            advanceRequestedKey = nil
-            withTransaction(Transaction(animation: nil)) {
-                outgoingSlide = current
-                activeSlide = Slide(
-                    photo: photo,
-                    startedAt: startTime,
-                    reversePan: sameArtist ? !current.reversePan : false
-                )
-                slideOpacity = 0
-            }
-            withAnimation(
-                reduceMotion ? nil : (sameArtist ? .nowPlayingArtistSlide : .nowPlayingArtistPhoto),
-                completionCriteria: .logicallyComplete
-            ) {
-                slideOpacity = 1
-            } completion: {
-                if slideGeneration == generation {
-                    outgoingSlide = nil
-                }
+                activeSlide?.photo = photo
+            } else {
+                crossfade(from: current, to: photo, startFaceOffset: Int.random(in: 0..<max(1, photo.faces.count)))
             }
             return
         }
         slideGeneration &+= 1
         outgoingSlide = nil
-        activeSlide = Slide(photo: photo, startedAt: 0, reversePan: false)
+        activeSlide = Slide(
+            photo: photo,
+            startedAt: 0,
+            reversePan: false,
+            startFaceOffset: Int.random(in: 0..<max(1, photo.faces.count))
+        )
         slideOpacity = 1
         advanceRequestedKey = nil
         clock.reset(isRunning: isRunning)
+    }
+
+    private func crossfade(from current: Slide, to photo: NowPlayingArtistPhoto, startFaceOffset: Int) {
+        let sameArtist = current.photo.reference == photo.reference
+        slideGeneration &+= 1
+        let generation = slideGeneration
+        let startTime = clock.currentTime
+        advanceRequestedKey = nil
+        withTransaction(Transaction(animation: nil)) {
+            outgoingSlide = current
+            activeSlide = Slide(
+                photo: photo,
+                startedAt: startTime,
+                reversePan: sameArtist ? !current.reversePan : false,
+                startFaceOffset: startFaceOffset
+            )
+            slideOpacity = 0
+        }
+        withAnimation(
+            reduceMotion ? nil : (sameArtist ? .nowPlayingArtistSlide : .nowPlayingArtistPhoto),
+            completionCriteria: .logicallyComplete
+        ) {
+            slideOpacity = 1
+        } completion: {
+            if slideGeneration == generation {
+                outgoingSlide = nil
+            }
+        }
     }
 
     private var artistNameColor: Color {
@@ -619,6 +641,7 @@ struct NowPlayingArtistBackdrop<Fallback: View>: View {
             time: max(0, time - slide.startedAt),
             reduceMotion: reduceMotion,
             reversePan: slide.reversePan,
+            startFaceOffset: slide.startFaceOffset,
             allowsMirroredBottomExtension: allowsMirroredBottomExtension
         )
     }
