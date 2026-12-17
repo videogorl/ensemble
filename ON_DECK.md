@@ -5,17 +5,6 @@ API that would replace custom machinery. Each entry gives evidence, impact and a
 step, and says whether it is suspected or confirmed. Remove an entry when it is fixed.
 An entry does not authorize the work; Felicity picks what gets done.
 
-## Suspected: the album page footer keeps its old height after a live text size change (2026-12-16)
-
-- Evidence: iPhone 17 Pro Max simulator, `refactor/shared-shelf-grid-card` (84769f990). With an album page open,
-  switching to the largest accessibility text size grew the footer's cards to 368 pt, but the table stopped
-  scrolling at the old footer height, so "More by" and "Related Albums" were unreachable. `HostedContentCell` only
-  reconfigures when the footer revision changes, and `albumMetadataFooterRevision` does not include the text size.
-  Not compared with the base build; a fresh open at that size was not checked (the simulator stopped answering).
-- Impact: someone who changes text size while an album page is open can't reach the footer until they reopen it.
-- Next step: open an album fresh at the largest size on the base and this branch; if the live change is the only
-  failure, add the dynamic type size to the footer revision.
-
 ## Confirmed: on the Mac, Delete Playlist for a merged playlist shows an empty sheet (2026-12-16)
 
 - Evidence: debug build from `fix/mac-navigation-and-pin`. ZZ Test nav (Minibar + Hiigel-Server) → More → Delete Playlist

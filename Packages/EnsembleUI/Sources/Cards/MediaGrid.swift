@@ -43,6 +43,7 @@ public struct MediaGrid<Content: View>: View {
         VStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
             if let header {
                 EnsembleBrowseSectionHeader(header)
+                    .id(header)
             }
             LazyVGrid(columns: density.columns, spacing: EnsembleScaffold.MediaCard.rowSpacing) {
                 content
@@ -50,6 +51,5 @@ public struct MediaGrid<Content: View>: View {
             .padding(.horizontal, EnsembleScaffold.MediaCard.pageMargin)
             .environment(\.mediaCardLayout, density.cardLayout)
         }
-        .id(header)
     }
 }

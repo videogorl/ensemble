@@ -506,6 +506,7 @@ struct MediaTrackList: UIViewRepresentable {
     @Environment(DependencyContainer.self) private var dependencies
     @Environment(\.trackListDisplayRatingsRevision) private var displayRatingsRevision
     @Environment(\.collapsingToolbarScrollState) private var collapsingToolbarScrollState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var hostedHeader: AnyView? {
         tableHeaderContent.map { AnyView($0.environment(dependencies)) }
@@ -736,9 +737,9 @@ struct MediaTrackList: UIViewRepresentable {
             rows: TrackListRows(sections: sections),
             contentRevision: configuration.contentRevision,
             hasHeader: tableHeaderContent != nil,
-            headerRevision: tableHeaderRevision,
+            headerRevision: tableHeaderRevision.map { "\($0)|\(dynamicTypeSize)" },
             hasFooter: tableFooterContent != nil,
-            footerRevision: tableFooterRevision,
+            footerRevision: tableFooterRevision.map { "\($0)|\(dynamicTypeSize)" },
             // Network state is read, not observed: the parent drives updates.
             rowState: TrackListChange.RowState(
                 configuration: configuration,

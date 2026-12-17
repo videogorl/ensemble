@@ -21,22 +21,29 @@ struct SharedWithYouSection: View {
         }
     }
 
+    private var tallestCard: some View {
+        MediaCard(title: "", subtitle: "", metadata: "") { _ in Color.clear }
+    }
+
     private var section: some View {
         MediaShelf(title) {
             ForEach(entries) { entry in
                 VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-                    switch entry.content {
-                    case let .library(displayItem):
-                        HubItemLink(
-                            displayItem: displayItem,
-                            nowPlayingVM: nowPlayingVM,
-                            navigationCoordinator: navigationCoordinator,
-                            includesHidden: false,
-                            playlistActionRequest: $playlistActionRequest,
-                            libraryItemInfoRequest: $libraryItemInfoRequest
-                        )
-                    case let .sharedPlaylist(invitation):
-                        SharedPlaylistInvitationLink(invitation: invitation)
+                    ZStack(alignment: .topLeading) {
+                        tallestCard.hidden()
+                        switch entry.content {
+                        case let .library(displayItem):
+                            HubItemLink(
+                                displayItem: displayItem,
+                                nowPlayingVM: nowPlayingVM,
+                                navigationCoordinator: navigationCoordinator,
+                                includesHidden: false,
+                                playlistActionRequest: $playlistActionRequest,
+                                libraryItemInfoRequest: $libraryItemInfoRequest
+                            )
+                        case let .sharedPlaylist(invitation):
+                            SharedPlaylistInvitationLink(invitation: invitation)
+                        }
                     }
                     #if canImport(SharedWithYou)
                     if let highlight = entry.highlight {

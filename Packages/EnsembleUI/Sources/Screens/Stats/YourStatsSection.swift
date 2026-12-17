@@ -85,11 +85,23 @@ struct YourStatsSection: View {
         for range in ranges {
             guard let model = models[range] else { continue }
             if force { await model.reload() } else { await model.reloadIfNeeded() }
+            await recordSummary(from: model, for: range)
         }
         if !hasLoadedBefore, models.values.allSatisfy({ $0.phase == .loaded }) {
             YourStatsCardCache.save(Array(summaries.values))
             hasLoadedBefore = true
         }
+    }
+
+    private func recordSummary(from model: StatsViewModel, for range: StatsRange) async {
+        let revision = model.revision
+        guard revision > 0 else { return }
+        guard let snapshot = model.snapshot, !snapshot.isEmpty else { return record(nil, for: range) }
+        let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
+        let resolved = await model.libraryItems(for: artists, key: "")
+        guard !Task.isCancelled, model.revision == revision else { return }
+        record(
+            YourStatsCardSummary(snapshot: snapshot, topArtist: resolved.visible(artists).first?.title), for: range)
     }
 
     private func record(_ summary: YourStatsCardSummary?, for range: StatsRange) {
@@ -105,8 +117,7 @@ struct YourStatsSection: View {
                     model: models[range],
                     saved: summaries[range],
                     savedSourcesStillCount: deps.statsSourcesAreCurrent(summaries[range]?.sources ?? []),
-                    stats: stats,
-                    report: { record($0, for: range) }
+                    stats: stats
                 )
                 .containerRelativeFrame(.horizontal) { width, _ in cardWidth(in: width) }
             }
@@ -131,7 +142,6 @@ private struct YourStatsCard: View {
     let saved: YourStatsCardSummary?
     let savedSourcesStillCount: Bool
     let stats: StatsViewModel?
-    let report: (YourStatsCardSummary?) -> Void
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     var body: some View {
@@ -156,14 +166,6 @@ private struct YourStatsCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(StatsIdentifiers.yourStatsCard(range))
         .animation(.easeInOut(duration: 0.3), value: saved)
-        .task(id: model?.revision) {
-            guard let model, model.revision > 0 else { return }
-            guard let snapshot = model.snapshot, !snapshot.isEmpty else { return report(nil) }
-            let artists = Array(model.ranked(.artist, by: .minutes).prefix(20))
-            let resolved = await model.libraryItems(for: artists, key: "")
-            guard !Task.isCancelled else { return }
-            report(YourStatsCardSummary(snapshot: snapshot, topArtist: resolved.visible(artists).first?.title))
-        }
     }
 
     @ViewBuilder
