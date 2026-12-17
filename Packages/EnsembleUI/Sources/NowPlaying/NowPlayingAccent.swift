@@ -175,9 +175,8 @@ struct NowPlayingAccent: ViewModifier {
                 palette?.colors ?? []
             }
         let increasedContrast = colorSchemeContrast == .increased
-        let fallback = NowPlayingAccentContrast.resolve([], dark: dark, increasedContrast: increasedContrast)
         let accent = NowPlayingAccentContrast.resolve(swatches, dark: dark, increasedContrast: increasedContrast)
-        let hasAccent = accent != fallback
+        let hasAccent = !swatches.isEmpty
         let duration: TimeInterval =
             visualizerStyle != nil
             ? Self.visualizerAccentDuration
@@ -201,16 +200,13 @@ struct NowPlayingAccent: ViewModifier {
             .onChange(of: target, initial: true) { _, next in
                 state.update(color: next.color, hasAccent: next.hasAccent, duration: next.duration)
                 if next.visualizerStyle != nil {
-                    let sinkFallback = NowPlayingAccentContrast.resolve(
-                        [], dark: true, increasedContrast: next.increasedContrast
-                    )
                     visualizerColorSink.onColor = { color in
                         let resolved = NowPlayingAccentContrast.resolve(
                             [color], dark: true, increasedContrast: next.increasedContrast
                         )
                         state.update(
                             color: resolved,
-                            hasAccent: resolved != sinkFallback,
+                            hasAccent: true,
                             duration: Self.visualizerAccentDuration
                         )
                     }
