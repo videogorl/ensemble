@@ -29,6 +29,7 @@ final class QueueItemCell: UITableViewCell {
     private let contextMenuButton = QueueRowActionsButton(type: .system)
     private var autoplayWidthConstraint: NSLayoutConstraint?
     private let artwork = TrackCellArtwork()
+    private var isAutoplay = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -61,7 +62,6 @@ final class QueueItemCell: UITableViewCell {
         contentView.addSubview(subtitleLabel)
         
         autoplayIndicator.image = UIImage(systemName: EnsembleDesign.Icon.generatedBadge)
-        autoplayIndicator.tintColor = .systemPurple
         autoplayIndicator.contentMode = .scaleAspectFit
         autoplayIndicator.translatesAutoresizingMaskIntoConstraints = false
         autoplayIndicator.isHidden = true
@@ -109,15 +109,15 @@ final class QueueItemCell: UITableViewCell {
     func configure(
         with item: QueueItem,
         content: TrackRowContent,
+        autoplayColor: UIColor,
         artworkLoader: ArtworkLoaderProtocol,
         contextMenu: @escaping (@escaping () -> UIContextMenuInteraction?) -> UIMenu?
     ) {
         titleLabel.text = content.title
         subtitleLabel.text = content.subtitle
 
-        // Autoplay styling
-        let isAutoplay = item.source == .autoplay
-        titleLabel.textColor = isAutoplay ? .systemPurple : .label
+        isAutoplay = item.source == .autoplay
+        applyAutoplayColor(autoplayColor)
         autoplayIndicator.isHidden = !isAutoplay
         autoplayWidthConstraint?.constant = isAutoplay ? TrackListLayoutMetrics.queueGeneratedBadgeDimension : 0
 
@@ -134,6 +134,11 @@ final class QueueItemCell: UITableViewCell {
         }
     }
     
+    func applyAutoplayColor(_ color: UIColor) {
+        autoplayIndicator.tintColor = color
+        titleLabel.textColor = isAutoplay ? color : .label
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         // Keep the image: the next configure replaces it.
@@ -266,6 +271,7 @@ public struct QueueTableView: UIViewRepresentable {
     let onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
 
     @Environment(DependencyContainer.self) private var dependencies
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
 
     public init(
         queueItems: [QueueItem],
@@ -374,6 +380,11 @@ public struct QueueTableView: UIViewRepresentable {
         context.coordinator.playlistRemoval = playlistRemoval
         context.coordinator.onMoveItem = onMoveItem
         context.coordinator.artworkLoader = dependencies.artworkLoader
+        let accentChanged = context.coordinator.autoplayAccentColor != nowPlayingAccentColor
+        if accentChanged {
+            context.coordinator.autoplayAccentColor = nowPlayingAccentColor
+            context.coordinator.autoplayTintColor = UIColor(nowPlayingAccentColor)
+        }
 
         if dataChanged {
             let shownSections = context.coordinator.sections
@@ -387,6 +398,8 @@ public struct QueueTableView: UIViewRepresentable {
             } else {
                 tableView.reloadData()
             }
+        } else if accentChanged {
+            context.coordinator.updateAutoplayTint(in: tableView)
         }
     }
     
@@ -407,7 +420,8 @@ public struct QueueTableView: UIViewRepresentable {
             playlistRemoval: playlistRemoval,
             onMoveItem: onMoveItem,
             artworkLoader: dependencies.artworkLoader,
-            shareService: dependencies.shareService
+            shareService: dependencies.shareService,
+            autoplayAccentColor: nowPlayingAccentColor
         )
         coordinator.observeArtworkRecovery(dependencies.libraryChanges)
         return coordinator
@@ -433,6 +447,8 @@ public struct QueueTableView: UIViewRepresentable {
         var onMoveItem: (String, Int, Int, QueueItemSource?) -> Void
         var artworkLoader: ArtworkLoaderProtocol
         var shareService: ShareService
+        var autoplayAccentColor: Color
+        var autoplayTintColor: UIColor
 
         var sections: [QueueSection] = []
         weak var tableView: UITableView?
@@ -495,7 +511,8 @@ public struct QueueTableView: UIViewRepresentable {
             playlistRemoval: @escaping (PlaylistQueueOrigin?, Track) -> NowPlayingViewModel.PlaylistRemoval?,
             onMoveItem: @escaping (String, Int, Int, QueueItemSource?) -> Void,
             artworkLoader: ArtworkLoaderProtocol,
-            shareService: ShareService
+            shareService: ShareService,
+            autoplayAccentColor: Color
         ) {
             self.queueItems = queueItems
             self.hiddenQueueItemCount = hiddenQueueItemCount
@@ -513,6 +530,8 @@ public struct QueueTableView: UIViewRepresentable {
             self.onMoveItem = onMoveItem
             self.artworkLoader = artworkLoader
             self.shareService = shareService
+            self.autoplayAccentColor = autoplayAccentColor
+            self.autoplayTintColor = UIColor(autoplayAccentColor)
             super.init()
             rebuildSections()
         }
@@ -624,11 +643,18 @@ public struct QueueTableView: UIViewRepresentable {
             }
         }
 
+        func updateAutoplayTint(in tableView: UITableView) {
+            for cell in tableView.visibleCells {
+                (cell as? QueueItemCell)?.applyAutoplayColor(autoplayTintColor)
+            }
+        }
+
         private func configure(_ cell: QueueItemCell, at indexPath: IndexPath) {
             guard let item = item(at: indexPath) else { return }
             cell.configure(
                 with: item,
                 content: TrackRowContent(queueTrack: item.track),
+                autoplayColor: autoplayTintColor,
                 artworkLoader: artworkLoader,
                 contextMenu: { [weak self] in self?.contextMenu(forItemId: item.id, interaction: $0) }
             )

@@ -13,6 +13,9 @@ struct QueueCard: View {
     @Environment(DependencyContainer.self) private var deps
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
     @Environment(\.nowPlayingDismissDrawer) private var dismissDrawer
+    #if os(macOS) || os(tvOS)
+    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
+    #endif
     private let contentInset: CGFloat
 
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
@@ -256,11 +259,11 @@ struct QueueCard: View {
                         if isAutoplay {
                             Image(systemName: EnsembleDesign.Icon.aurora)
                                 .font(EnsembleDesign.Typography.overflowIcon)
-                                .foregroundColor(EnsembleDesign.Color.generated)
+                            .foregroundColor(nowPlayingAccentColor)
                         }
                         Text(item.track.title)
                             .font(EnsembleDesign.Typography.stateMessage)
-                            .foregroundColor(isAutoplay ? EnsembleDesign.Color.generated : EnsembleDesign.Color.primaryText)
+                        .foregroundColor(isAutoplay ? nowPlayingAccentColor : EnsembleDesign.Color.primaryText)
                             .lineLimit(1)
                     }
                     if let artist = item.track.artistName, !artist.isEmpty {
