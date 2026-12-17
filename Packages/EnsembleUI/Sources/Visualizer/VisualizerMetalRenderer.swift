@@ -96,11 +96,14 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     private var isDrawing = false
     private var hasDrawn = false
     private var onDominantColorChange: ((ArtworkPalette.RGB) -> Void)?
+    private var pendingDominantColor: ArtworkPalette.RGB?
+    private var isColorPublishScheduled = false
     private var lastPublishedColor: ArtworkPalette.RGB?
     private var lastColorPublishTime: Double = -.infinity
     private var lastPublishedStyle: VisualizerStyle?
     private var lastPublishedVariant: UInt32?
-    private static let colorPublishInterval: Double = 1.0
+    private static let colorPublishInterval: Double = 2.0
+    private static let minimumColorChannelDelta: Double = 0.12
 
     @MainActor init(feed: LiveAudioFeed) {
         analyzer = LiveAudioAnalyzer(feed: feed)
@@ -131,6 +134,9 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         onDominantColorChange: ((ArtworkPalette.RGB) -> Void)? = nil
     ) {
         self.onDominantColorChange = onDominantColorChange
+        if onDominantColorChange == nil {
+            pendingDominantColor = nil
+        }
         let styleChanged = style != self.style
         if styleChanged {
             self.style = style
@@ -139,7 +145,9 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         let nextAccent = Self.resolvedRGBA(accentColor)
         let accentChanged = nextAccent != accent
         accent = nextAccent
-        view.preferredFramesPerSecond = framesPerSecond
+        if view.preferredFramesPerSecond != framesPerSecond {
+            view.preferredFramesPerSecond = framesPerSecond
+        }
         let hasPipelines = pipelines != nil
         let shouldPause = isPaused || !hasPipelines
         let pauseChanged = view.isPaused != shouldPause
@@ -277,7 +285,7 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
     }
 
     private func publishDominantColorIfNeeded(now: Double, barEnergy: Float) {
-        guard let onDominantColorChange else { return }
+        guard onDominantColorChange != nil else { return }
         let modeChanged = lastPublishedStyle != style || lastPublishedVariant != uniforms.variant
         guard modeChanged || now - lastColorPublishTime >= Self.colorPublishInterval else { return }
         let next = Self.dominantColor(
@@ -291,16 +299,29 @@ final class VisualizerMetalRenderer: NSObject, MTKViewDelegate {
         )
         let changedEnough =
             lastPublishedColor.map { previous in
-                abs(previous.red - next.red) >= 0.04
-                    || abs(previous.green - next.green) >= 0.04
-                    || abs(previous.blue - next.blue) >= 0.04
+                abs(previous.red - next.red) >= Self.minimumColorChannelDelta
+                    || abs(previous.green - next.green) >= Self.minimumColorChannelDelta
+                    || abs(previous.blue - next.blue) >= Self.minimumColorChannelDelta
             } ?? true
         guard modeChanged || changedEnough else { return }
         lastPublishedStyle = style
         lastPublishedVariant = uniforms.variant
         lastPublishedColor = next
         lastColorPublishTime = now
-        onDominantColorChange(next)
+        scheduleDominantColorPublish(next)
+    }
+
+    private func scheduleDominantColorPublish(_ color: ArtworkPalette.RGB) {
+        pendingDominantColor = color
+        guard !isColorPublishScheduled else { return }
+        isColorPublishScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isColorPublishScheduled = false
+            guard let color = self.pendingDominantColor else { return }
+            self.pendingDominantColor = nil
+            self.onDominantColorChange?(color)
+        }
     }
 
     private func applyPalette() {

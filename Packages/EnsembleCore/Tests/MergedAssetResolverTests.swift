@@ -573,7 +573,9 @@ final class MergedAssetResolverTests: XCTestCase {
         XCTAssertEqual(vm.artistDetail?.genres, ["Electronic", "Synth-pop"])
         XCTAssertEqual(vm.artistDetail?.styles, ["Dream Pop"])
         XCTAssertEqual(vm.resolvedSimilarArtists.map(\.name), ["CHVRCHES"])
-        XCTAssertEqual(vm.pooledArtworkCandidates.first?.sourceCompositeKey, plexKey)
+        XCTAssertEqual(
+            ArtworkRequest.artistHero(vm.pooledArtists, hiddenMedia: .empty, allowsHiddenAlbumFallback: false)
+                .first?.sourceKey, plexKey)
     }
 
     func testAlbumDetailCascadesRichMetadataAndSimilarAlbumsFromSecondaryConstituent() async {
@@ -789,7 +791,9 @@ final class MergedAssetResolverTests: XCTestCase {
 
         XCTAssertEqual(vm.resolvedSummary, "Preferred Plex bio")
         XCTAssertEqual(vm.artistDetail?.country, "France")
-        XCTAssertEqual(vm.pooledArtworkCandidates.first?.sourceCompositeKey, plexKey)
+        XCTAssertEqual(
+            ArtworkRequest.artistHero(vm.pooledArtists, hiddenMedia: .empty, allowsHiddenAlbumFallback: false)
+                .first?.sourceKey, plexKey)
 
         let profile = h.visibilityStore.createProfile(name: "Hide Primary")
         h.visibilityStore.setHiddenSourceCompositeKeys([plexKey], inProfile: profile.id)
@@ -800,7 +804,9 @@ final class MergedAssetResolverTests: XCTestCase {
         }
         XCTAssertEqual(vm.resolvedSummary, "Secondary bio")
         XCTAssertEqual(vm.artistDetail?.country, "USA")
-        XCTAssertEqual(vm.pooledArtworkCandidates.first?.sourceCompositeKey, secondaryKey)
+        XCTAssertEqual(
+            ArtworkRequest.artistHero(vm.pooledArtists, hiddenMedia: .empty, allowsHiddenAlbumFallback: false)
+                .first?.sourceKey, secondaryKey)
     }
 
     func testAlbumDetailReactsToHidingSoleCopyAndExactSourcePreservesProviderDetail() async {

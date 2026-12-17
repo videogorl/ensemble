@@ -25,7 +25,6 @@ public struct NowPlayingBackdrop: View {
     @Environment(\.nowPlayingUsesVisualizerBackdrop) private var usesVisualizerBackdrop
     @Environment(\.nowPlayingVisualizerColorSink) private var visualizerColorSink
     @Environment(\.nowPlayingArtistPhoto) private var artistPhoto
-    @Environment(\.nowPlayingAccentColor) private var nowPlayingAccentColor
     static let colorCrossfadeDuration: TimeInterval = 4
     #endif
 
@@ -50,11 +49,22 @@ public struct NowPlayingBackdrop: View {
     public var body: some View {
         ZStack {
             if showsVisualizer {
+                #if os(tvOS)
                 NowPlayingVisualizerBackdrop(
                     isPlaying: playbackProjection.playbackState == .playing,
                     dimOpacity: isAmbient ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity,
-                    accentColor: accentColor
+                    accentColor: settingsManager.accentColor.color
                 )
+                #else
+                NowPlayingAccented { accentColor in
+                    NowPlayingVisualizerBackdrop(
+                        isPlaying: playbackProjection.playbackState == .playing,
+                        dimOpacity: isAmbient
+                            ? Self.ambientDimOpacity : EnsembleScaffold.NowPlaying.visualizerDimOpacity,
+                        accentColor: accentColor
+                    )
+                }
+                #endif
             } else {
                 #if os(tvOS)
                 styledBackdrop
@@ -190,27 +200,31 @@ public struct NowPlayingBackdrop: View {
         if isLive && settingsManager.auroraVisualizationEnabled
             && playbackProjection.currentTrack?.sourceCapabilities.supportsWaveform != false
         {
+            #if os(tvOS)
             AuroraVisualizationView(
                 playbackService: dependencies.playbackService,
                 consumer: consumer,
-                accentColor: accentColor,
+                accentColor: settingsManager.accentColor.color,
                 isLowPowerMode: powerStateMonitor.isLowPowerMode,
                 expandsBeyondBounds: extendsIntoSafeArea,
                 activeContentMaxWidth: activeContentMaxWidth
             )
             .allowsHitTesting(false)
-            #if !os(tvOS)
+            #else
+            NowPlayingAccented { accentColor in
+                AuroraVisualizationView(
+                    playbackService: dependencies.playbackService,
+                    consumer: consumer,
+                    accentColor: accentColor,
+                    isLowPowerMode: powerStateMonitor.isLowPowerMode,
+                    expandsBeyondBounds: extendsIntoSafeArea,
+                    activeContentMaxWidth: activeContentMaxWidth
+                )
+            }
+            .allowsHitTesting(false)
             .modifier(NowPlayingDrawerOpacity(viewModel: viewModel))
             #endif
         }
-    }
-
-    private var accentColor: Color {
-        #if os(tvOS)
-        settingsManager.accentColor.color
-        #else
-        nowPlayingAccentColor
-        #endif
     }
 
     private var usesDarkPresentation: Bool {
@@ -261,6 +275,15 @@ private struct NowPlayingDrawerBackdropOverlay: View {
                 baseBackgroundColor.opacity((reduceTransparency ? 0.42 : 0.20) * progress)
             }
         }
+    }
+}
+
+private struct NowPlayingAccented<Content: View>: View {
+    @Environment(\.nowPlayingAccentColor) private var accentColor
+    @ViewBuilder let content: (Color) -> Content
+
+    var body: some View {
+        content(accentColor)
     }
 }
 

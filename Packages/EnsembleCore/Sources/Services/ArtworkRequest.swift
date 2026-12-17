@@ -227,6 +227,34 @@ public struct ArtworkRequest: Sendable {
         return allowsHiddenAlbumFallback ? base : base.strippingHiddenAlbumFallback(in: hiddenMedia)
     }
 
+    public static func artistHero(
+        _ artists: [Artist],
+        hiddenMedia: HiddenMediaSnapshot,
+        allowsHiddenAlbumFallback: Bool
+    ) -> [ArtworkRequest] {
+        let requests = artists.map {
+            artist(
+                $0, tier: .hero, priority: .high, hiddenMedia: hiddenMedia,
+                allowsHiddenAlbumFallback: allowsHiddenAlbumFallback)
+        }
+        let arts = artists.map { artist in
+            ArtworkRequest(
+                path: artist.artPath, sourceKey: artist.sourceCompositeKey, ratingKey: artist.id,
+                fallbackPath: nil, fallbackRatingKey: nil, identity: nil, fallbackIdentity: nil,
+                tier: .hero, priority: .high
+            )
+        }
+        let ordered =
+            requests.filter { $0.path?.isEmpty == false }.compactMap(\.candidates.first)
+            + arts
+            + requests.filter { $0.fallbackPath?.isEmpty == false }.compactMap(\.candidates.last)
+        var seen = Set<String>()
+        return ordered.filter {
+            guard let path = $0.path, !path.isEmpty else { return false }
+            return seen.insert("\($0.sourceKey ?? "")|\(path)").inserted
+        }
+    }
+
     public func strippingHiddenAlbumFallback(in hiddenMedia: HiddenMediaSnapshot) -> ArtworkRequest {
         guard fallbackIdentity?.kind == .album,
             let fallbackRatingKey,
@@ -311,9 +339,12 @@ public struct ArtworkRequest: Sendable {
         path?.isEmpty == false || fallbackPath?.isEmpty == false
     }
 
-    public var prefersPrimaryPlaylistArtwork: Bool {
-        path?.isEmpty == false && fallbackPath?.isEmpty == false
-            && identity?.kind == .playlist && fallbackIdentity?.kind == .playlist
+    public var prefersPrimaryArtwork: Bool {
+        guard path?.isEmpty == false, fallbackPath?.isEmpty == false else { return false }
+        switch (identity?.kind, fallbackIdentity?.kind) {
+        case (.playlist, .playlist), (.artist, .album): return true
+        default: return false
+        }
     }
 
     var candidates: [ArtworkRequest] {

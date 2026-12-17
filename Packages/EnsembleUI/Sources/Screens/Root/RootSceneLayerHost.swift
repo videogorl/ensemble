@@ -11,7 +11,6 @@ import AppKit
 struct RootSceneLayerHost<Content: View>: View {
     let nowPlayingVM: NowPlayingViewModel
     let playbackService: PlaybackServiceProtocol
-    @Environment(\.appAccentColor) private var appAccentColor
     let isAuroraEnabled: Bool
     let isLowPowerMode: Bool
     @Binding var isNowPlayingPresented: Bool
@@ -97,12 +96,14 @@ struct RootSceneLayerHost<Content: View>: View {
 
                 ZStack {
                     if isAuroraEnabled && !isNowPlayingPresented {
-                        AuroraVisualizationView(
-                            playbackService: playbackService,
-                            consumer: .rootBackdrop,
-                            accentColor: appAccentColor ?? .accentColor,
-                            isLowPowerMode: isLowPowerMode
-                        )
+                        AppAccented { accentColor in
+                            AuroraVisualizationView(
+                                playbackService: playbackService,
+                                consumer: .rootBackdrop,
+                                accentColor: accentColor,
+                                isLowPowerMode: isLowPowerMode
+                            )
+                        }
                         // Give the glow the content area, so it never spills over the sidebar.
                         .frame(width: layout.frame.width)
                         .offset(x: layout.frame.midX + layout.horizontalOffset - proxy.size.width / 2)

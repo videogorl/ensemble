@@ -1975,3 +1975,15 @@ Checked on iPhone 17 Pro and iPad simulators and on the Mac; nothing ran on a de
 - Use a phone still on 0.3.0 or a clean one while the App Store offers it. The SE already has 0.4.0.
   Follow the [upgrade rehearsal](upgrade-rehearsal.md). Confirm sign-in, playlist order, settings and
   offline playback before reconnecting, then sync and relaunch. Check production iCloud sharing separately.
+
+## Now Playing artist page, accent, tabs and StageFlow in More, `fix/npv-visualizer-tabs` at `8d2715f26` (2026-12-17)
+
+Smoke-checked on the iPhone 16 Pro, build `202612170850.8271`. Still owed:
+
+- Artists that still show an album cover as their thumbnail (seen: Kacey Musgraves, Khalid, Khruangbin at
+  `07ee21b26`): check whether Plex has an artist photo for them. If it does, the thumbnail should switch to it.
+- Reorder tabs with a real drag in More → Edit (Device MCP could not drag the rows; the run removed and re-added
+  Playlists instead). Every tab icon should match its label after Done, and Search should load.
+- On an artist with one group photo, watch 30 s: the pan should cross-fade to start on a different face. Turn the
+  Wi-Fi off and on while Now Playing shows an artist photo: it should stay, not fall back to the cover.
+- Turn on Reduce Motion and open a drawer in artist mode: the track row should cross-fade to the top.

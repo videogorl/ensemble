@@ -148,7 +148,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             guard tasks[key] == task else { return outcome }
             tasks[key] = nil
             if policy != .transient, case .resolved(let image) = outcome,
-                !request.prefersPrimaryPlaylistArtwork || image.identityKey == request.stableIdentityKey
+                !request.prefersPrimaryArtwork || image.identityKey == request.stableIdentityKey
             {
                 loader.resolvedImageCache.setObject(
                     ResolvedImageCacheEntry(image), forKey: key.identity as NSString,
@@ -340,7 +340,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             }
             return .resolved(resolved)
         }
-        let tryPreferredCoverFirst = policy == .allowRemote && request.prefersPrimaryPlaylistArtwork
+        let tryPreferredCoverFirst = policy == .allowRemote && request.prefersPrimaryArtwork
         var pending: [(candidate: ArtworkRequest, fallback: URL?)] = []
         var failure = ArtworkImageResolutionUnavailableReason.noArtworkURL
         for (index, candidate) in request.candidates.enumerated() {

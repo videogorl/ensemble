@@ -89,11 +89,31 @@ extension AppDelegate {
         let windowScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in windowScenes {
             for window in scene.windows {
-                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+                if let rootViewController = window.rootViewController {
+                    updateSupportedOrientations(for: rootViewController)
+                }
             }
         }
+    }
 
-        UIViewController.attemptRotationToDeviceOrientation()
+    private func updateSupportedOrientations(for viewController: UIViewController) {
+        if let presented = viewController.presentedViewController {
+            updateSupportedOrientations(for: presented)
+        }
+        if let tabBarController = viewController as? UITabBarController,
+            let selected = tabBarController.selectedViewController
+        {
+            updateSupportedOrientations(for: selected)
+        } else if let navigationController = viewController as? UINavigationController,
+            let top = navigationController.topViewController
+        {
+            updateSupportedOrientations(for: top)
+        } else {
+            for child in viewController.children {
+                updateSupportedOrientations(for: child)
+            }
+        }
+        viewController.setNeedsUpdateOfSupportedInterfaceOrientations()
     }
 }
 #endif

@@ -43,6 +43,8 @@ public struct ProfilePresentationContainer: View {
             .nativeSheetNavigationContainer()
             #if os(tvOS)
         .easedAccent(EasedAccentColor(settingsManager.accentColor))
+            #else
+        .modifier(AppAccent())
             #endif
         #endif
     }
@@ -82,6 +84,7 @@ public struct DownloadsPresentationContainer: View {
         DownloadsView(nowPlayingVM: nowPlayingVM, dependencies: dependencies)
             .modifier(AuxiliaryDismissToolbarModifier())
             .nativeSheetNavigationContainer()
+            .modifier(AppAccent())
             .alert("Replace Queue?", isPresented: queueReplacementConfirmationBinding) {
                 Button("Cancel", role: .cancel) {
                     nowPlayingVM.cancelQueueReplacement()

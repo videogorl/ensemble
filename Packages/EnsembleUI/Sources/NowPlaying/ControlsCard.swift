@@ -76,34 +76,39 @@ private struct ControlsCardStage: View, Animatable {
                 heroArtwork(size: m.artwork, compactness: 0, x: heroX)
                     .offset(y: m.artworkTop)
                     .opacity((1 - docked) * (1 - row))
-                if docked > 0 && row < 1 {
+                if docked > 0 {
                     heroArtwork(size: compactSize, compactness: 1)
                         .offset(y: m.compactArtworkInset)
-                        .opacity(docked * (1 - row))
+                        .opacity(docked)
                 }
-                if row > 0 {
+                if row > 0 && docked < 1 {
                     heroArtwork(size: compactSize, compactness: 1)
                         .offset(y: m.compactRowTop + m.compactArtworkInset)
-                        .opacity(row)
+                        .opacity(row * (1 - docked))
                 }
             } else {
                 let dockedSize = m.artwork + (compactSize - m.artwork) * docked
                 let dockedY = m.artworkTop + (m.compactArtworkInset - m.artworkTop) * docked
+                let rowY = m.compactRowTop * (1 - docked) + m.compactArtworkInset
                 heroArtwork(
                     size: dockedSize + (compactSize - dockedSize) * row,
                     compactness: docked + (1 - docked) * row,
                     x: heroX * (1 - docked) * (1 - row)
                 )
-                .offset(y: dockedY + (m.compactRowTop + m.compactArtworkInset - dockedY) * row)
+                .offset(y: dockedY + (rowY - dockedY) * row)
             }
             heroTitle
                 .offset(y: m.artworkAreaHeight)
                 .opacity(max(0, 1 - progress / 0.3) * (1 - row))
-            compactHeader(isActive: !showsArtworkRow && onDismissDrawer != nil && drawerProgress >= 1)
-                .opacity(max(0, (progress - 0.8) / 0.2) * (1 - row))
-            compactHeader(isActive: showsArtworkRow && (drawerProgress == 0 || onDismissDrawer != nil))
-                .offset(y: m.compactRowTop)
-                .opacity(row)
+            compactHeader(
+                isActive: (!showsArtworkRow || reduceMotion) && onDismissDrawer != nil && drawerProgress >= 1
+            )
+            .opacity(max(0, (progress - 0.8) / 0.2) * (reduceMotion ? 1 : 1 - row))
+            compactHeader(
+                isActive: showsArtworkRow && (drawerProgress == 0 || (!reduceMotion && onDismissDrawer != nil))
+            )
+            .offset(y: m.compactRowTop * (reduceMotion ? 1 : 1 - docked))
+            .opacity(row * (reduceMotion ? 1 - docked : 1))
         }
         .frame(width: m.column, height: m.heroHeight, alignment: .topLeading)
     }

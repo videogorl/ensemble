@@ -23,7 +23,6 @@ public struct MainTabView: View {
     @Environment(\.isNowPlayingCoverRequested) private var isNowPlayingCoverRequested
     @Environment(\.isSoftwareKeyboardVisible) private var isSoftwareKeyboardVisible
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.appAccentColor) private var appAccentColor
     @State private var didSetInitialTab = false
     // Settings fields copied out of the one `AppSettings` value, so an unrelated
     // settings change does not re-render the root.
@@ -147,7 +146,8 @@ public struct MainTabView: View {
                             .tabItem {
                                 Label("More", systemImage: EnsembleDesign.Icon.more)
                             }
-                    },
+                    }
+                    .id(barTabs),
                     isHidden: rootChromeSuppressed
                 )
                 .tabViewStyle(.automatic)
@@ -297,7 +297,12 @@ public struct MainTabView: View {
             NavigationStack(path: navigationCoordinator.pathBinding(for: tab, isActive: {
                 !isAdaptivePhoneRoot || navigationCoordinator.routesHiddenTabsThroughMore
             })) {
-                tabContentView(for: tab, isMoreRoot: isMoreRoot)
+                tabContentView(
+                    for: tab,
+                    isMoreRoot: isMoreRoot,
+                    rootChromeSuppressed: rootChromeSuppressed,
+                    isStageFlowActive: isStageFlowActive
+                )
             }
         }
         .adaptiveTabChrome(
@@ -315,12 +320,14 @@ public struct MainTabView: View {
                 !isShowingNowPlaying && !isNowPlayingCoverRequested &&
                 !rootChromeSuppressed &&
                 navigationCoordinator.activeAuxiliaryPresentation == nil {
-                AuroraVisualizationView(
-                    playbackService: deps.playbackService,
-                    consumer: .phoneOverlay,
-                    accentColor: appAccentColor ?? .accentColor,
-                    isLowPowerMode: powerStateMonitor.isLowPowerMode
-                )
+                AppAccented { accentColor in
+                    AuroraVisualizationView(
+                        playbackService: deps.playbackService,
+                        consumer: .phoneOverlay,
+                        accentColor: accentColor,
+                        isLowPowerMode: powerStateMonitor.isLowPowerMode
+                    )
+                }
                 .ignoresSafeArea(.all)
                 .allowsHitTesting(false)
             }
@@ -329,7 +336,12 @@ public struct MainTabView: View {
 
     /// Tab content with navigation destinations registered for path-based push.
     @ViewBuilder
-    private func tabContentView(for tab: TabItem, isMoreRoot: Bool = false) -> some View {
+    private func tabContentView(
+        for tab: TabItem,
+        isMoreRoot: Bool = false,
+        rootChromeSuppressed: Bool,
+        isStageFlowActive: Bool
+    ) -> some View {
         NavigationDestinationFactory.tabContent(
             for: tab,
             nowPlayingVM: nowPlayingVM,
@@ -342,6 +354,8 @@ public struct MainTabView: View {
         .rootPage()
         .navigationDestination(for: NavigationCoordinator.Destination.self) { destination in
             destinationView(for: destination)
+                .environment(\.isStageFlowActive, isStageFlowActive)
+                .tabBarVisibility(isHidden: rootChromeSuppressed)
                 .rootPage()
         }
     }

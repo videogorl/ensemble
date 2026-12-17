@@ -84,7 +84,7 @@ public final class ArtistDetailViewModel {
     /// Rich metadata loaded on-demand from the single-item metadata endpoint
     public private(set) var artistDetail: ArtistDetail?
     public private(set) var resolvedSummary: String?
-    public private(set) var pooledArtworkCandidates: [Artist]
+    public private(set) var pooledArtists: [Artist]
     /// Similar artists resolved to local library Artist objects (for navigation)
     public private(set) var resolvedSimilarArtists: [Artist] = []
     private var unfilteredSimilarArtists: [Artist] = []
@@ -141,12 +141,7 @@ public final class ArtistDetailViewModel {
         self.exactSource = exactSource
         self.filterOptions = FilterPersistence.load(for: "ArtistDetail")
         self.resolvedSummary = Self.firstSummary(in: resolvedConstituents)
-        self.pooledArtworkCandidates =
-            DisplayArtist(
-                id: artist.sourceScopedID,
-                name: artist.name,
-                artists: resolvedConstituents
-            ).artworkCandidates
+        self.pooledArtists = resolvedConstituents
     }
 
     /// Starts reloading on hidden-media, download, and metadata changes. Safe
@@ -392,16 +387,8 @@ public final class ArtistDetailViewModel {
         if resolvedSummary != nextSummary {
             resolvedSummary = nextSummary
         }
-        let nextArtworkCandidates =
-            candidates.isEmpty
-            ? []
-            : DisplayArtist(
-                id: artist.sourceScopedID,
-                name: artist.name,
-                artists: candidates
-            ).artworkCandidates
-        if pooledArtworkCandidates != nextArtworkCandidates {
-            pooledArtworkCandidates = nextArtworkCandidates
+        if pooledArtists != candidates {
+            pooledArtists = candidates
         }
     }
 
