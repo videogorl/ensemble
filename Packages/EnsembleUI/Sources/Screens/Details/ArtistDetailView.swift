@@ -428,31 +428,24 @@ public struct ArtistDetailView: View {
         }
     }
 
-    private var artworkCandidates: [Artist] {
-        viewModel.pooledArtworkCandidates
+    private var heroArtworkRequests: [ArtworkRequest] {
+        ArtworkRequest.artistHero(
+            viewModel.pooledArtists,
+            hiddenMedia: dependencies.hiddenMediaStore.snapshot,
+            allowsHiddenAlbumFallback: includesHidden || exactSource
+        )
     }
 
     private var artworkLoadKey: String {
-        artworkCandidates
-            .map { candidate in
-                let request = artworkRequest(for: candidate)
-                return
-                    "\(candidate.sourceScopedID)|\(request.path ?? "")|\(request.fallbackPath ?? "")|\(request.fallbackRatingKey ?? "")"
-            }
-            .joined(separator: ",")
-    }
-
-    private var artworkArtist: Artist {
-        artworkCandidates.first ?? displayArtist.artworkArtist
+        heroArtworkRequests.map(\.stableBlurCacheKey).joined(separator: ",")
     }
 
     private var artistBackdropBlurCacheKey: String? {
-        guard !artworkCandidates.isEmpty else { return nil }
-        return "\(artworkRequest(for: artworkArtist).stableBlurCacheKey)|artist-hero"
+        heroArtworkRequests.first.map { "\($0.stableBlurCacheKey)|artist-hero" }
     }
     
     private func loadArtworkImage() async {
-        let candidates = artworkCandidates
+        let candidates = heroArtworkRequests
         let loadIdentity = "\(displayArtist.id)|\(artworkLoadKey)"
         let continuityIdentity = displayArtist.id
 
@@ -483,7 +476,7 @@ public struct ArtistDetailView: View {
         var resolved: ArtworkResolvedImage?
         for candidate in candidates {
             guard !Task.isCancelled else { return }
-            if let hit = await dependencies.artworkLoader.resolvedImage(for: artworkRequest(for: candidate)) {
+            if let hit = await dependencies.artworkLoader.resolvedImage(for: candidate) {
                 resolved = hit
                 break
             }
@@ -515,19 +508,9 @@ public struct ArtistDetailView: View {
         }
     }
 
-    private func artworkRequest(for artist: Artist) -> ArtworkRequest {
-        .artist(
-            artist,
-            tier: .hero,
-            priority: .high,
-            hiddenMedia: dependencies.hiddenMediaStore.snapshot,
-            allowsHiddenAlbumFallback: includesHidden || exactSource
-        )
-    }
-
     private var displayedArtworkImage: PlatformImage? {
-        guard !artworkCandidates.isEmpty else { return nil }
-        if artworkImage == nil, artworkLoadUnavailable || !hasArtworkCandidate {
+        guard !heroArtworkRequests.isEmpty else { return nil }
+        if artworkImage == nil, artworkLoadUnavailable {
             return nil
         }
         if let artworkImage {
@@ -538,12 +521,6 @@ public struct ArtistDetailView: View {
 
     private var artworkImageIdentity: ObjectIdentifier? {
         artworkImage.map(ObjectIdentifier.init)
-    }
-
-    private var hasArtworkCandidate: Bool {
-        artworkCandidates.contains {
-            $0.thumbPath?.isEmpty == false || $0.fallbackThumbPath?.isEmpty == false
-        }
     }
 
     private func updateArtworkContinuity() {
@@ -752,9 +729,9 @@ public struct ArtistDetailView: View {
                 height: EnsembleScaffold.ArtistDetail.wideArtworkDimension
             )
         ) {
-            if let candidate = artworkCandidates.first {
+            if let request = heroArtworkRequests.first {
                 ArtworkView(
-                    request: artworkRequest(for: candidate),
+                    request: request,
                     size: .medium,
                     cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.medium.cgSize.width),
                     isResponsive: true
@@ -864,9 +841,9 @@ public struct ArtistDetailView: View {
                     image: displayedArtworkImage,
                     targetSize: CGSize(width: artworkWidth, height: artworkHeight)
                 ) {
-                    if let candidate = artworkCandidates.first {
+                    if let request = heroArtworkRequests.first {
                         ArtworkView(
-                            request: artworkRequest(for: candidate),
+                            request: request,
                             size: .large,
                             cornerRadius: 0,
                             isResponsive: true

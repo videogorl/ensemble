@@ -299,6 +299,30 @@ final class VisibleCatalogPoolTests: XCTestCase {
         XCTAssertEqual(tracks.map(\.id), ["trk-2"])
     }
 
+    func testArtistHeroCascadesArtistPhotosAndArtBeforeAnyAlbumCover() {
+        let preferred = Artist(
+            id: "a", key: "/a", name: "Metric", thumbPath: nil, artPath: "/a/art",
+            sourceCompositeKey: plexPrimary, fallbackThumbPath: "/a/album", fallbackRatingKey: "alb-a"
+        )
+        let secondary = Artist(
+            id: "b", key: "/b", name: "Metric", thumbPath: "/b/thumb", artPath: "/b/art",
+            sourceCompositeKey: plexSecondary, fallbackThumbPath: "/b/album", fallbackRatingKey: "alb-hidden"
+        )
+        let hidden = HiddenMediaSnapshot(identities: [
+            HiddenMediaIdentity(kind: .album, itemID: "alb-hidden", sourceCompositeKey: plexSecondary)
+        ])
+        func heroPaths(allowsHiddenAlbumFallback: Bool) -> [String] {
+            ArtworkRequest.artistHero(
+                [preferred, secondary], hiddenMedia: hidden, allowsHiddenAlbumFallback: allowsHiddenAlbumFallback
+            ).map { $0.path ?? "" }
+        }
+
+        XCTAssertEqual(heroPaths(allowsHiddenAlbumFallback: false), ["/b/thumb", "/a/art", "/b/art", "/a/album"])
+        XCTAssertEqual(
+            heroPaths(allowsHiddenAlbumFallback: true), ["/b/thumb", "/a/art", "/b/art", "/a/album", "/b/album"]
+        )
+    }
+
     func testArtistArtworkRequestStripsHiddenAlbumFallbackUnlessAllowed() {
         let artist = Artist(
             id: "art-1",
