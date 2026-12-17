@@ -339,9 +339,12 @@ public struct ArtworkRequest: Sendable {
         path?.isEmpty == false || fallbackPath?.isEmpty == false
     }
 
-    public var prefersPrimaryPlaylistArtwork: Bool {
-        path?.isEmpty == false && fallbackPath?.isEmpty == false
-            && identity?.kind == .playlist && fallbackIdentity?.kind == .playlist
+    public var prefersPrimaryArtwork: Bool {
+        guard path?.isEmpty == false, fallbackPath?.isEmpty == false else { return false }
+        switch (identity?.kind, fallbackIdentity?.kind) {
+        case (.playlist, .playlist), (.artist, .album): return true
+        default: return false
+        }
     }
 
     var candidates: [ArtworkRequest] {
