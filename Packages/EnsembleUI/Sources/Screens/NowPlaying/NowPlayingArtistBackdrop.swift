@@ -314,6 +314,24 @@ struct NowPlayingArtistPhotoLoader: ViewModifier {
     }
 }
 
+struct NowPlayingArtistPhotoWarmer: ViewModifier {
+    let viewModel: NowPlayingViewModel
+    @Environment(DependencyContainer.self) private var dependencies
+
+    func body(content: Content) -> some View {
+        let reference =
+            dependencies.settingsManager.nowPlayingBackdropMode == .artist ? viewModel.artistBackdropReference : nil
+        content.task(id: reference) {
+            guard let reference else { return }
+            _ = await NowPlayingArtistPhotoLoader.firstPhoto(
+                for: reference,
+                viewModel: viewModel,
+                artworkCacheRevision: dependencies.libraryChanges.artworkCacheRevision
+            )
+        }
+    }
+}
+
 struct NowPlayingArtistBackdrop<Fallback: View>: View {
     private struct Slide {
         let photo: NowPlayingArtistPhoto
