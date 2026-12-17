@@ -25,7 +25,7 @@ struct RootSceneLayerHost<Content: View>: View {
     let content: Content
     @State private var preferenceSidebarChromeRegistration: RootSidebarChromeRegistration = .hidden
     @State private var sidebarChromeRootSize: CGSize = .zero
-    @State private var miniPlayerTop: CGFloat?
+    @State private var miniPlayerTopAboveBottom: CGFloat?
     #if os(iOS)
     @State private var coverPresented = false
     @State private var isClosingCover = false
@@ -73,7 +73,7 @@ struct RootSceneLayerHost<Content: View>: View {
                     }
                     .allowsHitTesting(!isViewportNowPlayingActive)
                     .accessibilityHidden(isViewportNowPlayingActive)
-                    .environment(\.miniPlayerTop, miniPlayerTop)
+                    .environment(\.miniPlayerTop, miniPlayerTopAboveBottom.map { windowBottom(in: proxy) - $0 })
                     .zIndex(1)
 
                 if supportsViewportNowPlayingPresentation && isNowPlayingPresented {
@@ -108,7 +108,7 @@ struct RootSceneLayerHost<Content: View>: View {
                         .offset(x: layout.frame.midX + layout.horizontalOffset - proxy.size.width / 2)
                     }
 
-                    rootMiniPlayerLayer(layout: layout)
+                    rootMiniPlayerLayer(layout: layout, proxy: proxy)
                 }
                 #if os(iOS)
                 .onChange(of: RootMiniPlayerOverlay.width(in: layout) > 0) { _, showsMiniPlayer in
@@ -212,14 +212,14 @@ struct RootSceneLayerHost<Content: View>: View {
     }
 
     @ViewBuilder
-    private func rootMiniPlayerLayer(layout: RootChromeLayout) -> some View {
+    private func rootMiniPlayerLayer(layout: RootChromeLayout, proxy: GeometryProxy) -> some View {
         if layout.showsMiniPlayer {
             RootMiniPlayerOverlay(
                 nowPlayingVM: nowPlayingVM,
                 layout: layout,
                 surfaceStyle: miniPlayerSurfaceStyle,
                 presentNowPlaying: openFromMiniPlayer,
-                topChanged: { miniPlayerTop = $0 }
+                topChanged: { miniPlayerTopAboveBottom = windowBottom(in: proxy) - $0 }
             )
             #if os(iOS)
             .environment(\.miniPlayerArtworkFrameChanged) { artworkHandoff.miniFrame = $0 }
@@ -234,6 +234,10 @@ struct RootSceneLayerHost<Content: View>: View {
             #endif
             .zIndex(5)
         }
+    }
+
+    private func windowBottom(in proxy: GeometryProxy) -> CGFloat {
+        proxy.frame(in: .global).maxY + proxy.safeAreaInsets.bottom
     }
 
     private func openFromMiniPlayer() {
