@@ -539,12 +539,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         visualizerStyle: VisualizerStyle,
         assetPoolFingerprint: String = ""
     ) -> String {
-        let stylePart =
-            switch mode {
-            case .artist: "|artist-slideshow-v1"
-            case .visualizer: "|\(visualizerStyle.rawValue)"
-            case .color: ""
-            }
+        let stylePart = mode == .visualizer ? "|\(visualizerStyle.rawValue)" : ""
         let poolPart = assetPoolFingerprint.isEmpty ? "" : "|\(assetPoolFingerprint)"
         let input =
             "\(LockScreenAnimatedArtworkRenderer.styleVersion)|\(mode.rawValue)\(stylePart)|\(source)|\(artist)|\(album)|\(accent.rawValue)\(poolPart)"

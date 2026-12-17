@@ -81,7 +81,7 @@ struct LockScreenArtistSlideshow: Sendable {
     }
 
     func frame(_ index: Int, frameCount: Int) -> CIImage {
-        let time = Double(index) / Double(frameCount - 1) * Double(Self.duration)
+        let time = Double(index) / Double(frameCount) * Double(Self.duration)
         let transition = Transition(time: time, hasSecondPhoto: photos.count > 1)
         let incoming = slide(at: transition.incomingTime, index: transition.incomingIndex)
         var background = incoming.image

@@ -44,7 +44,7 @@ enum LockScreenAnimatedArtworkVariant: String, CaseIterable, Sendable {
 }
 
 final class LockScreenAnimatedArtworkRenderer: @unchecked Sendable {
-    static let styleVersion = "v6-metal-status-guard"
+    static let styleVersion = "v7-artist-slideshow"
     static let visualizerFPS: Int32 = 24
     static let visualizerDurationSeconds = 10
     static let ambientFPS: Int32 = 20
