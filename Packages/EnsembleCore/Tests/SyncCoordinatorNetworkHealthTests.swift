@@ -802,4 +802,53 @@ final class ServerHealthCheckerCachePolicyTests: XCTestCase {
 
         XCTAssertEqual(fixture.requests.filter { $0.url?.path == "/identity" }.count, firstProbeCount)
     }
+
+    func testWebSocketHealthAfterRoutingResetMakesArtworkAvailableWithoutNetworkStateChange() async throws {
+        let fixture = AccountConnectionFixture()
+        defer { fixture.close() }
+        let accountManager = makeAccountManager(session: fixture.session)
+        let monitor = NetworkMonitor(defaults: .isolated())
+        monitor.injectNetworkStateForTesting(.online(.wifi), debounced: false)
+        let checker = ServerHealthChecker(accountManager: accountManager, networkMonitor: monitor)
+        let stack = CoreDataStack.inMemory()
+        let changes = LibraryChanges()
+        let sync = SyncCoordinator(
+            accountManager: accountManager,
+            libraryRepository: LibraryRepository(coreDataStack: stack),
+            playlistRepository: PlaylistRepository(coreDataStack: stack),
+            artworkDownloadManager: EmptyArtworkDownloadManager(),
+            networkMonitor: monitor,
+            serverHealthChecker: checker,
+            libraryChanges: changes
+        )
+        let sourceKey = "plex:account-1:server-1:1"
+        _ = await checker.checkServer(accountId: "account-1", serverId: "server-1")
+        XCTAssertTrue(sync.isServerAvailable(sourceKey: sourceKey))
+
+        accountManager.networkConditionsDidChange()
+        let client = try XCTUnwrap(accountManager.makeAPIClient(accountId: "account-1", serverId: "server-1"))
+        let snapshot = await client.currentConnectionSnapshot()
+        let deadline = Date().addingTimeInterval(2)
+        while sync.isServerAvailable(sourceKey: sourceKey), Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(checker.getServerState(accountId: "account-1", serverId: "server-1"), .unknown)
+
+        let recovered = expectation(description: "Artwork retry signaled")
+        let events = changes.events([.artworkServersAvailable])
+        let listener = Task {
+            for await _ in events {
+                recovered.fulfill()
+                break
+            }
+        }
+        defer { listener.cancel() }
+        await client.recordServerActivity(
+            expectedRevision: snapshot.revision, expectedRoutingGeneration: snapshot.routingGeneration)
+        await checker.markServerHealthy(accountId: "account-1", serverId: "server-1")
+
+        await fulfillment(of: [recovered], timeout: 2)
+        XCTAssertTrue(sync.isServerAvailable(sourceKey: sourceKey))
+        XCTAssertEqual(monitor.networkState, .online(.wifi))
+    }
 }

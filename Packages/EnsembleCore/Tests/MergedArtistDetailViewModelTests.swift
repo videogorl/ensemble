@@ -102,12 +102,17 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         let sourceIdentifier: MusicSourceIdentifier
         let albums: [Album]
         let artistDetail: ArtistDetail?
+        let beforeArtistAlbums: (@Sendable (Int) async throws -> Void)?
         private var artistAlbumRequests = 0
 
-        init(sourceIdentifier: MusicSourceIdentifier, albums: [Album], artistDetail: ArtistDetail? = nil) {
+        init(
+            sourceIdentifier: MusicSourceIdentifier, albums: [Album], artistDetail: ArtistDetail? = nil,
+            beforeArtistAlbums: (@Sendable (Int) async throws -> Void)? = nil
+        ) {
             self.sourceIdentifier = sourceIdentifier
             self.albums = albums
             self.artistDetail = artistDetail
+            self.beforeArtistAlbums = beforeArtistAlbums
         }
 
         func fetchLibrary(plan: LibrarySyncPlan) async throws -> LibraryBatch { LibraryBatch(queryStartedAt: Date()) }
@@ -119,6 +124,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
 
         func getArtistAlbums(artistKey: String) async throws -> [Album] {
             artistAlbumRequests += 1
+            try await beforeArtistAlbums?(artistAlbumRequests)
             return albums
         }
 
@@ -456,7 +462,7 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         XCTAssertEqual(model.footerMetadataRevision, initial + 2)
     }
 
-    func testPlexArtistStillMergesRemoteAlbumSupplementWhenOnline() async throws {
+    func testPlexArtistPublishesLocalSectionsBeforeMergingRemoteAlbums() async throws {
         let source = MusicSourceIdentifier(
             type: .plex,
             accountId: "subscriber",
@@ -478,6 +484,10 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         ]
         let accountManager = makeAccountManager()
         let coordinator = makeSyncCoordinator(accountManager: accountManager, libraryRepository: repository)
+        let supplementStarted = expectation(description: "Artist album supplement started")
+        let (release, continuation) = AsyncStream<Void>.makeStream()
+        let reloadStarted = expectation(description: "Artist album supplement restarted")
+        let (failReload, reloadContinuation) = AsyncStream<Void>.makeStream()
         let provider = ArtistDetailProvider(
             sourceIdentifier: source,
             albums: [
@@ -487,7 +497,17 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
                     title: "Server Supplement",
                     sourceCompositeKey: source.compositeKey
                 )
-            ]
+            ],
+            beforeArtistAlbums: { request in
+                if request == 1 {
+                    supplementStarted.fulfill()
+                    for await _ in release {}
+                } else {
+                    reloadStarted.fulfill()
+                    for await _ in failReload {}
+                    throw URLError(.timedOut)
+                }
+            }
         )
         coordinator.setSyncProvidersForTesting([source.compositeKey: provider])
         let viewModel = MergedArtistDetailViewModel(
@@ -498,11 +518,24 @@ final class MergedArtistDetailViewModelTests: XCTestCase {
         )
         viewModel.start()
 
-        await viewModel.load()
+        let loading = Task { await viewModel.load() }
+        await fulfillment(of: [supplementStarted], timeout: 2)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.albums.map(\.id), ["library-album"])
+        XCTAssertEqual(viewModel.tracks.map(\.id), ["library-song"])
+        continuation.finish()
+        await loading.value
 
-        let requestCount = await provider.requestCount()
         XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
-        XCTAssertEqual(requestCount, 1)
+
+        let reloading = Task { await viewModel.load() }
+        await fulfillment(of: [reloadStarted], timeout: 2)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        reloadContinuation.finish()
+        await reloading.value
+        XCTAssertEqual(Set(viewModel.albums.map(\.id)), ["library-album", "remote-album"])
+        XCTAssertNil(viewModel.error)
     }
 
     func testArtistDetailAlbumCollectionsMergeReleaseMetadataAndSortDeterministically() {

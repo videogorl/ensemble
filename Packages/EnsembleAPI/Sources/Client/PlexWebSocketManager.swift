@@ -16,7 +16,6 @@ public enum PlexServerEvent: Sendable {
     /// Server settings changed.
     case settingsUpdate
 
-    /// Implicit health signal — receiving any message means the server is alive.
     case connectionHealthy
 }
 
@@ -38,7 +37,6 @@ public actor PlexWebSocketManager {
 
     private var webSocketTask: URLSessionWebSocketTask?
     private var session: URLSession?
-    private let sessionDelegate = WebSocketSessionDelegate()
     private var isConnected = false
     private var isStopped = true
     private var reconnectTask: Task<Void, Never>?
@@ -69,7 +67,6 @@ public actor PlexWebSocketManager {
         self.token = token
         self.serverName = serverName
         self.clientIdentifier = clientIdentifier
-        self.sessionDelegate.serverName = serverName
     }
 
     // MARK: - Lifecycle
@@ -142,6 +139,9 @@ public actor PlexWebSocketManager {
         // Use delegate to observe WebSocket open/close lifecycle events
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
+        let sessionDelegate = WebSocketSessionDelegate(serverName: serverName) { [weak self] task in
+            Task { await self?.handleConnectionOpened(task) }
+        }
         let newSession = URLSession(configuration: config, delegate: sessionDelegate, delegateQueue: nil)
         session = newSession
 
@@ -171,6 +171,11 @@ public actor PlexWebSocketManager {
         session?.invalidateAndCancel()
         session = nil
         isConnected = false
+    }
+
+    private func handleConnectionOpened(_ task: URLSessionWebSocketTask) {
+        guard !isStopped, webSocketTask === task else { return }
+        broadcast(.connectionHealthy)
     }
 
     // MARK: - Receive Loop
@@ -413,7 +418,13 @@ private struct PlexReachabilityEntry: Decodable {
 
 /// Delegate to observe WebSocket lifecycle events (open/close).
 final class WebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
-    var serverName: String = ""
+    private let serverName: String
+    private let onOpen: @Sendable (URLSessionWebSocketTask) -> Void
+
+    init(serverName: String, onOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void) {
+        self.serverName = serverName
+        self.onOpen = onOpen
+    }
 
     func urlSession(
         _ session: URLSession,
@@ -421,6 +432,7 @@ final class WebSocketSessionDelegate: NSObject, URLSessionWebSocketDelegate, @un
         didOpenWithProtocol protocol: String?
     ) {
         EnsembleLogger.info("🔌 WebSocket[\(serverName)]: Connected")
+        onOpen(webSocketTask)
     }
 
     func urlSession(

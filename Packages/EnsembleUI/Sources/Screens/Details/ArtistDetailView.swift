@@ -244,7 +244,7 @@ public struct ArtistDetailView: View {
                     artistHeader(containerWidth: containerWidth)
 
                     if !exactSource {
-                        if mergedViewModel.isLoading && mergedViewModel.sourceSections.isEmpty {
+                        if mergedViewModel.isLoading {
                             ProgressView()
                                 .padding(.top, EnsembleScaffold.ArtistDetail.loadingTopPadding)
                         } else if !mergedViewModel.visibleSourceSections.isEmpty {

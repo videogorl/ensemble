@@ -330,7 +330,7 @@ public final class ArtworkLoader: ArtworkLoaderProtocol {
             guard
                 let url = await artworkURLAsync(
                     for: request.path, sourceKey: request.sourceKey, ratingKey: request.ratingKey,
-                    size: request.tier.rawValue, usesPersistentCache: false
+                    size: request.tier.rawValue
                 )
             else {
                 return .unavailable(.noArtworkURL)

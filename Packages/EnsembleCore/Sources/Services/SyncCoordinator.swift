@@ -324,10 +324,10 @@ public final class SyncCoordinator {
 
     /// Refresh current endpoint availability without the one-shot launch guard.
     public func refreshBackgroundEndpoints() async {
-        let states = serverHealthChecker.serverStates
         let started = Date()
         let summary = await runHealthChecks(forceServerRefresh: false, eligibleServerKeys: enabledServerKeysForHealthChecks())
-        await completeHealthRefresh(preCheckStates: states, reasonDescription: "background refresh",
+        await completeHealthRefresh(
+            reasonDescription: "background refresh",
                                     summary: summary, startedAt: started,
                                     completionMessage: "Background endpoint refresh finished")
     }
@@ -554,6 +554,10 @@ public final class SyncCoordinator {
         self.webSocketSyncController = WebSocketSyncController()
         self.lastObservedNetworkState = networkMonitor.networkState
         self.lastPlaylistTargetsByServer = Self.loadLastPlaylistTargetsByServer()
+        serverHealthChecker.onServerBecameAvailable = { [weak self] in
+            self?.updateSourceConnectionStates()
+            libraryChanges?.send(.artworkServersAvailable)
+        }
         self.lastPlaylistTarget = Self.loadLastPlaylistTarget()
 
         applyNetworkState(networkMonitor.networkState)
@@ -2901,15 +2905,11 @@ public final class SyncCoordinator {
             runRefresh: { [weak self] request, eligibleServerKeys, startedAt in
                 guard let self else { return }
 
-                // Capture pre-check states to detect unknown→connected transitions.
-                let preCheckStates = self.serverHealthChecker.serverStates
-
                 let summary = await self.runHealthChecks(
                     forceServerRefresh: request.forceServerRefresh,
                     eligibleServerKeys: eligibleServerKeys
                 )
                 await self.completeHealthRefresh(
-                    preCheckStates: preCheckStates,
                     reasonDescription: request.reason.description,
                     summary: summary,
                     startedAt: startedAt,
@@ -3362,13 +3362,11 @@ public final class SyncCoordinator {
                 EnsembleLogger.debug(
                     "🏥 SyncCoordinator: Running startup health checks for \(eligibleServers.count) server(s)")
 
-                let preCheckStates = self.serverHealthChecker.serverStates
                 let summary = await self.runHealthChecks(
                     forceServerRefresh: true,
                     eligibleServerKeys: eligibleServers
                 )
                 await self.completeHealthRefresh(
-                    preCheckStates: preCheckStates,
                     reasonDescription: "startup",
                     summary: summary,
                     startedAt: healthCheckStart,
@@ -3383,22 +3381,12 @@ public final class SyncCoordinator {
     }
 
     private func completeHealthRefresh(
-        preCheckStates: [String: ServerConnectionState],
         reasonDescription: String,
         summary: ServerHealthChecker.CheckSummary,
         startedAt: Date,
         completionMessage: String
     ) async {
         updateSourceConnectionStates()
-
-        let postCheckStates = serverHealthChecker.serverStates
-        let anyBecameAvailable = preCheckStates.contains { key, preState in
-            guard !preState.isAvailable else { return false }
-            return postCheckStates[key]?.isAvailable == true
-        }
-        if anyBecameAvailable {
-            libraryChanges?.send(.artworkServersAvailable)
-        }
 
         let duration = nowProviderForTesting().timeIntervalSince(startedAt)
         EnsembleLogger.debug(

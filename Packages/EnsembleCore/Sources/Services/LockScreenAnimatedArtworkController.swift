@@ -35,9 +35,11 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
     private var activeAttachments: [String: Any] = [:]
     private var publishedTrackID: String?
     private var needsPrepareRetry = false
+    private var isWaitingForArtistPhotos = false
+    private var retryArtistPhotosOnActivation = false
     private var pendingVideoRetries: [String: PendingVideoRetry] = [:]
     private var didLogSupportedKeys = false
-    private var cacheResetObserver: StreamSubscription?
+    private var artworkObservers: [StreamSubscription] = []
     private var poolChangeObservers: [StreamSubscription] = []
     private var lifecycleObservers: [NSObjectProtocol] = []
     private var isSettingEnabled: Bool
@@ -93,8 +95,21 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
             }
         }
 
-        cacheResetObserver = libraryChanges?.events([.artworkCachesCleared]).observe(self) { controller, _ in
-            controller.clearAll()
+        if let libraryChanges {
+            artworkObservers.append(
+                libraryChanges.events([.artworkCachesCleared]).observe(self) { controller, _ in
+                    controller.clearAll()
+                })
+            artworkObservers.append(
+                libraryChanges.events([.artworkServersAvailable]).observe(self) { controller, _ in
+                    guard controller.isWaitingForArtistPhotos else { return }
+                    guard controller.isForegroundActive else {
+                        controller.retryArtistPhotosOnActivation = true
+                        return
+                    }
+                    controller.clear()
+                    controller.onChange?()
+                })
         }
 
         if let mergedAssetResolver {
@@ -193,6 +208,12 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         }
         guard active else { return }
 
+        if retryArtistPhotosOnActivation {
+            clear()
+            onChange?()
+            return
+        }
+
         if needsPrepareRetry && activeAttachments.isEmpty {
             needsPrepareRetry = false
             activeArtworkID = nil
@@ -258,6 +279,8 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         activeAttachments = [:]
         publishedTrackID = nil
         needsPrepareRetry = false
+        isWaitingForArtistPhotos = false
+        retryArtistPhotosOnActivation = false
         pendingVideoRetries.removeAll()
     }
 
@@ -344,6 +367,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         }
         renderGate.withLock { $0.canContinue = true }
         activeArtworkID = artworkID
+        isWaitingForArtistPhotos = mode == .artist
 
         let renderer = self.renderer
         let cache = self.cache
@@ -352,6 +376,7 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
         prepareTask = Task { @MainActor [weak self] in
             let artist = mode == .artist ? await self?.loadArtistSlideshow(for: track, source: source) : nil
             guard !Task.isCancelled, let self, self.activeArtworkID == artworkID else { return }
+            self.isWaitingForArtistPhotos = mode == .artist && artist == nil
             guard self.isForegroundActive else {
                 self.prepareTask = nil
                 self.activeArtworkID = nil
@@ -388,10 +413,11 @@ final class LockScreenAnimatedArtworkController: @unchecked Sendable {
 
                 let scene = prepared.0
                 let previews = prepared.1
+                let artworkVersion = mode == .artist ? (artist == nil ? "-cover" : "-photos") : ""
                 var attachments: [String: Any] = [:]
                 for variant in variants {
                     guard let preview = previews[variant] else { continue }
-                    let variantID = "\(artworkID)-\(variant.rawValue)"
+                    let variantID = "\(artworkID)\(artworkVersion)-\(variant.rawValue)"
                     attachments[variant.infoKey] = MPMediaItemAnimatedArtwork(
                         artworkID: variantID,
                         previewImageRequestHandler: { size, completion in
