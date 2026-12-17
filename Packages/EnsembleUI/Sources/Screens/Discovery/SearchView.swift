@@ -375,7 +375,7 @@ public struct SearchView: View {
                         emptyExploreView
                     }
                 }
-                .padding(.vertical)
+                .padding(.top)
             }
             .foregroundScrollActivity()
             .onAppear {
@@ -937,7 +937,7 @@ public struct SearchView: View {
                     searchResultSection(for: section)
                 }
             }
-            .padding(.vertical)
+            .padding(.top)
         }
         .foregroundScrollActivity()
     }
