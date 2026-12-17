@@ -548,6 +548,7 @@ public struct RootView: View {
         if usesNativeBrowse {
             clearSidebarPinPath()
             targetTab = NavigationCoordinator.targetTab(for: pending.destination)
+            navigationCoordinator.beginRouteTransition(in: targetTab)
             sidebarSelection = .library(targetTab)
         } else {
             targetTab = pending.tab
