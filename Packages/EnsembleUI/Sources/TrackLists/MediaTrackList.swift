@@ -78,6 +78,20 @@ private final class HostedContentCell: UITableViewCell {
     static let footerReuseIdentifier = "HostedFooterCell"
     private var appliedKey: String?
 
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        automaticallyUpdatesBackgroundConfiguration = false
+        backgroundConfiguration = .clear()
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
     func configureHeader(_ header: AnyView, revision: String?, tableView: UITableView) {
         let width = tableView.bounds.width > 1 ? tableView.bounds.width : (tableView.superview?.bounds.width ?? 0)
         let key = revision.map { "\($0)|\(Int(width.rounded()))" }
@@ -92,15 +106,13 @@ private final class HostedContentCell: UITableViewCell {
     private func configure(content: AnyView, key: String?, tableView: UITableView) {
         if let key, appliedKey == key { return }
         appliedKey = key
-        selectionStyle = .none
-        backgroundColor = .clear
-        contentView.backgroundColor = .clear
         separatorInset = UIEdgeInsets(top: 0, left: tableView.bounds.width, bottom: 0, right: 0)
 
         contentConfiguration = UIHostingConfiguration {
             content
         }
         .margins(.all, 0)
+        .background(Color.clear)
     }
 }
 
