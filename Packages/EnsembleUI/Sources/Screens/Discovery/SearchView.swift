@@ -314,7 +314,8 @@ public struct SearchView: View {
                             id: \.id
                         ) { displayAlbum in
                             navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
-                                AlbumCard(displayAlbum: displayAlbum)
+                                MediaCard(album: displayAlbum)
+                                    .albumDragExport(displayAlbum.primaryAlbum)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -329,12 +330,11 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Recommended for You")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(recommendedDisplayItems) { item in
                                     recommendedItemCard(item)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -354,15 +354,14 @@ public struct SearchView: View {
                             EnsembleContentSectionHeader("Moods")
                                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-                            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+                            MediaGrid(.compact) {
                                 ForEach(viewModel.allMoods) { mood in
                                     navigationCoordinator.routeLink(to: .moodTracks(mood: mood)) {
-                                        GenreCard(genre: Genre(id: mood.id, key: mood.key, title: mood.title))
+                                        MediaCard(genre: Genre(id: mood.id, key: mood.key, title: mood.title))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
-                            .padding(.horizontal)
                         }
                     }
 
@@ -518,12 +517,11 @@ public struct SearchView: View {
             EnsembleContentSectionHeader(title)
                 .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
 
-            LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+            MediaGrid(.compact) {
                 ForEach(items, id: id) { item in
                     content(item)
                 }
             }
-            .padding(.horizontal)
         }
     }
 
@@ -531,7 +529,8 @@ public struct SearchView: View {
         return Group {
             if let displayAlbum = displayItem.displayAlbum {
                 navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
-                    AlbumCard(displayAlbum: displayAlbum)
+                    MediaCard(album: displayAlbum)
+                        .albumDragExport(displayAlbum.primaryAlbum)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -545,7 +544,7 @@ public struct SearchView: View {
                         sourceKey: displayArtist.primaryArtist.sourceCompositeKey
                     )
                 ) {
-                    ArtistCard(displayArtist: displayArtist)
+                    MediaCard(artist: displayArtist)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -571,7 +570,7 @@ public struct SearchView: View {
                 }
             } else if let displayPlaylist = displayItem.displayPlaylist {
                 navigationCoordinator.routeLink(to: .playlist(for: displayPlaylist)) {
-                    DisplayPlaylistCard(displayPlaylist: displayPlaylist)
+                    MediaCard(playlist: displayPlaylist)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -646,7 +645,7 @@ public struct SearchView: View {
     private func nativePinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
         let items = displayItems.map { PinnedReorderTransfer(id: $0.id) }
 
-        return LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        return MediaGrid(.compact) {
             ForEach(items) { item in
                 VStack(spacing: 0) {
                     if let pin = pinnedVM.resolvedPins.first(where: { $0.id == item.id }) {
@@ -684,17 +683,15 @@ public struct SearchView: View {
                 break
             }
         }
-        .padding(.horizontal)
     }
     #endif
 
     private func legacyPinnedGrid(_ displayItems: [ResolvedPin]) -> some View {
-        LazyVGrid(columns: gridColumns, spacing: EnsembleScaffold.Discovery.gridSpacing) {
+        MediaGrid(.compact) {
             ForEach(displayItems) { pin in
                 pinnedItemCard(pin)
             }
         }
-        .padding(.horizontal)
     }
 
     #if !os(tvOS)
@@ -740,7 +737,7 @@ public struct SearchView: View {
         case let .album(album, _):
             navigationCoordinator.routeLink(to: .albumDetail(.single(album))) {
                 pinnedItemCardLabel(
-                    AlbumCard(album: album, allowsDragExport: false),
+                    MediaCard(album: album),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -749,7 +746,7 @@ public struct SearchView: View {
         case let .mergedAlbum(displayAlbum, _):
             navigationCoordinator.routeLink(to: .albumDetail(displayAlbum)) {
                 pinnedItemCardLabel(
-                    AlbumCard(displayAlbum: displayAlbum, allowsDragExport: false),
+                    MediaCard(album: displayAlbum),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -757,13 +754,13 @@ public struct SearchView: View {
             .buttonStyle(.plain)
         case let .artist(artist, _):
             navigationCoordinator.routeLink(to: .artistDetail(artist)) {
-                pinnedItemCardLabel(ArtistCard(artist: artist), pin: pin, usesNativeReordering: usesNativeReordering)
+                pinnedItemCardLabel(MediaCard(artist: artist), pin: pin, usesNativeReordering: usesNativeReordering)
             }
             .buttonStyle(.plain)
         case let .mergedArtist(displayArtist, _):
             navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
                 pinnedItemCardLabel(
-                    ArtistCard(displayArtist: displayArtist),
+                    MediaCard(artist: displayArtist),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -774,7 +771,8 @@ public struct SearchView: View {
             navigationCoordinator.routeLink(to: playlist.cloudPlaylistID.map { .cloudPlaylist(id: $0) }
                 ?? .playlist(id: playlist.id, sourceKey: playlist.sourceCompositeKey)) {
                 pinnedItemCardLabel(
-                    PlaylistCard(playlist: playlist, nowPlayingVM: nowPlayingVM, allowsDragExport: false),
+                    MediaCard(playlist: playlist, status: deps.cloudPlaylistService.joinedStatusText(for: playlist))
+                        .sharedPlaylistMenu(playlist, nowPlayingVM: nowPlayingVM),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -785,7 +783,7 @@ public struct SearchView: View {
                 to: .mergedPlaylist(title: displayPlaylist.title, isSmart: displayPlaylist.isSmart)
             ) {
                 pinnedItemCardLabel(
-                    DisplayPlaylistCard(displayPlaylist: displayPlaylist),
+                    MediaCard(playlist: displayPlaylist),
                     pin: pin,
                     usesNativeReordering: usesNativeReordering
                 )
@@ -1239,12 +1237,6 @@ public struct SearchView: View {
             return .noEnabledLibraries
         }
         return .empty(message: "Try a different search term")
-    }
-
-    // MARK: - Grid Configuration
-
-    private var gridColumns: [GridItem] {
-        AlbumCardLayoutMetrics.compact.gridColumns
     }
 
     private var usesLibrarySyncRecovery: Bool {

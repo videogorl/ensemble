@@ -1058,41 +1058,13 @@ public struct ArtistDetailView: View {
     /// Shows only related artists that exist in the user's library (across all sources)
     private func relatedArtistsSection(artists: [Artist]) -> some View {
         let displayArtists = DisplayArtist.group(artists, preferences: settingsManager.mergingPreferences)
-        return VStack(alignment: .leading, spacing: EnsembleScaffold.ArtistDetail.aboutSpacing) {
-            EnsembleContentSectionHeader("Related Artists")
-                .padding(.horizontal, TrackListLayoutMetrics.rowHorizontalPadding)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: EnsembleDesign.Spacing.lg) {
-                    ForEach(displayArtists) { displayArtist in
-                        navigationCoordinator.routeLink(
-                            to: .displayArtist(id: displayArtist.id)
-                        ) {
-                            similarArtistCard(artist: displayArtist.artworkArtist)
-                        }
-                        .buttonStyle(.plain)
-                    }
+        return MediaShelf("Related Artists") {
+            ForEach(displayArtists) { displayArtist in
+                navigationCoordinator.routeLink(to: .displayArtist(id: displayArtist.id)) {
+                    MediaCard(artist: displayArtist)
                 }
-                .padding(.horizontal)
+                .buttonStyle(.plain)
             }
-        }
-    }
-
-    /// Card for a related artist in the user's library
-    private func similarArtistCard(artist: Artist) -> some View {
-        VStack(spacing: EnsembleScaffold.UtilityRow.rowSpacing) {
-            ArtworkView(
-                artist: artist,
-                size: .thumbnail,
-                cornerRadius: ArtworkCornerRadius.circle(for: ArtworkSize.thumbnail.cgSize.width)
-            )
-
-            Text(artist.name)
-                .font(EnsembleDesign.Typography.cardSubtitle)
-                .fontWeight(.medium)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(width: ArtworkSize.thumbnail.cgSize.width)
         }
     }
 

@@ -150,12 +150,7 @@ public struct MoodTracksView: View {
 
     /// Generate a deterministic color based on mood name
     private var moodColor: Color {
-        let colors: [Color] = [
-            .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo,
-        ]
-
-        let hash = mood.title.utf8.reduce(0) { ($0 &* EnsembleScaffold.MediaCard.genreHashMultiplier) &+ Int($1) }
-        return colors[abs(hash) % colors.count]
+        EnsembleScaffold.MediaCard.genreColor(for: mood.title)
     }
 
     private func loadTracks() async {

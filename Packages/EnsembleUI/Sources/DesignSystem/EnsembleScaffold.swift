@@ -21,37 +21,24 @@ public enum EnsembleScaffold {
     }
 
     public enum MediaCard {
+        public static let pageMargin = TrackListLayoutMetrics.rowHorizontalPadding
+        public static let shelfCardWidth: CGFloat = 140
+        public static let largeColumnWidth: ClosedRange<CGFloat> = 136...172
+        public static let compactColumnWidth: ClosedRange<CGFloat> = 100...140
         public static let textSpacing = EnsembleDesign.Spacing.cardTextGap
         public static let contentSpacing = EnsembleDesign.Spacing.sm
         public static let gridSpacing = EnsembleDesign.Spacing.cardGridGap
         public static let rowSpacing = EnsembleDesign.Spacing.cardRowGap
-        public static let albumGridRowSpacing = rowSpacing
-        public static let albumShelfSpacing = rowSpacing
-        public static let hubArtworkDimension: CGFloat = 140
-        public static let horizontalScrollMetadataHeight: CGFloat = 78
-        public static let metadataTextHeight: CGFloat = 66
-        public static let compactColumnMinimum: CGFloat = 100
-        public static let compactColumnMaximum: CGFloat = 140
-        public static let shelfColumnMinimum: CGFloat = 140
-        public static let shelfColumnMaximum: CGFloat = 180
-        public static let prominentColumnMinimum: CGFloat = 136
-        public static let prominentColumnMaximum: CGFloat = 172
-        public static let personColumnMaximum: CGFloat = 120
         public static let genreGradientTopOpacity = 0.8
         public static let genreGradientBottomOpacity = 0.4
-        public static let genreHashMultiplier = 31
-        public static let genrePalette: [Color] = [
+        private static let genreHashMultiplier = 31
+        private static let genrePalette: [Color] = [
             .blue, .purple, .pink, .red, .orange, .yellow, .green, .teal, .indigo
         ]
 
-        public static var personGridColumns: [GridItem] {
-            [
-                GridItem(
-                    .adaptive(minimum: compactColumnMinimum, maximum: personColumnMaximum),
-                    spacing: gridSpacing,
-                    alignment: .top
-                )
-            ]
+        public static func genreColor(for name: String) -> Color {
+            let hash = name.utf8.reduce(0) { ($0 &* genreHashMultiplier) &+ Int($1) }
+            return genrePalette[abs(hash) % genrePalette.count]
         }
     }
 
@@ -129,7 +116,6 @@ public enum EnsembleScaffold {
         public static let sectionSpacing = EnsembleDesign.Spacing.xxl
         public static let exploreSectionSpacing = EnsembleDesign.Spacing.xxxl
         public static let subsectionSpacing = EnsembleDesign.Spacing.md
-        public static let gridSpacing = EnsembleDesign.Spacing.lg
         public static let loadingPlaceholderHeight: CGFloat = 200
         public static let loadingVerticalPadding = EnsembleDesign.Spacing.xl
         public static let recentSearchRowHeight = EnsembleScaffold.UtilityRow.artworkDimension

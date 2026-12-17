@@ -25,6 +25,12 @@ struct SharedPlaylistActionTarget: Equatable {
     }
 }
 
+extension CloudPlaylistService {
+    func joinedStatusText(for playlist: Playlist) -> String? {
+        playlist.cloudPlaylistID.flatMap { id in playlists.first { $0.id == id } }?.joinedStatusText
+    }
+}
+
 extension CloudPlaylistSummary {
     var joinedStatusText: String? {
         guard !id.isOwned else { return nil }

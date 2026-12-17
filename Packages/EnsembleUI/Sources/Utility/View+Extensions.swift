@@ -57,6 +57,15 @@ extension View {
     func mediaNavigationTransitionSource(id: String?) -> some View {
         modifier(MediaNavigationTransitionSourceModifier(id: id))
     }
+
+    @ViewBuilder
+    func albumDragExport(_ album: Album) -> some View {
+        #if os(tvOS)
+        self
+        #else
+        onDrag { MediaDragExportPolicy.itemProvider(for: MediaDragPayload.album(album)) }
+        #endif
+    }
 }
 
 private struct RootPageModifier: ViewModifier {

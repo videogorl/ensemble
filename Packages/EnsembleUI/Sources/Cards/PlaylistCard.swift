@@ -2,57 +2,24 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-public struct PlaylistCard: View {
+extension View {
+    func sharedPlaylistMenu(_ playlist: Playlist, nowPlayingVM: NowPlayingViewModel) -> some View {
+        modifier(SharedPlaylistMenuModifier(playlist: playlist, nowPlayingVM: nowPlayingVM))
+    }
+}
+
+private struct SharedPlaylistMenuModifier: ViewModifier {
     let playlist: Playlist
     let nowPlayingVM: NowPlayingViewModel
-    let onTap: (() -> Void)?
-    let allowsDragExport: Bool
-    @Environment(DependencyContainer.self) private var deps
     @State private var detailsTarget: PlaylistDetailsTarget?
     @State private var deleting: SharedPlaylistActionTarget?
     @State private var leaving: SharedPlaylistActionTarget?
     @State private var playlistActionRequest: PlaylistActionPresentationRequest?
     @State private var libraryItemInfoRequest: LibraryItemInfoRequest?
 
-    public init(
-        playlist: Playlist,
-        nowPlayingVM: NowPlayingViewModel,
-        onTap: (() -> Void)? = nil,
-        allowsDragExport: Bool = true
-    ) {
-        self.playlist = playlist
-        self.nowPlayingVM = nowPlayingVM
-        self.onTap = onTap
-        self.allowsDragExport = allowsDragExport
-    }
-
-    public var body: some View {
-        let target = playlist.cloudPlaylistID.flatMap {
-            SharedPlaylistActionTarget(id: $0, service: deps.cloudPlaylistService)
-        }
-        VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            PlaylistArtwork(playlist: playlist, size: .thumbnail, isResponsive: true)
-
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(playlist.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                Text(target?.summary.joinedStatusText ?? PlaylistActionService.songCount(playlist.trackCount))
-                    .font(EnsembleDesign.Typography.cardSubtitle)
-                    .foregroundColor(EnsembleDesign.Color.secondaryText)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .if(onTap != nil) { view in
-            view.onTapGesture {
-                onTap?()
-            }
-        }
+    func body(content: Content) -> some View {
         #if os(iOS) || os(macOS)
-        .if(target != nil) { view in
+        content.if(playlist.cloudPlaylistID != nil) { view in
             view.contextMenu {
                 SharedPlaylistActionsMenu(
                     playlist: playlist, nowPlayingVM: nowPlayingVM,
@@ -66,13 +33,8 @@ public struct PlaylistCard: View {
             .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
             .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         }
-        #endif
-        #if !os(tvOS)
-        .if(allowsDragExport && playlist.cloudPlaylistID == nil) { view in
-            view.onDrag {
-                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.playlist(playlist))
-            }
-        }
+        #else
+        content
         #endif
     }
 }

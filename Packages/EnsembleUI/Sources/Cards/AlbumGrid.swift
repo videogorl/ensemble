@@ -2,165 +2,6 @@ import EnsembleDesignTokens
 import EnsembleCore
 import SwiftUI
 
-/// Shared sizing rules for album-focused card grids so the larger artwork stays
-/// consistent between shelves and full-screen album browsing surfaces.
-public enum AlbumCardLayoutMetrics {
-    case compact
-    case shelf
-    case prominent
-
-    public var artworkSize: ArtworkSize {
-        switch self {
-        case .compact:
-            return .thumbnail
-        case .shelf:
-            return .card
-        case .prominent:
-            return .small
-        }
-    }
-
-    public var gridSpacing: CGFloat {
-        switch self {
-        case .shelf:
-            return EnsembleScaffold.MediaCard.albumShelfSpacing
-        case .compact, .prominent:
-            return EnsembleScaffold.MediaCard.gridSpacing
-        }
-    }
-    public var rowSpacing: CGFloat { EnsembleScaffold.MediaCard.albumGridRowSpacing }
-
-    public var columnMinimum: CGFloat {
-        switch self {
-        case .compact:
-            return EnsembleScaffold.MediaCard.compactColumnMinimum
-        case .shelf:
-            return EnsembleScaffold.MediaCard.shelfColumnMinimum
-        case .prominent:
-            return EnsembleScaffold.MediaCard.prominentColumnMinimum
-        }
-    }
-
-    public var columnMaximum: CGFloat {
-        switch self {
-        case .compact:
-            return EnsembleScaffold.MediaCard.compactColumnMaximum
-        case .shelf:
-            return EnsembleScaffold.MediaCard.shelfColumnMaximum
-        case .prominent:
-            return EnsembleScaffold.MediaCard.prominentColumnMaximum
-        }
-    }
-
-    public var horizontalScrollHeight: CGFloat {
-        artworkSize.cgSize.height + EnsembleScaffold.MediaCard.horizontalScrollMetadataHeight
-    }
-
-    public var constrainsToArtworkWidth: Bool {
-        self == .shelf
-    }
-
-    public var gridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: columnMinimum, maximum: columnMaximum), spacing: gridSpacing, alignment: .top)]
-    }
-}
-
-public struct AlbumCard: View {
-    let displayAlbum: DisplayAlbum
-    let layout: AlbumCardLayoutMetrics
-    let allowsDragExport: Bool
-
-    public init(
-        album: Album,
-        layout: AlbumCardLayoutMetrics = .compact,
-        allowsDragExport: Bool = true
-    ) {
-        self.displayAlbum = .single(album)
-        self.layout = layout
-        self.allowsDragExport = allowsDragExport
-    }
-
-    public init(
-        displayAlbum: DisplayAlbum,
-        layout: AlbumCardLayoutMetrics = .compact,
-        allowsDragExport: Bool = true
-    ) {
-        self.displayAlbum = displayAlbum
-        self.layout = layout
-        self.allowsDragExport = allowsDragExport
-    }
-
-    public var body: some View {
-        let album = displayAlbum.primaryAlbum
-        let artworkCornerRadius = ArtworkCornerRadius.square(for: layout.artworkSize)
-        let artistLine = album.artistName ?? " "
-        let yearLine = displayAlbum.year.map(String.init) ?? " "
-        let artworkWidth = layout.artworkSize.cgSize.width
-
-        let cardContent = VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.contentSpacing) {
-            ArtworkView(
-                displayAlbum: displayAlbum,
-                size: layout.artworkSize,
-                cornerRadius: artworkCornerRadius,
-                isResponsive: true
-            )
-            .mediaNavigationTransitionSource(id: displayAlbum.id)
-
-            VStack(alignment: .leading, spacing: EnsembleScaffold.MediaCard.textSpacing) {
-                Text(album.title)
-                    .font(EnsembleDesign.Typography.cardTitle)
-                    .lineLimit(2)
-                    .foregroundColor(EnsembleDesign.Color.primaryText)
-
-                if let artist = album.artistName {
-                    Text(artist)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                } else {
-                    Text(artistLine)
-                        .font(EnsembleDesign.Typography.cardSubtitle)
-                        .foregroundColor(.clear)
-                        .lineLimit(1)
-                }
-
-                if let year = displayAlbum.year {
-                    Text(String(year))
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(EnsembleDesign.Color.secondaryText)
-                        .lineLimit(1)
-                } else {
-                    Text(yearLine)
-                        .font(EnsembleDesign.Typography.cardMetadata)
-                        .foregroundColor(.clear)
-                        .lineLimit(1)
-                }
-            }
-            .frame(height: EnsembleScaffold.MediaCard.metadataTextHeight, alignment: .topLeading)
-        }
-        .multilineTextAlignment(.leading)
-
-        Group {
-            if layout.constrainsToArtworkWidth {
-                cardContent
-                    .frame(width: artworkWidth, alignment: .topLeading)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                cardContent
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-        }
-        #if !os(tvOS)
-        .if(allowsDragExport) { view in
-            view.onDrag {
-                MediaDragExportPolicy.itemProvider(for: MediaDragPayload.album(album))
-            }
-        }
-        #endif
-    }
-
-}
-
 // MARK: - Album Grid
 
 struct AlbumGridBoundsKey: PreferenceKey {
@@ -189,8 +30,6 @@ public struct AlbumGrid: View {
     let nowPlayingVM: NowPlayingViewModel
     let navigationCoordinator: NavigationCoordinator
     let onAlbumTap: ((DisplayAlbum) -> Void)?
-    let layout: AlbumCardLayoutMetrics
-    let horizontalPadding: CGFloat
     let includesHidden: Bool
 
     @Environment(\.tracksAlbumGridPosition) private var tracksPosition
@@ -206,8 +45,6 @@ public struct AlbumGrid: View {
         sections: [LibraryViewModel.AlbumSection]? = nil,
         nowPlayingVM: NowPlayingViewModel,
         navigationCoordinator: NavigationCoordinator,
-        layout: AlbumCardLayoutMetrics = .prominent,
-        horizontalPadding: CGFloat = TrackListLayoutMetrics.rowHorizontalPadding,
         includesHidden: Bool = false,
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
@@ -216,8 +53,6 @@ public struct AlbumGrid: View {
         self.rawAlbums = nil
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
-        self.layout = layout
-        self.horizontalPadding = horizontalPadding
         self.includesHidden = includesHidden
         self.onAlbumTap = onAlbumTap
     }
@@ -226,8 +61,6 @@ public struct AlbumGrid: View {
         albums: [Album],
         nowPlayingVM: NowPlayingViewModel,
         navigationCoordinator: NavigationCoordinator,
-        layout: AlbumCardLayoutMetrics = .prominent,
-        horizontalPadding: CGFloat = TrackListLayoutMetrics.rowHorizontalPadding,
         includesHidden: Bool = false,
         onAlbumTap: ((DisplayAlbum) -> Void)? = nil
     ) {
@@ -236,8 +69,6 @@ public struct AlbumGrid: View {
         self.rawAlbums = albums
         self.nowPlayingVM = nowPlayingVM
         self.navigationCoordinator = navigationCoordinator
-        self.layout = layout
-        self.horizontalPadding = horizontalPadding
         self.includesHidden = includesHidden
         self.onAlbumTap = onAlbumTap
     }
@@ -247,26 +78,21 @@ public struct AlbumGrid: View {
     }
 
     public var body: some View {
-        LazyVGrid(
-            columns: layout.gridColumns,
-            spacing: sections == nil ? layout.rowSpacing : EnsembleDesign.Spacing.none
-        ) {
+        Group {
             if let sections {
-                ForEach(sections) { section in
-                    Section {
-                        cards(section.albums)
-                    } header: {
-                        EnsembleBrowseSectionHeader(section.letter)
-                            .padding(.horizontal, -horizontalPadding)
-                            .padding(.bottom, -layout.rowSpacing)
-                            .id(section.letter)
+                LazyVStack(alignment: .leading, spacing: EnsembleDesign.Spacing.none) {
+                    ForEach(sections) { section in
+                        MediaGrid(header: section.letter) {
+                            cards(section.albums)
+                        }
                     }
                 }
             } else {
-                cards(displayedAlbums)
+                MediaGrid {
+                    cards(displayedAlbums)
+                }
             }
         }
-        .padding(.horizontal, horizontalPadding)
         .playlistActionPresentation(request: $playlistActionRequest, nowPlayingVM: nowPlayingVM)
         .libraryItemInfoPresentation(request: $libraryItemInfoRequest)
         .metadataEditorSheet(request: $metadataEditorRequest)
@@ -286,13 +112,15 @@ public struct AlbumGrid: View {
                     Button {
                         onAlbumTap(displayAlbum)
                     } label: {
-                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                        MediaCard(album: displayAlbum)
+                            .albumDragExport(displayAlbum.primaryAlbum)
                     }
                 } else {
                     navigationCoordinator.routeLink(
                         to: .albumDetail(displayAlbum, includesHidden: includesHidden)
                     ) {
-                        AlbumCard(displayAlbum: displayAlbum, layout: layout)
+                        MediaCard(album: displayAlbum)
+                            .albumDragExport(displayAlbum.primaryAlbum)
                     }
                 }
             }
@@ -306,7 +134,6 @@ public struct AlbumGrid: View {
                         [displayAlbum.id: $0]
                     }
             }
-            .padding(.top, sections == nil ? EnsembleDesign.Spacing.none : layout.rowSpacing)
         }
     }
 
