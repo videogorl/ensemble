@@ -147,7 +147,8 @@ public struct MainTabView: View {
                             .tabItem {
                                 Label("More", systemImage: EnsembleDesign.Icon.more)
                             }
-                    },
+                    }
+                    .id(barTabs),
                     isHidden: rootChromeSuppressed
                 )
                 .tabViewStyle(.automatic)

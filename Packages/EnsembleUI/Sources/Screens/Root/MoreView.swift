@@ -10,6 +10,7 @@ public struct MoreView: View {
     @Environment(NavigationCoordinator.self) private var navigationCoordinator
 
     @State private var isEditing = false
+    @State private var draftTabs: [TabItem] = []
 
     public init() {}
 
@@ -35,21 +36,23 @@ public struct MoreView: View {
             #if os(iOS)
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button(isEditing ? "Done" : "Edit") {
-                    withAnimation {
-                        isEditing.toggle()
-                    }
+                    toggleTabEditing()
                 }
             }
             #else
             EnsembleToolbarLeadingSpacer()
             ToolbarItem(placement: .primaryActionIfAvailable) {
                 Button(isEditing ? "Done" : "Edit") {
-                    withAnimation {
-                        isEditing.toggle()
-                    }
+                    toggleTabEditing()
                 }
             }
             #endif
+        }
+        .onDisappear {
+            if isEditing {
+                commitTabEdits()
+                isEditing = false
+            }
         }
     }
 
@@ -100,7 +103,23 @@ public struct MoreView: View {
     // MARK: - Edit Tabs Mode
 
     private var editTabsView: some View {
-        EditTabsView(settingsManager: settingsManager)
+        EditTabsView(enabledTabs: $draftTabs)
+    }
+
+    private func toggleTabEditing() {
+        if isEditing {
+            commitTabEdits()
+        } else {
+            draftTabs = settingsManager.enabledTabs
+        }
+        withAnimation {
+            isEditing.toggle()
+        }
+    }
+
+    private func commitTabEdits() {
+        guard !draftTabs.isEmpty, draftTabs != settingsManager.enabledTabs else { return }
+        settingsManager.enabledTabs = draftTabs
     }
 
     private func isLibraryTab(_ tab: TabItem) -> Bool {
@@ -116,15 +135,15 @@ public struct MoreView: View {
 // MARK: - Edit Tabs View
 
 private struct EditTabsView: View {
-    let settingsManager: SettingsManager
+    @Binding var enabledTabs: [TabItem]
 
     private var availableTabs: [TabItem] {
-        TabItem.allCases.filter { $0 != .settings && !settingsManager.enabledTabs.contains($0) }
+        TabItem.allCases.filter { $0 != .settings && !enabledTabs.contains($0) }
     }
 
     var body: some View {
         ReorderList(
-            settingsManager.enabledTabs,
+            enabledTabs,
             id: \.tabEditorEnabledID,
             sectionTitle: "Tab Bar Items",
             footer: "Drag visible tabs to reorder them.",
@@ -136,7 +155,7 @@ private struct EditTabsView: View {
                 tabEditRow(tab: tab, accessory: .remove)
             }
             .buttonStyle(.plain)
-            .disabled(settingsManager.enabledTabs.count <= 1)
+            .disabled(enabledTabs.count <= 1)
         } additionalSections: {
             Section {
                 if availableTabs.isEmpty {
@@ -194,13 +213,13 @@ private struct EditTabsView: View {
     // MARK: - Actions
 
     private func moveTabBarItems(from source: IndexSet, to destination: Int) {
-        var current = settingsManager.enabledTabs
+        var current = enabledTabs
         current.move(fromOffsets: source, toOffset: destination)
-        settingsManager.enabledTabs = current
+        enabledTabs = current
     }
 
     private func addTabToBar(_ tab: TabItem) {
-        var current = settingsManager.enabledTabs
+        var current = enabledTabs
         current.append(tab)
 
         if current.count > EnsembleScaffold.TabEditor.maximumTabBarItems {
@@ -208,19 +227,19 @@ private struct EditTabsView: View {
         }
 
         withAnimation(.easeInOut(duration: EnsembleScaffold.TabEditor.addRemoveAnimationDuration)) {
-            settingsManager.enabledTabs = current
+            enabledTabs = current
         }
     }
 
     private func removeTabFromBar(_ tab: TabItem) {
-        var current = settingsManager.enabledTabs
+        var current = enabledTabs
         guard current.count > 1,
               let index = current.firstIndex(of: tab) else {
             return
         }
         current.remove(at: index)
         withAnimation(.easeInOut(duration: EnsembleScaffold.TabEditor.addRemoveAnimationDuration)) {
-            settingsManager.enabledTabs = current
+            enabledTabs = current
         }
     }
 }
